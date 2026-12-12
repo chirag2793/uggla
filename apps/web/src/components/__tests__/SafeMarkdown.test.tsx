@@ -139,4 +139,11 @@ describe("SafeMarkdown", () => {
     expect(blockedAnchor).not.toHaveAttribute("href");
     expect(blockedAnchor).not.toHaveAttribute("target");
   });
+
+  it("drops links with a scheme that is not allowed, including hyphenated ones", () => {
+    const { container } = renderMarkdown("[Run](ms-msdt:/id) and [Open](x-custom:payload)");
+    for (const link of Array.from(container.querySelectorAll("a"))) {
+      expect(link.getAttribute("href")).toBeNull();
+    }
+  });
 });
