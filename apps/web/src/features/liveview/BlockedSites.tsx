@@ -33,6 +33,7 @@ export function BlockedSites({ botId }: BlockedSitesProps): React.ReactElement {
   const [draft, setDraft] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const [allowDraft, setAllowDraft] = React.useState("");
 
   const reload = React.useCallback(async () => {
     try {
@@ -130,6 +131,32 @@ export function BlockedSites({ botId }: BlockedSitesProps): React.ReactElement {
         />
         <Button type="submit" size="sm" disabled={busy || draft.trim().length === 0}>
           <FormattedMessage id="egress.block" defaultMessage="Block" />
+        </Button>
+      </form>
+      <form
+        className="cluster"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const host = toBlockableHost(allowDraft);
+          if (!host) {
+            setError("Enter a site such as example.com.");
+            return;
+          }
+          setAllowDraft("");
+          void run(() => api.upsertBotEgressRule(botId, { domain_suffix: host, effect: "allow" }));
+        }}
+      >
+        <Input
+          label="Site to allow"
+          hint="Adding an allowed site limits the bot to its allowlist."
+          value={allowDraft}
+          placeholder="docs.example.com"
+          onChange={(e) => {
+            setAllowDraft(e.target.value);
+          }}
+        />
+        <Button type="submit" size="sm" disabled={busy || allowDraft.trim().length === 0}>
+          Allow
         </Button>
       </form>
       {error ? (

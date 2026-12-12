@@ -1,4 +1,5 @@
 import * as React from "react";
+import { AllowSiteCard, parseBlockedSite } from "../coworker/AllowSiteCard";
 import { TaintBadge } from "../chat/TaintBadge";
 import { isComputerTool, showStepTaint } from "../chat/taintSource";
 import {
@@ -481,6 +482,10 @@ export function ActivityTimeline({
     const id = UNDOABLE.has(step.tool ?? "")
       ? UNDO_ID.exec(step.summary_redacted ?? "")?.[1]
       : null;
+    const blocked = parseBlockedSite(step.summary_redacted);
+    if (bot && blocked) {
+      return <AllowSiteCard botId={bot} host={blocked.host} byRule={blocked.byRule} />;
+    }
     return bot && id ? <UndoButton botId={bot} undoId={id} /> : null;
   };
   if (!advanced) {
