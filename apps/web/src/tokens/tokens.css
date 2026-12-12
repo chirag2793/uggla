@@ -1170,6 +1170,15 @@ body {
 
 .side-groups {
   margin-bottom: var(--space-2);
+  /* Groups size to their rows (up to a few) instead of splitting the column evenly with the
+     Messages list, which used to leave Messages at ~94px on a 900px-tall window. */
+  flex: 0 0 auto;
+  max-height: 9.5rem;
+}
+
+.side-list:not(.side-groups) {
+  flex: 1 1 auto;
+  min-height: 7rem;
 }
 
 .side-group__icon {

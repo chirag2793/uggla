@@ -260,6 +260,18 @@
   color: var(--status-taint-text);
 }
 
+/* Ran inside the bot's own computer, so it never asked: a quiet mark, not a badge. */
+.tool-line__auto {
+  display: inline-flex;
+  color: var(--text-muted);
+  opacity: 0.8;
+}
+
+.tool-line__hint {
+  color: var(--text-muted);
+  font-size: var(--text-xs, 0.75rem);
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .tool-line__spin {
     animation: ug-tool-spin 1s linear infinite;
@@ -622,4 +634,64 @@
 .mention-menu__item[aria-selected="true"],
 .mention-menu__item:hover {
   background: var(--bg-subtle);
+}
+
+/* Group conversation header: overlapping member avatars, the group name and who leads it. */
+.chat-head__avatars {
+  display: inline-flex;
+  align-items: center;
+}
+
+.chat-head__avatars > .bot-avatar + .bot-avatar {
+  margin-inline-start: -8px;
+}
+
+.chat-head__avatars > .bot-avatar {
+  border-radius: 999px;
+  box-shadow: 0 0 0 2px var(--bg-surface);
+}
+
+.chat-head__more {
+  margin-inline-start: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.chat-head__group-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.chat-head__sub {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+/* An empty Screen or Terminal says why: asleep, connecting, or waiting for the bot. */
+.liveview__state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  margin: var(--space-4);
+  text-align: center;
+  color: var(--text-secondary);
+  font-family: var(--font-sans, inherit);
+  white-space: normal;
+}
+
+.liveview__state-icon {
+  display: inline-flex;
+  color: var(--text-muted);
+}
+
+.liveview__state[data-phase="connecting"] .liveview__state-icon {
+  color: var(--accent, var(--text-muted));
+}
+
+.liveview__state-detail {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
 }

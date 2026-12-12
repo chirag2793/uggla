@@ -127,7 +127,7 @@ describe("background tasks", () => {
     ]);
     mount(api);
 
-    fireEvent.click(await screen.findByRole("button", { name: /1 background task/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Task history/ }));
     expect(screen.getByText("Researcher")).toBeTruthy();
     expect(screen.getByText(/Conversation/)).toBeTruthy();
     expect(screen.getByText("It is four.")).toBeTruthy();
@@ -145,7 +145,7 @@ describe("background tasks", () => {
     const onOpenSession = vi.fn().mockReturnValue(true);
     mount(api, { onOpenSession });
 
-    fireEvent.click(await screen.findByRole("button", { name: /1 background task/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Task history/ }));
     expect(screen.getByText(/provider returned 401/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
     expect(onOpenSession).toHaveBeenCalledWith("44444444-4444-4444-8444-444444444444");
@@ -198,7 +198,7 @@ describe("background tasks", () => {
 
     list.mockResolvedValue([task({ state: "completed", finished_at: new Date().toISOString() })]);
     refresh("b");
-    await screen.findByRole("button", { name: /1 background task/ });
+    await screen.findByRole("button", { name: /Task history/ });
     refresh("c");
     await waitFor(() => {
       expect(list).toHaveBeenCalledTimes(3);
@@ -275,7 +275,8 @@ describe("activity timeline", () => {
     const summary = groups[0]?.querySelector("summary");
     expect(summary?.textContent).toContain("3 steps");
     expect(summary?.textContent).toContain("Ran a command · Updated files");
-    expect(summary?.querySelectorAll("[aria-label='Untrusted content']")).toHaveLength(1);
+    // A tainted write inside the bot's own computer is not labelled as outside content.
+    expect(summary?.querySelectorAll("[aria-label='Untrusted content']")).toHaveLength(0);
     expect(groups[0]?.hasAttribute("open")).toBe(false);
     // The single step after the note stands alone.
     expect(screen.getByText("Halfway there.")).toBeTruthy();
@@ -354,7 +355,8 @@ describe("a finished run's activity", () => {
     const summary = folded?.querySelector(":scope > summary");
     expect(summary?.textContent).toContain("Worked through 3 steps");
     expect(summary?.textContent).toContain("1 failed");
-    expect(summary?.querySelectorAll("[aria-label='Untrusted content']")).toHaveLength(1);
+    // Tainted output of the bot's own shell is not labelled as outside content.
+    expect(summary?.querySelectorAll("[aria-label='Untrusted content']")).toHaveLength(0);
   });
 
   it("shows every step as it happens while the run works", () => {

@@ -582,7 +582,7 @@ export function BackgroundTasks({
       ) : null}
       <button
         type="button"
-        className="tasks__pill"
+        className={running > 0 ? "tasks__pill" : "tasks__pill tasks__pill--idle"}
         data-pulse={pulsing}
         aria-expanded={open}
         onClick={() => {
@@ -596,11 +596,9 @@ export function BackgroundTasks({
             values={{ count: running }}
           />
         ) : (
-          <FormattedMessage
-            id="tasks.count"
-            defaultMessage="{count, plural, one {# background task} other {# background tasks}}"
-            values={{ count: tasks.length }}
-          />
+          // Nothing running: no count, since finished tasks are history, not work in progress.
+          // The pill stays (quietly) so that history can still be opened.
+          <FormattedMessage id="tasks.history" defaultMessage="Task history" />
         )}
         {open ? (
           <ChevronDown size={14} aria-hidden="true" />
