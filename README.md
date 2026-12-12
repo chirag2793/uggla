@@ -15,10 +15,23 @@
 
 A Rust design for AI coworkers with their own sandboxed computers, shipped as a hosted multi-tenant service and as self-hosted native installers. Chirag decided that v0.1.0 is the full public release of every planned capability, with one confirmed exception: LLM provider subscription sign-in and partnerships stay after v0.1.0. iOS and Android apps are in v0.1.0 as well. Revised 4 Dec 2026 (Stockholm time).
 
+## See Uggla in Action
+
+A bot runs shell commands and browses the web on its own computer while you watch its terminal and screen.
+
+<p align="center">
+  <a href="docs/media/liveview-fix/liveview-fix-demo.mp4">
+    <img alt="A bot running commands and browsing while its terminal and screen are shown live" src="docs/media/liveview-fix/liveview-fix-demo.gif" width="880">
+  </a>
+</p>
+
+<p align="center"><a href="docs/media/liveview-fix/liveview-fix-demo.mp4">Watch the full video (1 minute)</a></p>
+
 **Architecture & v0.1.0 Build Plan**
 
 ## Table of contents
 
+- [See Uggla in Action](#see-uggla-in-action)
 - [Product & v0.1.0 scope](#product--v010-scope)
 - [Recommendations at a glance](#recommendations-at-a-glance)
 - [Two editions, one codebase](#two-editions-one-codebase)
