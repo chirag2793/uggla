@@ -523,6 +523,10 @@ pub(crate) struct ApiError {
 }
 
 impl ApiError {
+    pub(crate) fn message(&self) -> String {
+        self.message.clone()
+    }
+
     pub(crate) fn new(status: StatusCode, message: impl Into<String>) -> Self {
         Self {
             status,
@@ -901,6 +905,7 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
         .merge(crate::extra_surfaces_api::routes())
         .merge(crate::loops::routes::routes())
         .merge(crate::groups::routes())
+        .merge(crate::automation::coworker::routes())
         .layer(Extension(gov))
         .with_state(state)
 }
@@ -1800,6 +1805,14 @@ pub(crate) async fn spawn_run_execution(
                         principal: principal.clone(),
                         bot_id: session.bot_id,
                         run_id,
+                    });
+                }
+                if let Some(session) = &session {
+                    tools = Arc::new(crate::automation::coworker::CoworkerTools {
+                        inner: tools,
+                        state: state.clone(),
+                        principal: principal.clone(),
+                        bot_id: session.bot_id,
                     });
                 }
                 let is_task = bg_scope
