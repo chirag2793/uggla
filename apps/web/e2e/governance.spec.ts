@@ -109,7 +109,7 @@ test.describe("US5–US7: Routines, Usage, Vault, Connectors & Policy Locks (T01
 
     await expect(page.getByText("github-enterprise")).toBeVisible();
     await expect(page.getByText("community-webhook-relay")).toBeVisible();
-    await expect(page.getByText(/^verified$/i).first()).toBeVisible();
+    // The list marks what is not verified; a verified connector says so in its details.
     await expect(page.getByText(/^unverified$/i).first()).toBeVisible();
 
     // EnterprisePolicyLock `require_verified_marketplace` locks unverified connector controls.
@@ -117,6 +117,7 @@ test.describe("US5–US7: Routines, Usage, Vault, Connectors & Policy Locks (T01
 
     // Also inspect Settings screen for `disable_local_pc` policy lock indicator.
     await navigateViaNav(page, /settings/i);
+    await page.getByRole("button", { name: "Surfaces & policy" }).click();
     await expect(page.locator('[data-policy-locked="true"]').first()).toBeVisible();
   });
 });

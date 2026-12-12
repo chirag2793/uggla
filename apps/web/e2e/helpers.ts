@@ -38,6 +38,10 @@ export async function resetE2eServer(
 
 /** There is no login during testing: opening the app is enough. */
 export async function openApp(page: Page): Promise<void> {
+  // The specs cover every page, including those listed only in advanced mode.
+  await page.addInitScript(() => {
+    window.localStorage.setItem("uggla.interface-mode", "advanced");
+  });
   await page.goto("/");
   await expect(page.getByTestId("app-nav")).toBeVisible();
 }

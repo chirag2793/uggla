@@ -1002,6 +1002,15 @@ body {
   background-color: var(--nav-bg);
 }
 
+/* On a phone the page scrolls as a whole, so the message box stays at the foot of the screen. */
+@media (max-width: 47.99rem) {
+  .chat-main .chat-dock {
+    position: sticky;
+    bottom: var(--space-2);
+    z-index: 3;
+  }
+}
+
 @media (min-width: 48rem) {
   /* The shell is exactly one viewport tall and scrolls its own panes, so the page itself must
      never scroll; otherwise the whole UI can be dragged up, leaving a blank band below. */

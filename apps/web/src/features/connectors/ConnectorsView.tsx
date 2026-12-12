@@ -285,6 +285,11 @@ export function ConnectorsView(): React.ReactElement {
           <h3 className="connector-card__name">{info.name}</h3>
           <p className="connector-card__desc">{info.description}</p>
           <span className="connector-card__id">{connector.connector_id}</span>
+          {isVerified ? null : (
+            <Badge variant="warning">
+              <FormattedMessage id="connectors.unverifiedBadge" defaultMessage="Unverified" />
+            </Badge>
+          )}
           {isLockedByPolicy ? <PolicyLockIndicator lock={marketplaceLock} /> : null}
         </div>
         <Button

@@ -858,7 +858,6 @@
   "skills.noMatch": "Kein Skill passt. Versuchen Sie „Alle Skills“.",
   "bots.templatesLabel": "Mit einer Vorlage beginnen",
   "chat.exploreBots": "Bots entdecken",
-  "chat.cardCreate": "{name} aus einer Vorlage erstellen",
   "chat.cardNew": "Neu",
   "chat.mentionLabel": "Bots, die Sie erwähnen können",
   "template.meetings.name": "Meeting-Nachbereitung",

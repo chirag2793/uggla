@@ -44,6 +44,10 @@ const ALLOWED_EXACT_STORAGE_KEYS = new Set<string>([
   "uggla.locale",
   "uggla.density",
   "uggla.timezone",
+  // Display choices the person makes; none holds anything from a session.
+  "uggla.interface-mode",
+  "uggla.nav-collapsed",
+  "uggla.update-skipped",
 ]);
 
 const ALLOWED_DRAFT_KEY_PREFIX = "uggla.draft.";

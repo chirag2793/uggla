@@ -917,15 +917,19 @@ export function LiveViewPanel({
                     )
               }
             >
+              {/* The lint rule does not count "application" as interactive; a remote screen is. */}
+              {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
               <div
                 ref={externalSurfaceRef}
                 data-testid="liveview-surface"
-                role="button"
+                // A remote screen takes keys and clicks itself; it is not a button.
+                role="application"
                 aria-label={intl.formatMessage({
                   id: "liveview.surfaceAriaLabel",
                   defaultMessage: "Sandbox live screen",
                 })}
                 aria-disabled={!hasActiveLease}
+                // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
                 tabIndex={hasActiveLease ? 0 : -1}
                 onMouseDown={handleCanvasMouseDown}
                 onWheel={handleCanvasWheel}
