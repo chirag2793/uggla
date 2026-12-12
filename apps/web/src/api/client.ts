@@ -89,6 +89,23 @@ const SIGN_IN_PATHS = new Set([
   "/auth/setup",
 ]);
 
+/** Body of POST /v1/routines (see CreateRoutineReq in crates/uggla-agent/src/automation/api.rs). */
+export interface CreateRoutineReq {
+  readonly bot_id: string;
+  readonly name: string;
+  readonly prompt: string;
+  readonly trigger: { readonly kind: "cron"; readonly when?: string; readonly cron?: string };
+  readonly tz?: string;
+}
+
+/** Answer of POST /v1/routines/schedule-preview. */
+export interface SchedulePreview {
+  readonly cron: string;
+  readonly description: string;
+  readonly tz: string;
+  readonly next_runs: readonly string[];
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string | undefined;
@@ -760,6 +777,18 @@ export class UgglaApiClient {
   toggleRoutine(routineId: string, req: ToggleRoutineReq): Promise<RoutineView> {
     return this.request<RoutineView>("POST", `/v1/routines/${encodeSegment(routineId)}/toggle`, {
       body: req,
+    });
+  }
+
+  /** Creates a routine. A cron trigger may carry a plain-English "when" the server turns into cron. */
+  createRoutine(req: CreateRoutineReq): Promise<RoutineView> {
+    return this.request<RoutineView>("POST", "/v1/routines", { body: req });
+  }
+
+  /** How a schedule sentence was understood, and its next three runs, before saving. */
+  previewRoutineSchedule(when: string, tz: string): Promise<SchedulePreview> {
+    return this.request<SchedulePreview>("POST", "/v1/routines/schedule-preview", {
+      body: { when, tz },
     });
   }
 
