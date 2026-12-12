@@ -1127,6 +1127,15 @@ mod tests {
     }
 
     #[test]
+    fn role_note_reads_the_bots_role() {
+        let cfg = json!({"role":{"job":"Support triage","owns":"the support inbox","escalate_to":"Chirag"}});
+        let note = crate::api::role_note(&cfg).unwrap();
+        assert!(note.contains("Job: Support triage"));
+        assert!(note.contains("Escalate to Chirag"));
+        assert!(crate::api::role_note(&json!({})).is_none());
+    }
+
+    #[test]
     fn slack_url_is_masked() {
         let url = "https://hooks.slack.com/services/abcd".to_string();
         assert_eq!(masked(Some(&url)).as_deref(), Some("…abcd"));

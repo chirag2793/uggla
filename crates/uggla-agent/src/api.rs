@@ -2131,6 +2131,11 @@ async fn bot_system_prompt(scope: &dyn OrgScope, session_id: Uuid) -> Option<Str
         .get("system_prompt")
         .and_then(|v| v.as_str())
         .map(str::to_string);
+    let own = match (own, role_note(&bot.config)) {
+        (Some(p), Some(r)) if !p.trim().is_empty() => Some(format!("{p}\n\n{r}")),
+        (_, Some(r)) => Some(r),
+        (p, None) => p,
+    };
     match crate::groups::group_note(scope, session_id).await {
         Some(note) => Some(match own {
             Some(p) if !p.trim().is_empty() => format!("{p}\n\n{note}"),
@@ -2138,6 +2143,36 @@ async fn bot_system_prompt(scope: &dyn OrgScope, session_id: Uuid) -> Option<Str
         }),
         None => own,
     }
+}
+
+/// The bot's role from its settings (config.role: job, owns, escalate_to) as a prompt note.
+pub(crate) fn role_note(config: &serde_json::Value) -> Option<String> {
+    let role = config.get("role")?;
+    let text = |k: &str| {
+        role.get(k)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+    };
+    let job = text("job");
+    let owns = text("owns");
+    let escalate = text("escalate_to");
+    if job.is_none() && owns.is_none() && escalate.is_none() {
+        return None;
+    }
+    let mut note = String::from("Your role on this team:");
+    if let Some(j) = job {
+        note.push_str(&format!("\n- Job: {j}"));
+    }
+    if let Some(o) = owns {
+        note.push_str(&format!(
+            "\n- You own: {o}. Take this work on yourself without being asked twice."
+        ));
+    }
+    if let Some(e) = escalate {
+        note.push_str(&format!("\n- Escalate to {e} when something is outside your job, needs a decision you cannot make, or is blocked."));
+    }
+    Some(note)
 }
 
 async fn mark_run_failed(state: &ApiState, org_id: OrgId, run_id: Uuid) {
