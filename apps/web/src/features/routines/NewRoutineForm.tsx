@@ -1,6 +1,6 @@
 import * as React from "react";
 import { FormattedMessage, useIntl } from "react-intl";
-import type { SchedulePreview } from "../../api/client";
+import type { RoutineWebhookInfo, SchedulePreview } from "../../api/client";
 import type { BotRecord, RoutineView } from "../../api/types";
 import { Banner, Button, Card, Input, Select, Textarea } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
@@ -36,6 +36,13 @@ export function NewRoutineForm({
   const [previewError, setPreviewError] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
+  const [kind, setKind] = React.useState<"schedule" | "webhook" | "event">("schedule");
+  const [connector, setConnector] = React.useState("github");
+  const [created, setCreated] = React.useState<{
+    routine: RoutineView;
+    hook: RoutineWebhookInfo;
+  } | null>(null);
+  const [showSecret, setShowSecret] = React.useState(false);
 
   React.useEffect(() => {
     let stopped = false;
@@ -89,7 +96,10 @@ export function NewRoutineForm({
   }, [api, intl, timeZone, when]);
 
   const ready =
-    name.trim().length > 0 && botId !== "" && prompt.trim().length > 0 && preview !== null;
+    name.trim().length > 0 &&
+    botId !== "" &&
+    prompt.trim().length > 0 &&
+    (kind !== "schedule" || preview !== null);
 
   const submit = (event: React.SyntheticEvent): void => {
     event.preventDefault();
@@ -101,10 +111,21 @@ export function NewRoutineForm({
         bot_id: botId,
         name: name.trim(),
         prompt: prompt.trim(),
-        trigger: { kind: "cron", when: when.trim() },
+        trigger:
+          kind === "schedule"
+            ? { kind: "cron", when: when.trim() }
+            : kind === "webhook"
+              ? { kind: "webhook" }
+              : { kind: "event", connector },
         tz: timeZone,
       })
-      .then(onCreated)
+      .then(async (routine) => {
+        if (kind === "webhook") {
+          setCreated({ routine, hook: await api.getRoutineWebhook(routine.id) });
+        } else {
+          onCreated(routine);
+        }
+      })
       .catch((err: unknown) => {
         setError(message(err));
       })
@@ -112,6 +133,74 @@ export function NewRoutineForm({
         setSaving(false);
       });
   };
+
+  if (created) {
+    const url = api.apiOrigin() + created.hook.path;
+    const curl =
+      'BODY=\'{"hello":"world"}\'; TS=$(date +%s); ' +
+      'SIG=$(printf \'v1:%s:%s\' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | cut -d\' \' -f2); ' +
+      "curl -X POST " +
+      url +
+      ' -H "x-uggla-timestamp: $TS" -H "x-uggla-signature: sha256=$SIG" ' +
+      '-H "x-uggla-delivery: $(uuidgen)" -d "$BODY"';
+    return (
+      <Card className="routine-form" data-testid="webhook-created">
+        <div className="stack">
+          <h2 style={{ margin: 0 }}>Webhook ready</h2>
+          <p style={{ margin: 0 }}>
+            POST to this URL, signed with the secret, and "{created.routine.name}" runs with the
+            request body as untrusted input.
+          </p>
+          <div className="cluster">
+            <code data-testid="webhook-url">{url}</code>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void navigator.clipboard.writeText(url)}
+            >
+              Copy URL
+            </Button>
+          </div>
+          <div className="cluster">
+            <code data-testid="webhook-secret">
+              {showSecret ? created.hook.secret : "•".repeat(24)}
+            </code>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setShowSecret(!showSecret);
+              }}
+            >
+              {showSecret ? "Hide secret" : "Show secret"}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void navigator.clipboard.writeText(created.hook.secret)}
+            >
+              Copy secret
+            </Button>
+          </div>
+          <details>
+            <summary>Example with curl (set SECRET first)</summary>
+            <pre style={{ whiteSpace: "pre-wrap" }}>{curl}</pre>
+          </details>
+          <div className="cluster" style={{ justifyContent: "flex-end" }}>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => {
+                onCreated(created.routine);
+              }}
+            >
+              Done
+            </Button>
+          </div>
+        </div>
+      </Card>
+    );
+  }
 
   return (
     <Card className="routine-form">
@@ -157,26 +246,57 @@ export function NewRoutineForm({
             setPrompt(e.target.value);
           }}
         />
-        <Input
-          label={intl.formatMessage({ id: "routines.new.when", defaultMessage: "When" })}
-          hint={intl.formatMessage(
-            {
-              id: "routines.new.whenHint",
-              defaultMessage: "Plain English or cron. Times are in {timeZone}.",
-            },
-            { timeZone },
-          )}
-          placeholder={intl.formatMessage({
-            id: "routines.new.whenPlaceholder",
-            defaultMessage: "every weekday at 9am",
-          })}
-          value={when}
-          {...(previewError !== null ? { error: previewError } : {})}
-          onChange={(e) => {
-            setWhen(e.target.value);
+        <Select
+          label="Runs"
+          options={[
+            { value: "schedule", label: "On a schedule" },
+            { value: "webhook", label: "When a webhook is called" },
+            { value: "event", label: "When a connector event happens" },
+          ]}
+          value={kind}
+          onValueChange={(v) => {
+            setKind(v === "webhook" || v === "event" ? v : "schedule");
           }}
         />
-        {preview !== null ? (
+        {kind === "event" ? (
+          <Select
+            label="Connector"
+            options={[
+              { value: "github", label: "GitHub: new issue or PR activity" },
+              { value: "slack", label: "Slack: new message" },
+              { value: "gmail", label: "Gmail: new email" },
+            ]}
+            value={connector}
+            onValueChange={setConnector}
+          />
+        ) : null}
+        {kind === "webhook" ? (
+          <p style={{ margin: 0 }}>
+            A private URL and signing secret are shown after the routine is created.
+          </p>
+        ) : null}
+        {kind === "schedule" ? (
+          <Input
+            label={intl.formatMessage({ id: "routines.new.when", defaultMessage: "When" })}
+            hint={intl.formatMessage(
+              {
+                id: "routines.new.whenHint",
+                defaultMessage: "Plain English or cron. Times are in {timeZone}.",
+              },
+              { timeZone },
+            )}
+            placeholder={intl.formatMessage({
+              id: "routines.new.whenPlaceholder",
+              defaultMessage: "every weekday at 9am",
+            })}
+            value={when}
+            {...(previewError !== null ? { error: previewError } : {})}
+            onChange={(e) => {
+              setWhen(e.target.value);
+            }}
+          />
+        ) : null}
+        {kind === "schedule" && preview !== null ? (
           <div className="routine-form__preview" aria-live="polite">
             <strong>
               <FormattedMessage

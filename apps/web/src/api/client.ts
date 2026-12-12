@@ -94,7 +94,10 @@ export interface CreateRoutineReq {
   readonly bot_id: string;
   readonly name: string;
   readonly prompt: string;
-  readonly trigger: { readonly kind: "cron"; readonly when?: string; readonly cron?: string };
+  readonly trigger:
+    | { readonly kind: "cron"; readonly when?: string; readonly cron?: string }
+    | { readonly kind: "webhook" }
+    | { readonly kind: "event"; readonly connector: string };
   readonly tz?: string;
 }
 
@@ -106,6 +109,28 @@ export interface SchedulePreview {
   readonly next_runs: readonly string[];
 }
 
+export interface BotRole {
+  job: string;
+  owns: string;
+  escalate_to: string;
+}
+export interface BotDigest {
+  bot_id: string;
+  since: string;
+  conversations: string[];
+  runs: number;
+  runs_succeeded: number;
+  runs_failed: number;
+  tool_calls: number;
+  cost_micro_eur: number;
+  tasks: { title: string; status: string; waiting_on?: string | null }[];
+  notifications: { title: string; at: string }[];
+  text: string;
+}
+export interface RoutineWebhookInfo {
+  path: string;
+  secret: string;
+}
 export interface NotificationView {
   id: string;
   bot_id: string | null;
@@ -810,6 +835,47 @@ export class UgglaApiClient {
   /** Creates a routine. A cron trigger may carry a plain-English "when" the server turns into cron. */
   createRoutine(req: CreateRoutineReq): Promise<RoutineView> {
     return this.request<RoutineView>("POST", "/v1/routines", { body: req });
+  }
+
+  /** Where this client sends requests; the page's own origin when no base URL is set. */
+  apiOrigin(): string {
+    return this.baseUrl || window.location.origin;
+  }
+
+  getRoutineWebhook(routineId: string): Promise<RoutineWebhookInfo> {
+    return this.request<RoutineWebhookInfo>(
+      "GET",
+      "/v1/routines/" + encodeURIComponent(routineId) + "/webhook",
+    );
+  }
+
+  getBotRole(botId: string): Promise<BotRole> {
+    return this.request<BotRole>("GET", "/v1/bots/" + encodeURIComponent(botId) + "/role");
+  }
+
+  putBotRole(botId: string, role: BotRole): Promise<BotRole> {
+    return this.request<BotRole>("PUT", "/v1/bots/" + encodeURIComponent(botId) + "/role", {
+      body: role,
+    });
+  }
+
+  getBotDigest(botId: string, hours = 24): Promise<BotDigest> {
+    return this.request<BotDigest>(
+      "GET",
+      "/v1/bots/" + encodeURIComponent(botId) + "/digest?hours=" + String(hours),
+    );
+  }
+
+  sendBotDigest(botId: string, hours = 24): Promise<{ delivered: string[] }> {
+    return this.request<{ delivered: string[] }>(
+      "POST",
+      "/v1/bots/" + encodeURIComponent(botId) + "/digest/send?hours=" + String(hours),
+      { body: {} },
+    );
+  }
+
+  oauthDefaults(): Promise<Record<string, boolean>> {
+    return this.request<Record<string, boolean>>("GET", "/v1/oauth/defaults");
   }
 
   listNotifications(): Promise<NotificationView[]> {
