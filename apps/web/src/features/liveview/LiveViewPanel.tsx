@@ -1,7 +1,8 @@
 import { ComputerCard } from "./ComputerCard";
+import { livePhase, type LivePhase } from "./liveState";
 import { terminalSpans } from "./terminalText";
 import * as React from "react";
-import { Hand } from "lucide-react";
+import { Activity, Hand, LoaderCircle, MonitorOff, Moon } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { ApiError } from "../../api/client";
 import type { BotFileRecord, StreamClientMessage, StreamServerMessage } from "../../api/types";
@@ -974,13 +975,11 @@ export function LiveViewPanel({
                     }}
                   />
                 ) : (
-                  <p style={{ color: "var(--text-secondary)", margin: "var(--space-4)" }}>
-                    <FormattedMessage
-                      id="liveview.awaitingFrame"
-                      defaultMessage="Awaiting live display frames ({transport})..."
-                      values={{ transport }}
-                    />
-                  </p>
+                  <LiveEmptyState
+                    phase={livePhase({ computerState, connectionState, hasContent: false })}
+                    pane="screen"
+                    botName={botName}
+                  />
                 )}
               </div>
             </Card>
@@ -1032,10 +1031,14 @@ export function LiveViewPanel({
                         {span.text}
                       </span>
                     ))
-                  : intl.formatMessage({
-                      id: "liveview.terminalEmpty",
-                      defaultMessage: "No terminal output yet.",
-                    })}
+                  : null}
+                {terminalShown.length === 0 ? (
+                  <LiveEmptyState
+                    phase={livePhase({ computerState, connectionState, hasContent: false })}
+                    pane="terminal"
+                    botName={botName}
+                  />
+                ) : null}
               </pre>
 
               <form className="stack" onSubmit={handleSendTerminalCommand}>
@@ -1132,6 +1135,103 @@ export function LiveViewPanel({
           </TabsContent>
         </Tabs>
       )}
+    </div>
+  );
+}
+
+/**
+ * The message an empty Screen or Terminal shows: asleep, connecting, or awake and waiting for the
+ * bot to do something. A spinner marks the states that resolve by themselves.
+ */
+function LiveEmptyState({
+  phase,
+  pane,
+  botName,
+}: {
+  readonly phase: LivePhase;
+  readonly pane: "screen" | "terminal";
+  readonly botName: string | undefined;
+}): React.ReactElement | null {
+  if (phase === "live") return null;
+  const name = botName !== undefined && botName !== "" ? botName : "The bot";
+  let title: React.ReactElement;
+  let detail: React.ReactElement;
+  switch (phase) {
+    case "asleep":
+      title = (
+        <FormattedMessage
+          id="liveview.state.asleep"
+          defaultMessage="{botName}'s computer is asleep"
+          values={{ botName: name }}
+        />
+      );
+      detail = (
+        <FormattedMessage
+          id="liveview.state.asleepDetail"
+          defaultMessage="It wakes by itself when the bot needs it, or press Wake above."
+        />
+      );
+      break;
+    case "unavailable":
+      title = (
+        <FormattedMessage
+          id="liveview.state.unavailable"
+          defaultMessage="This bot has no computer right now"
+        />
+      );
+      detail = (
+        <FormattedMessage
+          id="liveview.state.unavailableDetail"
+          defaultMessage="The server is running without a sandbox, so there is no screen or terminal to show."
+        />
+      );
+      break;
+    case "connecting":
+      title = <FormattedMessage id="liveview.state.connecting" defaultMessage="Connecting…" />;
+      detail = (
+        <FormattedMessage
+          id="liveview.state.connectingDetail"
+          defaultMessage="Reaching the bot's computer. This usually takes a few seconds."
+        />
+      );
+      break;
+    default:
+      title = (
+        <FormattedMessage id="liveview.state.waiting" defaultMessage="Waiting for activity" />
+      );
+      detail =
+        pane === "screen" ? (
+          <FormattedMessage
+            id="liveview.state.waitingScreen"
+            defaultMessage="The screen appears here as soon as the bot opens a page or an app."
+          />
+        ) : (
+          <FormattedMessage
+            id="liveview.state.waitingTerminal"
+            defaultMessage="Commands the bot runs, and their output, appear here."
+          />
+        );
+  }
+  return (
+    <div
+      className="liveview__state"
+      data-phase={phase}
+      data-testid={"liveview-state-" + pane}
+      aria-live="polite"
+    >
+      <span className="liveview__state-icon" aria-hidden="true">
+        {phase === "connecting" ? (
+          <LoaderCircle size={18} className="tool-line__spin" />
+        ) : phase === "asleep" ? (
+          <Moon size={18} />
+        ) : phase === "unavailable" ? (
+          <MonitorOff size={18} />
+        ) : (
+          <Activity size={18} />
+        )}
+      </span>
+      <strong>{title}</strong>
+      <span className="liveview__state-detail">{detail}</span>
     </div>
   );
 }
