@@ -226,7 +226,7 @@ async fn list(
     AxumPath(bot_id): AxumPath<Uuid>,
 ) -> Result<Json<Vec<ArtifactView>>, ApiError> {
     require_bot(&state, &headers, bot_id).await?;
-    let root = crate::computer_api::host_workspace_dir(&gov, bot_id);
+    let root = crate::computer_api::host_workspace_dir(&gov, bot_id)?;
     let files = tokio::task::spawn_blocking(move || list_artifacts(&root))
         .await
         .map_err(|e| ApiError::internal(e.to_string()))?;
@@ -244,7 +244,7 @@ async fn preview(
     if !ArtifactKind::of(&q.path).is_text() {
         return Err(ApiError::bad_request("only text files have a text preview"));
     }
-    let root = crate::computer_api::host_workspace_dir(&gov, bot_id);
+    let root = crate::computer_api::host_workspace_dir(&gov, bot_id)?;
     let file = resolve_file(&root, &q.path)?;
     let bytes = tokio::task::spawn_blocking(move || {
         use std::io::Read;
@@ -274,7 +274,7 @@ async fn download(
     Query(q): Query<PathQuery>,
 ) -> Result<Response, ApiError> {
     require_bot(&state, &headers, bot_id).await?;
-    let root = crate::computer_api::host_workspace_dir(&gov, bot_id);
+    let root = crate::computer_api::host_workspace_dir(&gov, bot_id)?;
     let file = resolve_file(&root, &q.path)?;
     let size = std::fs::metadata(&file).map_or(0, |m| m.len());
     if size > MAX_DOWNLOAD_BYTES {

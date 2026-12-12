@@ -357,6 +357,8 @@ mod file_store_tests {
 
     #[tokio::test]
     async fn erasures_survive_reopening_and_a_corrupt_file_is_an_error() {
+        // Test file with a random name.
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
         let path = std::env::temp_dir().join(format!("tombstones-{}.json", Uuid::new_v4()));
         let org = OrgId::new();
         let (subject, key) = (SubjectId::new(), Uuid::new_v4());

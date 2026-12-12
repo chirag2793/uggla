@@ -67,17 +67,33 @@ impl From<BotFileRecord> for BotFileView {
     }
 }
 
-fn fallback_workspace_dir(bot_id: Uuid) -> PathBuf {
-    std::env::temp_dir()
-        .join("uggla-workspaces")
-        .join(bot_id.to_string())
+fn fallback_workspaces_root() -> PathBuf {
+    // The temp folder is shared between accounts, so `private_root` closes this to the current
+    // user before anything in it is read or written.
+    // nosemgrep: rust.lang.security.temp-dir.temp-dir
+    std::env::temp_dir().join("uggla-workspaces")
 }
 
-pub(crate) fn host_workspace_dir(gov: &GovernanceHandles, bot_id: Uuid) -> PathBuf {
-    gov.sandboxes.as_ref().map_or_else(
-        || fallback_workspace_dir(bot_id),
-        |m| m.workspace_dir_for(bot_id),
-    )
+fn fallback_workspace_dir(bot_id: Uuid) -> PathBuf {
+    fallback_workspaces_root().join(bot_id.to_string())
+}
+
+/// Creates `root` if needed and limits it to the current user. Fails when another account owns
+/// it, so files are never exchanged through a folder somebody else controls.
+fn private_root(root: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(root)?;
+    uggla_core::private_fs::restrict_to_owner(root)
+}
+
+pub(crate) fn host_workspace_dir(
+    gov: &GovernanceHandles,
+    bot_id: Uuid,
+) -> Result<PathBuf, ApiError> {
+    if let Some(manager) = gov.sandboxes.as_ref() {
+        return Ok(manager.workspace_dir_for(bot_id));
+    }
+    private_root(&fallback_workspaces_root()).map_err(|e| ApiError::internal(e.to_string()))?;
+    Ok(fallback_workspace_dir(bot_id))
 }
 
 fn ensure_confined_child(root: &Path, filename: &str) -> Result<PathBuf, ApiError> {
@@ -266,7 +282,7 @@ pub(crate) async fn upload_bot_file(
         ));
     }
 
-    let workspace = host_workspace_dir(&gov, bot_id);
+    let workspace = host_workspace_dir(&gov, bot_id)?;
     let path = ensure_confined_child(&workspace, &safe_name)?;
     std::fs::write(&path, &bytes).map_err(|e| ApiError::internal(e.to_string()))?;
 
@@ -321,13 +337,13 @@ pub(crate) async fn download_bot_file(
         match sb.driver().get_file(sbx_id, &safe_name).await {
             Ok(b) => b,
             Err(_) => {
-                let workspace = host_workspace_dir(&gov, bot_id);
+                let workspace = host_workspace_dir(&gov, bot_id)?;
                 let path = ensure_confined_child(&workspace, &safe_name)?;
                 std::fs::read(&path).map_err(|_| ApiError::not_found("file bytes not found"))?
             }
         }
     } else {
-        let workspace = host_workspace_dir(&gov, bot_id);
+        let workspace = host_workspace_dir(&gov, bot_id)?;
         let path = ensure_confined_child(&workspace, &safe_name)?;
         std::fs::read(&path).map_err(|_| ApiError::not_found("file bytes not found"))?
     };
@@ -671,5 +687,22 @@ pub(crate) async fn cleanup_bot_computer(
     let _ = std::fs::remove_dir_all(fallback_workspace_dir(bot_id));
     if let Some(sb) = sandboxes {
         sb.delete_bot_computer_state(bot_id).await;
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn the_shared_temp_root_is_closed_to_other_accounts() {
+        let root = std::env::temp_dir() // nosemgrep
+            .join(format!("uggla-private-root-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        super::private_root(&root).unwrap();
+        let mode = std::fs::metadata(&root).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -60,6 +60,8 @@ fn write_output(out_path: Option<String>, content: &str) {
 }
 
 fn main() {
+    // Flags for a command line tool; the program name is never read or trusted.
+    // nosemgrep: rust.lang.security.args.args
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
         usage();
