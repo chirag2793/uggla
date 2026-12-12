@@ -31,6 +31,9 @@ jobs:
   verify-gates:
     name: Supply Chain & Quality Gates
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      checks: write # rustsec/audit-check publishes a check run
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
