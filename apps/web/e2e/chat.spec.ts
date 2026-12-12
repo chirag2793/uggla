@@ -117,7 +117,7 @@ test.describe("US2: Bots & Streaming Chat (T007)", () => {
       const scripts = document.querySelectorAll("script[src=''], main script").length;
       const onerrorNodes = document.querySelectorAll("[onerror]").length;
       const jsLinks = Array.from(document.querySelectorAll("a[href]")).filter((a) =>
-        (a.getAttribute("href") ?? "").toLowerCase().startsWith("javascript:"),
+        /^\s*(javascript|data|vbscript):/i.test(a.getAttribute("href") ?? ""),
       ).length;
       return {
         xssGlobal: win.__xss ?? null,

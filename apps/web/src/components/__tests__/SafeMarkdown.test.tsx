@@ -40,6 +40,13 @@ describe("SafeMarkdown", () => {
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
   });
 
+  it("drops links with a scheme that is not allowed, including hyphenated ones", () => {
+    const { container } = renderMarkdown("[Run](ms-msdt:/id) and [Open](x-custom:payload)");
+    for (const link of Array.from(container.querySelectorAll("a"))) {
+      expect(link.getAttribute("href")).toBeNull();
+    }
+  });
+
   it("neutralizes XSS payloads across tags, event handlers, and dangerous URIs", () => {
     const xssPayload = [
       '<script>window.__xss = true; alert("xss")</script>',

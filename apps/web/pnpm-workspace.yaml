@@ -3,3 +3,6 @@ allowBuilds:
 # `vitest` still asks for a tinypool with two critical advisories.
 overrides:
   tinypool: ^2.1.2
+  # Patched releases for the Dependabot alerts on glob and minimatch (development tools only).
+  "glob@<14.0.6": ^14.0.6
+  "minimatch@>=7.0.0 <11.0.8": ^11.0.10
