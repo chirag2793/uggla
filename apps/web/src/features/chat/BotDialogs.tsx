@@ -23,6 +23,7 @@ import { useUgglaApp } from "../../state/sessionStore";
 import { AvatarPicker } from "./AvatarPicker";
 import { BotAvatar } from "./BotAvatar";
 import { FoldersTab } from "./FoldersTab";
+import { CoworkerTab } from "../coworker/CoworkerTab";
 import { botTemplates } from "./botTemplates";
 import { getBotModel, useWorkspace } from "./workspace";
 
@@ -347,6 +348,7 @@ export function BotDialogs(): React.ReactElement {
                   <TabsTrigger value="settings">
                     <FormattedMessage id="bots.tabSettings" defaultMessage="Settings" />
                   </TabsTrigger>
+                  <TabsTrigger value="coworker">Role & limits</TabsTrigger>
                   <TabsTrigger value="threads">
                     <FormattedMessage id="bots.tabThreads" defaultMessage="Threads" />
                   </TabsTrigger>
@@ -368,6 +370,9 @@ export function BotDialogs(): React.ReactElement {
                 </TabsList>
                 <TabsContent value="settings">
                   <BotForm mode="configure" />
+                </TabsContent>
+                <TabsContent value="coworker">
+                  {selectedBot ? <CoworkerTab botId={selectedBot.id} /> : null}
                 </TabsContent>
                 <TabsContent value="threads">
                   <ThreadsTab
