@@ -646,6 +646,15 @@ export function LiveViewPanel({
   };
 
   const terminalShown = React.useMemo(() => terminalSpans(terminalBuffer), [terminalBuffer]);
+  // Follow new output, the way a terminal does, unless the person has scrolled up to read.
+  const terminalLogRef = React.useRef<HTMLPreElement | null>(null);
+  const terminalPinnedRef = React.useRef(true);
+  React.useEffect(() => {
+    const el = terminalLogRef.current;
+    if (el && terminalPinnedRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [terminalShown]);
 
   const handleSendTerminalCommand = (event: React.SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -985,6 +994,11 @@ export function LiveViewPanel({
               }
             >
               <pre
+                ref={terminalLogRef}
+                onScroll={(e) => {
+                  const el = e.currentTarget;
+                  terminalPinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+                }}
                 role="log"
                 aria-live="polite"
                 aria-label={intl.formatMessage({

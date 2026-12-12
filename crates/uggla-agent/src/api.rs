@@ -3637,7 +3637,12 @@ async fn sandbox_stream_upgrade(
     } else {
         StreamMode::ViewOnly
     };
-    let sandboxes = gov.sandboxes.clone();
+    // A sandbox is a bot's computer, so the bot must belong to the caller's organisation.
+    let scope = state.store.scope(principal.org_id).await?;
+    let sandboxes = match &gov.sandboxes {
+        Some(manager) if scope.bots().get(sandbox_id).await?.is_some() => Some(Arc::clone(manager)),
+        _ => None,
+    };
     Ok(ws.on_upgrade(move |socket| {
         handle_sandbox_stream(
             state,
@@ -3646,6 +3651,7 @@ async fn sandbox_stream_upgrade(
             SandboxId(sandbox_id),
             mode,
             socket,
+            SandboxSocket::Screen,
         )
     }))
 }
@@ -3680,8 +3686,20 @@ async fn sandbox_terminal_upgrade(
             SandboxId(sandbox_id),
             mode,
             socket,
+            SandboxSocket::Terminal,
         )
     }))
+}
+
+/// Which Live View socket a connection is. The screen socket sends browser frames and takes
+/// pointer and key input; the terminal socket sends what the bot ran (replayed on connect) and
+/// runs the interactive terminal a person types into once they hold the control lease. Before,
+/// both sockets opened their own terminal and neither carried the bot's commands, so the tab
+/// showed a doubled empty prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SandboxSocket {
+    Screen,
+    Terminal,
 }
 
 /// Whether `principal` holds the control lease right now. The terminal socket is opened
@@ -3762,6 +3780,7 @@ async fn handle_sandbox_stream(
     sandbox_id: SandboxId,
     mode: StreamMode,
     socket: WebSocket,
+    kind: SandboxSocket,
 ) {
     let gw = StreamGateway::new(Arc::new(StoreLeaseAuthorizer {
         store: Arc::clone(&state.store),
@@ -3770,7 +3789,10 @@ async fn handle_sandbox_stream(
     let (mut sender, mut receiver) = socket.split();
     let pty = Uuid::new_v4();
     let sandbox_mgr = terminal;
-    let pty_mgr = match &sandbox_mgr {
+    let pty_mgr = match sandbox_mgr
+        .as_ref()
+        .filter(|_| kind == SandboxSocket::Terminal)
+    {
         Some(manager) => match async {
             let scope = state
                 .store
@@ -3806,21 +3828,36 @@ async fn handle_sandbox_stream(
         }
     }
     let mut last_png: Vec<u8> = Vec::new();
+    // The bot's own commands, for the terminal socket: everything still kept, then what follows.
+    let activity_mgr = sandbox_mgr
+        .clone()
+        .filter(|_| kind == SandboxSocket::Terminal);
+    let mut activity_cursor: Option<u64> = None;
     let mut output = tokio::time::interval(std::time::Duration::from_millis(150));
     output.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut screen_tick = tokio::time::interval(std::time::Duration::from_millis(250));
     screen_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         let reply = tokio::select! {
-            _ = output.tick(), if pty_mgr.is_some() => {
-                let Some(manager) = &pty_mgr else { continue };
-                match manager.driver().pty_read(sandbox_id, pty).await {
-                    Ok(data) if data.is_empty() => continue,
-                    Ok(data) => StreamServerMessage::TerminalOutput { session_id: pty, data },
-                    Err(_) => break,
+            _ = output.tick(), if pty_mgr.is_some() || activity_mgr.is_some() => {
+                let mut data = Vec::new();
+                if let Some(manager) = &activity_mgr {
+                    let (bytes, next) = manager.activity_since(sandbox_id.0, activity_cursor).await;
+                    activity_cursor = Some(next);
+                    data.extend(bytes);
                 }
+                if let Some(manager) = &pty_mgr {
+                    match manager.driver().pty_read(sandbox_id, pty).await {
+                        Ok(bytes) => data.extend(bytes),
+                        Err(_) => break,
+                    }
+                }
+                if data.is_empty() {
+                    continue;
+                }
+                StreamServerMessage::TerminalOutput { session_id: pty, data }
             }
-            _ = screen_tick.tick(), if sandbox_mgr.is_some() => {
+            _ = screen_tick.tick(), if sandbox_mgr.is_some() && kind == SandboxSocket::Screen => {
                 let Some(manager) = &sandbox_mgr else { continue };
                 match manager.driver().screenshot(sandbox_id).await {
                     Ok(png) if !png.is_empty() && png != last_png => {

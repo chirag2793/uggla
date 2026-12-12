@@ -210,6 +210,29 @@ pub fn classify_browser_tool_risk(tool_name: &str, args: &Value) -> RiskClass {
     }
 }
 
+fn refusal_message(message: &str) -> String {
+    if message.trim().is_empty() {
+        "the browser could not open that page".to_string()
+    } else {
+        message.to_string()
+    }
+}
+
+/// What `browser_open` tells the model. The guest reports a refused or failed navigation as
+/// `ok: false` rather than as a transport error; treating that as success made the bot think a
+/// blank page had loaded (for example a `file:` URL, which the guest browser never opens).
+pub(crate) fn browser_open_outcome(
+    res: &uggla_sandbox::browser_output::BrowserOpenOutput,
+) -> Result<String, String> {
+    if !res.ok {
+        return Err(refusal_message(&res.message));
+    }
+    Ok(format!(
+        "opened {} ({}) [{}]",
+        res.url, res.title, res.page_id
+    ))
+}
+
 /// Tools that act only inside the bot's own computer: its container's shell and files, and its
 /// virtual desktop. The container has no network interface of its own, a read-only root, and no
 /// root user, so none of these reach the person's machine or accounts and they just run.
@@ -253,6 +276,8 @@ pub struct SandboxManager {
     /// Each bot's egress policy, loaded from its stored rules by [`Self::prepare`]. A computer
     /// is never created without one: a missing policy would mean "allow every public address".
     policies: Mutex<HashMap<Uuid, EgressPolicyConfig>>,
+    /// What each bot ran on its computer, for the Live View Terminal tab. Memory only.
+    activity: crate::activity_log::ActivityLog,
     /// The visible browser on the user's own machine, off until the user grants it (spec 016).
     local_browser: Arc<crate::local_browser::LocalBrowserManager>,
     max_running: u32,
@@ -337,6 +362,7 @@ impl SandboxManager {
             running: Mutex::new(HashMap::new()),
             current_origins: Mutex::new(HashMap::new()),
             policies: Mutex::new(HashMap::new()),
+            activity: crate::activity_log::ActivityLog::default(),
             max_running: u32::try_from(setting("UGGLA_SANDBOX_MAX", 4)?).unwrap_or(u32::MAX),
             idle_secs: setting("UGGLA_SANDBOX_IDLE_SECS", 900)?,
             quotas: SandboxQuota {
@@ -372,6 +398,7 @@ impl SandboxManager {
             running: Mutex::new(HashMap::new()),
             current_origins: Mutex::new(HashMap::new()),
             policies: Mutex::new(HashMap::new()),
+            activity: crate::activity_log::ActivityLog::default(),
             max_running,
             idle_secs,
             quotas: SandboxQuota::default(),
@@ -477,6 +504,16 @@ impl SandboxManager {
     }
 
     /// Marks the bot's computer as in use, which holds off the idle shutdown.
+    /// Adds terminal text to what the bot's Live View Terminal shows.
+    pub async fn record_activity(&self, bot_id: Uuid, bytes: &[u8]) {
+        self.activity.append(bot_id, bytes).await;
+    }
+
+    /// Terminal text recorded after `cursor`, and the cursor to use next.
+    pub async fn activity_since(&self, bot_id: Uuid, cursor: Option<u64>) -> (Vec<u8>, u64) {
+        self.activity.since(bot_id, cursor).await
+    }
+
     pub async fn touch(&self, bot_id: Uuid) {
         if let Some(idle) = self.running.lock().await.get_mut(&bot_id) {
             idle.record_activity(Utc::now());
@@ -888,7 +925,9 @@ impl SandboxTools {
                 }
             }
             "shell_exec" => {
-                let command = ["-c".to_string(), text("command")?.to_string()];
+                self.manager.touch(self.bot_id).await;
+                let command_text = text("command")?.to_string();
+                let command = ["-c".to_string(), command_text.clone()];
                 let out = driver
                     .exec(
                         id,
@@ -901,6 +940,17 @@ impl SandboxTools {
                     )
                     .await
                     .map_err(|e| e.to_string())?;
+                self.manager
+                    .record_activity(
+                        self.bot_id,
+                        &crate::activity_log::command_entry(
+                            &command_text,
+                            i64::from(out.exit_code),
+                            &out.stdout,
+                            &out.stderr,
+                        ),
+                    )
+                    .await;
                 Ok(format!(
                     "exit code {}\n{}{}",
                     out.exit_code,
@@ -976,19 +1026,32 @@ impl SandboxTools {
             }
             "browser_open" => {
                 self.manager.touch(self.bot_id).await;
+                let url = text("url")?;
                 let res = driver
-                    .browser_open(id, text("url")?, MAX_TABS_CAP)
+                    .browser_open(id, url, MAX_TABS_CAP)
                     .await
                     .map_err(|e| e.to_string())?;
+                let outcome = browser_open_outcome(&res);
+                let note = match &outcome {
+                    Ok(_) => format!("opened {} ({})", res.url, res.title),
+                    Err(e) => format!("could not open {url}: {e}"),
+                };
+                self.manager
+                    .record_activity(
+                        self.bot_id,
+                        &crate::activity_log::note_entry("browser", &note),
+                    )
+                    .await;
+                let opened = outcome?;
                 self.manager.set_current_origin(self.bot_id, &res.url).await;
-                Ok(format!(
-                    "opened {} ({}) [{}]",
-                    res.url, res.title, res.page_id
-                ))
+                Ok(opened)
             }
             "browser_back" => {
                 self.manager.touch(self.bot_id).await;
                 let res = driver.browser_back(id).await.map_err(|e| e.to_string())?;
+                if !res.ok {
+                    return Err(refusal_message(&res.message));
+                }
                 self.manager.set_current_origin(self.bot_id, &res.url).await;
                 Ok(format!(
                     "back to {} ({}) [{}]",
@@ -1644,5 +1707,42 @@ mod undo_tests {
         );
         // Still there for its owner.
         assert_eq!(manager.undo.len(owner).await, 1);
+    }
+}
+
+#[cfg(test)]
+mod browser_open_tests {
+    use super::*;
+    use uggla_sandbox::browser_output::BrowserOpenOutput;
+
+    #[test]
+    fn a_refused_browser_open_is_an_error_not_a_blank_page() {
+        let refused = BrowserOpenOutput {
+            ok: false,
+            page_id: String::new(),
+            url: "file:///workspace/a.html".into(),
+            title: String::new(),
+            message: "only http and https URLs can be opened".into(),
+        };
+        assert_eq!(
+            browser_open_outcome(&refused),
+            Err("only http and https URLs can be opened".to_string())
+        );
+        let silent = BrowserOpenOutput {
+            message: String::new(),
+            ..refused.clone()
+        };
+        assert!(browser_open_outcome(&silent).is_err());
+        let opened = BrowserOpenOutput {
+            ok: true,
+            page_id: "page-1".into(),
+            url: "http://example.test/".into(),
+            title: "Example".into(),
+            message: "opened".into(),
+        };
+        assert_eq!(
+            browser_open_outcome(&opened).as_deref(),
+            Ok("opened http://example.test/ (Example) [page-1]")
+        );
     }
 }

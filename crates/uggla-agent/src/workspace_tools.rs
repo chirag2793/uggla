@@ -189,7 +189,7 @@ pub fn script_for(name: &str, args: &Value) -> Result<String, String> {
     match name {
         LIST_DIR => Ok(format!(
             "[ -d {dir} ] || {{ echo 'not a folder' >&2; exit 1; }}\n\
-             ls -la --time-style=long-iso -- {dir} | head -n {MAX_RESULTS}\n"
+             ls -la -- {dir} | head -n {MAX_RESULTS}\n"
         )),
         FIND_FILES => {
             let pattern = text(args, "pattern")?;
@@ -368,6 +368,14 @@ mod tests {
     use super::*;
     #[cfg(unix)]
     use std::process::Command;
+
+    #[test]
+    fn list_dir_uses_only_options_busybox_ls_has() {
+        // The guest image is Alpine, whose BusyBox ls has no --time-style.
+        let script = script_for(LIST_DIR, &json!({"path": "."})).unwrap();
+        assert!(script.contains("ls -la -- "));
+        assert!(!script.contains("--time-style"));
+    }
 
     /// Runs a looking tool's script for real, in a scratch folder. The tools are shell
     /// scripts run inside the Linux bot computer, so these tests run on Unix only.

@@ -1,3 +1,4 @@
+pub mod activity_log;
 pub mod agent_loop;
 pub mod api;
 pub(crate) mod artifacts;
