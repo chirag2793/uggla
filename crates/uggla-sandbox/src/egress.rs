@@ -360,7 +360,7 @@ async fn handle_client(
             Err(err) => {
                 tracing::warn!(%sandbox_id, %host, port, %err, "egress CONNECT denied");
                 let _ = client
-                    .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                    .write_all(denied_response(&host, denial_reason(&err)).as_bytes())
                     .await;
             }
         }
@@ -397,11 +397,71 @@ async fn handle_client(
         Err(err) => {
             tracing::warn!(%sandbox_id, %host, port, %err, "egress HTTP denied");
             let _ = client
-                .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                .write_all(denied_response(&host, denial_reason(&err)).as_bytes())
                 .await;
         }
     }
     Ok(())
+}
+
+/// The reason a person can act on, without the resolved address itself (that stays in the log).
+fn denial_reason(err: &EgressError) -> &'static str {
+    match err {
+        EgressError::Denied(text) if text.contains("allow/block policy") => {
+            "not allowed by this bot's site list: blocked, or not on the allowlist"
+        }
+        EgressError::Denied(text)
+            if text.contains("resolved denied ip")
+                || text.contains("rebinding")
+                || text.contains("denied range") =>
+        {
+            "resolved to a non-public address; fake-IP DNS from some VPNs and proxies causes this"
+        }
+        EgressError::Dns { .. } => "the name could not be resolved",
+        EgressError::RateLimited => "too many requests; try again shortly",
+        _ => "refused by the network policy",
+    }
+}
+
+/// A 403 that says why, so a bot (and the person reading its steps) sees "blocked: not on the
+/// allowlist" or "resolved to a non-public address" instead of a bare 403. The reason travels in a
+/// header and a short plain-text body; neither carries anything but the host and the policy reason.
+fn denied_response(host: &str, reason: &str) -> String {
+    let clean = |text: &str| -> String {
+        text.chars()
+            .filter(|c| !c.is_control())
+            .take(200)
+            .collect::<String>()
+    };
+    let body = format!(
+        "Blocked by Uggla's network filter: {} ({}).\n",
+        clean(host),
+        clean(reason)
+    );
+    format!(
+        "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nX-Uggla-Egress-Denied: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        clean(reason),
+        body.len(),
+        body
+    )
+}
+
+#[cfg(test)]
+mod denied_response_tests {
+    use super::denied_response;
+
+    #[test]
+    fn says_which_host_and_why_without_breaking_the_head() {
+        let out = denied_response("en.wikipedia.org\r\nX-Evil: 1", "not on the allowlist");
+        assert!(out.starts_with("HTTP/1.1 403 Forbidden\r\n"));
+        assert!(out.contains("Blocked by Uggla's network filter: en.wikipedia.org"));
+        assert!(
+            !out.contains("\r\nX-Evil"),
+            "control characters are stripped: {out}"
+        );
+        let (head, body) = out.split_once("\r\n\r\n").unwrap();
+        assert!(head.contains(&format!("Content-Length: {}", body.len())));
+    }
 }
 
 async fn relay_with_cap(a: &mut TcpStream, b: &mut TcpStream, max_bytes: Option<u64>) {

@@ -3394,6 +3394,57 @@ struct ModelsQuery {
     refresh: bool,
 }
 
+/// Puts the configured default first in the list when the provider's list leaves it out (DeepSeek
+/// lists only some of the ids it accepts), so the model picker can show the model bots use.
+fn with_default_model(
+    mut models: Vec<uggla_llm::ModelInfo>,
+    default_model: Option<&str>,
+) -> Vec<uggla_llm::ModelInfo> {
+    if let Some(id) = default_model
+        && !models.is_empty()
+        && !models.iter().any(|m| m.id == id)
+    {
+        models.insert(
+            0,
+            uggla_llm::ModelInfo {
+                id: id.to_string(),
+                name: None,
+            },
+        );
+    }
+    models
+}
+
+#[cfg(test)]
+mod with_default_model_tests {
+    use super::with_default_model;
+    use uggla_llm::ModelInfo;
+
+    fn info(id: &str) -> ModelInfo {
+        ModelInfo {
+            id: id.into(),
+            name: None,
+        }
+    }
+
+    #[test]
+    fn adds_a_missing_default_first() {
+        let out = with_default_model(vec![info("deepseek-flash")], Some("deepseek-chat"));
+        let ids: Vec<_> = out.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["deepseek-chat", "deepseek-flash"]);
+    }
+
+    #[test]
+    fn leaves_a_listed_default_and_an_empty_list_alone() {
+        assert_eq!(
+            with_default_model(vec![info("a"), info("b")], Some("b")).len(),
+            2
+        );
+        // An empty list means listing failed; the picker then asks for a typed id.
+        assert!(with_default_model(Vec::new(), Some("x")).is_empty());
+    }
+}
+
 async fn list_models_handler(
     State(state): State<ApiState>,
     Extension(gov): Extension<Arc<GovernanceHandles>>,
@@ -3424,6 +3475,7 @@ async fn list_models_handler(
         .map(|m| m.trim().to_string())
         .filter(|m| !m.is_empty());
     let default_model = configured.or_else(|| models.first().map(|m| m.id.clone()));
+    let models = with_default_model(models, default_model.as_deref());
     Ok(Json(ModelsView {
         provider: state.provider.kind(),
         detected: !models.is_empty(),
