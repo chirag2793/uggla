@@ -1051,6 +1051,244 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route("/v1/work-items", get(list_work).post(create_work))
         .route("/v1/work-items/{id}", axum::routing::patch(update_work))
         .route("/v1/bots/{id}/egress/allow", post(allow_site))
+        .merge(more_routes())
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct BotRole {
+    #[serde(default)]
+    pub job: String,
+    #[serde(default)]
+    pub owns: String,
+    #[serde(default)]
+    pub escalate_to: String,
+}
+
+async fn get_role(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(bot_id): Path<Uuid>,
+) -> Result<Json<BotRole>, ApiError> {
+    let (_p, scope) = authenticate(&state, &headers).await?;
+    let bot = scope
+        .bots()
+        .get(bot_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("bot not found"))?;
+    Ok(Json(
+        bot.config
+            .get("role")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default(),
+    ))
+}
+
+async fn put_role(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(bot_id): Path<Uuid>,
+    Json(req): Json<BotRole>,
+) -> Result<Json<BotRole>, ApiError> {
+    let (principal, scope) = authenticate(&state, &headers).await?;
+    let mut bot = scope
+        .bots()
+        .get(bot_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("bot not found"))?;
+    let short = |t: &str| t.trim().chars().take(600).collect::<String>();
+    let role = BotRole {
+        job: short(&req.job),
+        owns: short(&req.owns),
+        escalate_to: short(&req.escalate_to),
+    };
+    if !bot.config.is_object() {
+        bot.config = json!({});
+    }
+    bot.config["role"] = serde_json::to_value(&role).map_err(internal)?;
+    scope.bots().upsert(bot).await?;
+    append_audit(
+        scope.as_ref(),
+        &principal,
+        "bot.role.update",
+        &bot_id.to_string(),
+    )
+    .await?;
+    Ok(Json(role))
+}
+
+#[derive(Deserialize)]
+struct DigestQuery {
+    hours: Option<i64>,
+}
+
+/// What a bot did in a window, built from stored records only: its conversations and runs,
+/// tool calls, spend, tracked tasks and the notifications it sent.
+pub(crate) async fn build_digest(
+    scope: &dyn OrgScope,
+    bot_id: Uuid,
+    hours: i64,
+) -> Result<Value, AgentError> {
+    let since = Utc::now() - chrono::Duration::hours(hours.clamp(1, 24 * 14));
+    let mut conversations = Vec::new();
+    let (mut runs, mut done, mut failed, mut tool_calls, mut cost) = (0u32, 0u32, 0u32, 0u32, 0i64);
+    for session in scope.sessions().list_by_bot(bot_id, 200, 0).await? {
+        let mut active = false;
+        for run in scope.runs().list_by_session(session.id).await? {
+            if run.created_at < since {
+                continue;
+            }
+            active = true;
+            runs += 1;
+            match run.state {
+                uggla_store::RunState::Completed => done += 1,
+                uggla_store::RunState::Failed => failed += 1,
+                _ => {}
+            }
+            tool_calls += scope
+                .steps()
+                .list_steps(run.id)
+                .await?
+                .iter()
+                .filter(|s| s.kind == "tool_call")
+                .count() as u32;
+            cost += scope
+                .usage()
+                .list_by_run(run.id)
+                .await?
+                .iter()
+                .filter_map(|u| u.cost_micro_eur)
+                .sum::<i64>();
+        }
+        if active {
+            conversations.push(session.title.unwrap_or_else(|| "Untitled chat".into()));
+        }
+    }
+    let tasks: Vec<Value> = list_docs::<WorkItem>(scope, WORK_KIND, 500)
+        .await?
+        .into_iter()
+        .filter(|(_, i)| i.bot_id == bot_id && i.updated_at >= since)
+        .map(|(_, i)| json!({"title": i.title, "status": i.status, "waiting_on": i.waiting_on}))
+        .collect();
+    let sent: Vec<Value> = list_docs::<Notification>(scope, NOTIFICATION_KIND, 200)
+        .await?
+        .into_iter()
+        .filter(|(_, n)| n.bot_id == Some(bot_id) && n.created_at >= since)
+        .map(|(_, n)| json!({"title": n.title, "at": n.created_at}))
+        .collect();
+    Ok(json!({
+        "bot_id": bot_id,
+        "since": since,
+        "conversations": conversations,
+        "runs": runs,
+        "runs_succeeded": done,
+        "runs_failed": failed,
+        "tool_calls": tool_calls,
+        "cost_micro_eur": cost,
+        "tasks": tasks,
+        "notifications": sent,
+    }))
+}
+
+/// The digest as a short plain-text message for Slack or email.
+pub(crate) fn digest_text(d: &Value) -> String {
+    let n = |k: &str| d.get(k).and_then(Value::as_i64).unwrap_or(0);
+    let mut out = format!(
+        "{} runs ({} finished, {} failed), {} tool calls, spend EUR {:.2}.",
+        n("runs"),
+        n("runs_succeeded"),
+        n("runs_failed"),
+        n("tool_calls"),
+        n("cost_micro_eur") as f64 / 1_000_000.0
+    );
+    if let Some(c) = d
+        .get("conversations")
+        .and_then(Value::as_array)
+        .filter(|c| !c.is_empty())
+    {
+        let names: Vec<&str> = c.iter().filter_map(Value::as_str).take(8).collect();
+        out.push_str(&format!("\nChats: {}.", names.join("; ")));
+    }
+    if let Some(t) = d
+        .get("tasks")
+        .and_then(Value::as_array)
+        .filter(|t| !t.is_empty())
+    {
+        for task in t.iter().take(10) {
+            out.push_str(&format!(
+                "\n- Task \"{}\": {}",
+                task.get("title").and_then(Value::as_str).unwrap_or(""),
+                task.get("status").and_then(Value::as_str).unwrap_or("")
+            ));
+        }
+    }
+    out
+}
+
+async fn get_digest(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(bot_id): Path<Uuid>,
+    Query(q): Query<DigestQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let (_p, scope) = authenticate(&state, &headers).await?;
+    if scope.bots().get(bot_id).await?.is_none() {
+        return Err(ApiError::not_found("bot not found"));
+    }
+    let mut d = build_digest(scope.as_ref(), bot_id, q.hours.unwrap_or(24))
+        .await
+        .map_err(internal)?;
+    d["text"] = json!(digest_text(&d));
+    Ok(Json(d))
+}
+
+async fn send_digest(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(bot_id): Path<Uuid>,
+    Query(q): Query<DigestQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let (_p, scope) = authenticate(&state, &headers).await?;
+    let bot = scope
+        .bots()
+        .get(bot_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("bot not found"))?;
+    let d = build_digest(scope.as_ref(), bot_id, q.hours.unwrap_or(24))
+        .await
+        .map_err(internal)?;
+    let (_, note) = notify(
+        scope.as_ref(),
+        Some(bot_id),
+        &bot.name,
+        "What I did today",
+        &digest_text(&d),
+    )
+    .await
+    .map_err(internal)?;
+    Ok(Json(json!({ "delivered": note.delivered })))
+}
+
+/// Which providers have a bundled OAuth client set through the server's environment
+/// (UGGLA_OAUTH_GOOGLE_CLIENT_ID and so on). Never returns the values.
+async fn oauth_defaults(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    authenticate(&state, &headers).await?;
+    let mut out = serde_json::Map::new();
+    for p in ["google", "slack", "github", "microsoft"] {
+        out.insert(p.into(), json!(crate::oauth_flow::env_client(p).is_some()));
+    }
+    Ok(Json(Value::Object(out)))
+}
+
+pub(crate) fn more_routes() -> Router<ApiState> {
+    Router::new()
+        .route("/v1/bots/{id}/role", get(get_role).put(put_role))
+        .route("/v1/bots/{id}/digest", get(get_digest))
+        .route("/v1/bots/{id}/digest/send", post(send_digest))
+        .route("/v1/oauth/defaults", get(oauth_defaults))
 }
 
 #[cfg(test)]
@@ -1133,6 +1371,16 @@ mod tests {
         assert!(note.contains("Job: Support triage"));
         assert!(note.contains("Escalate to Chirag"));
         assert!(crate::api::role_note(&json!({})).is_none());
+    }
+
+    #[test]
+    fn digest_text_reads_well() {
+        let d = json!({"runs":3,"runs_succeeded":2,"runs_failed":1,"tool_calls":7,"cost_micro_eur":1_250_000,
+            "conversations":["Q4 report"],"tasks":[{"title":"Follow up","status":"waiting"}]});
+        let t = digest_text(&d);
+        assert!(t.starts_with("3 runs (2 finished, 1 failed), 7 tool calls, spend EUR 1.25."));
+        assert!(t.contains("Chats: Q4 report."));
+        assert!(t.contains("Task \"Follow up\": waiting"));
     }
 
     #[test]

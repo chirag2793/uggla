@@ -2,6 +2,7 @@ import * as React from "react";
 import type { ChannelSettings, NotificationView, WorkItemView } from "../../api/client";
 import { Badge, Button, Card } from "../../components/ui";
 import { useUgglaApp } from "../../state/sessionStore";
+import { DigestCard } from "../coworker/DigestCard";
 
 /** What the bots tell you, the work they track for days, and where they reach you. */
 export function WorkView(): React.ReactElement {
@@ -121,6 +122,7 @@ export function WorkView(): React.ReactElement {
           </tbody>
         </table>
       </Card>
+      <DigestCard />
       <Card>
         <h2 className="font-semibold">Where bots reach you</h2>
         <label className="flex flex-col">
