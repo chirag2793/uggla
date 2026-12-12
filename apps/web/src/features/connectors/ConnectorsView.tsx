@@ -1,4 +1,5 @@
 import * as React from "react";
+import { OAuthSetupGuide } from "../coworker/OAuthSetupGuide";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Plug, Search, ShieldAlert, X } from "lucide-react";
@@ -435,6 +436,12 @@ export function ConnectorsView(): React.ReactElement {
                   defaultMessage="Sign in with your own OAuth app"
                 />
               </h4>
+              <OAuthSetupGuide
+                connectorId={connector.connector_id}
+                onUseBundled={() => {
+                  oauthMutation.mutate({ connector, clientId: "", clientSecret: "" });
+                }}
+              />
               <div className="cluster">
                 <Input
                   label={intl.formatMessage({

@@ -40,6 +40,8 @@ pub struct PendingOAuth {
 
 #[derive(Deserialize)]
 pub struct OAuthStartReq {
+    /// Empty uses the server's bundled client for the provider, when one is set.
+    #[serde(default)]
     pub client_id: String,
     #[serde(default)]
     pub client_secret: Option<String>,
@@ -67,6 +69,38 @@ pub fn routes() -> Router<ApiState> {
     Router::new()
         .route("/v1/connectors/{id}/oauth/start", post(start))
         .route("/v1/oauth/callback", get(callback))
+}
+
+/// The provider an authorization URL belongs to, for picking a bundled client.
+pub(crate) fn provider_of(authorization_url: &str) -> Option<&'static str> {
+    let host = reqwest::Url::parse(authorization_url)
+        .ok()?
+        .host_str()?
+        .to_ascii_lowercase();
+    let is = |d: &str| host == d || host.ends_with(&format!(".{d}"));
+    if is("google.com") {
+        Some("google")
+    } else if is("slack.com") {
+        Some("slack")
+    } else if is("github.com") {
+        Some("github")
+    } else if is("microsoftonline.com") || is("microsoft.com") {
+        Some("microsoft")
+    } else {
+        None
+    }
+}
+
+/// A bundled OAuth client from UGGLA_OAUTH_<PROVIDER>_CLIENT_ID (and _CLIENT_SECRET).
+pub(crate) fn env_client(provider: &str) -> Option<(String, Option<String>)> {
+    let key = provider.to_ascii_uppercase();
+    let id = std::env::var(format!("UGGLA_OAUTH_{key}_CLIENT_ID"))
+        .ok()
+        .filter(|v| !v.trim().is_empty())?;
+    let secret = std::env::var(format!("UGGLA_OAUTH_{key}_CLIENT_SECRET"))
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    Some((id, secret))
 }
 
 fn default_redirect(headers: &HeaderMap) -> String {
@@ -99,15 +133,30 @@ async fn start(
     if manifest.auth.kind != AuthKind::Oauth2Pkce {
         return Err(ApiError::bad_request("connector does not use OAuth"));
     }
-    let client_id = req.client_id.trim().to_string();
-    if client_id.is_empty() {
-        return Err(ApiError::bad_request("client_id is required"));
-    }
     let authorization_url = manifest
         .auth
         .authorization_url
         .as_deref()
         .ok_or_else(|| ApiError::bad_request("manifest has no authorization_url"))?;
+    let mut req = req;
+    if req.client_id.trim().is_empty()
+        && let Some((id, secret)) = provider_of(authorization_url).and_then(env_client)
+    {
+        req.client_id = id;
+        if req
+            .client_secret
+            .as_deref()
+            .is_none_or(|s| s.trim().is_empty())
+        {
+            req.client_secret = secret;
+        }
+    }
+    let client_id = req.client_id.trim().to_string();
+    if client_id.is_empty() {
+        return Err(ApiError::bad_request(
+            "client_id is required (no bundled client is set for this provider)",
+        ));
+    }
     let redirect = req
         .redirect_uri
         .clone()
@@ -317,4 +366,21 @@ async fn finish(
     )
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod provider_tests {
+    #[test]
+    fn providers_are_read_from_the_authorization_host() {
+        assert_eq!(
+            super::provider_of("https://accounts.google.com/o/oauth2/v2/auth"),
+            Some("google")
+        );
+        assert_eq!(
+            super::provider_of("https://slack.com/oauth/v2/authorize"),
+            Some("slack")
+        );
+        assert_eq!(super::provider_of("https://evil-google.com/x"), None);
+        assert_eq!(super::env_client("nonexistent-provider-x"), None);
+    }
 }
