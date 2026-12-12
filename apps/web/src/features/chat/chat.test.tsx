@@ -312,10 +312,8 @@ describe("BotsAndChatView", () => {
     const explore = await screen.findByRole("region", { name: "Explore bots" });
     // The other bot is there to open; its template is not offered again.
     expect(within(explore).getByText("Meeting follow-up")).toBeInTheDocument();
-    expect(within(explore).queryByRole("button", { name: /Create Meeting follow-up/ })).toBeNull();
-    await user.click(
-      within(explore).getByRole("button", { name: "Create Research brief from a template" }),
-    );
+    expect(within(explore).queryByRole("button", { name: /^Meeting follow-up.*New/ })).toBeNull();
+    await user.click(within(explore).getByRole("button", { name: /^Research brief/ }));
 
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByLabelText(/bot name/i)).toHaveValue("Research brief");

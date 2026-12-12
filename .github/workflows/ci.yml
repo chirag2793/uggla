@@ -24,8 +24,41 @@ env:
   CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
 jobs:
+  # Decides which jobs a pull request needs, from all the files it changes against its base (not
+  # only the last push, so a later commit cannot hide an earlier failure). Pushes run everything.
+  # Skipped jobs show as "skipped"; no branch rule requires a particular check.
+  changes:
+    name: Changed areas
+    runs-on: ubuntu-24.04
+    outputs:
+      rust: ${{ steps.areas.outputs.rust }}
+      web: ${{ steps.areas.outputs.web }}
+      extension: ${{ steps.areas.outputs.extension }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check one release version everywhere
+        run: ./scripts/check-version.sh
+      - name: Check FR/SC traceability
+        run: ./scripts/check-traceability.sh
+      - name: List the areas this run has to cover
+        id: areas
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Without a readable diff, run everything rather than skip something.
+          if [[ -n "$BASE" ]] && files="$(git diff --name-only --no-renames "$BASE...$HEAD")"; then
+            printf '%s\n' "$files" | ./scripts/ci-changed-areas.sh | tee -a "$GITHUB_OUTPUT"
+          else
+            ./scripts/ci-changed-areas.sh --all | tee -a "$GITHUB_OUTPUT"
+          fi
+
   lint-and-editions:
     name: Format, Clippy, Edition Lint & Both Editions (Linux)
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -43,10 +76,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check edition-cfg isolation
         run: ./scripts/check-no-edition-cfg.sh
-      - name: Check one release version everywhere
-        run: ./scripts/check-version.sh
-      - name: Check FR/SC traceability
-        run: ./scripts/check-traceability.sh
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run clippy
@@ -72,6 +101,8 @@ jobs:
 
   portable-matrix:
     name: Portable Crates (rust)
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -88,6 +119,8 @@ jobs:
   # 007 T043: cross-platform suites on GitHub-hosted runners.
   desktop-007-cross-platform:
     name: 007 Portable Suites (${{ matrix.os }})
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -106,6 +139,8 @@ jobs:
   # Linux guest). This keeps the Windows build, lints and portable tests from regressing.
   windows-core:
     name: Windows core server (no bot computers)
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -128,6 +163,8 @@ jobs:
 
   test-workspace:
     name: Workspace Tests
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -175,7 +212,8 @@ jobs:
 
   fuzz-smoke:
     name: Fuzz Smoke (${{ matrix.crate }})
-    if: github.event_name == 'pull_request'
+    needs: [changes]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -226,6 +264,8 @@ jobs:
 
   flaky-quarantine:
     name: Flaky Quarantine Monitor (non-blocking until 3-day SLA expiry)
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -319,6 +359,8 @@ jobs:
 
   web-ci:
     name: Web CI (Typecheck, Lint, Format, OpenAPI Drift, Supply Chain, Coverage & Bench)
+    needs: [changes]
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -386,6 +428,8 @@ jobs:
 
   extra-surfaces-011-cross-platform:
     name: 011 Extra Surfaces Portable Suites (${{ matrix.os }})
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -402,6 +446,8 @@ jobs:
 
   chrome-extension-011:
     name: 011 Chrome MV3 Extension Lint & Reproducible Build
+    needs: [changes]
+    if: needs.changes.outputs.extension == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

@@ -1297,13 +1297,6 @@ function ChatScreen({
                       <button
                         type="button"
                         className="bot-card bot-card--new"
-                        aria-label={intl.formatMessage(
-                          {
-                            id: "chat.cardCreate",
-                            defaultMessage: "Create {name} from a template",
-                          },
-                          { name: t.name },
-                        )}
                         onClick={() => {
                           startFromTemplate(t);
                         }}

@@ -858,7 +858,6 @@
   "skills.noMatch": "No skills match. Try All skills.",
   "bots.templatesLabel": "Start from a template",
   "chat.exploreBots": "Explore bots",
-  "chat.cardCreate": "Create {name} from a template",
   "chat.cardNew": "New",
   "chat.mentionLabel": "Bots you can mention",
   "template.meetings.name": "Meeting follow-up",

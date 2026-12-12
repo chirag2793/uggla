@@ -35,7 +35,7 @@ test.describe("US4: Approvals Inbox & Decisions (T012)", () => {
     // Tainted approval shows clear taint badge and warning when selected.
     const taintedQueueItem = page.getByRole("button", { name: /ff00ee11dd22cc33/i });
     await taintedQueueItem.click();
-    await expect(page.getByText(/tainted input/i).first()).toBeVisible();
+    await expect(page.getByText(/untrusted content/i).first()).toBeVisible();
     await expect(
       page.getByText(/send external webhook requested from untrusted email body/i),
     ).toBeVisible();

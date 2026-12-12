@@ -203,6 +203,8 @@ export function SafeMarkdown({
     <div
       className={className ? `ui-markdown ${className}` : "ui-markdown"}
       aria-label={ariaLabel}
+      // The HTML is DOMPurify output from sanitizeMarkdownToHtml above, never raw input.
+      // nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml
       dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
     />
   );
