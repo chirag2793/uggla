@@ -106,6 +106,33 @@ export interface SchedulePreview {
   readonly next_runs: readonly string[];
 }
 
+export interface NotificationView {
+  id: string;
+  bot_id: string | null;
+  bot_name: string;
+  title: string;
+  message: string;
+  created_at: string;
+  read: boolean;
+  delivered: string[];
+}
+export interface ChannelSettings {
+  slack_webhook_url?: string | null;
+  email?: { host: string; port: number; from: string; to: string } | null;
+}
+export interface WorkItemView {
+  id: string;
+  bot_id: string;
+  title: string;
+  status: string;
+  due?: string | null;
+  waiting_on?: string | null;
+  notes?: string | null;
+  check_back_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string | undefined;
@@ -783,6 +810,47 @@ export class UgglaApiClient {
   /** Creates a routine. A cron trigger may carry a plain-English "when" the server turns into cron. */
   createRoutine(req: CreateRoutineReq): Promise<RoutineView> {
     return this.request<RoutineView>("POST", "/v1/routines", { body: req });
+  }
+
+  listNotifications(): Promise<NotificationView[]> {
+    return this.request<NotificationView[]>("GET", "/v1/notifications");
+  }
+
+  markNotificationRead(id: string): Promise<unknown> {
+    return this.request<unknown>("POST", "/v1/notifications/" + encodeURIComponent(id) + "/read");
+  }
+
+  testNotification(): Promise<{ id: string; delivered: string[] }> {
+    return this.request<{ id: string; delivered: string[] }>("POST", "/v1/notifications/test", {
+      body: {},
+    });
+  }
+
+  getChannels(): Promise<ChannelSettings> {
+    return this.request<ChannelSettings>("GET", "/v1/settings/channels");
+  }
+
+  putChannels(settings: ChannelSettings): Promise<ChannelSettings> {
+    return this.request<ChannelSettings>("PUT", "/v1/settings/channels", { body: settings });
+  }
+
+  listWorkItems(): Promise<WorkItemView[]> {
+    return this.request<WorkItemView[]>("GET", "/v1/work-items");
+  }
+
+  updateWorkItem(id: string, patch: Record<string, string>): Promise<WorkItemView> {
+    return this.request<WorkItemView>("PATCH", "/v1/work-items/" + encodeURIComponent(id), {
+      body: patch,
+    });
+  }
+
+  allowSite(
+    botId: string,
+    host: string,
+  ): Promise<{ changed: boolean; suffix?: string; reason?: string }> {
+    return this.request("POST", "/v1/bots/" + encodeURIComponent(botId) + "/egress/allow", {
+      body: { host },
+    });
   }
 
   /** How a schedule sentence was understood, and its next three runs, before saving. */

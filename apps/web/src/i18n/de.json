@@ -894,5 +894,6 @@
   "groups.lead": "Leitung",
   "groups.needTwo": "Wählen Sie mindestens zwei Bots.",
   "groups.leadNote": "{botName} leitet diese Gruppe.",
-  "groups.create": "Gruppe erstellen"
+  "groups.create": "Gruppe erstellen",
+  "nav.work": "Work"
 }
