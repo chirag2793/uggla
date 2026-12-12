@@ -482,7 +482,7 @@ export function ActivityTimeline({
     const id = UNDOABLE.has(step.tool ?? "")
       ? UNDO_ID.exec(step.summary_redacted ?? "")?.[1]
       : null;
-    const blocked = parseBlockedSite(step.summary_redacted);
+    const blocked = parseBlockedSite(step.summary_redacted, step.args_redacted);
     if (bot && blocked) {
       return <AllowSiteCard botId={bot} host={blocked.host} byRule={blocked.byRule} />;
     }

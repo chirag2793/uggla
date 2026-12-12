@@ -75,6 +75,12 @@ describe("coworker helpers", () => {
         "Blocked by Uggla's network filter: x.com (resolved to a non-public address)",
       ),
     ).toEqual({ host: "x.com", byRule: false });
+    expect(
+      parseBlockedSite(
+        "exit 56: curl: (56) CONNECT tunnel failed, response 403",
+        '{"command":"curl -sS https://en.wikipedia.org/wiki/Owl"}',
+      ),
+    ).toEqual({ host: "en.wikipedia.org", byRule: true });
     expect(parseBlockedSite("ok")).toBeNull();
   });
 

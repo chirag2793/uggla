@@ -4,14 +4,30 @@ import { useUgglaApp } from "../../state/sessionStore";
 
 const BLOCKED = /Blocked by Uggla's network filter: ([a-z0-9.-]+) \(([^)]*)\)/i;
 
-/** Reads a blocked-site note out of a step's result: the host and the reason. */
-export function parseBlockedSite(text: string | null | undefined): {
+const TUNNEL_DENIED = /CONNECT tunnel failed, response 403|X-Uggla-Egress-Denied/i;
+const URL_HOST = /https?:\/\/([a-z0-9.-]+\.[a-z]{2,})/i;
+
+/**
+ * Reads a blocked-site note out of a step's result: the host and whether a site rule caused it.
+ * Plain HTTP shows Uggla's 403 text; HTTPS through the proxy only shows a refused tunnel, so the
+ * host then comes from the step's arguments.
+ */
+export function parseBlockedSite(
+  text: string | null | undefined,
+  args?: string | null,
+): {
   host: string;
   byRule: boolean;
 } | null {
   const m = BLOCKED.exec(text ?? "");
-  if (!m?.[1]) return null;
-  return { host: m[1].toLowerCase(), byRule: (m[2] ?? "").includes("site list") };
+  if (m?.[1]) {
+    return { host: m[1].toLowerCase(), byRule: (m[2] ?? "").includes("site list") };
+  }
+  if (TUNNEL_DENIED.test(text ?? "")) {
+    const host = URL_HOST.exec(args ?? "")?.[1] ?? URL_HOST.exec(text ?? "")?.[1];
+    if (host) return { host: host.toLowerCase(), byRule: true };
+  }
+  return null;
 }
 
 /** Shown on a step that hit the network filter: lets the person allow the site for this bot. */
