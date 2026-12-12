@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createApiClient, type UgglaApiClient } from "../api/client";
 import { UgglaWsClient, type WsConnectionState } from "../api/wsClient";
 import type { PolicyLockState, UiSession } from "../api/types";
-import { AppIntlProvider, DEFAULT_TIMEZONE, detectLocale, resolveTimeZone } from "../i18n";
+import { AppIntlProvider, detectLocale, getBrowserTimeZone, resolveTimeZone } from "../i18n";
 import { LOGIN_ENABLED } from "../features/auth/flags";
 import { applyTheme, getSystemPreferredTheme, isThemeName, type ThemeName } from "../tokens/themes";
 
@@ -143,8 +143,10 @@ export function UgglaAppProvider({
   });
 
   const [timeZone, setTimeZoneState] = React.useState<string>(() => {
+    // An explicit choice from Settings wins; otherwise follow the browser's own zone
+    // so timestamps match the user's clock instead of defaulting to UTC.
     const stored = safeReadStorage(PREF_TIMEZONE_KEY);
-    return resolveTimeZone(stored ?? DEFAULT_TIMEZONE);
+    return stored ? resolveTimeZone(stored) : getBrowserTimeZone();
   });
 
   const [density, setDensityState] = React.useState<UiDensity>(() => {

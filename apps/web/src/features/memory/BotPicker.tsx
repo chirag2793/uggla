@@ -10,12 +10,19 @@ export interface BotPickerProps {
   readonly onSelect: (bot: BotRecord) => void;
   /** Called once the bots are known, so a page can tell "no bots" from "still loading". */
   readonly onLoaded?: (bots: readonly BotRecord[]) => void;
+  /** Picks the bot chosen when none is; the first bot when left out or when it finds none. */
+  readonly chooseDefault?: (bots: readonly BotRecord[]) => Promise<BotRecord | undefined>;
 }
 
 /** The organisation's bots as a row of owls to choose from, for the head of a page. A list of
  *  buttons, not a native select, so it follows the app's light and dark themes. The first bot
  *  is chosen when none is. */
-export function BotPicker({ selectedId, onSelect, onLoaded }: BotPickerProps): React.ReactElement {
+export function BotPicker({
+  selectedId,
+  onSelect,
+  onLoaded,
+  chooseDefault,
+}: BotPickerProps): React.ReactElement {
   const { api } = useUgglaApp();
   const intl = useIntl();
   const [bots, setBots] = React.useState<readonly BotRecord[] | null>(null);
@@ -24,6 +31,8 @@ export function BotPicker({ selectedId, onSelect, onLoaded }: BotPickerProps): R
   onSelectRef.current = onSelect;
   const onLoadedRef = React.useRef(onLoaded);
   onLoadedRef.current = onLoaded;
+  const chooseDefaultRef = React.useRef(chooseDefault);
+  chooseDefaultRef.current = chooseDefault;
 
   React.useEffect(() => {
     let stopped = false;
@@ -37,7 +46,19 @@ export function BotPicker({ selectedId, onSelect, onLoaded }: BotPickerProps): R
         onLoadedRef.current?.(next);
         const first = next[0];
         if (selectedId === null && first !== undefined) {
-          onSelectRef.current(first);
+          const choose = chooseDefaultRef.current;
+          if (choose === undefined) {
+            onSelectRef.current(first);
+          } else {
+            choose(next)
+              .catch(() => undefined)
+              .then((chosen) => {
+                if (!stopped) {
+                  onSelectRef.current(chosen ?? first);
+                }
+              })
+              .catch(() => undefined);
+          }
         }
       })
       .catch((err: unknown) => {

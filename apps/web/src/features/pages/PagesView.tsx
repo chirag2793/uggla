@@ -7,8 +7,21 @@ import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
 
 /** Reports and dashboards the bots have written, for anyone in the organisation to read. */
+/**
+ * Bots usually start a page with its title as a "# Heading". The card header already shows the
+ * title, so a first heading that repeats it is dropped; any other first heading stays.
+ */
+export function withoutRepeatedTitle(content: string, title: string): string {
+  const match = /^\s*#\s+(.+?)\s*#*\s*(?:\r?\n|$)/.exec(content);
+  if (!match?.[1]) return content;
+  const norm = (text: string): string => text.trim().replace(/\s+/g, " ").toLowerCase();
+  return norm(match[1]) === norm(title)
+    ? content.slice(match[0].length).replace(/^\s*\n/, "")
+    : content;
+}
+
 export function PagesView(): React.ReactElement {
-  const { api } = useUgglaApp();
+  const { api, timeZone } = useUgglaApp();
   const intl = useIntl();
   const [pages, setPages] = React.useState<readonly PageSummary[] | null>(null);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
@@ -115,7 +128,7 @@ export function PagesView(): React.ReactElement {
                 <span className="pages__title">{page.title}</span>
                 <small>
                   {page.bot_name} · v{page.version} ·{" "}
-                  {formatExplicitTimestamp(page.updated_at, "UTC")}
+                  {formatExplicitTimestamp(page.updated_at, timeZone)}
                 </small>
               </button>
             </li>
@@ -143,7 +156,7 @@ export function PagesView(): React.ReactElement {
                 <FormattedMessage id="pages.delete" defaultMessage="Delete" />
               </Button>
             </div>
-            <SafeMarkdown content={open.content} />
+            <SafeMarkdown content={withoutRepeatedTitle(open.content, open.title)} />
           </Card>
         ) : null}
       </div>

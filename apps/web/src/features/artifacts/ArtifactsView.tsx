@@ -45,7 +45,7 @@ export function ArtifactsView({
   /** Set when the view sits inside one bot's own panel: that bot is used and no picker shows. */
   readonly bot?: BotRecord | undefined;
 } = {}): React.ReactElement {
-  const { api } = useUgglaApp();
+  const { api, timeZone } = useUgglaApp();
   const intl = useIntl();
   const [picked, setPicked] = React.useState<BotRecord | null>(null);
   const bot = fixedBot ?? picked;
@@ -114,7 +114,7 @@ export function ArtifactsView({
             <span className="file-card__text">
               <span className="work-card__title">{file.path}</span>
               <span className="work-card__meta">
-                {formatSize(file.size)} · {formatExplicitTimestamp(file.modified_at, "UTC")}
+                {formatSize(file.size)} · {formatExplicitTimestamp(file.modified_at, timeZone)}
               </span>
             </span>
           </span>

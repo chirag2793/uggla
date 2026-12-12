@@ -25,7 +25,7 @@ export function FilePanel({
   onRestored,
   titleId,
 }: FilePanelProps): React.ReactElement {
-  const { api } = useUgglaApp();
+  const { api, timeZone } = useUgglaApp();
   const intl = useIntl();
   const [preview, setPreview] = React.useState<ArtifactPreview | null>(null);
   const [versions, setVersions] = React.useState<readonly ArtifactVersion[]>([]);
@@ -98,7 +98,7 @@ export function FilePanel({
         </Banner>
       ) : null}
       <div className="work-card__meta">
-        {formatSize(file.size)} · {formatExplicitTimestamp(file.modified_at, "UTC")}
+        {formatSize(file.size)} · {formatExplicitTimestamp(file.modified_at, timeZone)}
       </div>
       <div>
         <Button asChild size="sm" variant="secondary">
@@ -139,7 +139,7 @@ export function FilePanel({
             {versions.map((v) => (
               <li key={v.id}>
                 <span>
-                  {formatExplicitTimestamp(v.saved_at, "UTC")} ·{" "}
+                  {formatExplicitTimestamp(v.saved_at, timeZone)} ·{" "}
                   {v.existed ? (
                     formatSize(v.size)
                   ) : (

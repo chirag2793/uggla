@@ -26,7 +26,7 @@ export function MemoryView({
   /** Set when the view sits inside one bot's own panel: that bot is used and no picker shows. */
   readonly bot?: BotRecord | undefined;
 } = {}): React.ReactElement {
-  const { api } = useUgglaApp();
+  const { api, timeZone } = useUgglaApp();
   const intl = useIntl();
   const [picked, setPicked] = React.useState<BotRecord | null>(null);
   const bot = fixedBot ?? picked;
@@ -62,6 +62,29 @@ export function MemoryView({
       stopped = true;
     };
   }, [api, botId, reload]);
+
+  // Open on the bot that most recently learned something, rather than always the first one.
+  const chooseRecentBot = React.useCallback(
+    async (bots: readonly BotRecord[]): Promise<BotRecord | undefined> => {
+      const newest = await Promise.all(
+        bots.map(async (candidate) => {
+          const memories = await api.listMemories(candidate.id).catch(() => []);
+          const latest = memories.reduce(
+            (max, memory) => (memory.created_at > max ? memory.created_at : max),
+            "",
+          );
+          return { candidate, latest };
+        }),
+      );
+      const best = newest.reduce<{ candidate: BotRecord; latest: string } | undefined>(
+        (top, row) =>
+          row.latest !== "" && (top === undefined || row.latest > top.latest) ? row : top,
+        undefined,
+      );
+      return best?.candidate;
+    },
+    [api],
+  );
 
   const refresh = (): void => {
     setReload((n) => n + 1);
@@ -159,7 +182,7 @@ export function MemoryView({
               <div className="work-card__meta">
                 <span>{sourceOf(memory)}</span>
                 <span aria-hidden="true">·</span>
-                <span>{formatExplicitTimestamp(memory.created_at, "UTC")}</span>
+                <span>{formatExplicitTimestamp(memory.created_at, timeZone)}</span>
               </div>
               <div className="work-card__actions">
                 {isPending ? (
@@ -222,6 +245,7 @@ export function MemoryView({
         {fixedBot ? null : (
           <BotPicker
             selectedId={botId}
+            chooseDefault={chooseRecentBot}
             onSelect={(next) => {
               setItems(null);
               setPicked(next);
