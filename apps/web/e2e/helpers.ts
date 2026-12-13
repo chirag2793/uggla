@@ -74,8 +74,14 @@ export async function navigateViaNav(page: Page, linkName: RegExp): Promise<void
   }
   const nav = page.getByRole("navigation", { name: /primary|main navigation/i });
   const link = nav.getByRole("link", { name: linkName }).first();
-  if (!(await link.isVisible())) {
-    await nav.getByText("Manage", { exact: true }).click();
+  // Open the link's section if it is closed. This asks the page rather than testing whether the
+  // link is visible: Firefox sometimes reports links in a closed section as visible, and the
+  // click then lands on whatever is drawn there.
+  const closedSection = nav
+    .locator("details:not([open])")
+    .filter({ has: page.locator("a", { hasText: linkName }) });
+  if ((await closedSection.count()) > 0) {
+    await closedSection.locator("summary").click();
   }
   await expect(link).toBeVisible();
   await link.click();

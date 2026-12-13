@@ -393,6 +393,12 @@ body {
   overflow-y: auto;
 }
 
+/* The links and footer keep their height so the menu scrolls; squeezed, the Manage links ended
+   up underneath the footer. */
+.app-nav__menu > :not(.side-chats) {
+  flex-shrink: 0;
+}
+
 .side-actions {
   display: flex;
   flex-direction: column;
