@@ -6,6 +6,8 @@ import type { McpServerView } from "../../api/types";
 import { Banner, Button, Input } from "../../components/ui";
 import { useUgglaApp } from "../../state/sessionStore";
 
+const MAX_NAME_CHARS = 40;
+
 export interface AddServerDialogProps {
   readonly onClose: () => void;
   readonly onAdded: (server: McpServerView, name: string) => void;
@@ -30,7 +32,10 @@ export function AddServerDialog({ onClose, onAdded }: AddServerDialogProps): Rea
       onAdded(server, name.trim());
     },
   });
-  const ready = name.trim().length > 0 && url.trim().length > 0 && !add.isPending;
+  // Counted as the server counts, and never cut short behind the person's back.
+  const length = Array.from(name.trim()).length;
+  const tooLong = length > MAX_NAME_CHARS;
+  const ready = length > 0 && !tooLong && url.trim().length > 0 && !add.isPending;
 
   return (
     <DialogPrimitive.Root
@@ -65,7 +70,24 @@ export function AddServerDialog({ onClose, onAdded }: AddServerDialogProps): Rea
             <Input
               label={intl.formatMessage({ id: "connectors.serverName", defaultMessage: "Name" })}
               value={name}
-              maxLength={40}
+              hint={intl.formatMessage(
+                {
+                  id: "connectors.serverNameCount",
+                  defaultMessage: "{length, number} of {max, number} characters",
+                },
+                { length, max: MAX_NAME_CHARS },
+              )}
+              {...(tooLong
+                ? {
+                    error: intl.formatMessage(
+                      {
+                        id: "connectors.serverNameTooLong",
+                        defaultMessage: "Use at most {max, number} characters.",
+                      },
+                      { max: MAX_NAME_CHARS },
+                    ),
+                  }
+                : {})}
               onChange={(e) => {
                 setName(e.target.value);
               }}

@@ -64,7 +64,9 @@ async fn mcp(
         }),
         "tools/list" => json!({"tools": [
             {"name": "list_notes", "description": "List notes",
-             "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": true}},
+             // Real servers send nulls here (Microsoft Learn does).
+             "inputSchema": {"type": "object", "properties": {"q": {"type": "string", "default": null}}},
+             "annotations": {"readOnlyHint": true}},
             {"name": "write_note", "description": note, "inputSchema": {"type": "object"}}
         ]}),
         "tools/call" => {
@@ -109,6 +111,7 @@ struct App {
     base: String,
     store: Arc<SqliteStore>,
     provider: Arc<FakeProvider>,
+    events: Arc<WsHub>,
     client: reqwest::Client,
 }
 
@@ -147,6 +150,7 @@ async fn start(edition: Edition, loopback: bool) -> App {
         dispatch = dispatch.with_loopback_servers_for_test();
     }
     gov = gov.with_connector_dispatch(Arc::new(dispatch));
+    let events = Arc::new(WsHub::default());
     let app = build_governed_api_router(
         ApiState {
             store: store.clone(),
@@ -157,7 +161,7 @@ async fn start(edition: Edition, loopback: bool) -> App {
             price_table: PriceTable::embedded_v1(),
             auth: Arc::new(verifier),
             allowed_origins: vec!["http://127.0.0.1".into()],
-            ws_hub: Arc::new(WsHub::default()),
+            ws_hub: events.clone(),
             run_cancels: Arc::new(Mutex::new(HashMap::new())),
         },
         Arc::new(gov),
@@ -168,6 +172,7 @@ async fn start(edition: Edition, loopback: bool) -> App {
         base,
         store,
         provider,
+        events,
         client: uggla_llm::adapters::tls13_http_client().unwrap(),
     }
 }
@@ -382,6 +387,37 @@ async fn an_added_server_reads_freely_writes_only_with_approval_and_pins_its_too
         ("write_note".to_string(), true)
     );
 
+    // Denying writes nothing, ends the run, and tells the open chat so.
+    let state = app.run_tool(bot_id, &format!("{id}__write_note")).await;
+    assert_eq!(state, RunState::SuspendedApproval);
+    let pending: Value = app
+        .client
+        .get(format!("{}/v1/approvals", app.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let run_id = Uuid::parse_str(pending[0]["run_id"].as_str().unwrap()).unwrap();
+    let (status, _) = app
+        .post(
+            &format!(
+                "/v1/approvals/{}/decide",
+                pending[0]["id"].as_str().unwrap()
+            ),
+            json!({"approve": false, "scope": "once"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let run = scope.runs().get(run_id).await.unwrap().unwrap();
+    assert_eq!(run.state, RunState::Cancelled);
+    let events = app.events.replay_since(run.session_id, 0).await;
+    let events = serde_json::to_string(&events).unwrap();
+    assert!(events.contains("approval_denied"), "{events}");
+    assert_eq!(server.calls.lock().await.len(), 2);
+
     // A tool that changed since it was added is not called until the owner accepts it.
     server.drifted.store(true, Ordering::SeqCst);
     let (status, refreshed) = app
@@ -392,6 +428,28 @@ async fn an_added_server_reads_freely_writes_only_with_approval_and_pins_its_too
     assert!(app.connectors().await.contains("My Notes"));
     let state = app.run_tool(bot_id, &format!("{id}__list_notes")).await;
     assert_eq!(state, RunState::Completed, "grants survive a refresh");
+}
+
+#[tokio::test]
+async fn a_web_page_is_reported_without_dumping_it_on_the_person() {
+    let url = serve(Router::new().route(
+        "/",
+        axum::routing::any(|| async {
+            (
+                AxumStatus::METHOD_NOT_ALLOWED,
+                "<!doctype html><p>page-canary</p>",
+            )
+        }),
+    ))
+    .await;
+    let app = start(Edition::Local, true).await;
+    let (status, body) = app
+        .post("/v1/mcp-servers", json!({"name": "x", "url": url}))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let body = body.to_string();
+    assert!(body.contains("did not answer as an MCP server"), "{body}");
+    assert!(!body.contains("page-canary"), "{body}");
 }
 
 #[tokio::test]

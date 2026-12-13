@@ -15,7 +15,7 @@ import { usePendingApprovals } from "../approvals/usePendingApprovals";
 
 const POLL_MS = 4_000;
 
-type Outcome = { readonly kind: "recorded" | "failed"; readonly detail: string };
+type Outcome = { readonly kind: "recorded" | "denied" | "failed"; readonly detail: string };
 
 export interface InlineApprovalsProps {
   readonly sessionId: string;
@@ -73,7 +73,7 @@ export function InlineApprovals({
         return;
       }
       const updated = await api.decideApproval(approval.id, signed.payload);
-      setOutcome({ kind: "recorded", detail: updated.request_hash_hex });
+      setOutcome({ kind: approve ? "recorded" : "denied", detail: updated.request_hash_hex });
       setLeaving((prev) => new Set(prev).add(approval.id));
     } catch (err: unknown) {
       setOutcome({ kind: "failed", detail: err instanceof Error ? err.message : String(err) });
@@ -90,8 +90,14 @@ export function InlineApprovals({
   return (
     <>
       {outcome ? (
-        <Banner variant={outcome.kind === "recorded" ? "info" : "danger"} role="status">
-          {outcome.kind === "recorded" ? (
+        <Banner variant={outcome.kind === "failed" ? "danger" : "info"} role="status">
+          {outcome.kind === "denied" ? (
+            <FormattedMessage
+              id="chat.approvalDenied"
+              defaultMessage="Denied. Nothing was done. Reference {auditRef}"
+              values={{ auditRef: outcome.detail }}
+            />
+          ) : outcome.kind === "recorded" ? (
             <FormattedMessage
               id="chat.approvalRecorded"
               defaultMessage="Approved. Reference {auditRef}"

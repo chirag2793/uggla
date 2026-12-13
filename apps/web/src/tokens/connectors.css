@@ -108,6 +108,8 @@
 }
 
 .connector-card__name {
+  /* A long name without spaces must not widen the page. */
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
@@ -123,6 +125,7 @@
 }
 
 .connector-card__id {
+  overflow-wrap: anywhere;
   font-size: var(--text-xs);
   color: var(--text-muted);
 }

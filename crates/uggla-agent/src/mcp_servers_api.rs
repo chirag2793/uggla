@@ -29,6 +29,7 @@ use crate::connector_dispatch::ConnectorDispatchContext;
 
 const MAX_NAME_CHARS: usize = 40;
 const MAX_SLUG_CHARS: usize = 12;
+const LOGGED_ERROR_CHARS: usize = 300;
 
 #[derive(Deserialize)]
 struct AddServerReq {
@@ -92,14 +93,30 @@ fn dispatch(
         .ok_or_else(|| ApiError::internal("connectors are not set up on this server"))
 }
 
+/// What to tell the person when the server cannot be used. The raw error can hold a whole
+/// web page, so it goes to the log, shortened and without the token.
+fn unreachable(detail: &str, token: Option<&str>) -> ApiError {
+    let mut logged = match token {
+        Some(token) => detail.replace(token, "[token]"),
+        None => detail.to_string(),
+    };
+    logged = logged.chars().take(LOGGED_ERROR_CHARS).collect();
+    tracing::warn!(error = %logged, "could not add or refresh an MCP server");
+    ApiError::bad_request(if detail.contains("401") || detail.contains("403") {
+        "the server refused the request; check the access token"
+    } else if detail.contains("did not answer in time") {
+        "the server did not answer in time"
+    } else {
+        "this URL did not answer as an MCP server; check the address (it often ends in /mcp)"
+    })
+}
+
 fn server_error(err: McpError) -> ApiError {
     match err {
         McpError::EgressDenied(m) => ApiError::bad_request(format!(
             "this address is not allowed ({m}); use an https:// URL with a public address"
         )),
-        McpError::Transport(m) => {
-            ApiError::bad_request(format!("could not talk to the server: {m}"))
-        }
+        McpError::Transport(m) => unreachable(&m, None),
         other => map_mcp_api_err(other),
     }
 }
@@ -113,7 +130,10 @@ async fn tools_of(
     let egress = dispatch.server_egress(url).map_err(server_error)?;
     let tools = custom::discover(id, url, &egress, token)
         .await
-        .map_err(server_error)?;
+        .map_err(|e| match e {
+            McpError::Transport(m) => unreachable(&m, token),
+            other => server_error(other),
+        })?;
     if tools.is_empty() {
         return Err(ApiError::bad_request("the server offers no usable tools"));
     }
@@ -125,7 +145,7 @@ fn listing_for(manifest: &ConnectorManifest) -> Result<ConnectorListingRecord, A
         id: Uuid::new_v4(),
         connector_id: manifest.connector.id.clone(),
         version: manifest.connector.version.clone(),
-        manifest_digest: manifest.manifest_digest().map_err(map_mcp_api_err)?,
+        manifest_digest: custom::digest(manifest).map_err(map_mcp_api_err)?,
         manifest: serde_json::to_value(manifest).map_err(|e| ApiError::internal(e.to_string()))?,
         publisher: CUSTOM_PUBLISHER.into(),
         signature: None,

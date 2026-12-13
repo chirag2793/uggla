@@ -2845,7 +2845,20 @@ async fn decide_approval(
                 .runs()
                 .update_state(run.id, RunState::Cancelled, run.tainted, Some(Utc::now()))
                 .await?;
+            // Without this the chat would go on showing the run as working.
+            let _ = state
+                .ws_hub
+                .publish(
+                    run.session_id,
+                    AgentEvent::RunState {
+                        run_id: run.id,
+                        state: RunState::Cancelled,
+                        reason: Some("approval_denied".into()),
+                    },
+                )
+                .await;
             receipts::settle_quietly(&*scope, &gov.automation, run.id).await;
+            tasks::report_quietly(&*scope, run.id).await;
         }
     }
 

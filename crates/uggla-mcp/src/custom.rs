@@ -12,6 +12,7 @@ use async_trait::async_trait;
 use rmcp::transport::streamable_http_client::{
     StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
 };
+use sha2::{Digest, Sha256};
 use uggla_store::{ConnectorListingRecord, ConnectorTrust, ConnectorVisibility};
 
 use crate::connector::{Connector, ConnectorContext, ConnectorOutput, ToolSpec};
@@ -173,6 +174,14 @@ pub fn manifest(
         },
         tool: tools,
     })
+}
+
+/// The fingerprint an added server is pinned by. Signed manifests are fingerprinted as TOML,
+/// which cannot hold the `null` that real tool schemas contain; these are never signed.
+pub fn digest(manifest: &ConnectorManifest) -> Result<[u8; 32], McpError> {
+    let bytes = serde_json::to_vec(manifest)
+        .map_err(|e| McpError::InvalidManifest(format!("cannot serialize server: {e}")))?;
+    Ok(Sha256::digest(&bytes).into())
 }
 
 /// A [`Connector`] for a pinned server. It connects for each call, so nothing is opened at

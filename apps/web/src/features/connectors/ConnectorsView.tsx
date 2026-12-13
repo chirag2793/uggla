@@ -118,7 +118,7 @@ export function ConnectorsView(): React.ReactElement {
           name: connector.name ?? connector.connector_id,
           description: intl.formatMessage({
             id: "connectors.addedDescription",
-            defaultMessage: "MCP server you added. Changes wait for your approval.",
+            defaultMessage: "Your own MCP server",
           }),
           category: "Developer tools",
         }
@@ -464,25 +464,27 @@ export function ConnectorsView(): React.ReactElement {
               </Banner>
             ) : null}
 
-            <div className="cluster">
-              <span>
-                <FormattedMessage
-                  id="connectors.permissionsHeading"
-                  defaultMessage="Permissions:"
-                />
-              </span>
-              {connector.permissions.length > 0 ? (
-                connector.permissions.map((perm) => (
-                  <Badge key={perm} variant="neutral">
-                    {perm}
-                  </Badge>
-                ))
-              ) : (
+            {connector.added_by_you ? null : (
+              <div className="cluster">
                 <span>
-                  <FormattedMessage id="connectors.noPermissions" defaultMessage="None" />
+                  <FormattedMessage
+                    id="connectors.permissionsHeading"
+                    defaultMessage="Permissions:"
+                  />
                 </span>
-              )}
-            </div>
+                {connector.permissions.length > 0 ? (
+                  connector.permissions.map((perm) => (
+                    <Badge key={perm} variant="neutral">
+                      {perm}
+                    </Badge>
+                  ))
+                ) : (
+                  <span>
+                    <FormattedMessage id="connectors.noPermissions" defaultMessage="None" />
+                  </span>
+                )}
+              </div>
+            )}
 
             {connector.added_by_you && connector.install_id ? (
               <section className="connector-dialog__section">

@@ -372,6 +372,13 @@ describe("ConnectorsView", () => {
 
     await user.click(await screen.findByRole("button", { name: "Add your own server" }));
     const form = await screen.findByRole("dialog");
+    // Too long is said, not silently cut.
+    await user.type(within(form).getByLabelText("Name"), "n".repeat(41));
+    await user.type(within(form).getByLabelText("Server URL"), "https://notes.example.com/mcp");
+    expect(within(form).getByText("Use at most 40 characters.")).toBeInTheDocument();
+    expect(within(form).getByRole("button", { name: "Add server" })).toBeDisabled();
+    await user.clear(within(form).getByLabelText("Name"));
+    await user.clear(within(form).getByLabelText("Server URL"));
     await user.type(within(form).getByLabelText("Name"), "My Notes");
     await user.type(within(form).getByLabelText("Server URL"), "https://notes.example.com/mcp");
     await user.type(within(form).getByLabelText(/Access token/), "tok");
