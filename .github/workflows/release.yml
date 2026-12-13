@@ -196,6 +196,12 @@ jobs:
           echo "$body" | grep -q "\"version\":\"$VERSION\""
           curl -fsS http://127.0.0.1:8081/ | grep -qi '<html'
           /usr/bin/uggla-server --version | grep -q "$VERSION"
+          # The applications menu entry and what it runs.
+          test -x /usr/bin/uggla-app
+          sh -n /usr/bin/uggla-app
+          sudo apt-get install -y desktop-file-utils
+          desktop-file-validate /usr/share/applications/uggla.desktop
+          test -f /usr/share/icons/hicolor/256x256/apps/uggla.png
           sudo systemctl stop uggla
           # The server's own drain message, not systemd's "Stopped" line.
           sudo journalctl -u uggla --no-pager | grep -q "finishing open requests"

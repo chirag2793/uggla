@@ -7,12 +7,14 @@ All notable changes to Uggla are listed here. The format follows
 
 ## [0.1.0-beta.1] - 2026-12-13
 
-First public beta, for Linux. Install the `.deb` (Debian 12+, Ubuntu 22.04+) or the signed
+First public beta, for Linux. Install the `.deb` (Debian 13+, Ubuntu 24.04+) or the signed
 `.tar.gz`, then open <http://127.0.0.1:8081>. See [docs/beta.md](docs/beta.md) for what works,
 what does not yet, and how to report a problem.
 
 ### Added
 
+- The `.deb` adds Uggla to the applications menu. It opens in its own window with Chrome, Chromium,
+  Brave, Edge or Vivaldi, and as a tab in other browsers.
 - **Routines from the app:** a New routine button with plain-English or cron schedules and the next
   three runs, or a webhook or connector event (GitHub, Slack, Gmail) as the trigger.
 - Bots can save their own skills and create or change routines, with your approval.
