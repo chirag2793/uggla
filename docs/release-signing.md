@@ -46,9 +46,9 @@ shred -u uggla-release.key   # keep an offline backup first
 Verify a download:
 
 ```bash
-sha256sum -c uggla_0.1.0~beta.1_amd64.deb.sha256
+sha256sum -c uggla_*_amd64.deb.sha256
 openssl dgst -sha256 -verify uggla-release.pub \
-  -signature uggla_0.1.0~beta.1_amd64.deb.sig uggla_0.1.0~beta.1_amd64.deb
+  -signature uggla_*_amd64.deb.sig uggla_*_amd64.deb
 ```
 
 ## Build provenance and SBOMs

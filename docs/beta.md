@@ -18,15 +18,15 @@ do when something goes wrong. For every setting, see [running-the-server.md](run
 Download the files for the release from GitHub Releases, then check them before installing:
 
 ```bash
-sha256sum -c uggla_0.1.0~beta.1_amd64.deb.sha256
+sha256sum -c uggla_*_amd64.deb.sha256
 openssl dgst -sha256 -verify uggla-release.pub \
-  -signature uggla_0.1.0~beta.1_amd64.deb.sig uggla_0.1.0~beta.1_amd64.deb
+  -signature uggla_*_amd64.deb.sig uggla_*_amd64.deb
 ```
 
 **Debian / Ubuntu**
 
 ```bash
-sudo apt install ./uggla_0.1.0~beta.1_amd64.deb
+sudo apt install ./uggla_*_amd64.deb
 ```
 
 `apt` may end with `N: Download is performed unsandboxed as root … Permission denied`. It is a

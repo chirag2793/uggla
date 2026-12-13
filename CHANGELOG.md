@@ -13,6 +13,11 @@ All notable changes to Uggla are listed here. The format follows
   marks read-only run without asking; every other call waits for your approval. A tool that
   changes later is refused until you press **Refresh tools**. Self-hosted only.
 
+### Fixed
+
+- `sha256sum -c` failed on the downloaded `.deb`: GitHub renamed the file, so it no longer
+  matched the name in the `.sha256` file. The file name now uses `-` instead of `~`.
+
 ## [0.1.0-beta.1] - 2026-12-13
 
 First public beta, for Linux. Install the `.deb` (Debian 13+, Ubuntu 24.04+) or the signed
