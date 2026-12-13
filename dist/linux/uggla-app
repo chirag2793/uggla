@@ -1,0 +1,47 @@
+#!/bin/sh
+# Opens Uggla for the person at the desktop: in its own window when a Chromium-based browser is
+# installed, otherwise as a tab in the default browser. The server is the uggla service.
+set -eu
+
+env_file="${UGGLA_ENV_FILE:-/etc/uggla/uggla.env}"
+addr=""
+if [ -r "$env_file" ]; then
+  addr="$(sed -n 's/^[[:space:]]*UGGLA_BIND_ADDR=//p' "$env_file" | tail -n 1 | tr -d "\"' \r")"
+fi
+[ -n "$addr" ] || addr="127.0.0.1:8081"
+host="${addr%:*}"
+port="${addr##*:}"
+case "$host" in
+  '' | 0.0.0.0 | '[::]') host="127.0.0.1" ;;
+esac
+url="http://$host:$port"
+
+if command -v systemctl >/dev/null 2>&1 && ! systemctl is-active --quiet uggla.service; then
+  message="The Uggla service is not running. Start it with: sudo systemctl start uggla"
+  echo "$message" >&2
+  command -v notify-send >/dev/null 2>&1 && notify-send -i uggla Uggla "$message" || true
+fi
+
+# Browsers that can show a web app in a window of its own, named as their commands are.
+app_browsers="brave-origin brave-browser google-chrome google-chrome-stable chromium
+  chromium-browser microsoft-edge microsoft-edge-stable vivaldi-stable vivaldi"
+
+default=""
+if command -v xdg-settings >/dev/null 2>&1; then
+  default="$(xdg-settings get default-web-browser 2>/dev/null || true)"
+fi
+default="${default%.desktop}"
+default="${default%%_*}" # a snap's desktop file is name_name.desktop
+
+# The default browser first, when it is one of these; else whichever of them is installed.
+for browser in $app_browsers; do
+  if [ "$browser" = "$default" ] && command -v "$browser" >/dev/null 2>&1; then
+    exec "$browser" --app="$url" --class=uggla
+  fi
+done
+for browser in $app_browsers; do
+  if command -v "$browser" >/dev/null 2>&1; then
+    exec "$browser" --app="$url" --class=uggla
+  fi
+done
+exec xdg-open "$url"

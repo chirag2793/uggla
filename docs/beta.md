@@ -41,7 +41,8 @@ Both start the `uggla` service. It listens on `127.0.0.1:8081` only.
 
 ## First run
 
-1. Open <http://127.0.0.1:8081> on the same machine. There is no default account: the page shows
+1. Open **Uggla** from the applications menu (`.deb` installs), or <http://127.0.0.1:8081>, on the
+   same machine. There is no default account: the page shows
    **Create your admin account**.
 2. Choose a username and a password (at least 10 characters), and paste the **install token**
    when asked. It proves you run this server, so nobody else who can reach the port can claim the

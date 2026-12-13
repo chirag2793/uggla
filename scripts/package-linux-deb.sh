@@ -43,10 +43,19 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 PKG="$WORK/pkg"
 mkdir -p "$PKG/DEBIAN" "$PKG/usr/bin" "$PKG/usr/share/uggla" "$PKG/usr/share/doc/uggla" \
-  "$PKG/lib/systemd/system" "$PKG/etc/uggla" "$OUT_DIR"
+  "$PKG/lib/systemd/system" "$PKG/etc/uggla" "$PKG/usr/share/applications" "$OUT_DIR"
 
 install -m 0755 "$BIN_SOURCE/server-local" "$PKG/usr/bin/uggla-server"
 install -m 0755 "$BIN_SOURCE/receipt-verify" "$PKG/usr/bin/receipt-verify"
+
+# The entry in the applications menu, which opens the web app in a window of its own.
+install -m 0755 "$ROOT_DIR/dist/linux/uggla-app" "$PKG/usr/bin/uggla-app"
+install -m 0644 "$ROOT_DIR/dist/linux/uggla.desktop" "$PKG/usr/share/applications/uggla.desktop"
+for icon in 32x32:32x32 128x128:128x128 128x128@2x:256x256; do
+  dir="$PKG/usr/share/icons/hicolor/${icon#*:}/apps"
+  mkdir -p "$dir"
+  install -m 0644 "$ROOT_DIR/apps/desktop/src-tauri/icons/${icon%:*}.png" "$dir/uggla.png"
+done
 
 # The web app is built with sign-in on: a plain development build has it off.
 if [[ -z "$WEB_SOURCE" ]] && command -v pnpm >/dev/null 2>&1; then
@@ -127,7 +136,8 @@ Description: Uggla, AI teammates that work on their own computers (beta)
  Bots chat, plan, use tools and, with Docker or Podman, their own sandboxed
  computer. Anything with consequences waits for your approval.
  .
- Open http://127.0.0.1:8081 after installing. This is a beta release.
+ Open Uggla from the applications menu, or http://127.0.0.1:8081 in a browser.
+ This is a beta release.
 EOF
 
 cat > "$PKG/DEBIAN/postinst" <<'EOF'
@@ -173,8 +183,9 @@ if [ "$1" = "configure" ]; then
     cat <<'MSG'
 
   Uggla is installed and running.
-    Open        http://127.0.0.1:8081 and create your admin account. It asks for the
-                install token:  sudo cat /etc/uggla/credentials/api-token
+    Open        Uggla from the applications menu, or http://127.0.0.1:8081, and create
+                your admin account. It asks for the install token:
+                sudo cat /etc/uggla/credentials/api-token
     Settings    /etc/uggla/uggla.env, then: sudo systemctl restart uggla
     Logs        journalctl -u uggla -f
     Back up     /var/lib/uggla and /etc/uggla/credentials together.

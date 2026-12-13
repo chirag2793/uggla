@@ -13,6 +13,8 @@ what does not yet, and how to report a problem.
 
 ### Added
 
+- The `.deb` adds Uggla to the applications menu. It opens in its own window with Chrome, Chromium,
+  Brave, Edge or Vivaldi, and as a tab in other browsers.
 - **Routines from the app:** a New routine button with plain-English or cron schedules and the next
   three runs, or a webhook or connector event (GitHub, Slack, Gmail) as the trigger.
 - Bots can save their own skills and create or change routines, with your approval.

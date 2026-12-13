@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Uggla
+Comment=AI teammates that work on their own computers
+Comment[de]=KI-Teamkollegen, die auf eigenen Computern arbeiten
+Exec=uggla-app
+Icon=uggla
+Terminal=false
+Categories=Utility;
+StartupNotify=true
+StartupWMClass=127.0.0.1
