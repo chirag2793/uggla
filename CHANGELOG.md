@@ -102,6 +102,7 @@ what does not yet, and how to report a problem.
   instead of dropping them; interrupted runs resume from their last step on the next start.
 - The web app no longer shows a blank page when a screen fails to render; it offers to reload.
 - On a short window the sidebar's conversations no longer cover the navigation links.
+- The server could abort with `double free or corruption` while exiting, after its work was done.
 - A page the bot's browser refuses to open is reported as refused, not as an empty page.
 - Without a bot computer (`UGGLA_SANDBOX` unset), files given to or made by bots are kept in a
   temp folder that is now closed to other accounts on the machine.

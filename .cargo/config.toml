@@ -1,0 +1,6 @@
+[env]
+# The vendored OpenSSL (used by SQLCipher) must not tear itself down from an exit handler: that
+# handler races with database threads that are still finishing, and the process aborted with
+# "double free or corruption" after its work was done. The operating system frees the memory
+# anyway. A CFLAGS already set in the environment wins, so keep this define in it.
+CFLAGS = "-DOPENSSL_NO_ATEXIT"
