@@ -155,12 +155,23 @@ function parse(markdown: string): HTMLElement {
 }
 
 describe("what the sanitizer keeps", () => {
-  it.each(["p", "strong", "em", "code", "pre", "ul", "ol", "blockquote", "h1", "h2", "h3", "h4", "table"])(
-    "keeps <%s>",
-    (tag) => {
-      expect(parse(`<${tag}>text</${tag}>`).querySelector(tag)).not.toBeNull();
-    },
-  );
+  it.each([
+    "p",
+    "strong",
+    "em",
+    "code",
+    "pre",
+    "ul",
+    "ol",
+    "blockquote",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "table",
+  ])("keeps <%s>", (tag) => {
+    expect(parse(`<${tag}>text</${tag}>`).querySelector(tag)).not.toBeNull();
+  });
 
   it("keeps line breaks, list items and every part of a table", () => {
     expect(parse("one\ntwo").querySelector("br")).not.toBeNull();
@@ -235,6 +246,8 @@ describe("what is redacted", () => {
     "ghp_abcdef123456",
     "gho_abcdef123456",
     "github_pat_abcdef123456_XYZ",
+    // A made-up value: the test is that it gets redacted.
+    // nosemgrep: generic.secrets.security.detected-aws-access-key-id-value.detected-aws-access-key-id-value
     "AKIAABCDEFGH12345678",
   ])("replaces all of %s", (secret) => {
     expect(redactSecrets(`key ${secret} end`)).toBe("key [REDACTED] end");
