@@ -271,6 +271,11 @@ impl GovernanceHandles {
 pub struct ConnectorListingView {
     pub id: Uuid,
     pub connector_id: String,
+    /// The name the owner gave a server they added.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// A server the owner added by URL.
+    pub added_by_you: bool,
     pub version: String,
     pub publisher: String,
     pub review_status: ConnectorReviewStatus,
@@ -728,6 +733,12 @@ pub fn openapi_spec() -> serde_json::Value {
     ) {
         paths.extend(more);
     }
+    if let (Some(paths), serde_json::Value::Object(more)) = (
+        spec["paths"].as_object_mut(),
+        crate::mcp_servers_api::openapi_paths(),
+    ) {
+        paths.extend(more);
+    }
     spec
 }
 
@@ -905,6 +916,7 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
         .merge(crate::extra_surfaces_api::routes())
         .merge(crate::loops::routes::routes())
         .merge(crate::groups::routes())
+        .merge(crate::mcp_servers_api::routes())
         .merge(crate::automation::coworker::routes())
         .layer(Extension(gov))
         .with_state(state)
@@ -2954,7 +2966,7 @@ pub(crate) fn map_mcp_api_err(err: McpError) -> ApiError {
     }
 }
 
-async fn seed_builtin_catalog_if_empty(
+pub(crate) async fn seed_builtin_catalog_if_empty(
     scope: &dyn OrgScope,
 ) -> Result<Vec<ConnectorListingRecord>, ApiError> {
     let existing = scope.connectors_catalog().list_listings(None).await?;
@@ -3041,8 +3053,13 @@ async fn list_connectors(
 
     let mut views = Vec::with_capacity(listings.len());
     for listing in listings {
+        let added_by_you = uggla_mcp::is_owner_added(&listing);
         let manifest: Option<ConnectorManifest> =
             serde_json::from_value(listing.manifest.clone()).ok();
+        let name = manifest
+            .as_ref()
+            .filter(|_| added_by_you)
+            .map(|m| m.connector.name.clone());
         let (permissions, tools) = match manifest {
             Some(m) => {
                 let perms = if m.permissions.scopes.is_empty() {
@@ -3057,6 +3074,12 @@ async fn list_connectors(
         };
 
         let matched_install = installs.iter().find(|i| i.listing_id == listing.id);
+        // A removed server, or a tool list since replaced, is not a connector to install.
+        if added_by_you
+            && matched_install.is_none_or(|i| i.state == ConnectorInstallState::Disabled)
+        {
+            continue;
+        }
         let (trust, install_state, install_id, grants) = match matched_install {
             Some(inst) => {
                 let grants = scope
@@ -3078,6 +3101,8 @@ async fn list_connectors(
         views.push(ConnectorListingView {
             id: listing.id,
             connector_id: listing.connector_id,
+            name,
+            added_by_you,
             version: listing.version,
             publisher: listing.publisher,
             review_status: listing.review_status,

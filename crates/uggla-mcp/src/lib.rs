@@ -11,6 +11,7 @@
 //! - Marketplace catalog, digest-pinned org installs, `EnterprisePolicyLock`, and update proposals
 
 pub mod connector;
+pub mod custom;
 pub mod egress;
 pub mod error;
 pub mod manifest;
@@ -23,6 +24,7 @@ pub mod sanitize;
 pub mod stdio_sandbox;
 
 pub use connector::{Connector, ConnectorContext, ConnectorOutput, ToolSpec};
+pub use custom::{RemoteMcpConnector, is_owner_added};
 pub use egress::ConnectorEgressGuard;
 pub use error::McpError;
 pub use manifest::{

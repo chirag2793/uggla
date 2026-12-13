@@ -188,3 +188,14 @@ address in [SECURITY.md](../SECURITY.md), not a public issue.
 - **Web search** without a search-provider key uses DuckDuckGo's instant answers, which return
   little for general questions. Set e.g. `UGGLA_TAVILY_API_KEY`.
 - **The Chromium version** in bot computers is fixed per Uggla release, not updated in between.
+## Your own MCP server
+
+On the **Connectors** page choose **Add your own server**, give it a name and its `https://`
+address (and an access token if it needs one), then give a bot access.
+
+- Tools the server marks as read-only run without asking. Every other call waits for your
+  approval, even if a rule would normally allow it.
+- If a tool changes on the server, calls to it are refused until you press **Refresh tools**.
+- The address must be public. Servers on this computer or your local network are refused, and so
+  are servers started as a local command.
+

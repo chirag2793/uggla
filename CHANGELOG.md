@@ -5,6 +5,14 @@ All notable changes to Uggla are listed here. The format follows
 [Semantic Versioning](https://semver.org/). One version number is used everywhere: the binaries,
 `/healthz`, the web app, the packages and the git tag (`scripts/check-version.sh` enforces it).
 
+## [Unreleased]
+
+### Added
+
+- Add your own MCP server on the Connectors page, by its `https://` address. Tools the server
+  marks read-only run without asking; every other call waits for your approval. A tool that
+  changes later is refused until you press **Refresh tools**. Self-hosted only.
+
 ## [0.1.0-beta.1] - 2026-12-13
 
 First public beta, for Linux. Install the `.deb` (Debian 13+, Ubuntu 24.04+) or the signed

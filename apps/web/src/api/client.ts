@@ -53,6 +53,7 @@ import type {
   LabelledBudgetView,
   LocalLoginReq,
   LogoutResp,
+  McpServerView,
   MessageView,
   OidcStartReq,
   OidcStartResp,
@@ -975,6 +976,24 @@ export class UgglaApiClient {
       "POST",
       `/v1/connectors/${encodeSegment(listingId)}/install`,
     );
+  }
+
+  addMcpServer(req: { name: string; url: string; token?: string }): Promise<McpServerView> {
+    return this.request<McpServerView>("POST", "/v1/mcp-servers", { body: req });
+  }
+
+  refreshMcpServer(installId: string): Promise<McpServerView> {
+    return this.request<McpServerView>(
+      "POST",
+      `/v1/mcp-servers/${encodeSegment(installId)}/refresh`,
+      { body: {} },
+    );
+  }
+
+  removeConnector(installId: string): Promise<unknown> {
+    return this.request<unknown>("POST", `/v1/connectors/${encodeSegment(installId)}/revoke`, {
+      body: {},
+    });
   }
 
   startConnectorOAuth(connectorId: string, req: OAuthStartReq): Promise<OAuthStartResp> {

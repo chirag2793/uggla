@@ -173,7 +173,8 @@ pub async fn authorize_and_audit_tool_call(
         }
     }
 
-    if install.trust == ConnectorTrust::Unverified {
+    let owner_added = crate::custom::is_owner_added(listing);
+    if install.trust == ConnectorTrust::Unverified && !owner_added {
         let manifest_allows_read = manifest
             .find_tool(tool)
             .is_some_and(|mt| mt.risk_class == "read" && mt.read_only_hint != Some(false));
@@ -221,7 +222,7 @@ pub async fn authorize_and_audit_tool_call(
         });
     }
 
-    let decision = evaluate(
+    let mut decision = evaluate(
         rules,
         &PolicyInput {
             org_id: scope.org_id(),
@@ -234,6 +235,12 @@ pub async fn authorize_and_audit_tool_call(
             now,
         },
     );
+
+    // A server the owner added is unverified: no rule may let it write without asking.
+    if owner_added && risk != RiskClass::Read && decision.effect == PolicyEffect::Allow {
+        decision.effect = PolicyEffect::Ask;
+        decision.reason = "a server you added needs your approval for every change".into();
+    }
 
     let effect_label = match decision.effect {
         PolicyEffect::Allow => "allow",

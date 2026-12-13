@@ -19,6 +19,7 @@ pub mod local_browser;
 pub mod local_files;
 pub(crate) mod long_running;
 pub mod loops;
+pub mod mcp_servers_api;
 pub(crate) mod model_routing;
 pub mod model_settings;
 pub mod oauth_flow;

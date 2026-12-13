@@ -1973,6 +1973,9 @@ export interface components {
             /** Format: uuid */
             id: string;
             connector_id: string;
+            /** @description The name the owner gave a server they added */
+            name?: string;
+            added_by_you?: boolean;
             version: string;
             publisher: string;
             review_status: components["schemas"]["ConnectorReviewStatus"];

@@ -325,4 +325,78 @@ describe("ConnectorsView", () => {
 
     expect(await screen.findByText(/Connector grant revoked/i)).toBeInTheDocument();
   });
+
+  it("adds a server by URL and then manages it by its own name", async () => {
+    const api = new UgglaApiClient({ csrfToken: "csrf-test" });
+    const added: ConnectorListingView = {
+      id: "listing-9",
+      install_id: "install-9",
+      connector_id: "custom-notes-1a2b",
+      name: "My Notes",
+      added_by_you: true,
+      version: "1.0.0",
+      publisher: "added-by-owner",
+      review_status: "unreviewed",
+      visibility: "org",
+      trust: "unverified",
+      install_state: "installed",
+      permissions: [],
+      tools: ["list_notes", "write_note"],
+      created_at: "2026-12-05T15:00:00Z",
+    };
+    vi.spyOn(api, "listConnectors").mockResolvedValueOnce([]).mockResolvedValue([added]);
+    vi.spyOn(api, "listBots").mockResolvedValue(SAMPLE_BOTS);
+    const view = {
+      install_id: "install-9",
+      connector_id: "custom-notes-1a2b",
+      tools: [
+        { name: "list_notes", description: "List", read_only: true },
+        { name: "write_note", description: "Write", read_only: false },
+      ],
+      changed: ["write_note"],
+    };
+    const add = vi.spyOn(api, "addMcpServer").mockResolvedValue(view);
+    const refresh = vi.spyOn(api, "refreshMcpServer").mockResolvedValue(view);
+    const remove = vi.spyOn(api, "removeConnector").mockResolvedValue({});
+    const user = userEvent.setup();
+    render(
+      <UgglaAppProvider
+        apiClient={api}
+        initialSession={{ ...TEST_SESSION, edition: "local" }}
+        initialPolicyLock={UNLOCKED_POLICY}
+        queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ConnectorsView />
+      </UgglaAppProvider>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Add your own server" }));
+    const form = await screen.findByRole("dialog");
+    await user.type(within(form).getByLabelText("Name"), "My Notes");
+    await user.type(within(form).getByLabelText("Server URL"), "https://notes.example.com/mcp");
+    await user.type(within(form).getByLabelText(/Access token/), "tok");
+    await user.click(within(form).getByRole("button", { name: "Add server" }));
+    await waitFor(() => {
+      expect(add).toHaveBeenCalledWith({
+        name: "My Notes",
+        url: "https://notes.example.com/mcp",
+        token: "tok",
+      });
+    });
+    expect(await screen.findByText(/Added My Notes with 2 tools/)).toBeInTheDocument();
+
+    await user.click(await screen.findByRole("button", { name: "Manage My Notes" }));
+    let dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByLabelText(/OAuth client ID/)).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Refresh tools" }));
+    expect(await screen.findByText("1 tool accepted as changed.")).toBeInTheDocument();
+    expect(refresh).toHaveBeenCalledWith("install-9");
+
+    await user.click(screen.getByRole("button", { name: "Manage My Notes" }));
+    dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Remove server" }));
+    await waitFor(() => {
+      expect(remove).toHaveBeenCalledWith("install-9");
+    });
+  });
 });
