@@ -5,7 +5,7 @@ All notable changes to Uggla are listed here. The format follows
 [Semantic Versioning](https://semver.org/). One version number is used everywhere: the binaries,
 `/healthz`, the web app, the packages and the git tag (`scripts/check-version.sh` enforces it).
 
-## [0.1.0-beta.1] - 2026-12-12
+## [0.1.0-beta.1] - 2026-12-13
 
 First public beta, for Linux. Install the `.deb` (Debian 12+, Ubuntu 22.04+) or the signed
 `.tar.gz`, then open <http://127.0.0.1:8081>. See [docs/beta.md](docs/beta.md) for what works,
@@ -13,6 +13,20 @@ what does not yet, and how to report a problem.
 
 ### Added
 
+- **Routines from the app:** a New routine button with plain-English or cron schedules and the next
+  three runs, or a webhook or connector event (GitHub, Slack, Gmail) as the trigger.
+- Bots can save their own skills and create or change routines, with your approval.
+- **Work page:** notifications, tracked tasks a bot comes back to by itself, and each bot's summary
+  of the last 24 hours.
+- Bots can notify you (`notify_user`) in the app, through a Slack incoming webhook or by email. Email
+  uses plain SMTP with no TLS or sign-in, so point it only at a relay on your own machine.
+- Each bot can have a role (its job, what it owns, whom it escalates to); a group lead sees these
+  when handing work out.
+- A monthly budget cap per bot, with a warning at 80% and a pause at 100%.
+- A step refused by the network filter shows the blocked site with a button to allow it.
+- Connector sign-in walks through setting up an OAuth app, and a server can supply its own client
+  (`UGGLA_OAUTH_<PROVIDER>_CLIENT_ID` and `_CLIENT_SECRET`). Not yet tried against a real provider.
+- Times are shown in your browser's time zone unless you choose another.
 - **Bot groups:** 2 to 12 bots work on one conversation. You talk to the lead, which hands work to
   the others, and each bot keeps its own permissions.
 - Type `@` in a chat to pick a bot from a list; in a group the list holds its members.
@@ -87,6 +101,7 @@ what does not yet, and how to report a problem.
 - Stopping the service (`systemctl stop`, Ctrl-C) now drains open requests for up to 10 seconds
   instead of dropping them; interrupted runs resume from their last step on the next start.
 - The web app no longer shows a blank page when a screen fails to render; it offers to reload.
+- On a short window the sidebar's conversations no longer cover the navigation links.
 - A page the bot's browser refuses to open is reported as refused, not as an empty page.
 - Without a bot computer (`UGGLA_SANDBOX` unset), files given to or made by bots are kept in a
   temp folder that is now closed to other accounts on the machine.
