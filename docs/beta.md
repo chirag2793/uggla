@@ -1,7 +1,7 @@
 # Uggla on Linux — beta guide
 
 Uggla `0.1.0-beta.1` is the first public beta. It runs on your own Linux machine as a service and
-you use it in a browser. This page covers installing, upgrading, removing, backing up, and what to
+you use it in a browser, or from the applications menu after a `.deb` install. This page covers installing, upgrading, removing, backing up, and what to
 do when something goes wrong. For every setting, see [running-the-server.md](running-the-server.md).
 
 ## Requirements
@@ -29,6 +29,9 @@ openssl dgst -sha256 -verify uggla-release.pub \
 sudo apt install ./uggla_0.1.0~beta.1_amd64.deb
 ```
 
+`apt` may end with `N: Download is performed unsandboxed as root … Permission denied`. It is a
+notice, not an error: the file is in a folder that `apt`'s own user cannot read.
+
 **Other distributions (tarball)**
 
 ```bash
@@ -52,21 +55,33 @@ Both start the `uggla` service. It listens on `127.0.0.1:8081` only.
    sudo cat /etc/uggla/credentials/api-token
    ```
 3. Go to **Settings → Models**, choose your provider, paste your key, and press **Save and check**.
+   The service does not see keys set in your shell or in a development setup, and until a provider
+   is saved here the model list in **Create bot** stays empty.
 4. Your data residency is **EU** by default. Uggla cannot verify how a provider reached with your
    own key stores data, so the card says your bots can't use it yet. Press **Accept and use it**
    if that is acceptable for your data (you can withdraw it there later), or set
    `UGGLA_ORG_RESIDENCY=other` in `/etc/uggla/uggla.env`.
 5. Create a bot and start chatting.
+6. Bot computers are **off** after installing. To give bots a shell and a browser, follow the next
+   section.
 
 ### Bot computers (optional)
 
-Give each bot its own sandboxed computer with a shell, a desktop and a browser:
+Give each bot its own sandboxed computer with a shell, a desktop and a browser. Until you do, Live
+View says **This bot has no computer right now**. Install Docker first, then:
 
 ```bash
 sudo usermod -aG docker uggla              # Docker: let the service use it
 echo 'UGGLA_SANDBOX=docker' | sudo tee -a /etc/uggla/uggla.env
 sudo systemctl restart uggla
 ```
+
+> **Know what this grants.** Anyone in the `docker` group can take full control of the machine, so
+> this trusts the Uggla service with root-level access. Bots run inside containers, not as that
+> user. Skip bot computers if that is not acceptable on this machine.
+
+To check it worked, open a bot and ask it to run `uname -a`: the command and its output appear in
+**Live View → Terminal**.
 
 The first time a bot uses its computer, Uggla downloads the release's guest image (pinned by
 digest, signed). For the system service, use Docker. Podman (`UGGLA_SANDBOX=podman`) works when you
@@ -150,6 +165,8 @@ address in [SECURITY.md](../SECURITY.md), not a public issue.
 | `UGGLA_DB_PASSPHRASE is not the passphrase this database was created with` | `/etc/uggla/credentials/db-passphrase` was replaced. Restore it from your backup. |
 | Bots reply "Blocked by data residency" | Settings → Models → **Accept and use it**, or `UGGLA_ORG_RESIDENCY=other`. |
 | Every run fails right away | No model key: Settings → Models. A rejected key says so there when saved. |
+| Live View says **This bot has no computer right now** | Bot computers are off: see [Bot computers](#bot-computers-optional). |
+| **Couldn't list models from the provider** | Choose a provider in Settings → Models and press **Save and check**, which says what went wrong. You can also type a model ID. |
 | A bot's computer does not start | `UGGLA_SANDBOX` set? The `uggla` user in the `docker` group? See the log line that follows "computer". |
 | The browser in a bot's computer fails to start | Ubuntu 24.04+: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, and persist it in `/etc/sysctl.d/`. |
 | `Podman's API socket was not found` | `sudo systemctl enable --now podman.socket`, or set `DOCKER_HOST`. |
@@ -157,8 +174,8 @@ address in [SECURITY.md](../SECURITY.md), not a public issue.
 
 ## Known limitations in this beta
 
-- **Linux x86-64 only.** No desktop app, Windows/macOS installers, ARM builds or auto-update yet;
-  upgrade by installing the next release.
+- **Linux x86-64 only.** No native desktop app (the menu entry opens the web app), Windows/macOS
+  installers, ARM builds or auto-update yet; upgrade by installing the next release.
 - **One owner account.** There are no other users or roles in the local edition.
 - **Bot computers use containers**, which suit your own use, not untrusted users. The system
   service supports Docker; Podman only when you run the server as your own user.
@@ -166,7 +183,8 @@ address in [SECURITY.md](../SECURITY.md), not a public issue.
   **Skills** screen then shows them for approval. Memory, Skills and Files each have a screen.
 - **OAuth tokens for connectors** are refreshed automatically when the provider issued a refresh
   token. Press Connect again if the provider revokes it, or for tokens you pasted in by hand.
-- **English only.**
+- **English, and a German draft** that a native speaker has not reviewed. Some newer screens, such
+  as **Work**, are in English only.
 - **Web search** without a search-provider key uses DuckDuckGo's instant answers, which return
   little for general questions. Set e.g. `UGGLA_TAVILY_API_KEY`.
 - **The Chromium version** in bot computers is fixed per Uggla release, not updated in between.

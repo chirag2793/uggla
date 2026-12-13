@@ -186,6 +186,10 @@ if [ "$1" = "configure" ]; then
     Open        Uggla from the applications menu, or http://127.0.0.1:8081, and create
                 your admin account. It asks for the install token:
                 sudo cat /etc/uggla/credentials/api-token
+    Bot computers are off. To turn them on (needs Docker):
+                sudo usermod -aG docker uggla    (gives the service root-level access)
+                echo 'UGGLA_SANDBOX=docker' | sudo tee -a /etc/uggla/uggla.env
+                sudo systemctl restart uggla
     Settings    /etc/uggla/uggla.env, then: sudo systemctl restart uggla
     Logs        journalctl -u uggla -f
     Back up     /var/lib/uggla and /etc/uggla/credentials together.
