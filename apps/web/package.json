@@ -52,6 +52,8 @@
     "@playwright/test": "^1.50.1",
     "@storybook/addon-a11y": "^8.6.4",
     "@storybook/react-vite": "^8.6.4",
+    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/vitest-runner": "^10.1.1",
     "@testing-library/dom": "^10.4.0",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.2.0",

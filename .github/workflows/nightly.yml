@@ -36,10 +36,54 @@ jobs:
         run: |
           cargo llvm-cov nextest --workspace --fail-under-lines 85
           cargo llvm-cov report --ignore-filename-regex '(bins/|crates/uggla-(guest|store-pg|store-sqlite)/)' --fail-under-lines 95
-  # A separate job, so that missed coverage does not stop the mutation run.
+  # Apart from coverage, and one job for each target, so that a failure hides none of the others.
   mutation:
-    name: Mutation (>=80% caught)
+    name: Mutation, ${{ matrix.name }} (>=80% caught)
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: uggla-core
+            args: -p uggla-core
+          - name: uggla-store audit
+            args: -p uggla-store -f audit.rs
+          - name: uggla-sandbox egress
+            args: -p uggla-sandbox -f egress.rs
+            timeouts_ok: true
+          - name: uggla-agent lease
+            args: -p uggla-agent -f lease.rs
+            timeouts_ok: true
+          - name: uggla-sandbox 002
+            args: -p uggla-sandbox -f derived_creds.rs -f stream.rs -f cdp.rs
+          - name: uggla-llm residency
+            args: -p uggla-llm -f residency.rs
+          - name: uggla-vault
+            args: -p uggla-vault
+          - name: uggla-approvals
+            args: -p uggla-approvals
+          - name: uggla-receipts
+            args: -p uggla-receipts
+          - name: uggla-memory
+            args: -p uggla-memory
+          - name: uggla-skills
+            args: -p uggla-skills
+          - name: uggla-teach
+            args: -p uggla-teach
+          - name: uggla-scheduler 006
+            args: -p uggla-scheduler -f cron.rs -f routine.rs -f triggers/webhook.rs
+          - name: uggla-tools tokenize
+            args: -p uggla-tools -f tokenize.rs
+          - name: uggla-desktop
+            args: -p uggla-desktop
+          - name: uggla-stt
+            args: -p uggla-stt
+          - name: uggla-import
+            args: -p uggla-import
+          - name: uggla-redactor
+            args: -p uggla-redactor
+          - name: uggla-sandbox guest catalog
+            args: -p uggla-sandbox -f guest_catalog.rs
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -48,11 +92,16 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-mutants,cargo-nextest
-      - name: Mutation testing gate (core, audit, egress >= 80% caught)
+      - name: Mutation testing gate (>= 80% caught)
+        env:
+          NAME: ${{ matrix.name }}
+          ARGS: ${{ matrix.args }}
+          TIMEOUTS_OK: ${{ matrix.timeouts_ok }}
         run: |
-          set -e
-          check_mutants() {
-            python3 -c '
+          # 2 means some mutants were missed and 3 that some timed out; the score decides.
+          rc=0; cargo mutants $ARGS --test-tool=nextest || rc=$?
+          test "$rc" -eq 0 -o "$rc" -eq 2 || { test "$rc" -eq 3 -a "$TIMEOUTS_OK" = true; } || exit "$rc"
+          python3 -c '
           import json, sys
           data = json.load(open("mutants.out/outcomes.json"))
           outcomes = [o["summary"] for o in data["outcomes"] if o["scenario"] != "Baseline"]
@@ -62,43 +111,7 @@ jobs:
           pct = (caught * 100.0 / viable) if viable else 100.0
           print(f"{sys.argv[1]}: {caught}/{viable} caught ({pct:.1f}%)")
           sys.exit(0 if pct >= 80.0 else 1)
-          ' "$1"
-          }
-          cargo mutants -p uggla-core --test-tool=nextest
-          rc=0; cargo mutants -p uggla-store -f audit.rs --test-tool=nextest || rc=$?
-          test "$rc" -eq 0 -o "$rc" -eq 2 || exit "$rc"
-          check_mutants "uggla-store/audit.rs"
-          rc=0; cargo mutants -p uggla-sandbox -f egress.rs --test-tool=nextest || rc=$?
-          test "$rc" -eq 0 -o "$rc" -eq 2 -o "$rc" -eq 3 || exit "$rc"
-          check_mutants "uggla-sandbox/egress.rs"
-          rc=0; cargo mutants -p uggla-agent -f lease.rs --test-tool=nextest || rc=$?
-          test "$rc" -eq 0 -o "$rc" -eq 2 -o "$rc" -eq 3 || exit "$rc"
-          check_mutants "uggla-agent/lease.rs"
-          rc=0; cargo mutants -p uggla-sandbox -f derived_creds.rs -f stream.rs -f cdp.rs --test-tool=nextest || rc=$?
-          test "$rc" -eq 0 -o "$rc" -eq 2 || exit "$rc"
-          check_mutants "uggla-sandbox/002"
-          rc=0; cargo mutants -p uggla-llm -f residency.rs --test-tool=nextest || rc=$?
-          test "$rc" -eq 0 -o "$rc" -eq 2 || exit "$rc"
-          check_mutants "uggla-llm/residency.rs"
-          for crate in uggla-vault uggla-approvals uggla-receipts uggla-memory uggla-skills uggla-teach; do
-            rc=0; cargo mutants -p "$crate" --test-tool=nextest || rc=$?
-            test "$rc" -eq 0 -o "$rc" -eq 2 || exit "$rc"
-            check_mutants "$crate"
-          done
-          rc=0; cargo mutants -p uggla-scheduler -f cron.rs -f routine.rs -f triggers/webhook.rs --test-tool=nextest || rc=$?
-          test "$rc" -eq 0 -o "$rc" -eq 2 || exit "$rc"
-          check_mutants "uggla-scheduler/006"
-          rc=0; cargo mutants -p uggla-tools -f tokenize.rs --test-tool=nextest || rc=$?
-          test "$rc" -eq 0 -o "$rc" -eq 2 || exit "$rc"
-          check_mutants "uggla-tools/tokenize.rs"
-          for crate in uggla-desktop uggla-stt uggla-import uggla-redactor; do
-            rc=0; cargo mutants -p "$crate" --test-tool=nextest || rc=$?
-            test "$rc" -eq 0 -o "$rc" -eq 2 || exit "$rc"
-            check_mutants "$crate"
-          done
-          rc=0; cargo mutants -p uggla-sandbox -f guest_catalog.rs --test-tool=nextest || rc=$?
-          test "$rc" -eq 0 -o "$rc" -eq 2 || exit "$rc"
-          check_mutants "uggla-sandbox/guest_catalog.rs"
+          ' "$NAME"
 
   nightly-fuzz:
     name: Extended Fuzz (1h budget)
@@ -253,7 +266,7 @@ jobs:
         run: pnpm exec vitest run src/__tests__/fuzz/fuzzTargets.test.ts src/__tests__/props/invariants.prop.test.ts src/components/__tests__/SafeMarkdown.test.tsx src/api/__tests__/eventReducer.test.ts src/security/csp.test.ts src/security/canary.test.ts
       - name: Stryker mutation testing gate (>=70% break on reducers/sanitizers/security)
         working-directory: apps/web
-        run: pnpm dlx --package=@stryker-mutator/core --package=@stryker-mutator/vitest-runner stryker run stryker.config.mjs
+        run: pnpm exec stryker run stryker.config.mjs
 
   web-deferred-tracks:
     name: 004 Deferred Tracks (External WCAG 2.2 AA Audit & Localisation QA) [@chirag2793]

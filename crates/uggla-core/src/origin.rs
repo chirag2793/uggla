@@ -185,4 +185,26 @@ mod tests {
         assert!(!origin_matches("not-a-url", "https://app.example.com"));
         assert!(!origin_matches("https://app.example.com", "not-a-url"));
     }
+
+    /// Each of these is also refused further on for some inputs, so the errors are checked.
+    #[test]
+    fn each_early_check_rejects_on_its_own() {
+        assert!(matches!(
+            normalize_origin("https://bad host.example.com"),
+            Err(OriginError::InvalidUrl(reason)) if reason.contains("control chars")
+        ));
+        // Nothing after the URL parser would refuse these two.
+        for raw in ["https://@example.com", "https://example.com\\path"] {
+            assert_eq!(
+                normalize_origin(raw),
+                Err(OriginError::UserinfoForbidden),
+                "{raw}"
+            );
+        }
+        // Without `//` the authority check does not run.
+        assert_eq!(
+            normalize_origin("https:user@example.com"),
+            Err(OriginError::UserinfoForbidden)
+        );
+    }
 }

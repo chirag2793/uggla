@@ -106,3 +106,24 @@ describe("validateUrlHasNoTokens", () => {
     });
   });
 });
+
+describe("tokens hidden by encoding", () => {
+  it("rejects a percent-encoded token name wherever it sits in the fragment", () => {
+    expect(validateUrlHasNoTokens("/#%74oken=abc")).toBe(false);
+    expect(validateUrlHasNoTokens("/#/callback?%74oken=abc")).toBe(false);
+    expect(validateUrlHasNoTokens("/#state=ok&%74oken=abc")).toBe(false);
+  });
+
+  it("rejects a password given without a user name", () => {
+    expect(validateUrlHasNoTokens("https://:secret@app.uggla.dev/")).toBe(false);
+  });
+});
+
+describe("parseCspDirectives spacing", () => {
+  it("treats any run of white space as one separator", () => {
+    expect(parseCspDirectives("  img-src   'self' \n data:  ;script-src\t'self'")).toEqual({
+      "img-src": ["'self'", "data:"],
+      "script-src": ["'self'"],
+    });
+  });
+});

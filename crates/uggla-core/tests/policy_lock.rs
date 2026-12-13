@@ -104,3 +104,20 @@ fn edition_and_opaque_ids_work_as_expected() {
     assert_eq!(sbx.to_string(), u.to_string());
     assert_ne!(SandboxId::default().as_uuid(), Uuid::nil());
 }
+
+#[test]
+fn surfaces_keep_their_database_names() {
+    for (surface, name) in [
+        (Surface::LocalPc, "local_pc"),
+        (Surface::ChromeExt, "chrome_ext"),
+        (Surface::WindowsGuest, "windows_guest"),
+        (Surface::MacosGuest, "macos_guest"),
+        (Surface::GuestGpu, "guest_gpu"),
+    ] {
+        assert_eq!(surface.as_db_str(), Some(name));
+        assert_eq!(Surface::from_db_str(name), Some(surface));
+    }
+    assert_eq!(Surface::UnverifiedMarketplace.as_db_str(), None);
+    assert_eq!(Surface::CloudStt.as_db_str(), None);
+    assert_eq!(Surface::from_db_str("cloud_stt"), None);
+}
