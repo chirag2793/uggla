@@ -1,5 +1,5 @@
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -9,9 +9,10 @@ use uggla_approvals::policy::{
 use uggla_core::{ActorId, Edition, OrgId, SubjectId};
 use uggla_llm::{ToolCall, ToolDefinition};
 use uggla_mcp::{
-    AuthKind, ClassifiedToolRisk, Connector, ConnectorContext, ConnectorManifest,
-    ConnectorRateLimiter, McpError, RateLimitKey, authorize_and_audit_tool_call,
-    classify_tool_risk, load_oauth_tokens, refresh_oauth_token, sanitize_tool_description,
+    AuthKind, ClassifiedToolRisk, Connector, ConnectorContext, ConnectorEgressGuard,
+    ConnectorManifest, ConnectorRateLimiter, McpError, RateLimitKey, RemoteMcpConnector,
+    authorize_and_audit_tool_call, classify_tool_risk, load_oauth_tokens, refresh_oauth_token,
+    sanitize_tool_description,
 };
 use uggla_search::{SearchQuery, SwappableSearchRegistry};
 use uggla_store::{
@@ -95,10 +96,14 @@ pub enum ConnectorAuthOutcome {
 #[derive(Clone)]
 pub struct ConnectorDispatchContext {
     pub connectors: HashMap<String, Arc<dyn Connector>>,
+    /// Servers the owner added while the process runs, by connector id.
+    added: Arc<RwLock<HashMap<String, Arc<dyn Connector>>>>,
     pub rate_limiter: Arc<ConnectorRateLimiter>,
     pub vault: Option<Arc<VaultService>>,
     pub edition: Edition,
     pub search_registry: Option<Arc<SwappableSearchRegistry>>,
+    /// Lets added servers be on this machine. Only tests set it.
+    allow_loopback_for_test: bool,
     /// Calls that ran past the wait and carry on in the background.
     pub background: Arc<crate::background_calls::BackgroundCalls>,
 }
@@ -108,6 +113,8 @@ impl ConnectorDispatchContext {
     pub fn new(edition: Edition, rate_limiter: Arc<ConnectorRateLimiter>) -> Self {
         Self {
             connectors: HashMap::new(),
+            added: Arc::default(),
+            allow_loopback_for_test: false,
             rate_limiter,
             vault: None,
             edition,
@@ -140,14 +147,83 @@ impl ConnectorDispatchContext {
             .insert(connector.id().to_string(), connector);
     }
 
+    /// Opt-in for tests against a server on `127.0.0.1`.
+    #[must_use]
+    pub fn with_loopback_servers_for_test(mut self) -> Self {
+        self.allow_loopback_for_test = true;
+        self
+    }
+
+    /// The egress rule for a server the owner added.
+    pub fn server_egress(&self, url: &str) -> Result<ConnectorEgressGuard, McpError> {
+        Ok(uggla_mcp::custom::egress_for(url)?
+            .with_allow_loopback_for_test(self.allow_loopback_for_test))
+    }
+
+    fn connector(&self, id: &str) -> Option<Arc<dyn Connector>> {
+        self.connectors.get(id).cloned().or_else(|| {
+            let added = self.added.read().unwrap_or_else(PoisonError::into_inner);
+            added.get(id).cloned()
+        })
+    }
+
+    /// Built-in connectors and the servers the owner added, in id order.
+    fn all_connectors(&self) -> BTreeMap<String, Arc<dyn Connector>> {
+        let added = self.added.read().unwrap_or_else(PoisonError::into_inner);
+        added
+            .iter()
+            .chain(&self.connectors)
+            .map(|(id, c)| (id.clone(), Arc::clone(c)))
+            .collect()
+    }
+
+    /// Makes the servers this organisation added callable, from their pinned tool lists.
+    /// Only the local edition serves them.
+    pub async fn load_added_servers(&self, scope: &dyn OrgScope) -> Result<(), AgentError> {
+        if self.edition != Edition::Local {
+            return Ok(());
+        }
+        for install in scope.connector_installs().list_installs().await? {
+            if install.state == ConnectorInstallState::Disabled {
+                continue;
+            }
+            let Some(listing) = scope
+                .connectors_catalog()
+                .get_listing(install.listing_id)
+                .await?
+            else {
+                continue;
+            };
+            if !uggla_mcp::is_owner_added(&listing) {
+                continue;
+            }
+            let connector = serde_json::from_value::<ConnectorManifest>(listing.manifest)
+                .map_err(|e| McpError::InvalidManifest(e.to_string()))
+                .and_then(|manifest: ConnectorManifest| {
+                    let url = manifest.transport.endpoint.clone().unwrap_or_default();
+                    let egress = self.server_egress(&url)?;
+                    Ok(RemoteMcpConnector::with_egress(manifest, egress))
+                });
+            match connector {
+                Ok(connector) => {
+                    self.added
+                        .write()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(listing.connector_id, Arc::new(connector));
+                }
+                Err(err) => {
+                    tracing::warn!(connector = %listing.connector_id, %err, "server not loaded");
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Returns sanitized, delimited `ToolDefinition`s for all registered connectors and search.
     #[must_use]
     pub fn tool_definitions(&self) -> Vec<ToolDefinition> {
         let mut defs = Vec::new();
-        let mut keys: Vec<&String> = self.connectors.keys().collect();
-        keys.sort();
-        for key in keys {
-            let conn = &self.connectors[key];
+        for conn in self.all_connectors().values() {
             for spec in conn.tools() {
                 let sanitized = sanitize_tool_description(spec.description.inner()).into_inner();
                 defs.push(ToolDefinition {
@@ -202,6 +278,7 @@ impl ConnectorDispatchContext {
         scope: &dyn OrgScope,
         bot_id: Uuid,
     ) -> Result<Vec<ToolDefinition>, AgentError> {
+        self.load_added_servers(scope).await?;
         let mut offered = Vec::new();
         for def in self.tool_definitions() {
             let Some((connector_id, tool_name)) = def.name.split_once(':') else {
@@ -217,7 +294,7 @@ impl ConnectorDispatchContext {
             else {
                 continue;
             };
-            let hint = self.connectors.get(connector_id).and_then(|c| {
+            let hint = self.connector(connector_id).and_then(|c| {
                 c.tools()
                     .into_iter()
                     .find(|t| t.name == tool_name)
@@ -249,17 +326,18 @@ impl ConnectorDispatchContext {
         if let Some((cid, tool)) = call_name
             .split_once(':')
             .or_else(|| call_name.split_once('.'))
-            && let Some(connector) = self.connectors.get(cid)
+            && let Some(connector) = self.connector(cid)
         {
             return Some(DispatchTarget::Connector {
                 connector_id: cid.to_string(),
                 tool_name: tool.to_string(),
-                connector: Arc::clone(connector),
+                connector,
             });
         }
 
+        let connectors = self.all_connectors();
         let mut matched: Option<(&str, &Arc<dyn Connector>)> = None;
-        for (cid, conn) in &self.connectors {
+        for (cid, conn) in &connectors {
             if conn.tools().iter().any(|t| t.name == call_name) {
                 if matched.is_some() {
                     matched = None;
@@ -395,6 +473,11 @@ impl ConnectorDispatchContext {
                 classified.risk_class,
             )
             .await?;
+            if uggla_mcp::is_owner_added(&listing) && classified.risk_class != RiskClass::Read {
+                return Err(AgentError::PolicyDenied(
+                    "changes through a server you added need approvals to be on".into(),
+                ));
+            }
             PolicyDecision {
                 effect: PolicyEffect::Allow,
                 risk_class: classified.risk_class,
@@ -703,7 +786,7 @@ async fn enforce_connector_invariants(
             )));
         }
     }
-    if install.trust == ConnectorTrust::Unverified {
+    if install.trust == ConnectorTrust::Unverified && !uggla_mcp::is_owner_added(listing) {
         let manifest_allows_read = manifest
             .find_tool(tool_name)
             .is_some_and(|mt| mt.risk_class == "read" && mt.read_only_hint != Some(false));

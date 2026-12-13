@@ -5,15 +5,32 @@
 # Uggla
 <p align="center">
   <a href="https://www.rust-lang.org"><img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust%20%F0%9F%A6%80-dea584?logo=rust&logoColor=white"></a>
-  <img alt="Status: under development" src="https://img.shields.io/badge/status-under%20development-orange">
+  <a href="https://github.com/chirag2793/uggla/releases/tag/v0.1.0-beta.1"><img alt="Release: v0.1.0-beta.1" src="https://img.shields.io/badge/release-v0.1.0--beta.1-orange"></a>
+  <img alt="Platform: Linux" src="https://img.shields.io/badge/platform-Linux-blue">
 </p>
+
+Created by [Chirag Panchal](https://github.com/chirag2793).
 
 **Built with Rust**: memory-safe, fast, and a good fit for a platform that has to keep secrets and sandboxes safe.
 
 > [!WARNING]
-> **Uggla is under active development.** It is not released yet. Interfaces, specs and behaviour will change, and nothing here is ready for production use.
+> **Uggla is in beta.** The first public beta, [v0.1.0-beta.1](https://github.com/chirag2793/uggla/releases/tag/v0.1.0-beta.1), is for Linux. **Windows and macOS apps will come in a future release.** Interfaces and behaviour will change, there has been no independent security review, and it is not ready for production use.
 
-A Rust design for AI coworkers with their own sandboxed computers, shipped as a hosted multi-tenant service and as self-hosted native installers. Chirag decided that v0.1.0 is the full public release of every planned capability, with one confirmed exception: LLM provider subscription sign-in and partnerships stay after v0.1.0. iOS and Android apps are in v0.1.0 as well. Revised 4 Dec 2026 (Stockholm time).
+## Get the beta
+
+| System | Download | Status |
+| --- | --- | --- |
+| Debian 13+, Ubuntu 24.04+ (x86-64) | `.deb`, with an entry in the applications menu | Available now |
+| Other Linux that new (x86-64) | `.tar.gz` | Available now |
+| Windows | App and installer | Future release |
+| macOS | App and installer | Future release |
+| iOS, Android | Mobile apps | Future release |
+
+Download from [GitHub Releases](https://github.com/chirag2793/uggla/releases), then follow the [beta guide](docs/beta.md) to install it, add your model provider's API key and give bots their own computers (needs Docker or Podman). The guide also lists what does not work yet and how to report a problem.
+
+The rest of this page is the design and plan for the full v0.1.0. Much of it is not in the beta.
+
+A Rust design for AI coworkers with their own sandboxed computers, shipped as a hosted multi-tenant service and as self-hosted native installers. v0.1.0 is the full public release of every planned capability, with one confirmed exception: LLM provider subscription sign-in and partnerships stay after v0.1.0. iOS and Android apps are in v0.1.0 as well. Revised 4 Dec 2026 (Stockholm time).
 
 ## See Uggla in Action
 
@@ -31,6 +48,7 @@ A bot runs shell commands and browses the web on its own computer while you watc
 
 ## Table of contents
 
+- [Get the beta](#get-the-beta)
 - [See Uggla in Action](#see-uggla-in-action)
 - [Product & v0.1.0 scope](#product--v010-scope)
 - [Recommendations at a glance](#recommendations-at-a-glance)
@@ -64,11 +82,11 @@ A bot runs shell commands and browses the web on its own computer while you watc
 
 > **Confirmed exception**
 >
-> v0.1.0 includes every capability that was previously staged after the first cut, with one exception Chirag already decided: LLM providers connect by API key only. The usage UI shows only usage tracked through Uggla plus provider-reported API limits. Subscription sign-in and provider partnerships stay after v0.1.0, and only where a provider officially allows them. Anthropic does not allow Claude subscription sign-in in third-party apps, so that remains out.
+> v0.1.0 includes every capability that was previously staged after the first cut, with one exception already decided: LLM providers connect by API key only. The usage UI shows only usage tracked through Uggla plus provider-reported API limits. Subscription sign-in and provider partnerships stay after v0.1.0, and only where a provider officially allows them. Anthropic does not allow Claude subscription sign-in in third-party apps, so that remains out.
 
 Uggla is an AI-coworker platform: each bot owns a persistent sandboxed computer (desktop and browser), talks to its human in chat or by voice, runs routines on a schedule or on events, remembers facts, maintains an opt-in wiki, loads reusable skills, calls external systems through MCP connectors, uses saved logins without ever showing them to the model, and must ask a human before doing anything risky. The backend is Rust. It ships two ways from one codebase: a hosted public multi-tenant service, and self-hosted native installers (.exe, .dmg, .deb, .tar.gz), plus iOS and Android apps in v0.1.0. Everything here is an original design; public projects were used only as general inspiration.
 
-Chirag decided that v0.1.0 is one public release of the full product, not a thin MVP. The stages below are internal build stages and dogfood or alpha checkpoints, not public version numbers.
+v0.1.0 is one public release of the full product, not a thin MVP. The stages below are internal build stages and dogfood or alpha checkpoints, not public version numbers.
 
 | Capability | Build stage | First internal checkpoint |
 | --- | --- | --- |
@@ -410,7 +428,7 @@ These were previously out of scope and now ship in v0.1.0. Designs are original.
 
 ## Mobile apps (iOS & Android)
 
-Chirag added iOS and Android, and they are in v0.1.0 along with the rest of the full-scope release. The apps are companions: the bot's computer still runs on a hosted or self-hosted machine, and the phone is for chat, approvals, live view and take-control, not for running the sandbox.
+iOS and Android are in v0.1.0 along with the rest of the full-scope release. The apps are companions: the bot's computer still runs on a hosted or self-hosted machine, and the phone is for chat, approvals, live view and take-control, not for running the sandbox.
 
 | Stack | Reuse with web and desktop | Maturity | Live screen streaming | Push and background | Verdict |
 | --- | --- | --- | --- | --- | --- |
@@ -618,7 +636,7 @@ Specs are built in this order, which differs from their numbers. Stages, launch 
 
 ## If we need to cut
 
-This is a recommendation only. It does not change Chirag's decision that v0.1.0 includes the full scope (except subscription sign-in). If the hard gates or the calendar are at risk, these items could slip to a v0.1.x with the least damage to the core product, in this order:
+This is a recommendation only. It does not change the decision that v0.1.0 includes the full scope (except subscription sign-in). If the hard gates or the calendar are at risk, these items could slip to a v0.1.x with the least damage to the core product, in this order:
 
 1. Windows and macOS guest desktops — the Linux guest already runs on all three host OSes; native guests are a large extra support surface.
 2. Guest GPU passthrough — keep host-side GPU for STT and local models; defer in-sandbox GPUs.

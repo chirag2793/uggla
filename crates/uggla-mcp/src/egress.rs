@@ -178,17 +178,18 @@ impl ConnectorEgressGuard {
             .map_err(|e| McpError::Transport(format!("failed to build http client: {e}")))
     }
 
-    /// Validates `raw_url` and builds a `reqwest::Client` pinned to the first validated IP
-    /// address to prevent DNS rebinding (TOCTOU) between validation and TCP connect.
+    /// Validates `raw_url` and builds a `reqwest::Client` pinned to the validated IP
+    /// addresses to prevent DNS rebinding (TOCTOU) between validation and TCP connect. All of
+    /// them are pinned, so a computer without IPv6 still reaches a host that lists IPv6 first.
     pub async fn build_pinned_client_for_url(
         &self,
         raw_url: &str,
         resolver: &dyn DnsResolver,
     ) -> Result<(Url, reqwest::Client), McpError> {
         let (parsed, ips) = self.validate_url_with_resolver(raw_url, resolver).await?;
-        let ip = *ips
-            .first()
-            .ok_or_else(|| McpError::EgressDenied("no validated ip returned".into()))?;
+        if ips.is_empty() {
+            return Err(McpError::EgressDenied("no validated ip returned".into()));
+        }
         let host = parsed
             .host_str()
             .ok_or_else(|| McpError::EgressDenied("url missing host".into()))?;
@@ -203,11 +204,57 @@ impl ConnectorEgressGuard {
             .use_preconfigured_tls(tls_cfg)
             .redirect(Policy::none());
         if host.parse::<IpAddr>().is_err() {
-            builder = builder.resolve(host, SocketAddr::new(ip, port));
+            let addrs: Vec<_> = ips.iter().map(|ip| SocketAddr::new(*ip, port)).collect();
+            builder = builder.resolve_to_addrs(host, &addrs);
         }
         let client = builder
             .build()
             .map_err(|e| McpError::Transport(format!("failed to build pinned http client: {e}")))?;
         Ok((parsed, client))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use async_trait::async_trait;
+    use uggla_sandbox::egress::EgressError;
+
+    use super::*;
+
+    /// Lists an address nothing listens on before the one that works.
+    struct TwoAddresses;
+
+    #[async_trait]
+    impl DnsResolver for TwoAddresses {
+        async fn resolve(&self, _host: &str) -> Result<Vec<IpAddr>, EgressError> {
+            Ok(vec![
+                IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+            ])
+        }
+    }
+
+    #[tokio::test]
+    async fn the_pinned_client_falls_back_to_the_next_validated_address() {
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "https://two.test:{}/",
+            listener.local_addr().unwrap().port()
+        );
+        let guard =
+            ConnectorEgressGuard::new(vec!["two.test".into()]).with_allow_loopback_for_test(true);
+        let (url, client) = guard
+            .build_pinned_client_for_url(&url, &TwoAddresses)
+            .await
+            .unwrap();
+        // The request fails at TLS (nothing speaks it here); reaching the listener is the point.
+        let request = tokio::spawn(async move { client.get(url).send().await });
+        tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept())
+            .await
+            .expect("the second address was never tried")
+            .unwrap();
+        request.abort();
     }
 }

@@ -4061,6 +4061,13 @@
           "connector_id": {
             "type": "string"
           },
+          "name": {
+            "type": "string",
+            "description": "The name the owner gave a server they added"
+          },
+          "added_by_you": {
+            "type": "boolean"
+          },
           "version": {
             "type": "string"
           },

@@ -84,6 +84,15 @@ export type ConnectorTrust = Schemas["ConnectorTrust"];
 export type ConnectorInstallState = Schemas["ConnectorInstallState"];
 export type ConnectorReviewStatus = Schemas["ConnectorReviewStatus"];
 export type ConnectorListingView = Schemas["ConnectorListingView"];
+
+/** An MCP server added by URL, as returned by `/v1/mcp-servers`. */
+export interface McpServerView {
+  readonly install_id: string;
+  readonly connector_id: string;
+  readonly tools: readonly { name: string; description: string; read_only: boolean }[];
+  /** Tools added or changed by a refresh. */
+  readonly changed: readonly string[];
+}
 export type ModelsView = Schemas["ModelsView"];
 export type ModelInfo = Schemas["ModelInfo"];
 export type OAuthStartReq = Schemas["OAuthStartReq"];

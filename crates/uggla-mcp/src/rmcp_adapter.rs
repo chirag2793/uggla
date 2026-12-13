@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rmcp::model::{CallToolRequestParams, CallToolResult, Tool as RmcpTool};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResult, ClientConfig, ProtocolVersion, Tool as RmcpTool,
+};
 use rmcp::service::{RoleClient, RunningService, serve_client};
 use rmcp::transport::IntoTransport;
 use rmcp::transport::streamable_http_client::{
@@ -25,6 +27,14 @@ use crate::sanitize::sanitize_tool_description;
 /// Default maximum serialized bytes preserved per MCP tool output (256 KiB).
 pub const DEFAULT_MAX_TOOL_OUTPUT_BYTES: usize = 256 * 1024;
 
+/// Asks for the newest protocol version that starts with `initialize`. The library's default
+/// is newer than that handshake allows, and servers refuse it.
+fn client_config() -> ClientConfig {
+    let mut config = ClientConfig::default();
+    config.protocol_version = ProtocolVersion::LATEST_WITH_INITIALIZE;
+    config
+}
+
 struct AdapterToolEntry {
     spec: ToolSpec,
     validator: Option<jsonschema::Validator>,
@@ -33,7 +43,7 @@ struct AdapterToolEntry {
 /// Wraps a running `rmcp` client session behind the [`Connector`] trait (`FR-001`).
 pub struct RmcpConnectorAdapter {
     id: String,
-    service: Mutex<RunningService<RoleClient, ()>>,
+    service: Mutex<RunningService<RoleClient, ClientConfig>>,
     tools: Vec<ToolSpec>,
     tool_index: HashMap<String, AdapterToolEntry>,
     max_output_bytes: usize,
@@ -53,7 +63,7 @@ impl RmcpConnectorAdapter {
         T: IntoTransport<RoleClient, E, A>,
         E: std::error::Error + Send + Sync + 'static,
     {
-        let service = serve_client((), transport)
+        let service = serve_client(client_config(), transport)
             .await
             .map_err(|e| McpError::Transport(format!("rmcp client initialize failed: {e}")))?;
 
@@ -94,7 +104,7 @@ impl RmcpConnectorAdapter {
         id: impl Into<String>,
         manifest: Option<&ConnectorManifest>,
         trust: ConnectorTrust,
-        service: RunningService<RoleClient, ()>,
+        service: RunningService<RoleClient, ClientConfig>,
         raw_tools: Vec<RmcpTool>,
     ) -> Result<Self, McpError> {
         let mut specs = Vec::with_capacity(raw_tools.len());

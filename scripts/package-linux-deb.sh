@@ -232,7 +232,9 @@ exit 0
 EOF
 chmod 0755 "$PKG/DEBIAN/postinst" "$PKG/DEBIAN/prerm" "$PKG/DEBIAN/postrm"
 
-OUT_DEB="$OUT_DIR/uggla_${DEB_VERSION}_${ARCH}.deb"
+# The file name keeps the SemVer "-": GitHub renames "~" in release assets, which breaks
+# `sha256sum -c` because the .sha256 file still names the old one.
+OUT_DEB="$OUT_DIR/uggla_${VERSION}_${ARCH}.deb"
 dpkg-deb --build --root-owner-group -Zxz "$PKG" "$OUT_DEB" >&2
 (cd "$OUT_DIR" && sha256sum "$(basename "$OUT_DEB")" > "$(basename "$OUT_DEB").sha256")
 if [[ "$UNSIGNED" != "1" ]]; then

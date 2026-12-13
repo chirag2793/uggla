@@ -225,6 +225,17 @@ describe("chat-first workspace (US9)", () => {
     });
   });
 
+  it("says a denied approval was denied", async () => {
+    const user = userEvent.setup();
+    const { requests } = renderApp();
+    const region = await screen.findByRole("region", { name: "Waiting for your approval" });
+    await user.click(within(region).getByRole("button", { name: "Deny" }));
+    expect(await screen.findByText(/denied\. nothing was done/i)).toBeInTheDocument();
+    expect(screen.queryByText(/approved\. reference/i)).not.toBeInTheDocument();
+    const decide = requests.find((r) => r.url.endsWith("/decide"));
+    expect(JSON.parse(decide?.body ?? "{}")).toMatchObject({ approve: false });
+  });
+
   it("hides approvals that belong to another session", async () => {
     const { requests } = renderApp("sess-other");
     await waitFor(() => {

@@ -214,9 +214,9 @@ fn the_deb_installs_the_server_web_app_and_a_hardened_unit() {
     .env("UGGLA_DEB_ARCH", "amd64")
     .env("UGGLA_BIN_SOURCE", &bins)
     .env("UGGLA_WEB_DIST", &web)));
-    let deb = out.join("uggla_0.1.0~beta.1_amd64.deb");
+    let deb = out.join("uggla_0.1.0-beta.1_amd64.deb");
     assert!(deb.exists(), "no {}", deb.display());
-    assert!(out.join("uggla_0.1.0~beta.1_amd64.deb.sha256").exists());
+    assert!(out.join("uggla_0.1.0-beta.1_amd64.deb.sha256").exists());
 
     let field = |name: &str| {
         let o = Command::new("dpkg-deb")

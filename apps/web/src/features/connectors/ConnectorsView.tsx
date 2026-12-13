@@ -27,9 +27,11 @@ import {
 } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
+import { AddServerDialog } from "./AddServerDialog";
 import {
   CONNECTOR_CATEGORIES,
   type ConnectorCategory,
+  type ConnectorInfo,
   ConnectorLogo,
   connectorInfo,
 } from "./catalog";
@@ -79,7 +81,7 @@ function badgeVariantForInstallState(state: ConnectorInstallState): BadgeVariant
 }
 
 export function ConnectorsView(): React.ReactElement {
-  const { api, policyLock, timeZone } = useUgglaApp();
+  const { api, policyLock, timeZone, session } = useUgglaApp();
   const intl = useIntl();
 
   const connectorsQuery = useQuery({
@@ -107,6 +109,20 @@ export function ConnectorsView(): React.ReactElement {
   const [actionError, setActionError] = React.useState<string | null>(null);
 
   const requireVerifiedMarketplace = policyLock?.lock.require_verified_marketplace === true;
+  const [adding, setAdding] = React.useState(false);
+
+  /** Display details; a server the owner added goes by the name they gave it. */
+  const describe = (connector: ConnectorListingView): ConnectorInfo =>
+    connector.added_by_you
+      ? {
+          name: connector.name ?? connector.connector_id,
+          description: intl.formatMessage({
+            id: "connectors.addedDescription",
+            defaultMessage: "Your own MCP server",
+          }),
+          category: "Developer tools",
+        }
+      : connectorInfo(connector.connector_id);
 
   const marketplaceLock: EnterprisePolicyLock = {
     policyId: "require_verified_marketplace",
@@ -206,16 +222,55 @@ export function ConnectorsView(): React.ReactElement {
     },
   });
 
+  const refreshServerMutation = useMutation({
+    mutationFn: (installId: string) => api.refreshMcpServer(installId),
+    onSuccess: (server) => {
+      setActionError(null);
+      setOpenId(null);
+      setStatusBanner(
+        intl.formatMessage(
+          {
+            id: "connectors.serverRefreshed",
+            defaultMessage:
+              "{count, plural, =0 {No tools changed.} one {# tool accepted as changed.} other {# tools accepted as changed.}}",
+          },
+          { count: server.changed.length },
+        ),
+      );
+      void connectorsQuery.refetch();
+    },
+    onError: (err: unknown) => {
+      setOpenId(null);
+      setActionError(err instanceof Error ? err.message : String(err));
+    },
+  });
+
+  const removeServerMutation = useMutation({
+    mutationFn: (installId: string) => api.removeConnector(installId),
+    onSuccess: () => {
+      setActionError(null);
+      setOpenId(null);
+      void connectorsQuery.refetch();
+    },
+    onError: (err: unknown) => {
+      setOpenId(null);
+      setActionError(err instanceof Error ? err.message : String(err));
+    },
+  });
+
   const bots = botsQuery.data ?? [];
   const botOptions: SelectOption[] = bots.map((bot) => ({ value: bot.id, label: bot.name }));
 
   const connectors = connectorsQuery.data ?? [];
   const loadError = connectorsQuery.error;
-  const connectedCount = connectors.filter((c) => c.install_state === "connected").length;
+  // A server added without a token needs no sign-in, so "installed" already works.
+  const isLive = (c: ConnectorListingView): boolean =>
+    c.install_state === "connected" || (c.added_by_you === true && c.install_state === "installed");
+  const connectedCount = connectors.filter(isLive).length;
 
   const needle = query.trim().toLowerCase();
   const visible = connectors.filter((c) => {
-    const info = connectorInfo(c.connector_id);
+    const info = describe(c);
     if (category !== "all" && info.category !== category) {
       return false;
     }
@@ -226,11 +281,11 @@ export function ConnectorsView(): React.ReactElement {
       c.connector_id.toLowerCase().includes(needle)
     );
   });
-  const shown = connectedOnly ? visible.filter((c) => c.install_state === "connected") : visible;
+  const shown = connectedOnly ? visible.filter(isLive) : visible;
   // One section per category, in a fixed order, so the page reads like a directory.
   const sections = CONNECTOR_CATEGORIES.map((name) => ({
     name,
-    items: shown.filter((c) => connectorInfo(c.connector_id).category === name),
+    items: shown.filter((c) => describe(c).category === name),
   })).filter((section) => section.items.length > 0);
 
   // An app that has just become connected gets a short celebration on its card.
@@ -271,10 +326,10 @@ export function ConnectorsView(): React.ReactElement {
   };
 
   const renderCard = (connector: ConnectorListingView): React.ReactElement => {
-    const info = connectorInfo(connector.connector_id);
+    const info = describe(connector);
     const isVerified = connector.trust === "verified";
     const isLockedByPolicy = requireVerifiedMarketplace && !isVerified;
-    const isConnected = connector.install_state === "connected";
+    const isConnected = isLive(connector);
     return (
       <article
         key={connector.id}
@@ -327,7 +382,7 @@ export function ConnectorsView(): React.ReactElement {
   };
 
   const renderDialog = (connector: ConnectorListingView): React.ReactElement => {
-    const info = connectorInfo(connector.connector_id);
+    const info = describe(connector);
     const isVerified = connector.trust === "verified";
     const isLockedByPolicy = requireVerifiedMarketplace && !isVerified;
     const effectiveBotId =
@@ -409,81 +464,111 @@ export function ConnectorsView(): React.ReactElement {
               </Banner>
             ) : null}
 
-            <div className="cluster">
-              <span>
-                <FormattedMessage
-                  id="connectors.permissionsHeading"
-                  defaultMessage="Permissions:"
-                />
-              </span>
-              {connector.permissions.length > 0 ? (
-                connector.permissions.map((perm) => (
-                  <Badge key={perm} variant="neutral">
-                    {perm}
-                  </Badge>
-                ))
-              ) : (
-                <span>
-                  <FormattedMessage id="connectors.noPermissions" defaultMessage="None" />
-                </span>
-              )}
-            </div>
-
-            <section className="connector-dialog__section">
-              <h4>
-                <FormattedMessage
-                  id="connectors.signInHeading"
-                  defaultMessage="Sign in with your own OAuth app"
-                />
-              </h4>
-              <OAuthSetupGuide
-                connectorId={connector.connector_id}
-                onUseBundled={() => {
-                  oauthMutation.mutate({ connector, clientId: "", clientSecret: "" });
-                }}
-              />
+            {connector.added_by_you ? null : (
               <div className="cluster">
-                <Input
-                  label={intl.formatMessage({
-                    id: "connectors.oauthClientId",
-                    defaultMessage: "OAuth client ID",
-                  })}
-                  value={clientId}
-                  disabled={isLockedByPolicy}
-                  onChange={(e) => {
-                    setClientId(e.target.value);
-                  }}
-                />
-                <Input
-                  label={intl.formatMessage({
-                    id: "connectors.oauthClientSecret",
-                    defaultMessage: "Client secret (if required)",
-                  })}
-                  type="password"
-                  autoComplete="off"
-                  value={clientSecret}
-                  disabled={isLockedByPolicy}
-                  onChange={(e) => {
-                    setClientSecret(e.target.value);
-                  }}
-                />
-                <Button
-                  variant="primary"
-                  disabled={clientId.trim().length === 0 || oauthMutation.isPending}
-                  onClick={() => {
-                    if (clientId.trim().length > 0) {
-                      oauthMutation.mutate({
-                        connector,
-                        clientId: clientId.trim(),
-                        clientSecret: clientSecret.trim(),
-                      });
-                    }
-                  }}
-                >
-                  <FormattedMessage id="connectors.oauthConnect" defaultMessage="Connect" />
-                </Button>
+                <span>
+                  <FormattedMessage
+                    id="connectors.permissionsHeading"
+                    defaultMessage="Permissions:"
+                  />
+                </span>
+                {connector.permissions.length > 0 ? (
+                  connector.permissions.map((perm) => (
+                    <Badge key={perm} variant="neutral">
+                      {perm}
+                    </Badge>
+                  ))
+                ) : (
+                  <span>
+                    <FormattedMessage id="connectors.noPermissions" defaultMessage="None" />
+                  </span>
+                )}
               </div>
-            </section>
+            )}
+
+            {connector.added_by_you && connector.install_id ? (
+              <section className="connector-dialog__section">
+                <p className="ui-field__hint">{connector.tools.join(", ")}</p>
+                <div className="cluster">
+                  <Button
+                    variant="secondary"
+                    disabled={refreshServerMutation.isPending}
+                    onClick={() => {
+                      refreshServerMutation.mutate(connector.install_id ?? "");
+                    }}
+                  >
+                    <FormattedMessage id="connectors.refreshTools" defaultMessage="Refresh tools" />
+                  </Button>
+                  <Button
+                    variant="danger"
+                    disabled={removeServerMutation.isPending}
+                    onClick={() => {
+                      removeServerMutation.mutate(connector.install_id ?? "");
+                    }}
+                  >
+                    <FormattedMessage id="connectors.removeServer" defaultMessage="Remove server" />
+                  </Button>
+                </div>
+              </section>
+            ) : null}
+
+            {connector.added_by_you ? null : (
+              <section className="connector-dialog__section">
+                <h4>
+                  <FormattedMessage
+                    id="connectors.signInHeading"
+                    defaultMessage="Sign in with your own OAuth app"
+                  />
+                </h4>
+                <OAuthSetupGuide
+                  connectorId={connector.connector_id}
+                  onUseBundled={() => {
+                    oauthMutation.mutate({ connector, clientId: "", clientSecret: "" });
+                  }}
+                />
+                <div className="cluster">
+                  <Input
+                    label={intl.formatMessage({
+                      id: "connectors.oauthClientId",
+                      defaultMessage: "OAuth client ID",
+                    })}
+                    value={clientId}
+                    disabled={isLockedByPolicy}
+                    onChange={(e) => {
+                      setClientId(e.target.value);
+                    }}
+                  />
+                  <Input
+                    label={intl.formatMessage({
+                      id: "connectors.oauthClientSecret",
+                      defaultMessage: "Client secret (if required)",
+                    })}
+                    type="password"
+                    autoComplete="off"
+                    value={clientSecret}
+                    disabled={isLockedByPolicy}
+                    onChange={(e) => {
+                      setClientSecret(e.target.value);
+                    }}
+                  />
+                  <Button
+                    variant="primary"
+                    disabled={clientId.trim().length === 0 || oauthMutation.isPending}
+                    onClick={() => {
+                      if (clientId.trim().length > 0) {
+                        oauthMutation.mutate({
+                          connector,
+                          clientId: clientId.trim(),
+                          clientSecret: clientSecret.trim(),
+                        });
+                      }
+                    }}
+                  >
+                    <FormattedMessage id="connectors.oauthConnect" defaultMessage="Connect" />
+                  </Button>
+                </div>
+              </section>
+            )}
 
             <section className="connector-dialog__section">
               <h4>
@@ -604,7 +689,41 @@ export function ConnectorsView(): React.ReactElement {
             values={{ count: connectedCount }}
           />
         </span>
+        {session?.edition === "local" && !requireVerifiedMarketplace ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setAdding(true);
+            }}
+          >
+            <FormattedMessage id="connectors.addServer" defaultMessage="Add your own server" />
+          </Button>
+        ) : null}
       </header>
+
+      {adding ? (
+        <AddServerDialog
+          onClose={() => {
+            setAdding(false);
+          }}
+          onAdded={(server, name) => {
+            setAdding(false);
+            setActionError(null);
+            setStatusBanner(
+              intl.formatMessage(
+                {
+                  id: "connectors.serverAdded",
+                  defaultMessage:
+                    "Added {name} with {count, plural, one {# tool} other {# tools}}. Give a bot access to use it.",
+                },
+                { name, count: server.tools.length },
+              ),
+            );
+            void connectorsQuery.refetch();
+          }}
+        />
+      ) : null}
 
       {requireVerifiedMarketplace ? (
         <Banner

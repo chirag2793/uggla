@@ -103,7 +103,7 @@ export function CoworkerTab({ botId }: { readonly botId: string }): React.ReactE
         />
         <Input
           label="Escalates to"
-          placeholder="Chirag, or the bot Atlas"
+          placeholder="Alex, or the bot Atlas"
           value={role.escalate_to}
           onChange={(e) => {
             setRole({ ...role, escalate_to: e.target.value });
