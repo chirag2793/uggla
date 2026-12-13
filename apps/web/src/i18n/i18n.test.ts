@@ -103,6 +103,8 @@ const SAMPLE_ICU_VALUES: Readonly<
   timeZone: "UTC",
   locale: "en",
   app: "github",
+  description: "every weekday at 9am",
+  lead: "Researcher",
 };
 
 function hasBalancedBraces(template: string): boolean {

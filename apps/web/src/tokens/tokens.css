@@ -381,7 +381,22 @@ body {
   flex: 1;
   flex-direction: column;
   gap: var(--space-2);
-  min-height: 8rem;
+  /* Enough to show a few conversations; on a short window the whole menu scrolls instead. */
+  min-height: 18rem;
+  /* Many groups can still need more than that: scroll here rather than spill over the
+     navigation links below, which made them unclickable. */
+  overflow-y: auto;
+}
+
+/* Not when collapsed to icons: the link tooltips have to reach outside the sidebar. */
+.app-shell:not([data-nav="collapsed"]) .app-nav__menu {
+  overflow-y: auto;
+}
+
+/* The links and footer keep their height so the menu scrolls; squeezed, the Manage links ended
+   up underneath the footer. */
+.app-nav__menu > :not(.side-chats) {
+  flex-shrink: 0;
 }
 
 .side-actions {

@@ -250,3 +250,61 @@ describe("NewRoutineForm webhook", () => {
     expect(done).toHaveBeenCalled();
   });
 });
+
+describe("WorkView actions", () => {
+  function stubbed(): UgglaApiClient {
+    const api = createApiClient({ baseUrl: "http://api.test" });
+    vi.spyOn(api, "listNotifications").mockResolvedValue([
+      {
+        id: "n1",
+        bot_name: "Atlas",
+        title: "Deployed",
+        message: "web-shop is live",
+        created_at: "2026-12-13T09:00:00Z",
+        delivered: ["app"],
+        read: false,
+      },
+    ] as never);
+    vi.spyOn(api, "listWorkItems").mockResolvedValue([
+      { id: "w1", title: "Chase the invoice", status: "open" },
+    ] as never);
+    vi.spyOn(api, "getChannels").mockResolvedValue({});
+    // The digest card on the page asks for the bots; it has its own tests.
+    vi.spyOn(api, "listBots").mockResolvedValue([]);
+    return api;
+  }
+
+  it("marks a notification read and a task done", async () => {
+    const api = stubbed();
+    const read = vi.spyOn(api, "markNotificationRead").mockResolvedValue({});
+    const update = vi.spyOn(api, "updateWorkItem").mockResolvedValue({} as never);
+    mount(api, <WorkView />);
+    await userEvent.click(await screen.findByRole("button", { name: "Mark read" }));
+    expect(read).toHaveBeenCalledWith("n1");
+    await userEvent.click(screen.getByRole("button", { name: "Mark done" }));
+    expect(update).toHaveBeenCalledWith("w1", { status: "done" });
+  });
+
+  it("saves the email channel and sends a test", async () => {
+    const api = stubbed();
+    const save = vi.spyOn(api, "putChannels").mockImplementation((s) => Promise.resolve(s));
+    vi.spyOn(api, "testNotification").mockResolvedValue({ id: "t1", delivered: ["app", "email"] });
+    mount(api, <WorkView />);
+    await userEvent.type(await screen.findByLabelText("Email SMTP host"), "localhost");
+    await userEvent.click(screen.getByRole("button", { name: "Save channels" }));
+    expect(save).toHaveBeenCalledWith({
+      email: { host: "localhost", port: 25, from: "", to: "" },
+    });
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Send a test" }));
+    expect(await screen.findByText("Test sent to: app, email")).toBeTruthy();
+  });
+
+  it("says why the channels could not be saved", async () => {
+    const api = stubbed();
+    vi.spyOn(api, "putChannels").mockRejectedValue(new Error("webhook must be https"));
+    mount(api, <WorkView />);
+    await userEvent.click(await screen.findByRole("button", { name: "Save channels" }));
+    expect(await screen.findByText("webhook must be https")).toBeTruthy();
+  });
+});
