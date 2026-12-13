@@ -39,6 +39,7 @@ import { BotAvatar } from "./BotAvatar";
 import { ConversationPanel } from "./ConversationPanel";
 import { InlineApprovals } from "./InlineApprovals";
 import { TaintBadge } from "./TaintBadge";
+import { showRunTaint } from "./taintSource";
 import { reportBusy } from "../../state/busyBots";
 import { LiveStep } from "./LiveStep";
 import {
@@ -371,7 +372,7 @@ const TimelineMessageRow = React.memo(function TimelineMessageRow({
       <article data-timeline-item="true" data-message-id={message.id} className="turn turn--note">
         <FormattedMessage
           id="chat.botReplyArrived"
-          defaultMessage="{botName} replied, so your bot is answering."
+          defaultMessage="Reply from {botName} arrived. Picking it up now."
           values={{ botName: autoReply[1] }}
         />
       </article>
@@ -512,7 +513,7 @@ const TimelineRunRow = React.memo(function TimelineRunRow({
           {!active ? <RunResults results={resultsOf(run.steps)} botId={botId} /> : null}
         </div>
         <div className="turn__meta">
-          {run.tainted ? <TaintBadge /> : null}
+          {showRunTaint(run) ? <TaintBadge /> : null}
           <span className="turn__state">
             <RunStatus state={run.state} />
           </span>
@@ -1059,6 +1060,10 @@ function ChatScreen({
   const mention = mentionQuery(draft, caret);
   // In a group's conversation only its members can be named.
   const mentionable = openGroup ? bots.filter((b) => openGroup.members.includes(b.id)) : bots;
+  // Members in the group's own order (the lead first).
+  const groupMembers = openGroup
+    ? openGroup.members.flatMap((id) => bots.filter((b) => b.id === id))
+    : [];
   const mentionBots = mention
     ? mentionMatches(mentionable, selectedBot?.id, mention.query)
     : ([] as readonly BotRecord[]);
@@ -1127,7 +1132,36 @@ function ChatScreen({
         className={`chat-main${empty ? " chat-main--empty" : ""}`}
       >
         <header className="chat-head">
-          {!empty && selectedBot ? (
+          {!empty && selectedBot && openGroup ? (
+            // A group's conversation is a chat with its lead, but the person opened the group:
+            // name the group and show who is in it.
+            <div key={openGroup.id} className="chat-head__title chat-head__title--group">
+              <span className="chat-head__avatars" aria-hidden="true">
+                {groupMembers.slice(0, 4).map((member) => (
+                  <BotAvatar
+                    key={member.id}
+                    name={member.name}
+                    config={member.config}
+                    size={22}
+                    mood={member.id === selectedBot.id ? avatarMood : "idle"}
+                  />
+                ))}
+                {groupMembers.length > 4 ? (
+                  <span className="chat-head__more">+{groupMembers.length - 4}</span>
+                ) : null}
+              </span>
+              <div className="chat-head__group-text">
+                <h1>{openGroup.name}</h1>
+                <span className="chat-head__sub">
+                  <FormattedMessage
+                    id="chat.groupMembers"
+                    defaultMessage="{count, plural, one {# bot} other {# bots}}, led by {lead}"
+                    values={{ count: groupMembers.length, lead: botName }}
+                  />
+                </span>
+              </div>
+            </div>
+          ) : !empty && selectedBot ? (
             <div key={selectedBot.id} className="chat-head__title">
               <BotAvatar name={botName} config={selectedBot.config} mood={avatarMood} />
               <h1>{botName}</h1>

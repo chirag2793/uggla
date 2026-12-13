@@ -43,7 +43,7 @@
   "bots.statusError": "Error",
   "bots.countSummary": "{count, plural, =0 {No bots} one {# bot} other {# bots}}",
   "chat.noMessages": "No messages yet",
-  "chat.botReplyArrived": "{botName} replied, so your bot is answering.",
+  "chat.botReplyArrived": "Reply from {botName} arrived. Picking it up now.",
   "chat.showEarlier": "Show {count} earlier messages",
   "chat.messages": "Messages",
   "chat.title": "Chat",
@@ -894,5 +894,6 @@
   "groups.lead": "Lead",
   "groups.needTwo": "Pick at least two bots.",
   "groups.leadNote": "{botName} leads this group.",
-  "groups.create": "Create group"
+  "groups.create": "Create group",
+  "nav.work": "Work"
 }

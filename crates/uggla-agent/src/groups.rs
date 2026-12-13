@@ -107,7 +107,26 @@ pub(crate) async fn group_note(scope: &dyn OrgScope, session_id: Uuid) -> Option
         if let Ok(Some(bot)) = scope.bots().get(*id).await
             && bot.state == BotState::Active
         {
-            names.push(bot.name);
+            let role = crate::api::role_note(&bot.config)
+                .map(|_| {
+                    let r = &bot.config["role"];
+                    let part = |k: &str, label: &str| {
+                        r.get(k)
+                            .and_then(|v| v.as_str())
+                            .filter(|t| !t.trim().is_empty())
+                            .map(|t| format!("{label} {}", t.trim()))
+                    };
+                    [part("job", "job:"), part("owns", "owns:")]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                })
+                .filter(|t| !t.is_empty());
+            names.push(match role {
+                Some(r) => format!("{} ({r})", bot.name),
+                None => bot.name,
+            });
         }
     }
     Some(format!(

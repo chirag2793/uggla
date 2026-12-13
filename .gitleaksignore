@@ -20,3 +20,4 @@ apps/web/src/components/__tests__/SafeMarkdown.test.tsx:generic-api-key:84
 apps/web/src/components/__tests__/SafeMarkdown.test.tsx:generic-api-key:85
 apps/web/src/security/canary.test.ts:jwt:115
 apps/web/src/features/routines/RoutinesView.tsx:generic-api-key:192
+apps/web/src/features/routines/RoutinesView.tsx:generic-api-key:193

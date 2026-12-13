@@ -9,6 +9,12 @@
   gap: var(--space-2);
 }
 
+/* Nothing running: the pill only opens the task history, so it steps back. */
+.tasks__pill--idle {
+  opacity: 0.75;
+  font-weight: normal;
+}
+
 .tasks__pill {
   display: inline-flex;
   align-items: center;
@@ -442,4 +448,17 @@ button.run-results__card:focus-visible {
   .question-card__options > button {
     flex: 1 1 auto;
   }
+}
+
+/* New routine form: how the schedule was understood and when it runs next. */
+.routine-form__preview {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md, 8px);
+  font-size: var(--text-sm);
+}
+
+.routine-form__preview ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
 }

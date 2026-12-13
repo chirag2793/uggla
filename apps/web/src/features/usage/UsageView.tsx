@@ -1,4 +1,5 @@
 import * as React from "react";
+import { BudgetLevelBanner } from "../coworker/CoworkerTab";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
@@ -453,6 +454,7 @@ export function UsageView(): React.ReactElement {
                       {budget.scope_id ? (
                         <p className="ui-card__description">{budget.scope_id}</p>
                       ) : null}
+                      <BudgetLevelBanner budget={budget} />
                     </div>
                     <div className="cluster">
                       <Badge variant="neutral">{budget.on_cap}</Badge>

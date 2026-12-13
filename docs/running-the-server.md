@@ -125,7 +125,11 @@ rustup target add x86_64-unknown-linux-musl
 ```
 
 Then start the server with `UGGLA_SANDBOX=docker` (or `podman`). Bots get `shell_exec`, `read_file` and
-`write_file`, and the Computer panel gets a terminal. Commands that write ask for your approval.
+`write_file`, and the Computer panel gets a terminal. Commands and file reads or writes inside the bot's
+own computer run without asking, by design: they cannot touch your machine or your accounts, and the chat
+marks those steps "Auto-approved: runs only inside the bot's computer". Approval is asked for actions with
+consequences outside it: creating or deleting bots, lending a bot's computer to another bot, uploading a
+file out of the computer, connector writes, and browser steps that submit, send, spend or delete.
 The container has no network interface of its own; the internet is reachable only through the filtered
 proxy (see below). Each computer also has a real browser and a graphical desktop. Files are in the
 `*.sandboxes` folder next to the database.

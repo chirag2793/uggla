@@ -43,7 +43,7 @@
   "bots.statusError": "Fehler",
   "bots.countSummary": "{count, plural, =0 {Keine Bots} one {# Bot} other {# Bots}}",
   "chat.noMessages": "Noch keine Nachrichten",
-  "chat.botReplyArrived": "{botName} hat geantwortet, daher antwortet Ihr Bot gerade.",
+  "chat.botReplyArrived": "Antwort von {botName} ist da. Wird jetzt bearbeitet.",
   "chat.showEarlier": "{count} frühere Nachrichten anzeigen",
   "chat.messages": "Nachrichten",
   "chat.title": "Chat",
@@ -894,5 +894,6 @@
   "groups.lead": "Leitung",
   "groups.needTwo": "Wählen Sie mindestens zwei Bots.",
   "groups.leadNote": "{botName} leitet diese Gruppe.",
-  "groups.create": "Gruppe erstellen"
+  "groups.create": "Gruppe erstellen",
+  "nav.work": "Work"
 }

@@ -523,6 +523,10 @@ pub(crate) struct ApiError {
 }
 
 impl ApiError {
+    pub(crate) fn message(&self) -> String {
+        self.message.clone()
+    }
+
     pub(crate) fn new(status: StatusCode, message: impl Into<String>) -> Self {
         Self {
             status,
@@ -901,6 +905,7 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
         .merge(crate::extra_surfaces_api::routes())
         .merge(crate::loops::routes::routes())
         .merge(crate::groups::routes())
+        .merge(crate::automation::coworker::routes())
         .layer(Extension(gov))
         .with_state(state)
 }
@@ -1802,6 +1807,14 @@ pub(crate) async fn spawn_run_execution(
                         run_id,
                     });
                 }
+                if let Some(session) = &session {
+                    tools = Arc::new(crate::automation::coworker::CoworkerTools {
+                        inner: tools,
+                        state: state.clone(),
+                        principal: principal.clone(),
+                        bot_id: session.bot_id,
+                    });
+                }
                 let is_task = bg_scope
                     .background_tasks()
                     .get(run_id)
@@ -2118,6 +2131,11 @@ async fn bot_system_prompt(scope: &dyn OrgScope, session_id: Uuid) -> Option<Str
         .get("system_prompt")
         .and_then(|v| v.as_str())
         .map(str::to_string);
+    let own = match (own, role_note(&bot.config)) {
+        (Some(p), Some(r)) if !p.trim().is_empty() => Some(format!("{p}\n\n{r}")),
+        (_, Some(r)) => Some(r),
+        (p, None) => p,
+    };
     match crate::groups::group_note(scope, session_id).await {
         Some(note) => Some(match own {
             Some(p) if !p.trim().is_empty() => format!("{p}\n\n{note}"),
@@ -2125,6 +2143,36 @@ async fn bot_system_prompt(scope: &dyn OrgScope, session_id: Uuid) -> Option<Str
         }),
         None => own,
     }
+}
+
+/// The bot's role from its settings (config.role: job, owns, escalate_to) as a prompt note.
+pub(crate) fn role_note(config: &serde_json::Value) -> Option<String> {
+    let role = config.get("role")?;
+    let text = |k: &str| {
+        role.get(k)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+    };
+    let job = text("job");
+    let owns = text("owns");
+    let escalate = text("escalate_to");
+    if job.is_none() && owns.is_none() && escalate.is_none() {
+        return None;
+    }
+    let mut note = String::from("Your role on this team:");
+    if let Some(j) = job {
+        note.push_str(&format!("\n- Job: {j}"));
+    }
+    if let Some(o) = owns {
+        note.push_str(&format!(
+            "\n- You own: {o}. Take this work on yourself without being asked twice."
+        ));
+    }
+    if let Some(e) = escalate {
+        note.push_str(&format!("\n- Escalate to {e} when something is outside your job, needs a decision you cannot make, or is blocked."));
+    }
+    Some(note)
 }
 
 async fn mark_run_failed(state: &ApiState, org_id: OrgId, run_id: Uuid) {
@@ -3394,6 +3442,57 @@ struct ModelsQuery {
     refresh: bool,
 }
 
+/// Puts the configured default first in the list when the provider's list leaves it out (DeepSeek
+/// lists only some of the ids it accepts), so the model picker can show the model bots use.
+fn with_default_model(
+    mut models: Vec<uggla_llm::ModelInfo>,
+    default_model: Option<&str>,
+) -> Vec<uggla_llm::ModelInfo> {
+    if let Some(id) = default_model
+        && !models.is_empty()
+        && !models.iter().any(|m| m.id == id)
+    {
+        models.insert(
+            0,
+            uggla_llm::ModelInfo {
+                id: id.to_string(),
+                name: None,
+            },
+        );
+    }
+    models
+}
+
+#[cfg(test)]
+mod with_default_model_tests {
+    use super::with_default_model;
+    use uggla_llm::ModelInfo;
+
+    fn info(id: &str) -> ModelInfo {
+        ModelInfo {
+            id: id.into(),
+            name: None,
+        }
+    }
+
+    #[test]
+    fn adds_a_missing_default_first() {
+        let out = with_default_model(vec![info("deepseek-flash")], Some("deepseek-chat"));
+        let ids: Vec<_> = out.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["deepseek-chat", "deepseek-flash"]);
+    }
+
+    #[test]
+    fn leaves_a_listed_default_and_an_empty_list_alone() {
+        assert_eq!(
+            with_default_model(vec![info("a"), info("b")], Some("b")).len(),
+            2
+        );
+        // An empty list means listing failed; the picker then asks for a typed id.
+        assert!(with_default_model(Vec::new(), Some("x")).is_empty());
+    }
+}
+
 async fn list_models_handler(
     State(state): State<ApiState>,
     Extension(gov): Extension<Arc<GovernanceHandles>>,
@@ -3424,6 +3523,7 @@ async fn list_models_handler(
         .map(|m| m.trim().to_string())
         .filter(|m| !m.is_empty());
     let default_model = configured.or_else(|| models.first().map(|m| m.id.clone()));
+    let models = with_default_model(models, default_model.as_deref());
     Ok(Json(ModelsView {
         provider: state.provider.kind(),
         detected: !models.is_empty(),

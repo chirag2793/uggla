@@ -1,6 +1,7 @@
 //! Connects the 006 libraries (routines, receipts, memory, skills) to the running server.
 
 pub(crate) mod api;
+pub(crate) mod coworker;
 pub(crate) mod events;
 pub(crate) mod receipts;
 pub(crate) mod run_context;

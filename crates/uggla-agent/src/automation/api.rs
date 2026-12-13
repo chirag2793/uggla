@@ -1323,3 +1323,87 @@ async fn decide_proposal(
     .await?;
     Ok(Json(body))
 }
+
+/// Shared by the routine API and the bot's own create_routine tool.
+pub(crate) async fn insert_routine(
+    scope: &dyn uggla_store::OrgScope,
+    principal: &crate::api::AuthPrincipal,
+    bot_id: Uuid,
+    name: &str,
+    prompt: &str,
+    trigger: &Value,
+    tz: Option<String>,
+) -> Result<RoutineRecord, String> {
+    let name = name.trim();
+    let prompt = prompt.trim();
+    if name.is_empty() || prompt.is_empty() || prompt.len() > MAX_PROMPT_BYTES {
+        return Err("a routine needs a name and a prompt of at most 32 KiB".into());
+    }
+    let id = Uuid::new_v4();
+    let tz = tz.unwrap_or_else(|| "UTC".into());
+    CronSchedule::parse("0 0 * * *", &tz).map_err(|e| e.to_string())?;
+    let (trigger, subscription) =
+        parse_trigger(trigger, &tz, id, principal.org_id).map_err(|e| e.message())?;
+    let record = RoutineRecord {
+        id,
+        org_id: principal.org_id,
+        bot_id,
+        name: name.to_string(),
+        trigger,
+        tz,
+        prompt: prompt.to_string(),
+        skill_ids: Vec::new(),
+        autonomy: RoutineAutonomy::default(),
+        catchup: RoutineCatchup::default(),
+        catchup_max: 1,
+        max_concurrent: 1,
+        retry: json!({ "max": 3, "backoff_s": [30, 120, 600] }),
+        budget_id: None,
+        enabled: true,
+        version: 1,
+        created_at: uggla_store::audit::normalize_timestamp(Utc::now()),
+    };
+    scope
+        .routines()
+        .upsert(record.clone())
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(subscription) = subscription {
+        scope
+            .events()
+            .upsert_subscription(subscription)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    let _ = append_audit(scope, principal, "routine.create.bot", &id.to_string()).await;
+    Ok(record)
+}
+
+/// A cron trigger from a sentence or cron, checked against the zone.
+pub(crate) fn cron_trigger(when: &str, tz: &str) -> Result<Value, String> {
+    parse_trigger(
+        &json!({ "kind": "cron", "when": when }),
+        tz,
+        Uuid::nil(),
+        uggla_core::OrgId::from_uuid(Uuid::nil()),
+    )
+    .map(|(t, _)| t)
+    .map_err(|e| e.message())
+}
+
+/// How a stored trigger reads to a person.
+pub(crate) fn describe_trigger(trigger: &Value) -> String {
+    let text = |k: &str| trigger.get(k).and_then(Value::as_str);
+    match text("kind") {
+        Some("cron") => text("when")
+            .or_else(|| text("expr"))
+            .unwrap_or("on a schedule")
+            .to_string(),
+        Some("webhook") => "when its webhook is called".into(),
+        Some("event") => format!(
+            "on new {} activity",
+            text("connector").unwrap_or("connector")
+        ),
+        _ => "run by hand".into(),
+    }
+}

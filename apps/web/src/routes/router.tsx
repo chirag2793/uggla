@@ -74,6 +74,12 @@ const LazyRoutinesView = React.lazy(() =>
   })),
 );
 
+const LazyWorkView = React.lazy(() =>
+  import("../features/work/WorkView").then((m) => ({
+    default: m.WorkView,
+  })),
+);
+
 const LazyPagesView = React.lazy(() =>
   import("../features/pages/PagesView").then((m) => ({
     default: m.PagesView,
@@ -124,6 +130,7 @@ export type AppRoutePath =
   | "/liveview"
   | "/approvals"
   | "/routines"
+  | "/work"
   | "/pages"
   | "/files"
   | "/memory"
@@ -161,6 +168,7 @@ const WORK_ITEMS: readonly NavItemConfig[] = [
     requiredRoles: OPERATORS,
   },
   { to: "/routines", testId: "nav-routines", messageId: "nav.routines", icon: CalendarClock },
+  { to: "/work", testId: "nav-work", messageId: "nav.work", icon: Bell },
   { to: "/pages", testId: "nav-pages", messageId: "nav.pages", icon: FileText },
   { to: "/files", testId: "nav-files", messageId: "nav.files", icon: Files },
   { to: "/memory", testId: "nav-memory", messageId: "nav.memory", icon: Brain },
@@ -750,6 +758,16 @@ const routinesRoute = createRoute({
   ),
 });
 
+const workRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/work",
+  component: () => (
+    <ProtectedRoute>
+      <LazyWorkView />
+    </ProtectedRoute>
+  ),
+});
+
 const pagesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/pages",
@@ -841,6 +859,7 @@ const routeTree = rootRoute.addChildren([
   pagesRoute,
   filesRoute,
   memoryRoute,
+  workRoute,
   skillsRoute,
   usageRoute,
   vaultRoute,

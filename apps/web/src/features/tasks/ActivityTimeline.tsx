@@ -1,5 +1,7 @@
 import * as React from "react";
+import { AllowSiteCard, parseBlockedSite } from "../coworker/AllowSiteCard";
 import { TaintBadge } from "../chat/TaintBadge";
+import { isComputerTool, showStepTaint } from "../chat/taintSource";
 import {
   ChevronRight,
   Circle,
@@ -10,6 +12,7 @@ import {
   LoaderCircle,
   ShieldAlert,
   Undo2,
+  ShieldCheck,
 } from "lucide-react";
 import { defineMessages, FormattedMessage, useIntl } from "react-intl";
 import type { ActivityStep } from "../../api/types";
@@ -327,6 +330,23 @@ function TaintMark(): React.ReactElement {
   );
 }
 
+/**
+ * A step that ran inside the bot's own computer. Those never ask for approval, by design, so a
+ * small mark says why nothing asked.
+ */
+function AutoApprovedMark(): React.ReactElement {
+  const intl = useIntl();
+  const label = intl.formatMessage({
+    id: "chat.autoApproved",
+    defaultMessage: "Auto-approved: runs only inside the bot's computer",
+  });
+  return (
+    <span className="tool-line__auto" role="img" aria-label={label} title={label}>
+      <ShieldCheck size={13} aria-hidden="true" />
+    </span>
+  );
+}
+
 /** One step in Simple mode: a tick or a spinner, what it was, and Undo for a file write. */
 function SimpleStep({
   step,
@@ -342,7 +362,8 @@ function SimpleStep({
         <StepLabel tool={step.tool ?? ""} status={step.status} />
       </span>
       <StepOutcome status={step.status} />
-      {step.tainted ? <TaintMark /> : null}
+      {isComputerTool(step.tool) ? <AutoApprovedMark /> : null}
+      {showStepTaint(step) ? <TaintMark /> : null}
       {undo}
     </div>
   );
@@ -439,7 +460,7 @@ function StepGroup({
             </>
           ) : null}
         </span>
-        {steps.some((step) => step.tainted) ? <TaintMark /> : null}
+        {steps.some(showStepTaint) ? <TaintMark /> : null}
         <ChevronRight size={14} aria-hidden="true" className="tool-group__chevron" />
       </summary>
       <div className="tool-group__steps">{children}</div>
@@ -461,6 +482,10 @@ export function ActivityTimeline({
     const id = UNDOABLE.has(step.tool ?? "")
       ? UNDO_ID.exec(step.summary_redacted ?? "")?.[1]
       : null;
+    const blocked = parseBlockedSite(step.summary_redacted, step.args_redacted);
+    if (bot && blocked) {
+      return <AllowSiteCard botId={bot} host={blocked.host} byRule={blocked.byRule} />;
+    }
     return bot && id ? <UndoButton botId={bot} undoId={id} /> : null;
   };
   if (!advanced) {
@@ -512,9 +537,18 @@ export function ActivityTimeline({
           <StepLabel tool={step.tool ?? ""} status={step.status} />
         </span>{" "}
         <code>{step.tool}</code> <StepOutcome status={step.status} />{" "}
-        {step.tainted ? <TaintBadge /> : null}
+        {isComputerTool(step.tool) ? <AutoApprovedMark /> : null}
+        {showStepTaint(step) ? <TaintBadge /> : null}
       </summary>
       <div className="tool-line__detail">
+        {isComputerTool(step.tool) ? (
+          <div className="tool-line__hint">
+            <FormattedMessage
+              id="chat.autoApproved"
+              defaultMessage="Auto-approved: runs only inside the bot's computer"
+            />
+          </div>
+        ) : null}
         {undoOf(step, botId)}
         <div>
           <strong>
@@ -603,7 +637,7 @@ export function RunSteps({
             </>
           ) : null}
         </span>
-        {tools.some((step) => step.tainted) ? <TaintMark /> : null}
+        {tools.some(showStepTaint) ? <TaintMark /> : null}
         <ChevronRight size={14} aria-hidden="true" className="tool-group__chevron" />
       </summary>
       <div className="run-activity__steps">{timeline}</div>

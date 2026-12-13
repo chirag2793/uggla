@@ -27,7 +27,7 @@ export function SkillsView({
   /** Set when the view sits inside one bot's own panel: that bot is used and no picker shows. */
   readonly bot?: BotRecord | undefined;
 } = {}): React.ReactElement {
-  const { api } = useUgglaApp();
+  const { api, timeZone } = useUgglaApp();
   const intl = useIntl();
   const [picked, setPicked] = React.useState<BotRecord | null>(null);
   const bot = fixedBot ?? picked;
@@ -226,7 +226,7 @@ export function SkillsView({
                         <pre className="skills__steps">{p.bundle.instructions}</pre>
                       ) : null}
                       <div className="work-card__meta">
-                        <span>{formatExplicitTimestamp(p.created_at, "UTC")}</span>
+                        <span>{formatExplicitTimestamp(p.created_at, timeZone)}</span>
                         {p.tainted ? (
                           <Badge variant="taint">
                             <FormattedMessage

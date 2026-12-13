@@ -10,6 +10,7 @@ import { SafeMarkdown } from "../../components/SafeMarkdown";
 import { Badge, Banner, Button, Card, Switch, type BadgeVariant } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
+import { NewRoutineForm } from "./NewRoutineForm";
 
 const SHA256_K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -334,6 +335,7 @@ export function RoutinesView(): React.ReactElement {
   const [busyRoutineId, setBusyRoutineId] = React.useState<string | null>(null);
   const [busyRunId, setBusyRunId] = React.useState<string | null>(null);
   const [verification, setVerification] = React.useState<ReceiptVerificationResult | null>(null);
+  const [creating, setCreating] = React.useState(false);
 
   const loadRuns = React.useCallback(
     async (routineId: string): Promise<void> => {
@@ -519,15 +521,41 @@ export function RoutinesView(): React.ReactElement {
         <h1 id="routines-heading" style={{ margin: 0 }}>
           {titleText}
         </h1>
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => void loadRoutines()}
-          disabled={loadingRoutines}
-        >
-          {intl.formatMessage({ id: "routines.refresh", defaultMessage: "Refresh" })}
-        </Button>
+        <div className="cluster">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void loadRoutines()}
+            disabled={loadingRoutines}
+          >
+            {intl.formatMessage({ id: "routines.refresh", defaultMessage: "Refresh" })}
+          </Button>
+          {!creating ? (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                setCreating(true);
+              }}
+            >
+              {intl.formatMessage({ id: "routines.new.open", defaultMessage: "New routine" })}
+            </Button>
+          ) : null}
+        </div>
       </div>
+
+      {creating ? (
+        <NewRoutineForm
+          onCancel={() => {
+            setCreating(false);
+          }}
+          onCreated={(routine) => {
+            setCreating(false);
+            setSelectedRoutineId(routine.id);
+            void loadRoutines();
+          }}
+        />
+      ) : null}
 
       {errorBanner ? (
         <Banner

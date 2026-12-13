@@ -86,7 +86,7 @@ export function WorkspaceProvider({
   initialSessionId,
 }: WorkspaceProviderProps): React.ReactElement {
   const intl = useIntl();
-  const { api, session, timeZone } = useUgglaApp();
+  const { api, session, timeZone, pushNotification } = useUgglaApp();
   const signedIn = Boolean(session?.authenticated);
 
   const [bots, setBots] = React.useState<readonly BotRecord[]>([]);
@@ -345,6 +345,18 @@ export function WorkspaceProvider({
         });
         setBots((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
         setDialog(null);
+        // Say plainly that the change stuck, and which model the next reply uses.
+        pushNotification({
+          title: intl.formatMessage({ id: "bots.savedTitle", defaultMessage: "Saved" }),
+          detail: intl.formatMessage(
+            {
+              id: "bots.savedModel",
+              defaultMessage: "{name} will use {model} from its next reply.",
+            },
+            { name: updated.name, model: getBotModel(updated, models.default_model ?? "") },
+          ),
+          severity: "info",
+        });
         audit("bots.updatedAudit", "Updated bot {name} at {timestamp}.", {
           name: updated.name,
           timestamp: formatExplicitTimestamp(updated.updated_at, timeZone),

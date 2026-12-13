@@ -89,6 +89,75 @@ const SIGN_IN_PATHS = new Set([
   "/auth/setup",
 ]);
 
+/** Body of POST /v1/routines (see CreateRoutineReq in crates/uggla-agent/src/automation/api.rs). */
+export interface CreateRoutineReq {
+  readonly bot_id: string;
+  readonly name: string;
+  readonly prompt: string;
+  readonly trigger:
+    | { readonly kind: "cron"; readonly when?: string; readonly cron?: string }
+    | { readonly kind: "webhook" }
+    | { readonly kind: "event"; readonly connector: string };
+  readonly tz?: string;
+}
+
+/** Answer of POST /v1/routines/schedule-preview. */
+export interface SchedulePreview {
+  readonly cron: string;
+  readonly description: string;
+  readonly tz: string;
+  readonly next_runs: readonly string[];
+}
+
+export interface BotRole {
+  job: string;
+  owns: string;
+  escalate_to: string;
+}
+export interface BotDigest {
+  bot_id: string;
+  since: string;
+  conversations: string[];
+  runs: number;
+  runs_succeeded: number;
+  runs_failed: number;
+  tool_calls: number;
+  cost_micro_eur: number;
+  tasks: { title: string; status: string; waiting_on?: string | null }[];
+  notifications: { title: string; at: string }[];
+  text: string;
+}
+export interface RoutineWebhookInfo {
+  path: string;
+  secret: string;
+}
+export interface NotificationView {
+  id: string;
+  bot_id: string | null;
+  bot_name: string;
+  title: string;
+  message: string;
+  created_at: string;
+  read: boolean;
+  delivered: string[];
+}
+export interface ChannelSettings {
+  slack_webhook_url?: string | null;
+  email?: { host: string; port: number; from: string; to: string } | null;
+}
+export interface WorkItemView {
+  id: string;
+  bot_id: string;
+  title: string;
+  status: string;
+  due?: string | null;
+  waiting_on?: string | null;
+  notes?: string | null;
+  check_back_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string | undefined;
@@ -760,6 +829,100 @@ export class UgglaApiClient {
   toggleRoutine(routineId: string, req: ToggleRoutineReq): Promise<RoutineView> {
     return this.request<RoutineView>("POST", `/v1/routines/${encodeSegment(routineId)}/toggle`, {
       body: req,
+    });
+  }
+
+  /** Creates a routine. A cron trigger may carry a plain-English "when" the server turns into cron. */
+  createRoutine(req: CreateRoutineReq): Promise<RoutineView> {
+    return this.request<RoutineView>("POST", "/v1/routines", { body: req });
+  }
+
+  /** Where this client sends requests; the page's own origin when no base URL is set. */
+  apiOrigin(): string {
+    return this.baseUrl || window.location.origin;
+  }
+
+  getRoutineWebhook(routineId: string): Promise<RoutineWebhookInfo> {
+    return this.request<RoutineWebhookInfo>(
+      "GET",
+      "/v1/routines/" + encodeURIComponent(routineId) + "/webhook",
+    );
+  }
+
+  getBotRole(botId: string): Promise<BotRole> {
+    return this.request<BotRole>("GET", "/v1/bots/" + encodeURIComponent(botId) + "/role");
+  }
+
+  putBotRole(botId: string, role: BotRole): Promise<BotRole> {
+    return this.request<BotRole>("PUT", "/v1/bots/" + encodeURIComponent(botId) + "/role", {
+      body: role,
+    });
+  }
+
+  getBotDigest(botId: string, hours = 24): Promise<BotDigest> {
+    return this.request<BotDigest>(
+      "GET",
+      "/v1/bots/" + encodeURIComponent(botId) + "/digest?hours=" + String(hours),
+    );
+  }
+
+  sendBotDigest(botId: string, hours = 24): Promise<{ delivered: string[] }> {
+    return this.request<{ delivered: string[] }>(
+      "POST",
+      "/v1/bots/" + encodeURIComponent(botId) + "/digest/send?hours=" + String(hours),
+      { body: {} },
+    );
+  }
+
+  oauthDefaults(): Promise<Record<string, boolean>> {
+    return this.request<Record<string, boolean>>("GET", "/v1/oauth/defaults");
+  }
+
+  listNotifications(): Promise<NotificationView[]> {
+    return this.request<NotificationView[]>("GET", "/v1/notifications");
+  }
+
+  markNotificationRead(id: string): Promise<unknown> {
+    return this.request<unknown>("POST", "/v1/notifications/" + encodeURIComponent(id) + "/read");
+  }
+
+  testNotification(): Promise<{ id: string; delivered: string[] }> {
+    return this.request<{ id: string; delivered: string[] }>("POST", "/v1/notifications/test", {
+      body: {},
+    });
+  }
+
+  getChannels(): Promise<ChannelSettings> {
+    return this.request<ChannelSettings>("GET", "/v1/settings/channels");
+  }
+
+  putChannels(settings: ChannelSettings): Promise<ChannelSettings> {
+    return this.request<ChannelSettings>("PUT", "/v1/settings/channels", { body: settings });
+  }
+
+  listWorkItems(): Promise<WorkItemView[]> {
+    return this.request<WorkItemView[]>("GET", "/v1/work-items");
+  }
+
+  updateWorkItem(id: string, patch: Record<string, string>): Promise<WorkItemView> {
+    return this.request<WorkItemView>("PATCH", "/v1/work-items/" + encodeURIComponent(id), {
+      body: patch,
+    });
+  }
+
+  allowSite(
+    botId: string,
+    host: string,
+  ): Promise<{ changed: boolean; suffix?: string; reason?: string }> {
+    return this.request("POST", "/v1/bots/" + encodeURIComponent(botId) + "/egress/allow", {
+      body: { host },
+    });
+  }
+
+  /** How a schedule sentence was understood, and its next three runs, before saving. */
+  previewRoutineSchedule(when: string, tz: string): Promise<SchedulePreview> {
+    return this.request<SchedulePreview>("POST", "/v1/routines/schedule-preview", {
+      body: { when, tz },
     });
   }
 
