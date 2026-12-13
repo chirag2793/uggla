@@ -16,7 +16,8 @@ All notable changes to Uggla are listed here. The format follows
 ### Fixed
 
 - `sha256sum -c` failed on the downloaded `.deb`: GitHub renamed the file, so it no longer
-  matched the name in the `.sha256` file. The file name now uses `-` instead of `~`.
+  matched the name in the `.sha256` file. The file name now uses `-` instead of `~`; the checksum file
+  on the 0.1.0-beta.1 release has been corrected too.
 
 ## [0.1.0-beta.1] - 2026-12-13
 
