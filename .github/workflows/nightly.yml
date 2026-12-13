@@ -13,8 +13,8 @@ permissions:
   issues: write
 
 jobs:
-  coverage-and-mutation:
-    name: Coverage (>=85% / >=95% security) & Mutation (>=80%)
+  coverage:
+    name: Coverage (>=85% / >=95% security)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -24,11 +24,30 @@ jobs:
           components: llvm-tools-preview
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-llvm-cov,cargo-mutants,cargo-nextest
+          tool: cargo-llvm-cov,cargo-nextest
+      # Some security tests run this binary and build it themselves when it is missing, which
+      # does not fit in a test's time limit on a fresh runner.
+      - name: Build the sandbox daemon the security tests run
+        run: cargo build --locked -p uggla-guest --bin sandboxd
       - name: Line coverage gate
+        # The ci profile gives the tests that compile the workspace enough time.
+        env:
+          NEXTEST_PROFILE: ci
         run: |
           cargo llvm-cov nextest --workspace --fail-under-lines 85
           cargo llvm-cov report --ignore-filename-regex '(bins/|crates/uggla-(guest|store-pg|store-sqlite)/)' --fail-under-lines 95
+  # A separate job, so that missed coverage does not stop the mutation run.
+  mutation:
+    name: Mutation (>=80% caught)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants,cargo-nextest
       - name: Mutation testing gate (core, audit, egress >= 80% caught)
         run: |
           set -e
@@ -210,6 +229,10 @@ jobs:
         run: pnpm --dir apps/web install --frozen-lockfile
       - name: Install Playwright browsers
         run: pnpm --dir apps/web exec playwright install --with-deps chromium firefox webkit
+      # The mock API server serves apps/web/dist, so the bundle must exist before the tests run.
+      - name: Build production bundle
+        working-directory: apps/web
+        run: pnpm exec vite build
       - name: Full Playwright matrix (Chromium, Firefox, WebKit, Mobile 360px)
         working-directory: apps/web
         env:
@@ -523,7 +546,7 @@ jobs:
 
   notify-on-failure:
     name: Notify Owner on Nightly Failure (@chirag2793)
-    needs: [coverage-and-mutation, nightly-fuzz, soak-and-chaos-002, fuzz-002, fuzz-003, erasure-and-soak-003, fuzz-005, nightly-005-connectors, fuzz-006, nightly-006-routines, fuzz-007, nightly-007-desktop, fuzz-011, nightly-011-extra-surfaces, fuzz-013, nightly-013-computer, live-browser-013, nightly-stress-and-tsan, web-nightly-soak-and-a11y]
+    needs: [coverage, mutation, nightly-fuzz, soak-and-chaos-002, fuzz-002, fuzz-003, erasure-and-soak-003, fuzz-005, nightly-005-connectors, fuzz-006, nightly-006-routines, fuzz-007, nightly-007-desktop, fuzz-011, nightly-011-extra-surfaces, fuzz-013, nightly-013-computer, live-browser-013, nightly-stress-and-tsan, web-nightly-soak-and-a11y]
     if: failure()
     runs-on: ubuntu-24.04
     steps:
