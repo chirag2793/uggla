@@ -7,7 +7,7 @@ All notable changes to Uggla are listed here. The format follows
 
 ## [0.1.0-beta.1] - 2026-12-13
 
-First public beta, for Linux. Install the `.deb` (Debian 12+, Ubuntu 22.04+) or the signed
+First public beta, for Linux. Install the `.deb` (Debian 13+, Ubuntu 24.04+) or the signed
 `.tar.gz`, then open <http://127.0.0.1:8081>. See [docs/beta.md](docs/beta.md) for what works,
 what does not yet, and how to report a problem.
 

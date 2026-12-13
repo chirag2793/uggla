@@ -6,8 +6,8 @@ do when something goes wrong. For every setting, see [running-the-server.md](run
 
 ## Requirements
 
-- x86-64 Linux with systemd: Debian 12+, Ubuntu 22.04+ (the `.deb`), or any glibc distribution
-  (the tarball).
+- x86-64 Linux with systemd and glibc 2.39 or newer: Debian 13+, Ubuntu 24.04+ (the `.deb`), or
+  another distribution that new (the tarball). Debian 12 and Ubuntu 22.04 are not supported yet.
 - An API key from a model provider (Anthropic, OpenAI, Google Gemini, DeepSeek, NVIDIA), or a
   local OpenAI-compatible server such as Ollama or LM Studio.
 - Optional, for bot computers: Docker or Podman, about 2.6 GB of disk for the image (it includes Chromium and the Word, Excel, PowerPoint and PDF tools), and
