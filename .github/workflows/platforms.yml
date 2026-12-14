@@ -1,0 +1,59 @@
+name: Other platforms (build check, not released)
+
+# Uggla is released for x86-64 Linux only. This workflow builds and tests the server on the other
+# platforms people ask about, so we learn what breaks before anyone promises them. It publishes
+# nothing, is not a required check, and runs weekly or by hand, never on pull requests.
+#
+# What each job proves, and what it doesn't:
+# - linux-arm64: the whole workspace builds and its tests pass on aarch64 Linux. The guest image
+#   and the .deb are still x86-64 only, so this is not a release.
+# - macos / windows: the server binary builds and the platform-neutral crates' tests pass. Bot
+#   computers need the container driver, which these jobs don't exercise.
+
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux-arm64:
+    name: Linux aarch64 (workspace build and tests)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --locked --workspace --all-targets
+      - name: Test
+        run: cargo test --locked --workspace
+
+  desktop-os:
+    name: ${{ matrix.name }} (server build, core tests)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            os: macos-15
+          - name: Windows x86-64
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the server
+        run: cargo build --locked -p server-local --bin server-local
+      - name: Test the platform-neutral crates
+        run: cargo test --locked -p uggla-core -p uggla-llm -p uggla-vault -p uggla-store-sqlite
