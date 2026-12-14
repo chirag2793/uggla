@@ -16,7 +16,7 @@ use uggla_core::SandboxId;
 #[cfg(unix)]
 use uggla_guest::browser::{BrowserEngine, ChromiumSettings};
 #[cfg(unix)]
-use uggla_guest::{GuestConfig, run_guest_with};
+use uggla_guest::{ChannelEndpoint, GuestConfig, run_guest_on};
 
 #[cfg(unix)]
 #[tokio::main]
@@ -26,17 +26,36 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .json()
         .init();
 
-    let sock_path = PathBuf::from(
-        std::env::var("UGGLA_CHAN_SOCK")
-            .unwrap_or_else(|_| "/run/uggla-chan/chan.sock".to_string()),
-    );
-    let sandbox_id_str = std::env::var("UGGLA_SANDBOX_ID")?;
-    let sandbox_id = SandboxId::from_uuid(sandbox_id_str.parse()?);
-    let token_hex = std::env::var("UGGLA_START_TOKEN_HEX")?;
-    let token_vec = hex::decode(token_hex.trim())?;
-    let start_token: [u8; 32] = token_vec
-        .try_into()
-        .map_err(|_| "UGGLA_START_TOKEN_HEX must be 64 hex chars")?;
+    // A microVM guest learns who it is from its read-only boot config drive and dials the host
+    // over vsock; a container guest gets the same facts in its environment and a Unix socket.
+    let (sandbox_id, start_token, endpoint) = match std::env::var_os("UGGLA_BOOT_CONFIG_DEVICE") {
+        Some(device) => {
+            use std::io::Read as _;
+            let mut raw = vec![0u8; uggla_sandbox::microvm_boot::BOOT_CONFIG_BYTES];
+            std::fs::File::open(&device)?.read_exact(&mut raw)?;
+            let boot = uggla_sandbox::microvm_boot::MicroVmBootConfig::decode(&raw)?;
+            let token = boot.start_token()?;
+            let endpoint = ChannelEndpoint::Vsock {
+                cid: boot.host_cid,
+                port: boot.channel_port,
+            };
+            (boot.sandbox_id, token, endpoint)
+        }
+        None => {
+            let sock_path = PathBuf::from(
+                std::env::var("UGGLA_CHAN_SOCK")
+                    .unwrap_or_else(|_| "/run/uggla-chan/chan.sock".to_string()),
+            );
+            let sandbox_id_str = std::env::var("UGGLA_SANDBOX_ID")?;
+            let sandbox_id = SandboxId::from_uuid(sandbox_id_str.parse()?);
+            let token_hex = std::env::var("UGGLA_START_TOKEN_HEX")?;
+            let token_vec = hex::decode(token_hex.trim())?;
+            let start_token: [u8; 32] = token_vec
+                .try_into()
+                .map_err(|_| "UGGLA_START_TOKEN_HEX must be 64 hex chars")?;
+            (sandbox_id, start_token, ChannelEndpoint::Unix(sock_path))
+        }
+    };
     let workspace_root = PathBuf::from(
         std::env::var("UGGLA_WORKSPACE").unwrap_or_else(|_| "/workspace".to_string()),
     );
@@ -61,14 +80,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => BrowserEngine::Disabled,
     };
 
-    run_guest_with(
+    let channel_socket = match &endpoint {
+        ChannelEndpoint::Unix(path) => path.clone(),
+        ChannelEndpoint::Vsock { .. } => PathBuf::from("/nonexistent-vsock-guest"),
+    };
+    run_guest_on(
         GuestConfig {
             sandbox_id,
             start_token,
-            channel_socket: sock_path,
+            channel_socket,
             workspace_root,
         },
         engine,
+        endpoint,
     )
     .await?;
 

@@ -85,7 +85,7 @@ and calls to the connectors and websites your bots use, subject to the approvals
 | `UGGLA_LLM_BASE_URL` | vendor address | Required for `openai-compat`. `nvidia` defaults to `https://integrate.api.nvidia.com/v1`; set it to use a self-hosted NIM instead. Plain `http` is accepted on localhost only. |
 | `UGGLA_LLM_REGION` | unknown | Region of the provider endpoint. |
 | `UGGLA_ORG_RESIDENCY` | `eu` | `eu` or `other`. |
-| `UGGLA_SANDBOX` | off | `docker` or `podman` gives each bot its own computer (local edition only). Podman is reached through its Docker-compatible socket: `DOCKER_HOST`, else `$XDG_RUNTIME_DIR/podman/podman.sock`, else `/run/podman/podman.sock`. |
+| `UGGLA_SANDBOX` | off | `docker` or `podman` gives each bot its own computer (local edition only). `firecracker` is refused for now: the microVM driver is not wired into bot computers yet, and Uggla never falls back to containers when it is asked for. Podman is reached through its Docker-compatible socket: `DOCKER_HOST`, else `$XDG_RUNTIME_DIR/podman/podman.sock`, else `/run/podman/podman.sock`. |
 | `UGGLA_SANDBOX_IMAGE` | release builds: the published image, pinned by digest; development builds: `uggla/guest:013` (`s1` when browser mode is off) | Guest image. Only an image named by digest (`name@sha256:…`) is downloaded automatically; a missing tag must be built with `scripts/build-guest-image.sh`. |
 | `UGGLA_SANDBOX_BROWSER` | on | `0` runs terminal-only computers: the `s1` image and the plain container profile, with no browser. |
 | `UGGLA_TAVILY_API_KEY`, `UGGLA_BRAVE_API_KEY`, `UGGLA_EXA_API_KEY`, `UGGLA_YOUCOM_API_KEY`, `UGGLA_FIRECRAWL_API_KEY` | unset | Enables that provider for the `web_search` tool and makes it the default. Without any key, search uses DuckDuckGo's free instant-answer endpoint, which returns nothing for general queries. |
@@ -397,6 +397,19 @@ A bot can also have a `tool_followup_model` in its settings (`PATCH /v1/bots/{id
 `config`). Steps that only read what a tool returned then use that cheaper model, while the step
 that plans and the first step of every run keep the bot's own model. Usage is recorded against the
 model that ran each step. The model must be on the same provider as the bot's own.
+
+A bot with a desktop can show its screenshots to the model: set `"screenshots_to_model": true` in
+its `config`. It is off by default. Only Anthropic and OpenAI models get the pictures; with any
+other provider the model is told a screenshot was taken and works from the window list. Pictures
+are not stored with the run, only the last two go with each step, and a run stops sending them once
+a private value from the vault has been typed into a tool, since it may be on screen. A picture
+can't be tokenized, so anything on screen reaches the model provider as is.
+
+Before each step, the request is checked against the model's context window. When it would not
+fit, older tool output is cut first, then screenshots, then the newest tool output, then older
+messages; the person's last message is never cut. Known models have their window built in; for any
+other model (a local one, say) Uggla assumes 32,000 tokens unless the bot sets
+`"context_window_tokens"` in its `config`.
 
 ## When a model keeps failing
 

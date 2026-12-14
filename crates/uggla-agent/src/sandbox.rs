@@ -312,6 +312,38 @@ fn private_dir(path: &Path, mode: u32) -> Result<(), DriverError> {
     Ok(())
 }
 
+/// Why `UGGLA_SANDBOX=firecracker` does not start, and what would be needed. The microVM
+/// driver exists (spec 008 T005) but bot computers still use container-only features (live
+/// terminal, browser, host-side workspace files), so selecting it is always an error for now:
+/// the host's own gaps first, then the wiring gap.
+fn microvm_refusal() -> String {
+    const TAIL: &str = "Bot computers were not started; Uggla does not fall back to containers \
+                        when microVM isolation is asked for.";
+    #[cfg(all(feature = "microvm", target_os = "linux"))]
+    {
+        use uggla_sandbox::drivers::firecracker::FirecrackerConfig;
+        match FirecrackerConfig::from_env().and_then(|cfg| cfg.preflight()) {
+            Err(e) => format!("UGGLA_SANDBOX=firecracker: {e}. {TAIL}"),
+            Ok(()) => format!(
+                "UGGLA_SANDBOX=firecracker: this host can run microVMs, but bot computers can't \
+                 use the microVM driver yet (spec 008: terminal, browser and file tools still \
+                 need wiring over vsock, and an external review comes first). {TAIL}"
+            ),
+        }
+    }
+    #[cfg(all(not(feature = "microvm"), target_os = "linux"))]
+    {
+        format!(
+            "UGGLA_SANDBOX=firecracker: this build does not include the microVM driver \
+             (build with `--features uggla-agent/microvm`). {TAIL}"
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        format!("UGGLA_SANDBOX=firecracker: microVMs need a Linux host with KVM. {TAIL}")
+    }
+}
+
 impl SandboxManager {
     /// `Some` when `UGGLA_SANDBOX` is `docker` or `podman`. `workspaces` is where bot files are kept.
     pub fn from_env(workspaces: PathBuf) -> Result<Option<Arc<Self>>, String> {
@@ -319,9 +351,12 @@ impl SandboxManager {
             None | Some("") => return Ok(None),
             Some("docker") => false,
             Some("podman") => true,
+            // Never falls back to containers: a person who asked for VM isolation gets an
+            // error, not a weaker sandbox.
+            Some("firecracker" | "microvm") => return Err(microvm_refusal()),
             Some(other) => {
                 return Err(format!(
-                    "unknown UGGLA_SANDBOX `{other}`: use docker or podman"
+                    "unknown UGGLA_SANDBOX `{other}`: use docker, podman or firecracker"
                 ));
             }
         };
@@ -1188,6 +1223,26 @@ impl SandboxTools {
     }
 }
 
+impl SandboxTools {
+    /// Reads back the PNG a desktop screenshot saved, as `{"image": {...}}`. Gives nothing when
+    /// the screenshot failed, the file can't be read or it is too large.
+    async fn screenshot_image(&self, output: &str) -> Option<Value> {
+        use base64::Engine as _;
+        let rel = crate::desktop::saved_screenshot_path(output)?;
+        let id = self.manager.ensure(self.bot_id).await.ok()?;
+        let png = self.manager.driver().get_file(id, rel).await.ok()?;
+        if png.is_empty() || png.len() > crate::desktop::MAX_SCREENSHOT_BYTES {
+            return None;
+        }
+        Some(json!({
+            "image": {
+                "media_type": "image/png",
+                "data_base64": base64::engine::general_purpose::STANDARD.encode(&png),
+            }
+        }))
+    }
+}
+
 #[async_trait]
 impl ToolExecutor for SandboxTools {
     fn definitions(&self) -> Vec<ToolDefinition> {
@@ -1317,8 +1372,15 @@ impl ToolExecutor for SandboxTools {
             summary.truncate(end);
             summary.push_str("\n[truncated]");
         }
+        // A screenshot's picture travels in raw_json. The loop takes it out before anything is
+        // stored, and decides whether the model may see it.
+        let raw_json = if call.name == crate::desktop::SCREENSHOT {
+            self.screenshot_image(&summary).await.unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        };
         Ok(ToolOutput {
-            raw_json: Value::Null,
+            raw_json,
             summary,
             idempotent: self.is_idempotent(&call.name),
             // Anything produced inside the sandbox is untrusted.
@@ -1394,6 +1456,13 @@ pub(crate) fn render_snapshot(snap: &uggla_sandbox::cdp::AxSnapshot) -> String {
 
 #[cfg(test)]
 mod egress_policy_tests {
+    #[test]
+    fn asking_for_microvms_never_falls_back_to_containers() {
+        let msg = super::microvm_refusal();
+        assert!(msg.starts_with("UGGLA_SANDBOX=firecracker: "), "{msg}");
+        assert!(msg.contains("does not fall back to containers"), "{msg}");
+    }
+
     use super::*;
     use uggla_core::OrgId;
     use uggla_store::{BotEgressRuleRecord, EgressRuleEffect};

@@ -54,7 +54,7 @@ Browser crash mid-action; pop-ups and new tabs over the cap; native dialogs and 
 - **FR-010**: Files in and out MUST be size-limited, confined to the bot's workspace, and recorded in the audit log.
 - **FR-011**: Tab, memory, CPU and computer-count caps and idle suspend MUST apply to browser computers (002 FR-012).
 - **FR-012**: Take-control, hand-back, help requests, fills and file transfers MUST be audited with initiator kind, without page content or typed input.
-- **FR-013**: Vision input: [NEEDS CLARIFICATION: whether screenshots go to the model in this feature. Proposed: no; accessibility snapshots only, so any text model works (README Q2)].
+- **FR-013**: Vision input: browser pages are read through accessibility snapshots, so any text model works. Desktop screenshots go to the model only when the bot opts in (`screenshots_to_model`) and the model accepts images (Anthropic, OpenAI); pictures are never stored with the run, only the last two are sent, and a run stops sending them once a private value has been put back into a tool call. Otherwise the model is told a screenshot was taken.
 - **FR-014**: Constitution X: egress escape suite, injection pages corpus, stale-ref tests, lease race tests, secret-leak canaries.
 
 ### Key Entities

@@ -23,6 +23,9 @@ driver = [
     "dep:tokio-rustls",
     "tokio/full",
 ]
+# Firecracker microVM driver (spec 008 T005). Linux only; off by default and not wired into
+# bot computers yet.
+firecracker = ["driver", "dep:nix"]
 
 [dependencies]
 async-trait = { workspace = true, optional = true }
@@ -35,6 +38,7 @@ futures-util = { workspace = true, optional = true }
 hex.workspace = true
 hickory-resolver = { workspace = true, optional = true }
 hmac.workspace = true
+nix = { workspace = true, optional = true, features = ["signal", "user"] }
 uggla-core.workspace = true
 portable-pty.workspace = true
 regex = { workspace = true, optional = true }

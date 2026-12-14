@@ -1909,6 +1909,10 @@ pub(crate) async fn spawn_run_execution(
                 {
                     gov_ctx.tool_followup_model =
                         crate::model_routing::bot_followup_model(&bot.config);
+                    gov_ctx.screenshots_to_model =
+                        crate::model_routing::bot_screenshots_to_model(&bot.config);
+                    gov_ctx.context_window_tokens =
+                        crate::context_window::bot_context_window(&bot.config);
                 }
                 // Approved fallback models on this provider, for a model that keeps failing.
                 if let Some(chain) = gov.fallback_chains.lock().await.get(&principal.org_id) {

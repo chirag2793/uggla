@@ -11,6 +11,8 @@ Tests first. Depends on 001 (infra, store), 002 (sandbox lifecycle), 003 (DEKs, 
 ## Phase B — Firecracker driver (US1)
 - [ ] T004 Spike: Firecracker+jailer on nested-virt dev host; networking/storage design validated
 - [ ] T005 Driver + host-agent (R2, R3); image signing/verification for rootfs/kernel
+  - [x] T005a Driver slice (2026-12-14): `drivers/firecracker/` behind the `firecracker` feature: jailer (uid/gid per VM, cgroup v2 limits, new pid ns, default seccomp), read-only rootfs and kernel re-hashed against pinned SHA-256 before each boot, persistent workspace volume hard-linked into the jail, read-only boot config drive, no NIC, vsock control channel and egress tunnels through the existing host channel, fail-closed preflight. Unit and mocked-Firecracker tests; KVM boot tests (jailed and unjailed) pass on a KVM host with the `scripts/build-microvm-image.sh` guest, and skip elsewhere. See [isolation-status.md](isolation-status.md).
+  - [ ] T005b Host agent (vsock ↔ outbound mTLS), signed (not just pinned) images, a browser in the guest image, bot-computer wiring (terminal, browser, files)
 - [ ] T006 Encrypted per-bot volumes (LUKS/dm-crypt via KMS data keys)
 - [ ] T007 Run 001 driver conformance suite against Firecracker driver
 - [ ] T008 Snapshot/hibernate/restore with per-tenant encryption (R4); restore-time secret refresh tests

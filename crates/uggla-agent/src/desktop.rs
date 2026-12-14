@@ -23,6 +23,22 @@ pub const TYPE: &str = "desktop_type";
 pub const KEY: &str = "desktop_key";
 pub const FOCUS: &str = "desktop_focus";
 
+/// Largest screenshot passed on to the model, in bytes. A 1280x800 PNG is usually well under this.
+pub const MAX_SCREENSHOT_BYTES: usize = 4 * 1024 * 1024;
+
+/// Finds the file a successful screenshot saved, as a path relative to the workspace, from the
+/// tool's own output. Returns nothing for anything that isn't a plain `screenshots/shot-*.png`.
+pub fn saved_screenshot_path(output: &str) -> Option<&str> {
+    let prefix = "saved /workspace/";
+    let line = output.lines().find(|l| l.starts_with(prefix))?;
+    let rel = line[prefix.len()..].trim();
+    let name = rel.strip_prefix("screenshots/shot-")?;
+    let ok = name.ends_with(".png")
+        && name.len() > 4
+        && name[..name.len() - 4].chars().all(|c| c.is_ascii_digit());
+    ok.then_some(rel)
+}
+
 #[must_use]
 pub fn is_desktop_tool(name: &str) -> bool {
     matches!(
@@ -172,7 +188,9 @@ pub fn definitions() -> Vec<ToolDefinition> {
         tool(
             SCREENSHOT,
             "Take a screenshot of your desktop. It is saved as a PNG under screenshots/ in your \
-             workspace, and the open windows are listed.",
+             workspace and the open windows are listed. When this bot is set up to show \
+             screenshots to the model, the picture comes back with the result; otherwise use the \
+             window list and the windows' titles to find your way.",
             json!({}),
             &[],
         ),
@@ -251,5 +269,20 @@ mod tests {
         assert!(is_idempotent(WINDOWS) && is_idempotent(SCREENSHOT));
         assert!(!is_idempotent(CLICK) && !is_idempotent(RUN));
         assert!(definitions().iter().all(|d| is_desktop_tool(&d.name)));
+    }
+
+    #[test]
+    fn only_a_plain_saved_screenshot_is_picked_up() {
+        let out = "saved /workspace/screenshots/shot-1765700000.png\n0x01 xterm";
+        assert_eq!(
+            saved_screenshot_path(out),
+            Some("screenshots/shot-1765700000.png")
+        );
+        assert_eq!(saved_screenshot_path("scrot: failed"), None);
+        assert_eq!(
+            saved_screenshot_path("saved /workspace/screenshots/shot-1/../../etc/passwd.png"),
+            None
+        );
+        assert_eq!(saved_screenshot_path("saved /workspace/notes.png"), None);
     }
 }

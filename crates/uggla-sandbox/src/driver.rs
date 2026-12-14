@@ -53,11 +53,17 @@ pub const fn check_driver_admission(
     tier: TenantTrustTier,
     driver: IsolationKind,
 ) -> Result<(), &'static str> {
+    // Every pair is spelled out, with no wildcard, so a new tier or isolation kind can't be
+    // admitted by default: the compiler asks for a decision (spec 008, R1).
     match (tier, driver) {
         (TenantTrustTier::UntrustedPublic, IsolationKind::Container) => Err(
             "untrusted public tenants require microVM isolation (ContainerDriver is dogfood-only)",
         ),
-        _ => Ok(()),
+        (TenantTrustTier::UntrustedPublic, IsolationKind::MicroVm)
+        | (TenantTrustTier::StaffDogfood, IsolationKind::Container | IsolationKind::MicroVm)
+        | (TenantTrustTier::SelfHostLocal, IsolationKind::Container | IsolationKind::MicroVm) => {
+            Ok(())
+        }
     }
 }
 
@@ -111,6 +117,10 @@ pub enum DriverError {
     Disconnected,
     #[error("container runtime error: {0}")]
     Runtime(String),
+    /// The requested isolation can't be provided on this host. Callers must report it and
+    /// must not fall back to a weaker driver.
+    #[error("microVM isolation unavailable: {0}")]
+    IsolationUnavailable(String),
 }
 
 impl DriverError {
@@ -146,8 +156,19 @@ pub fn validate_no_secret_env(env: &BTreeMap<String, String>) -> Result<(), Driv
     Ok(())
 }
 
+/// Admission for a concrete driver: what it says it isolates with, checked against the tenant.
+pub fn admit_driver(tier: TenantTrustTier, driver: &dyn SandboxDriver) -> Result<(), &'static str> {
+    check_driver_admission(tier, driver.isolation())
+}
+
 #[async_trait]
 pub trait SandboxDriver: Send + Sync {
+    /// What this driver isolates guests with. The default is the weakest kind, so a driver that
+    /// forgets to say is treated as a container by admission.
+    fn isolation(&self) -> IsolationKind {
+        IsolationKind::Container
+    }
+
     /// Static driver capabilities (Firecracker always reports `gpu: false`).
     fn capabilities(&self) -> DriverCapabilities {
         DriverCapabilities::default()
@@ -205,5 +226,25 @@ mod tests {
             check_driver_admission(TenantTrustTier::UntrustedPublic, IsolationKind::Container)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn only_untrusted_tenants_on_containers_are_refused() {
+        let tiers = [
+            TenantTrustTier::SelfHostLocal,
+            TenantTrustTier::StaffDogfood,
+            TenantTrustTier::UntrustedPublic,
+        ];
+        for tier in tiers {
+            for kind in [IsolationKind::Container, IsolationKind::MicroVm] {
+                let refused =
+                    tier == TenantTrustTier::UntrustedPublic && kind == IsolationKind::Container;
+                assert_eq!(
+                    check_driver_admission(tier, kind).is_err(),
+                    refused,
+                    "{tier:?} on {kind:?}"
+                );
+            }
+        }
     }
 }

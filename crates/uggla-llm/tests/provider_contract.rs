@@ -18,6 +18,7 @@ fn sample_req(model: &str) -> CompletionRequest {
             content: "Summarise example.org".into(),
             tool_call_id: None,
             tool_calls: vec![],
+            images: Vec::new(),
         }],
         tools: vec![ToolDefinition {
             name: "web_open".into(),

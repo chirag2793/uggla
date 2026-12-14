@@ -72,17 +72,67 @@ pub async fn run_guest_with(
     cfg: GuestConfig,
     engine: browser::BrowserEngine,
 ) -> Result<(), GuestError> {
+    let endpoint = ChannelEndpoint::Unix(cfg.channel_socket.clone());
+    run_guest_on(cfg, engine, endpoint).await
+}
+
+/// Where the guest reaches the host: a Unix socket in a container, vsock in a microVM.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChannelEndpoint {
+    Unix(PathBuf),
+    /// Host context id (normally 2) and port.
+    Vsock {
+        cid: u32,
+        port: u32,
+    },
+}
+
+impl From<PathBuf> for ChannelEndpoint {
+    fn from(path: PathBuf) -> Self {
+        Self::Unix(path)
+    }
+}
+
+/// A connected channel, whichever transport it runs over.
+pub trait ChannelIo: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> ChannelIo for T {}
+
+/// Dials the host. The guest only ever connects outward; it never listens.
+#[cfg(unix)]
+pub async fn connect_channel(endpoint: &ChannelEndpoint) -> std::io::Result<Box<dyn ChannelIo>> {
+    match endpoint {
+        ChannelEndpoint::Unix(path) => Ok(Box::new(UnixStream::connect(path).await?)),
+        #[cfg(target_os = "linux")]
+        ChannelEndpoint::Vsock { cid, port } => Ok(Box::new(
+            tokio_vsock::VsockStream::connect(tokio_vsock::VsockAddr::new(*cid, *port)).await?,
+        )),
+        #[cfg(not(target_os = "linux"))]
+        ChannelEndpoint::Vsock { .. } => Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "vsock needs a Linux guest",
+        )),
+    }
+}
+
+/// Like [`run_guest_with`], over an explicit endpoint (vsock for microVM guests). The browser's
+/// loopback proxy tunnels over the same endpoint.
+#[cfg(unix)]
+pub async fn run_guest_on(
+    cfg: GuestConfig,
+    engine: browser::BrowserEngine,
+    endpoint: ChannelEndpoint,
+) -> Result<(), GuestError> {
     fs::create_dir_all(&cfg.workspace_root)?;
     if let browser::BrowserEngine::Chromium(ref settings) = engine {
         proxy_bridge::serve_loopback_proxy_bridge(
             &settings.proxy_addr,
-            cfg.channel_socket.clone(),
+            endpoint.clone(),
             cfg.sandbox_id,
             cfg.start_token,
         )
         .await?;
     }
-    let stream = UnixStream::connect(&cfg.channel_socket).await?;
+    let stream = connect_channel(&endpoint).await?;
     serve_channel_with(stream, cfg, engine).await
 }
 
@@ -1079,5 +1129,33 @@ mod tests {
         .unwrap();
         assert!(matches!(t.await.unwrap(), Err(GuestError::Protocol(_))));
         let _ = std::fs::remove_dir_all(&dir_path);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod channel_endpoint_tests {
+    use super::*;
+    use tokio::io::AsyncReadExt as _;
+
+    #[test]
+    fn a_path_is_a_unix_endpoint() {
+        let ep: ChannelEndpoint = PathBuf::from("/run/x.sock").into();
+        assert_eq!(ep, ChannelEndpoint::Unix(PathBuf::from("/run/x.sock")));
+    }
+
+    #[tokio::test]
+    async fn connect_channel_dials_a_unix_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("c.sock");
+        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+        let server = tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut b = [0u8; 2];
+            s.read_exact(&mut b).await.unwrap();
+            b
+        });
+        let mut c = connect_channel(&ChannelEndpoint::Unix(sock)).await.unwrap();
+        c.write_all(b"hi").await.unwrap();
+        assert_eq!(&server.await.unwrap(), b"hi");
     }
 }

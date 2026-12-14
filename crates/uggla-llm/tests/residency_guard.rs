@@ -20,6 +20,7 @@ fn basic_req() -> CompletionRequest {
             content: "hi".into(),
             tool_call_id: None,
             tool_calls: vec![],
+            images: Vec::new(),
         }],
         tools: vec![],
         max_tokens: None,

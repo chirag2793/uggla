@@ -9,6 +9,7 @@ pub mod checkpoint;
 pub(crate) mod computer_api;
 pub mod connector_dispatch;
 pub mod context;
+pub mod context_window;
 pub mod credentials;
 pub mod desktop;
 pub mod error;

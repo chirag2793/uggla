@@ -206,15 +206,55 @@ pub fn openai_chat_usage_summary(
     usage_from_response(kind, model, Some(usage_obj), computed, table)
 }
 
+fn openai_image_part(img: &crate::types::ImagePart) -> serde_json::Value {
+    serde_json::json!({
+        "type": "image_url",
+        "image_url": { "url": format!("data:{};base64,{}", img.media_type, img.data_base64) },
+    })
+}
+
+/// Builds the chat-completions body shared by the OpenAI, DeepSeek and OpenAI-compatible
+/// adapters. Pictures are sent only when `enable_vision` is set. A `tool` message can carry text
+/// only, so the pictures from a run of tool results follow it in one `user` message; putting the
+/// user message any earlier would split the results from the assistant turn they answer.
+fn tool_images_message(images: Vec<serde_json::Value>) -> serde_json::Value {
+    let mut parts = vec![serde_json::json!({
+        "type": "text",
+        "text": "[Screenshots returned by the tool calls above]",
+    })];
+    parts.extend(images);
+    serde_json::json!({ "role": "user", "content": parts })
+}
+
 pub fn build_openai_chat_request_body(req: &CompletionRequest) -> serde_json::Value {
     let mut messages = Vec::new();
     if let Some(sys) = &req.system {
         messages.push(serde_json::json!({ "role": "system", "content": sys }));
     }
+    let vision = req.enable_vision;
+    let mut pending_tool_images: Vec<serde_json::Value> = Vec::new();
     for m in &req.messages {
+        if m.role != Role::Tool && !pending_tool_images.is_empty() {
+            messages.push(tool_images_message(std::mem::take(
+                &mut pending_tool_images,
+            )));
+        }
+        let content = if vision && m.role == Role::User && !m.images.is_empty() {
+            let mut parts = Vec::new();
+            if !m.content.is_empty() {
+                parts.push(serde_json::json!({ "type": "text", "text": m.content }));
+            }
+            parts.extend(m.images.iter().map(openai_image_part));
+            serde_json::json!(parts)
+        } else {
+            serde_json::json!(m.content)
+        };
+        if vision && m.role == Role::Tool {
+            pending_tool_images.extend(m.images.iter().map(openai_image_part));
+        }
         let mut msg = serde_json::json!({
             "role": role_str(m.role),
-            "content": m.content,
+            "content": content,
         });
         if let Some(tc_id) = &m.tool_call_id {
             msg["tool_call_id"] = serde_json::json!(tc_id);
@@ -234,6 +274,9 @@ pub fn build_openai_chat_request_body(req: &CompletionRequest) -> serde_json::Va
             msg["tool_calls"] = serde_json::json!(calls);
         }
         messages.push(msg);
+    }
+    if !pending_tool_images.is_empty() {
+        messages.push(tool_images_message(pending_tool_images));
     }
 
     let mut body = serde_json::json!({
@@ -266,4 +309,84 @@ pub fn build_openai_chat_request_body(req: &CompletionRequest) -> serde_json::Va
         body["temperature"] = serde_json::json!(temp);
     }
     body
+}
+
+#[cfg(test)]
+mod openai_body_tests {
+    use super::*;
+    use crate::types::{ChatMessage, ImagePart, ToolCall};
+
+    fn msg(role: Role, content: &str) -> ChatMessage {
+        ChatMessage {
+            role,
+            content: content.into(),
+            tool_call_id: None,
+            tool_calls: Vec::new(),
+            images: Vec::new(),
+        }
+    }
+
+    fn png() -> Vec<ImagePart> {
+        vec![ImagePart {
+            media_type: "image/png".into(),
+            data_base64: "iVBORw0K".into(),
+        }]
+    }
+
+    fn request(vision: bool) -> CompletionRequest {
+        let mut call = msg(Role::Assistant, "");
+        call.tool_calls = vec![
+            ToolCall {
+                id: "c1".into(),
+                name: "desktop_screenshot".into(),
+                arguments_json: "{}".into(),
+            },
+            ToolCall {
+                id: "c2".into(),
+                name: "desktop_windows".into(),
+                arguments_json: "{}".into(),
+            },
+        ];
+        let mut shot = msg(Role::Tool, "saved");
+        shot.tool_call_id = Some("c1".into());
+        shot.images = png();
+        let mut windows = msg(Role::Tool, "xterm");
+        windows.tool_call_id = Some("c2".into());
+        let mut user = msg(Role::User, "what is this?");
+        user.images = png();
+        CompletionRequest {
+            model: "gpt-6.2-sol".into(),
+            system: None,
+            messages: vec![user, call, shot, windows, msg(Role::User, "next")],
+            tools: Vec::new(),
+            max_tokens: None,
+            temperature: None,
+            enable_vision: vision,
+        }
+    }
+
+    #[test]
+    fn tool_pictures_follow_the_whole_run_of_tool_results() {
+        let body = build_openai_chat_request_body(&request(true));
+        let msgs = body["messages"].as_array().unwrap();
+        let roles: Vec<&str> = msgs.iter().map(|m| m["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["user", "assistant", "tool", "tool", "user", "user"]);
+        // The user's own picture is part of their message.
+        assert_eq!(msgs[0]["content"][1]["type"], "image_url");
+        // Tool messages stay text; the screenshot comes after both results.
+        assert_eq!(msgs[2]["content"], "saved");
+        assert_eq!(msgs[4]["content"][1]["type"], "image_url");
+        assert_eq!(
+            msgs[4]["content"][1]["image_url"]["url"],
+            "data:image/png;base64,iVBORw0K"
+        );
+        assert_eq!(msgs[5]["content"], "next");
+    }
+
+    #[test]
+    fn no_pictures_without_vision() {
+        let body = build_openai_chat_request_body(&request(false));
+        assert!(!body.to_string().contains("iVBORw0K"));
+        assert_eq!(body["messages"].as_array().unwrap().len(), 5);
+    }
 }

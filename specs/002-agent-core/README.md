@@ -42,8 +42,8 @@ The items below remain open and must be resolved to close `002-agent-core` exit 
 
 - **Current behavior**:
   - **No hardcoded default model**: `CompletionRequest::validate` (`crates/uggla-llm/src/types.rs`) and `start_session_run` (`crates/uggla-agent/src/api.rs`) require an explicit non-empty `model`.
-  - **Non-default model catalog**: `crates/uggla-llm/config/recommended_models.json` lists suggested provider models for configuration tooling only.
-  - **Vision disabled by default**: `supports_vision` is `false` across all provider adapters in `crates/uggla-llm/src/adapters/` and `CompletionRequest::enable_vision` defaults to `false`; enabling vision when unsupported returns `LlmError::VisionNotEnabled`.
+  - **Non-default model catalog**: `crates/uggla-llm/config/recommended_models.json` lists suggested provider models for configuration tooling only (no code loads it yet). Refreshed 2026-12-14; a test checks every listed model has a price in the embedded table.
+  - **Vision off unless a bot opts in**: the Anthropic and OpenAI adapters report `supports_vision`; the others don't. `CompletionRequest::enable_vision` defaults to `false`, and enabling it on a provider without vision still returns `LlmError::VisionNotEnabled`. The agent loop sends desktop screenshots only for a bot with `"screenshots_to_model": true` (see FR-013 in spec 013). This is proposed in the PR that added it and still needs the owner decision below.
 - **Action needed to close**:
   1. Owner decision (`@chirag2793`, target review date `2026-12-20`) confirming whether:
      - `supports_vision` remains disabled for `v0.1.0` (recommended unless screenshot-to-LLM flows are enabled now), and

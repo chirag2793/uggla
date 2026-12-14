@@ -63,6 +63,7 @@ impl OneShot<'_> {
                 content,
                 tool_call_id: None,
                 tool_calls: Vec::new(),
+                images: Vec::new(),
             }],
             tools: Vec::new(),
             max_tokens: Some(max_tokens),

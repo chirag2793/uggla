@@ -31,3 +31,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+# MicroVM guests reach the host over vsock (spec 008 T005).
+[target.'cfg(target_os = "linux")'.dependencies]
+tokio-vsock = "0.7"

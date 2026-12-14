@@ -47,13 +47,30 @@ pub struct ToolCall {
     pub arguments_json: String,
 }
 
+/// A picture sent to the model with a message, such as a screenshot of the bot's desktop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImagePart {
+    /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+    pub media_type: String,
+    /// The image bytes, base64-encoded (standard alphabet, no line breaks).
+    pub data_base64: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub role: Role,
     pub content: String,
     pub tool_call_id: Option<String>,
     pub tool_calls: Vec<ToolCall>,
+    /// Pictures that go with this message. Sent only when the request has `enable_vision` set
+    /// and the provider supports it; see [`CompletionRequest::fit_to`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImagePart>,
 }
+
+/// Replaces a picture the model cannot be shown, so it knows one existed.
+pub const IMAGE_NOT_SENT_NOTE: &str =
+    "[a screenshot was taken but is not shown to this model; it is saved in the workspace]";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CompletionRequest {
@@ -68,6 +85,23 @@ pub struct CompletionRequest {
 }
 
 impl CompletionRequest {
+    /// Whether any message carries a picture.
+    #[must_use]
+    pub fn has_images(&self) -> bool {
+        self.messages.iter().any(|m| !m.images.is_empty())
+    }
+
+    /// Makes the request one this provider can take: pictures stay, and `enable_vision` is set,
+    /// only when the provider supports vision and `allow_images` is true. Otherwise each picture
+    /// is replaced by a short note in its message's text, so the model still knows it was taken.
+    pub fn fit_to(&mut self, caps: &ProviderCapabilities, allow_images: bool) {
+        let keep = allow_images && caps.supports_vision;
+        if !keep {
+            strip_images(&mut self.messages, IMAGE_NOT_SENT_NOTE);
+        }
+        self.enable_vision = keep && self.has_images();
+    }
+
     pub fn validate(&self, caps: &ProviderCapabilities) -> Result<(), LlmError> {
         if self.model.trim().is_empty() {
             return Err(LlmError::MissingModel);
@@ -76,6 +110,19 @@ impl CompletionRequest {
             return Err(LlmError::VisionNotEnabled);
         }
         Ok(())
+    }
+}
+
+/// Removes every picture from `messages`, adding `note` to the text of each message that had one.
+pub fn strip_images(messages: &mut [ChatMessage], note: &str) {
+    for m in messages.iter_mut().filter(|m| !m.images.is_empty()) {
+        m.images.clear();
+        if !m.content.contains(note) {
+            if !m.content.is_empty() {
+                m.content.push('\n');
+            }
+            m.content.push_str(note);
+        }
     }
 }
 

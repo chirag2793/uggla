@@ -117,7 +117,7 @@ impl LlmProvider for OpenAiAdapter {
             provider: ProviderKind::OpenAi,
             supports_streaming: true,
             supports_tools: true,
-            supports_vision: false,
+            supports_vision: true,
         }
     }
 

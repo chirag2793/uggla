@@ -12,9 +12,25 @@ All notable changes to Uggla are listed here. The format follows
 - Add your own MCP server on the Connectors page, by its `https://` address. Tools the server
   marks read-only run without asking; every other call waits for your approval. A tool that
   changes later is refused until you press **Refresh tools**. Self-hosted only.
+- A bot with a desktop can show its screenshots to the model (`"screenshots_to_model": true` in the
+  bot's settings; Anthropic and OpenAI models). Off by default.
+- Each step's request is checked against the model's context window and shortened to fit, so a
+  long run no longer fails with "prompt too long". Set `"context_window_tokens"` on a bot that uses
+  a model Uggla doesn't know.
+- A Firecracker microVM sandbox driver for Linux hosts with KVM (`uggla-sandbox` feature
+  `firecracker`; spec 008 T005, first slice). Each VM runs under the jailer with its own uid,
+  cgroup and pid namespace, a read-only root image checked against a pinned SHA-256 before
+  every boot, a persistent workspace volume, and **no network interface**: the guest reaches
+  the host only over vsock, through the same authenticated channel and egress-checked tunnels
+  as containers. Not yet usable for bot computers: `UGGLA_SANDBOX=firecracker` refuses to start
+  them (and never falls back to containers). Boots a real VM on KVM with the guest image from
+  `scripts/build-microvm-image.sh`; the rest is tested against a mocked Firecracker.
 
 ### Fixed
 
+- Claude models failed on the second step of any run that used a tool: the request sent tool
+  calls and results in a form the Anthropic API rejects. They now go as `tool_use` and
+  `tool_result` blocks.
 - `sha256sum -c` failed on the downloaded `.deb`: GitHub renamed the file, so it no longer
   matched the name in the `.sha256` file. The file name now uses `-` instead of `~`; the checksum file
   on the 0.1.0-beta.1 release has been corrected too.

@@ -1,0 +1,186 @@
+{
+  "version": "2026-12-14.v1",
+  "notes": "Standard (non-batch, uncached) list prices from each provider's pricing page, read 2026-12-14, converted at 1 USD = 0.92 EUR. Tiered prices use the lowest tier: claude-haiku-5-5 (prompts up to 100k tokens), gemini-3.1-pro-preview (up to 200k). DeepSeek uses its peak-hour price. gemini-3.8-flash and gemini-3.6-flash double on 2027-01-01. The 2026-12-06 entries are kept unchanged.",
+  "entries": [
+    {
+      "provider": "anthropic",
+      "model": "claude-fable-5-2",
+      "input_micro_eur_per_1k": 7360,
+      "output_micro_eur_per_1k": 36800
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-opus-5-5",
+      "input_micro_eur_per_1k": 3680,
+      "output_micro_eur_per_1k": 18400
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-opus-5",
+      "input_micro_eur_per_1k": 4600,
+      "output_micro_eur_per_1k": 23000
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-sonnet-5-5",
+      "input_micro_eur_per_1k": 1840,
+      "output_micro_eur_per_1k": 9200
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-sonnet-5",
+      "input_micro_eur_per_1k": 1840,
+      "output_micro_eur_per_1k": 9200
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-sonnet-4-6",
+      "input_micro_eur_per_1k": 2760,
+      "output_micro_eur_per_1k": 13800
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-haiku-5-5",
+      "input_micro_eur_per_1k": 92,
+      "output_micro_eur_per_1k": 460
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-haiku-4-5",
+      "input_micro_eur_per_1k": 920,
+      "output_micro_eur_per_1k": 4600
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-6.3-astra",
+      "input_micro_eur_per_1k": 7360,
+      "output_micro_eur_per_1k": 36800
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "input_micro_eur_per_1k": 1840,
+      "output_micro_eur_per_1k": 9200
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-6.1-terra",
+      "input_micro_eur_per_1k": 920,
+      "output_micro_eur_per_1k": 4600
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "input_micro_eur_per_1k": 92,
+      "output_micro_eur_per_1k": 460
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.5",
+      "input_micro_eur_per_1k": 4600,
+      "output_micro_eur_per_1k": 27600
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-4-carbon",
+      "input_micro_eur_per_1k": 3680,
+      "output_micro_eur_per_1k": 18400
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-4-neon",
+      "input_micro_eur_per_1k": 2760,
+      "output_micro_eur_per_1k": 13800
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-4-hydrogen",
+      "input_micro_eur_per_1k": 1380,
+      "output_micro_eur_per_1k": 6900
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.8-flash",
+      "input_micro_eur_per_1k": 690,
+      "output_micro_eur_per_1k": 3450
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.6-flash",
+      "input_micro_eur_per_1k": 690,
+      "output_micro_eur_per_1k": 3450
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "input_micro_eur_per_1k": 276,
+      "output_micro_eur_per_1k": 2300
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.1-pro-preview",
+      "input_micro_eur_per_1k": 1840,
+      "output_micro_eur_per_1k": 11040
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.1-flash-lite",
+      "input_micro_eur_per_1k": 230,
+      "output_micro_eur_per_1k": 1380
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3-flash-preview",
+      "input_micro_eur_per_1k": 460,
+      "output_micro_eur_per_1k": 2760
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-2.5-flash-lite",
+      "input_micro_eur_per_1k": 92,
+      "output_micro_eur_per_1k": 368
+    },
+    {
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "input_micro_eur_per_1k": 276,
+      "output_micro_eur_per_1k": 1104
+    },
+    {
+      "provider": "deepseek",
+      "model": "deepseek-v4-pro",
+      "input_micro_eur_per_1k": 1214,
+      "output_micro_eur_per_1k": 3643
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-sonnet-4-5",
+      "input_micro_eur_per_1k": 2800,
+      "output_micro_eur_per_1k": 14000
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-4o",
+      "input_micro_eur_per_1k": 2300,
+      "output_micro_eur_per_1k": 9200
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-2.5-pro",
+      "input_micro_eur_per_1k": 1150,
+      "output_micro_eur_per_1k": 9200
+    },
+    {
+      "provider": "deepseek",
+      "model": "deepseek-chat",
+      "input_micro_eur_per_1k": 250,
+      "output_micro_eur_per_1k": 1000
+    },
+    {
+      "provider": "openai_compat",
+      "model": "local-model",
+      "input_micro_eur_per_1k": 0,
+      "output_micro_eur_per_1k": 0
+    }
+  ]
+}

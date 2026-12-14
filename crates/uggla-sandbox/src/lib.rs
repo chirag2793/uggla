@@ -19,6 +19,7 @@ pub mod egress;
 pub mod gpu;
 #[cfg(all(feature = "driver", unix))]
 pub mod host_channel;
+pub mod microvm_boot;
 pub mod protocol;
 pub mod seccomp_chromium;
 #[cfg(feature = "driver")]

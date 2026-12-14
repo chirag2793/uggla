@@ -68,6 +68,13 @@ impl FakeProvider {
         self
     }
 
+    /// Makes this provider accept pictures, like a model that can see.
+    #[must_use]
+    pub fn with_vision(mut self) -> Self {
+        self.capabilities.supports_vision = true;
+        self
+    }
+
     #[must_use]
     pub fn with_kind(mut self, kind: ProviderKind) -> Self {
         self.kind = kind;
