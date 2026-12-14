@@ -20,9 +20,31 @@ missing; the plan itself is [plan.md](plan.md) Phase B and [tasks.md](tasks.md) 
 - **Desktop drivers for people's own machines** (`drivers/vz.rs`, `drivers/hyperv.rs`,
   `drivers/whpx_qemu.rs`, `drivers/wsl2.rs`) are for the person's own computer, not for tenants.
 
+## The microVM driver: first slice (2026-12-14)
+
+`crates/uggla-sandbox/src/drivers/firecracker/`, compiled only with the `firecracker` feature on
+Linux. It implements `SandboxDriver` and reports `IsolationKind::MicroVm`.
+
+| Piece | State |
+| --- | --- |
+| Jailer per VM: chroot, own uid/gid (`UGGLA_FC_UID_BASE + slot`), cgroup v2 `cpu.max`/`memory.max`/`pids.max` from the quota, new pid namespace, Firecracker's default seccomp | Built; command line unit-tested |
+| Machine: vCPUs and memory from the quota, SMT off, read-only root drive, writable workspace drive, read-only boot config drive, vsock | Built; API requests unit-tested |
+| **No network interface, no MMDS.** The guest's only way out is vsock → `<jail>/v.sock_10240` → the existing `HostChannelListener` (HMAC `Hello`, then `serve_proxy_tunnels` with the live egress policy) | Built; tested with a real guest daemon over the socket |
+| Kernel and rootfs pinned by SHA-256 and re-hashed in the jail right before every boot; refused if they are writable by others | Built and tested. **Pinned, not signed** |
+| Workspace: persistent ext4 volume per bot, hard-linked into the jail (refused across filesystems rather than copied) | Built; **not encrypted** (T006) |
+| Fail closed: `FirecrackerDriver::new` checks KVM, binaries, images, chroot base and root, and lists every gap; a guest that doesn't authenticate in time is killed and its jail removed; `UGGLA_SANDBOX=firecracker` refuses to start bot computers | Built and tested |
+| Guest side: `sandboxd` reads `UGGLA_BOOT_CONFIG_DEVICE` and dials vsock | Built; never run in a VM |
+
+Not done in this slice: booting on real KVM (no KVM host was available; the
+`firecracker_kvm` test skips without `/dev/kvm`), the guest rootfs and its init (mount the
+workspace, start `sandboxd`), the host agent and its mTLS link, image signatures, volume
+encryption, snapshots, the 001 conformance suite against this driver, and wiring it into bot
+computers (the bot-computer manager still uses container-only calls: live terminal, browser,
+host-side workspace files).
+
 ## What is missing
 
-No Firecracker or Kata driver exists. Until one does, hosted bot computers stay off. Building it
+A first Firecracker driver slice exists (above); no Kata driver. Until the rest is done, hosted bot computers stay off. Building it
 is spec 008 Phase B:
 
 1. **T004 spike**: Firecracker with `jailer` on a bare-metal or nested-virtualisation host;
@@ -40,10 +62,9 @@ is spec 008 Phase B:
 6. **External security review** (constitution III, spec 008 SC for the pentest) before any
    untrusted tenant is admitted.
 
-## Why no stub in this change
+## Why the driver is not switched on
 
-A driver that compiles but has never booted a VM would read as progress and invite someone to
-switch hosted bot computers on. None of steps 1 to 4 can be run or tested without KVM hosts, and
-step 6 is an outside review. The honest state is "not built"; the hosted edition already fails
-closed by creating no bot computers, and the admission rule now refuses by default for anything
-new.
+The driver now exists, but it has never booted a VM, and step 6 is an outside review. So
+nothing selects it for real tenants: the hosted edition still creates no bot computers,
+`UGGLA_SANDBOX=firecracker` is an error rather than a fallback, and admission still refuses
+anything new by default. Turning it on needs steps 1, 4, 5 and 6 above.

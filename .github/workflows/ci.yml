@@ -80,6 +80,12 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Run clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # The Firecracker driver is behind a feature, so the workspace run above doesn't see it.
+      # Its tests mock Firecracker; the KVM boot test skips without /dev/kvm.
+      - name: MicroVM driver (clippy and mocked tests)
+        run: |
+          cargo clippy --locked -p uggla-sandbox -p uggla-agent --features uggla-sandbox/firecracker,uggla-agent/microvm --all-targets -- -D warnings
+          cargo test --locked -p uggla-sandbox --features firecracker --lib --test firecracker_driver --test firecracker_kvm
       - name: Build hosted edition
         run: |
           cargo build --no-default-features --features edition-hosted -p server-hosted

@@ -17,6 +17,13 @@ All notable changes to Uggla are listed here. The format follows
 - Each step's request is checked against the model's context window and shortened to fit, so a
   long run no longer fails with "prompt too long". Set `"context_window_tokens"` on a bot that uses
   a model Uggla doesn't know.
+- A Firecracker microVM sandbox driver for Linux hosts with KVM (`uggla-sandbox` feature
+  `firecracker`; spec 008 T005, first slice). Each VM runs under the jailer with its own uid,
+  cgroup and pid namespace, a read-only root image checked against a pinned SHA-256 before
+  every boot, a persistent workspace volume, and **no network interface**: the guest reaches
+  the host only over vsock, through the same authenticated channel and egress-checked tunnels
+  as containers. Not yet usable for bot computers: `UGGLA_SANDBOX=firecracker` refuses to start
+  them (and never falls back to containers). Tested against a mocked Firecracker only.
 
 ### Fixed
 
