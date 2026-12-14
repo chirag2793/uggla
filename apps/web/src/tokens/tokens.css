@@ -2,6 +2,18 @@
  * WCAG 2.2 AA+ compliant contrast, focus rings, reduced-motion, and responsive layout utilities.
  */
 
+/* Brand palette, the same in every theme. Tailwind's colour names map onto these and onto the
+ * theme tokens below (src/styles/tailwind.css). */
+:root {
+  --palette-navy: #0b2239;
+  --palette-amber: #f5b63d;
+  --palette-amber-bright: #ffc857;
+  --palette-teal: #0e9aa7;
+  --palette-cream: #f4f1ea;
+  --palette-white: #ffffff;
+  --palette-black: #000000;
+}
+
 :root,
 [data-theme="light"] {
   color-scheme: light;
