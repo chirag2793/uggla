@@ -12,9 +12,14 @@ All notable changes to Uggla are listed here. The format follows
 - Add your own MCP server on the Connectors page, by its `https://` address. Tools the server
   marks read-only run without asking; every other call waits for your approval. A tool that
   changes later is refused until you press **Refresh tools**. Self-hosted only.
+- A bot with a desktop can show its screenshots to the model (`"screenshots_to_model": true` in the
+  bot's settings; Anthropic and OpenAI models). Off by default.
 
 ### Fixed
 
+- Claude models failed on the second step of any run that used a tool: the request sent tool
+  calls and results in a form the Anthropic API rejects. They now go as `tool_use` and
+  `tool_result` blocks.
 - `sha256sum -c` failed on the downloaded `.deb`: GitHub renamed the file, so it no longer
   matched the name in the `.sha256` file. The file name now uses `-` instead of `~`; the checksum file
   on the 0.1.0-beta.1 release has been corrected too.

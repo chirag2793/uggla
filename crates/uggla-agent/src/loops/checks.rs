@@ -317,12 +317,14 @@ mod tests {
                     name: "sandbox:run_tests".into(),
                     arguments_json: "{}".into(),
                 }],
+                images: Vec::new(),
             },
             ChatMessage {
                 role: Role::Tool,
                 content: "12 passed, 0 failed\nLighthouse score: 87".into(),
                 tool_call_id: Some("c1".into()),
                 tool_calls: vec![],
+                images: Vec::new(),
             },
         ]
     }

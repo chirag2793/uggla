@@ -95,6 +95,11 @@ pub struct GovernanceContext {
     /// A cheaper model (same provider) for the steps that read what a tool returned, set on the
     /// bot. The step that plans, and the one that starts an answer, keep the bot's own model.
     pub tool_followup_model: Option<String>,
+    /// Show desktop screenshots to the model, set on the bot. Off unless the bot opts in: a
+    /// picture can't be tokenized, so whatever is on screen goes to the model provider as is.
+    /// Pictures are never stored with the run, and once a private value has been put back into a
+    /// tool call this run stops sending them, since it may be on screen.
+    pub screenshots_to_model: bool,
 }
 
 impl GovernanceContext {
@@ -116,6 +121,7 @@ impl GovernanceContext {
             local_files: None,
             fallback_models: Vec::new(),
             tool_followup_model: None,
+            screenshots_to_model: false,
         }
     }
 
@@ -361,6 +367,14 @@ async fn run_audit_hmac(audit: &dyn uggla_store::AuditRepo, run_id: Uuid, label:
 /// `tool` messages to follow that assistant message directly, one per call, each naming its
 /// call. So a tool step adds only the `tool` message; adding another assistant message for it
 /// would leave the first one's calls unanswered.
+/// Takes a picture a tool returned (`{"image": {"media_type", "data_base64"}}`) out of its raw
+/// output, so it is never stored with the step.
+pub(crate) fn take_tool_image(raw: &mut serde_json::Value) -> Option<uggla_llm::ImagePart> {
+    let image = raw.as_object_mut()?.remove("image")?;
+    let part: uggla_llm::ImagePart = serde_json::from_value(image).ok()?;
+    (!part.data_base64.is_empty() && part.media_type.starts_with("image/")).then_some(part)
+}
+
 pub(crate) fn append_replay_result(replay: &mut Vec<ChatMessage>, res: &StepResult) {
     if let Some(out) = &res.tool_output {
         replay.push(ChatMessage {
@@ -368,6 +382,7 @@ pub(crate) fn append_replay_result(replay: &mut Vec<ChatMessage>, res: &StepResu
             content: out.summary.clone(),
             tool_call_id: res.tool_calls.first().map(|c| c.id.clone()),
             tool_calls: vec![],
+            images: Vec::new(),
         });
         return;
     }
@@ -377,6 +392,7 @@ pub(crate) fn append_replay_result(replay: &mut Vec<ChatMessage>, res: &StepResu
             content: res.assistant_text.clone(),
             tool_call_id: None,
             tool_calls: res.tool_calls.clone(),
+            images: Vec::new(),
         });
     }
 }
@@ -774,6 +790,8 @@ pub async fn execute_or_resume_run_governed(
     // `created_at` cannot say that: a task's instructions are written after its run is created.
     let steer_after = Utc::now();
     let mut run_tainted = run.tainted;
+    // Set once a private value goes back into a tool call; from then on no screenshot is sent.
+    let mut private_values_shown = false;
     scope
         .runs()
         .update_state(run_id, RunState::Running, run_tainted, None)
@@ -870,7 +888,7 @@ pub async fn execute_or_resume_run_governed(
         if intent.kind == StepKind::ToolCall
             && let Some(tc) = intent.tool_call
         {
-            let out = tools.execute(&tc, &rec.idempotency_key).await?;
+            let mut out = tools.execute(&tc, &rec.idempotency_key).await?;
             run_tainted |= out.tainted;
             emit(
                 &events,
@@ -882,6 +900,9 @@ pub async fn execute_or_resume_run_governed(
                     tainted: out.tainted,
                 },
             );
+            // A screenshot's picture is kept only in memory for the next model steps, never in
+            // the stored step or message.
+            let image = take_tool_image(&mut out.raw_json);
             let res = StepResult {
                 assistant_text: String::new(),
                 tool_calls: vec![tc],
@@ -894,6 +915,11 @@ pub async fn execute_or_resume_run_governed(
                 .record_result(run_id, rec.step_no, res_enc, Utc::now())
                 .await?;
             append_replay_result(&mut replay_msgs, &res);
+            if let (Some(image), Some(last)) = (image, replay_msgs.last_mut())
+                && gov.screenshots_to_model
+            {
+                last.images.push(image);
+            }
         }
     }
 
@@ -1310,9 +1336,11 @@ pub async fn execute_or_resume_run_governed(
             // Shown in the trace: what the model asked for, before private values go back in.
             let args_shown = redact_tool_args(&tc.arguments_json);
             if let (Some(vault), Some(dec)) = (gov.vault.as_deref(), approved_decision.as_ref()) {
-                tc.arguments_json = rehydrate_text(scope, vault, run_id, &tc.arguments_json, dec)
+                let rehydrated = rehydrate_text(scope, vault, run_id, &tc.arguments_json, dec)
                     .await
                     .map_err(|e| AgentError::PolicyDenied(e.to_string()))?;
+                private_values_shown |= rehydrated != tc.arguments_json;
+                tc.arguments_json = rehydrated;
             } else {
                 let _ = RiskClass::Read;
             }
@@ -1403,6 +1431,9 @@ pub async fn execute_or_resume_run_governed(
                 )
                 .await?;
 
+            // A screenshot's picture is kept only in memory for the next model steps, never in
+            // the stored step or message.
+            let image = take_tool_image(&mut out.raw_json);
             let res = StepResult {
                 assistant_text: String::new(),
                 tool_calls: vec![tc],
@@ -1415,6 +1446,11 @@ pub async fn execute_or_resume_run_governed(
                 .record_result(run_id, step_no, res_enc, Utc::now())
                 .await?;
             append_replay_result(&mut replay_msgs, &res);
+            if let (Some(image), Some(last)) = (image, replay_msgs.last_mut())
+                && gov.screenshots_to_model
+            {
+                last.images.push(image);
+            }
             continue;
         }
 
@@ -1475,6 +1511,7 @@ pub async fn execute_or_resume_run_governed(
                     .into(),
                 tool_call_id: None,
                 tool_calls: Vec::new(),
+                images: Vec::new(),
             });
         }
 
@@ -1484,6 +1521,11 @@ pub async fn execute_or_resume_run_governed(
             &mut req.messages,
             crate::context::KEEP_RECENT_TOOL_OUTPUTS,
             crate::context::OLD_TOOL_OUTPUT_CHARS,
+        );
+        crate::context::drop_old_images(&mut req.messages, crate::context::KEEP_RECENT_IMAGES);
+        req.fit_to(
+            &provider.capabilities(),
+            gov.screenshots_to_model && !private_values_shown,
         );
 
         if let Some(vault) = gov.vault.as_deref()
@@ -2025,6 +2067,7 @@ mod repeat_tests {
             content: String::new(),
             tool_call_id: None,
             tool_calls: calls,
+            images: Vec::new(),
         }
     }
     fn result(id: &str, text: &str) -> ChatMessage {
@@ -2033,6 +2076,7 @@ mod repeat_tests {
             content: text.into(),
             tool_call_id: Some(id.into()),
             tool_calls: Vec::new(),
+            images: Vec::new(),
         }
     }
 

@@ -97,6 +97,7 @@ fn context_message(marker: &str, body: &str) -> ChatMessage {
         content: format!("{marker}\n{body}"),
         tool_call_id: None,
         tool_calls: Vec::new(),
+        images: Vec::new(),
     }
 }
 
@@ -283,6 +284,7 @@ pub(crate) async fn maybe_summarise(
             content: transcript,
             tool_call_id: None,
             tool_calls: Vec::new(),
+            images: Vec::new(),
         }],
         tools: Vec::new(),
         max_tokens: Some(900),

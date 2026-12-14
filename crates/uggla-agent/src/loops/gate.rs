@@ -435,6 +435,7 @@ pub fn feedback_message(v: &Verdict) -> ChatMessage {
         ),
         tool_call_id: None,
         tool_calls: Vec::new(),
+        images: Vec::new(),
     }
 }
 

@@ -216,6 +216,7 @@ async fn openai_compat_streams_over_local_mock_endpoint_and_gemini_never_puts_ke
             content: "Hello".into(),
             tool_call_id: None,
             tool_calls: vec![],
+            images: Vec::new(),
         }],
         tools: vec![],
         max_tokens: Some(64),
@@ -282,6 +283,7 @@ async fn openai_compat_streams_over_local_mock_endpoint_and_gemini_never_puts_ke
                     content: "Hi".into(),
                     tool_call_id: None,
                     tool_calls: vec![],
+                    images: Vec::new(),
                 }],
                 tools: vec![],
                 max_tokens: None,
@@ -373,6 +375,7 @@ async fn anthropic_openai_and_deepseek_adapters_stream_usage_and_limits() {
             content: "hi".into(),
             tool_call_id: None,
             tool_calls: vec![],
+            images: Vec::new(),
         }],
         tools: vec![uggla_llm::ToolDefinition {
             name: "ping".into(),

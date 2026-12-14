@@ -1188,6 +1188,26 @@ impl SandboxTools {
     }
 }
 
+impl SandboxTools {
+    /// Reads back the PNG a desktop screenshot saved, as `{"image": {...}}`. Gives nothing when
+    /// the screenshot failed, the file can't be read or it is too large.
+    async fn screenshot_image(&self, output: &str) -> Option<Value> {
+        use base64::Engine as _;
+        let rel = crate::desktop::saved_screenshot_path(output)?;
+        let id = self.manager.ensure(self.bot_id).await.ok()?;
+        let png = self.manager.driver().get_file(id, rel).await.ok()?;
+        if png.is_empty() || png.len() > crate::desktop::MAX_SCREENSHOT_BYTES {
+            return None;
+        }
+        Some(json!({
+            "image": {
+                "media_type": "image/png",
+                "data_base64": base64::engine::general_purpose::STANDARD.encode(&png),
+            }
+        }))
+    }
+}
+
 #[async_trait]
 impl ToolExecutor for SandboxTools {
     fn definitions(&self) -> Vec<ToolDefinition> {
@@ -1317,8 +1337,15 @@ impl ToolExecutor for SandboxTools {
             summary.truncate(end);
             summary.push_str("\n[truncated]");
         }
+        // A screenshot's picture travels in raw_json. The loop takes it out before anything is
+        // stored, and decides whether the model may see it.
+        let raw_json = if call.name == crate::desktop::SCREENSHOT {
+            self.screenshot_image(&summary).await.unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        };
         Ok(ToolOutput {
-            raw_json: Value::Null,
+            raw_json,
             summary,
             idempotent: self.is_idempotent(&call.name),
             // Anything produced inside the sandbox is untrusted.

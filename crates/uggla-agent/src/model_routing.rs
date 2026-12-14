@@ -46,6 +46,16 @@ pub(crate) fn bot_followup_model(config: &serde_json::Value) -> Option<String> {
         .filter(|m| !m.is_empty())
 }
 
+/// Whether a bot shows its desktop screenshots to the model, from its `screenshots_to_model`
+/// setting. Off unless set to `true`.
+#[must_use]
+pub(crate) fn bot_screenshots_to_model(config: &serde_json::Value) -> bool {
+    config
+        .get("screenshots_to_model")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+}
+
 /// A bot's own cheaper model, from its `fast_model` setting.
 #[must_use]
 pub(crate) fn bot_fast_model(config: &serde_json::Value) -> Option<String> {
@@ -102,5 +112,17 @@ mod tests {
         );
         assert_eq!(bot_fast_model(&serde_json::json!({"model": "m"})), None);
         assert_eq!(bot_fast_model(&serde_json::json!({"fast_model": 3})), None);
+    }
+
+    #[test]
+    fn screenshots_reach_the_model_only_when_the_bot_says_so() {
+        use serde_json::json;
+        assert!(!bot_screenshots_to_model(&json!({})));
+        assert!(!bot_screenshots_to_model(
+            &json!({"screenshots_to_model": "yes"})
+        ));
+        assert!(bot_screenshots_to_model(
+            &json!({"screenshots_to_model": true})
+        ));
     }
 }

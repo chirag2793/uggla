@@ -132,6 +132,7 @@ pub async fn build_steered_request(
                     content: format!("{STEER_MARKER}\n{text}"),
                     tool_call_id: None,
                     tool_calls: Vec::new(),
+                    images: Vec::new(),
                 });
                 continue;
             }
@@ -140,6 +141,7 @@ pub async fn build_steered_request(
                 content: text,
                 tool_call_id: None,
                 tool_calls: Vec::new(),
+                images: Vec::new(),
             });
         }
     }
@@ -154,6 +156,25 @@ pub async fn build_steered_request(
         temperature: Some(0.0),
         enable_vision: false,
     })
+}
+
+/// How many of the most recent screenshots go to the model; older ones are replaced by a note.
+pub const KEEP_RECENT_IMAGES: usize = 2;
+const OLDER_IMAGE_NOTE: &str = "[an older screenshot was here; take a new one to look again]";
+
+/// Keeps only the pictures on the last `keep` messages that carry any. A screenshot from a few
+/// steps back shows a screen that has since changed, and each one costs about 1,300 tokens.
+pub fn drop_old_images(messages: &mut [ChatMessage], keep: usize) {
+    let with_images: Vec<usize> = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| !m.images.is_empty())
+        .map(|(i, _)| i)
+        .collect();
+    let cut = with_images.len().saturating_sub(keep);
+    for &i in &with_images[..cut] {
+        uggla_llm::strip_images(&mut messages[i..=i], OLDER_IMAGE_NOTE);
+    }
 }
 
 /// How many of the most recent tool outputs are sent to the model in full.
@@ -199,6 +220,7 @@ mod compaction_tests {
             content: body,
             tool_call_id: Some(id.into()),
             tool_calls: Vec::new(),
+            images: Vec::new(),
         }
     }
 
@@ -208,6 +230,7 @@ mod compaction_tests {
             content: text.into(),
             tool_call_id: None,
             tool_calls: Vec::new(),
+            images: Vec::new(),
         }
     }
 

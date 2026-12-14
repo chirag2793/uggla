@@ -170,6 +170,7 @@ async fn budget_on_cap_stop_ask_degrade_and_user_approved_fallback_chain() {
             content: "hello".into(),
             tool_call_id: None,
             tool_calls: vec![],
+            images: Vec::new(),
         }],
         tools: vec![],
         max_tokens: Some(64),

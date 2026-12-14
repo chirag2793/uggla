@@ -398,6 +398,13 @@ A bot can also have a `tool_followup_model` in its settings (`PATCH /v1/bots/{id
 that plans and the first step of every run keep the bot's own model. Usage is recorded against the
 model that ran each step. The model must be on the same provider as the bot's own.
 
+A bot with a desktop can show its screenshots to the model: set `"screenshots_to_model": true` in
+its `config`. It is off by default. Only Anthropic and OpenAI models get the pictures; with any
+other provider the model is told a screenshot was taken and works from the window list. Pictures
+are not stored with the run, only the last two go with each step, and a run stops sending them once
+a private value from the vault has been typed into a tool, since it may be on screen. A picture
+can't be tokenized, so anything on screen reaches the model provider as is.
+
 ## When a model keeps failing
 
 If you approve a fallback chain in **Usage & Limits**, a run whose model keeps failing with a
