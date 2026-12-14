@@ -8,6 +8,11 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Compiles the Firecracker microVM driver in (Linux). Selecting it with
+# UGGLA_SANDBOX=firecracker still refuses to start bot computers until it is wired in.
+microvm = ["uggla-sandbox/firecracker"]
+
 [dependencies]
 reqwest.workspace = true
 async-trait.workspace = true
