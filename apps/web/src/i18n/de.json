@@ -211,6 +211,8 @@
   "common.themeLight": "Helles Design",
   "common.themeDark": "Dunkles Design",
   "common.themeHighContrast": "Design mit hohem Kontrast",
+  "common.themeGlassLight": "Helles Glas-Design",
+  "common.themeGlassDark": "Dunkles Glas-Design",
   "common.timezoneLabel": "Zeitzone: {timeZone}",
   "common.localeLabel": "Sprache: {locale}",
   "nav.account": "Konto",

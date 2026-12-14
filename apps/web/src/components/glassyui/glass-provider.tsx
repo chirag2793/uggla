@@ -63,13 +63,16 @@ const subscribeToHydration = () => () => {};
 const transparencyQuery = '(prefers-reduced-transparency: reduce)';
 
 function subscribeToSystemTransparency(onChange: () => void) {
+  // Uggla: no media queries (some test environments) means nothing to subscribe to.
+  if (typeof window.matchMedia !== 'function') return () => {};
   const query = window.matchMedia(transparencyQuery);
   query.addEventListener('change', onChange);
 
   return () => query.removeEventListener('change', onChange);
 }
 
-const readSystemTransparency = () => window.matchMedia(transparencyQuery).matches;
+const readSystemTransparency = () =>
+  typeof window.matchMedia === 'function' && window.matchMedia(transparencyQuery).matches;
 
 const readServerTransparency = () => DEFAULT_STATE.reduceTransparency;
 
@@ -102,7 +105,8 @@ function readSystemPreferences(): SystemPreferenceState {
   const automatic = computeAutomaticSafeguards();
 
   const systemPrefersLight =
-    window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-color-scheme: light)').matches;
 
   return {
     theme: systemPrefersLight ? 'light' : DEFAULT_STATE.theme,
@@ -200,7 +204,7 @@ export function GlassProvider({
   }, []);
 
   useEffect(() => {
-    if (typeof window === 'undefined') {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
       return;
     }
 

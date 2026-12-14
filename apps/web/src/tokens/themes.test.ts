@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_THEME,
+  GLASS_THEME_ATTRIBUTE,
   THEME_ATTRIBUTE,
   THEME_DESCRIPTORS,
   THEMES,
   applyTheme,
   getAppliedTheme,
   getSystemPreferredTheme,
+  glassToneOf,
+  isGlassTheme,
   isThemeName,
   prefersReducedMotion,
 } from "./themes";
@@ -18,6 +21,7 @@ describe("themes", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     document.documentElement.removeAttribute(THEME_ATTRIBUTE);
+    document.documentElement.removeAttribute(GLASS_THEME_ATTRIBUTE);
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
       writable: true,
@@ -26,13 +30,16 @@ describe("themes", () => {
   });
 
   it("validates theme names with isThemeName and exposes descriptors", () => {
-    expect(THEMES).toEqual(["light", "dark", "high-contrast"]);
+    expect(THEMES).toEqual(["light", "dark", "high-contrast", "glass-light", "glass-dark"]);
     expect(DEFAULT_THEME).toBe("light");
     expect(THEME_DESCRIPTORS["high-contrast"].defaultLabel).toBe("High contrast");
 
     expect(isThemeName("light")).toBe(true);
     expect(isThemeName("dark")).toBe(true);
     expect(isThemeName("high-contrast")).toBe(true);
+    expect(isThemeName("glass-light")).toBe(true);
+    expect(isThemeName("glass-dark")).toBe(true);
+    expect(THEME_DESCRIPTORS["glass-dark"].defaultLabel).toBe("Glass dark");
 
     expect(isThemeName("sepia")).toBe(false);
     expect(isThemeName("")).toBe(false);
@@ -55,6 +62,27 @@ describe("themes", () => {
     applyTheme("high-contrast");
     expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("high-contrast");
     expect(getAppliedTheme()).toBe("high-contrast");
+  });
+
+  it("keeps Glassy UI's data-lg-theme in step with the theme switch", () => {
+    const expected = {
+      light: "light",
+      dark: "dark",
+      "high-contrast": "light",
+      "glass-light": "light",
+      "glass-dark": "dark",
+    } as const;
+    for (const theme of THEMES) {
+      applyTheme(theme);
+      expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe(theme);
+      expect(document.documentElement.getAttribute(GLASS_THEME_ATTRIBUTE)).toBe(expected[theme]);
+      expect(glassToneOf(theme)).toBe(expected[theme]);
+      expect(getAppliedTheme()).toBe(theme);
+    }
+  });
+
+  it("marks only the two glass themes as glass", () => {
+    expect(THEMES.filter(isGlassTheme)).toEqual(["glass-light", "glass-dark"]);
   });
 
   it("handles missing document gracefully in applyTheme and getAppliedTheme", () => {

@@ -10,6 +10,7 @@ import { IntlContext, createIntl, createIntlCache, type IntlShape } from "react-
 import "@fontsource-variable/inter";
 import "../styles/tailwind.css";
 import "../tokens/index.css";
+import "../styles/glass.css";
 
 const fallbackIntlCache = createIntlCache();
 const fallbackIntl = createIntl(

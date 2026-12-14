@@ -40,13 +40,15 @@ export type GlassSurfaceProps = HTMLAttributes<HTMLDivElement> & {
 const contrastQuery = '(prefers-contrast: more)';
 
 const subscribeToContrast = (onChange: () => void) => {
+  if (typeof window.matchMedia !== 'function') return () => {}; // Uggla: see glass-provider.
   const query = window.matchMedia(contrastQuery);
   query.addEventListener('change', onChange);
 
   return () => query.removeEventListener('change', onChange);
 };
 
-const readContrast = () => window.matchMedia(contrastQuery).matches;
+const readContrast = () =>
+  typeof window.matchMedia === 'function' && window.matchMedia(contrastQuery).matches;
 
 const readServerContrast = () => false;
 

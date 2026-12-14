@@ -1,3 +1,5 @@
+// Tailwind first: its stylesheet declares the cascade layers every other stylesheet joins.
+import "./styles/tailwind.css";
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";

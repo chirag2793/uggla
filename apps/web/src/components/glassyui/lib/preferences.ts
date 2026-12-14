@@ -162,7 +162,8 @@ export function computeAutomaticSafeguards(): Required<
     return { quality: 'high', reduceMotion: false, reduceTransparency: false };
   }
 
-  const supportsMatchMedia = 'matchMedia' in window;
+  // Uggla: a test stub can leave matchMedia undefined, so check that it is a function.
+  const supportsMatchMedia = typeof window.matchMedia === 'function';
   const coarsePointer = supportsMatchMedia && window.matchMedia('(pointer: coarse)').matches;
 
   const prefersReducedMotion =

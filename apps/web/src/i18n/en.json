@@ -211,6 +211,8 @@
   "common.themeLight": "Light theme",
   "common.themeDark": "Dark theme",
   "common.themeHighContrast": "High-contrast theme",
+  "common.themeGlassLight": "Glass light theme",
+  "common.themeGlassDark": "Glass dark theme",
   "common.timezoneLabel": "Time zone: {timeZone}",
   "common.localeLabel": "Language: {locale}",
   "nav.account": "Account",

@@ -15,7 +15,8 @@
 }
 
 :root,
-[data-theme="light"] {
+[data-theme="light"],
+[data-theme="glass-light"] {
   color-scheme: light;
 
   /* Surfaces */
@@ -154,7 +155,8 @@
   --nav-accent: #0a6784;
 }
 
-[data-theme="dark"] {
+[data-theme="dark"],
+[data-theme="glass-dark"] {
   color-scheme: dark;
 
   --bg-canvas: #06121d;
@@ -1245,4 +1247,53 @@ body {
 
 .group-pick__item:hover {
   background: var(--bg-subtle);
+}
+
+/* ------------------------------------------------------------------------------------------
+ * Glass themes. They take the light or dark token set above (see the selectors that name
+ * glass-light and glass-dark) and add the glass layer: a soft gradient of the brand palette
+ * behind everything, and translucent panes over it. src/styles/glass.css uses these.
+ * The brand teal (#0e9aa7) is only decoration here: as text or a button fill on white it is
+ * 3.3:1, under the 4.5:1 the app keeps, so actions keep the deeper accent of each theme.
+ * ------------------------------------------------------------------------------------------ */
+[data-theme="glass-light"] {
+  --glass-scene:
+    radial-gradient(60rem 42rem at 8% 0%, rgb(14 154 167 / 0.2), transparent 62%),
+    radial-gradient(48rem 36rem at 96% 12%, rgb(245 182 61 / 0.18), transparent 60%),
+    radial-gradient(64rem 48rem at 55% 115%, rgb(11 34 57 / 0.12), transparent 62%),
+    linear-gradient(160deg, #f4f1ea 0%, #f9f7f2 48%, #edf3f2 100%);
+  --glass-scene-solid: #f4f1ea;
+  --glass-pane: rgb(255 255 255 / 0.6);
+  --glass-pane-strong: rgb(255 255 255 / 0.82);
+  --glass-pane-solid: #ffffff;
+  --glass-edge: rgb(255 255 255 / 0.75);
+  --glass-line: rgb(11 34 57 / 0.1);
+  --glass-shadow: 0 1px 2px rgb(11 34 57 / 0.06), 0 14px 36px -14px rgb(11 34 57 / 0.22);
+  --glass-blur: 18px;
+  --glass-highlight: #f5b63d;
+  --glass-prominent-shade: 11 34 57;
+  --glass-prominent-glow: 214 236 239;
+  --nav-bg: rgb(255 255 255 / 0.5);
+  --nav-active-bg: rgb(255 255 255 / 0.85);
+}
+
+[data-theme="glass-dark"] {
+  --glass-scene:
+    radial-gradient(60rem 42rem at 6% 0%, rgb(14 154 167 / 0.26), transparent 62%),
+    radial-gradient(44rem 34rem at 96% 10%, rgb(255 200 87 / 0.12), transparent 60%),
+    radial-gradient(64rem 48rem at 50% 115%, rgb(14 154 167 / 0.12), transparent 62%),
+    linear-gradient(160deg, #0b2239 0%, #08192b 52%, #0a1f2e 100%);
+  --glass-scene-solid: #0b2239;
+  --glass-pane: rgb(15 36 58 / 0.56);
+  --glass-pane-strong: rgb(15 36 58 / 0.8);
+  --glass-pane-solid: #10263a;
+  --glass-edge: rgb(244 241 234 / 0.12);
+  --glass-line: rgb(244 241 234 / 0.1);
+  --glass-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 18px 40px -16px rgb(0 0 0 / 0.6);
+  --glass-blur: 18px;
+  --glass-highlight: #ffc857;
+  --glass-prominent-shade: 3 12 22;
+  --glass-prominent-glow: 210 232 240;
+  --nav-bg: rgb(7 20 34 / 0.55);
+  --nav-active-bg: rgb(244 241 234 / 0.1);
 }

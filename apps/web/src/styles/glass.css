@@ -1,0 +1,192 @@
+/* ------------------------------------------------------------------------------------------
+ * Glassy UI in Uggla.
+ *
+ * 1. Every theme: Glassy UI's --lg-* tokens point at the theme tokens, so its components use
+ *    the Uggla palette, type and focus ring. In the legacy themes (light, dark, high contrast)
+ *    the provider also turns on reduce-transparency, so the components draw as solid surfaces.
+ * 2. The glass themes (glass-light, glass-dark): a soft brand gradient behind the app and
+ *    translucent panes over it. Backdrop blur is kept to the few large, mostly still regions
+ *    (sidebar, chat header, composer, dialogs); cards and lists are translucent without blur,
+ *    and the bot's computer (the live desktop stream) is always solid with no blur on it or
+ *    over it.
+ * 3. Reduced transparency (the system setting or Glassy UI's own switch) makes every pane
+ *    solid. Reduced motion is handled by tokens.css and liquid.css.
+ *
+ * Colours live in tokens.css; this file only points at variables.
+ * ------------------------------------------------------------------------------------------ */
+
+:root {
+  --lg-bg: var(--bg-canvas);
+  --lg-foreground: var(--text-primary);
+  --lg-muted-foreground: var(--text-secondary);
+  --lg-border: var(--border-default);
+  --lg-accent: var(--accent-primary);
+  --lg-accent-foreground: var(--accent-primary-text);
+  --lg-prominent-fill: var(--accent-primary);
+  --lg-switch-on: var(--accent-primary);
+  --lg-focus-ring: var(--focus-ring-color);
+  --lg-invalid: var(--status-danger-border);
+  --lg-radius-md: var(--radius-lg);
+  --lg-radius-lg: calc(var(--radius-lg) * 1.5);
+}
+
+/* Legacy themes: solid surfaces from the theme's own tokens. */
+:root:not([data-theme^="glass"]) {
+  --lg-opaque-surface: var(--bg-elevated);
+  --lg-overlay-surface: var(--bg-elevated);
+  --lg-control-surface: var(--bg-surface);
+  --lg-control-surface-hover: var(--bg-subtle);
+  --lg-track: var(--border-default);
+  --lg-panel: var(--bg-surface);
+}
+
+/* Uggla's primary action is a solid fill in every theme. Prominent glass tints whatever lies
+   behind it, which cannot promise the accent colour or its contrast. */
+.lg-button--prominent > .lg-button__layers > .lg-button__distortion,
+.lg-button--prominent:not(:disabled, [aria-disabled="true"]):hover
+  > .lg-button__layers
+  > .lg-button__distortion {
+  background: var(--lg-prominent-fill);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Glass themes                                                                               */
+/* ------------------------------------------------------------------------------------------ */
+
+[data-theme^="glass"] {
+  --bg-surface: var(--glass-pane-strong);
+  --lg-opaque-surface: var(--glass-pane-solid);
+  --lg-prominent-shade: var(--glass-prominent-shade);
+  --lg-prominent-glow: var(--glass-prominent-glow);
+}
+
+[data-theme^="glass"] body {
+  min-height: 100dvh;
+  background: var(--glass-scene) fixed;
+  background-color: var(--glass-scene-solid);
+}
+
+[data-theme^="glass"] .app-main {
+  background-color: transparent;
+}
+
+/* Large, mostly still regions: frosted glass. */
+[data-theme^="glass"] :is(.app-nav, .chat-head, .composer, .ui-dialog-content) {
+  background-color: var(--glass-pane);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    var(--glass-shadow);
+}
+
+[data-theme^="glass"] .app-nav {
+  border-inline-end-color: var(--glass-line);
+}
+
+[data-theme^="glass"] .chat-head {
+  border-block-end: 1px solid var(--glass-line);
+}
+
+[data-theme^="glass"] .composer {
+  border-color: var(--glass-edge);
+}
+
+/* The active sidebar link carries the brand's amber as a thin marker. */
+[data-theme^="glass"] .app-nav__link[aria-current="page"] {
+  box-shadow: inset 3px 0 0 var(--glass-highlight);
+}
+
+/* Cards, approval cards and rows: translucent, no blur (there can be many of them). */
+[data-theme^="glass"] :is(.ui-card, .bot-card, .turn__card, .chat-approval, .computer-card) {
+  background-color: var(--glass-pane-strong);
+  border-color: var(--glass-line);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    var(--glass-shadow);
+}
+
+/* The bot's computer and its live desktop stream: solid, and nothing blurs on or over it. */
+[data-theme^="glass"]
+  :is(.chat-computer, .chat-computer *, [class^="liveview"], [class*=" liveview"]) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+[data-theme^="glass"] .chat-computer {
+  background-color: var(--glass-pane-solid);
+}
+
+/* Long scrolling lists stay free of backdrop blur. */
+[data-theme^="glass"] :is(.chat-timeline, .conversation-timeline, .app-nav__list) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Sign-in: the same gradient, with the card as one pane of frosted glass. */
+[data-theme^="glass"] .signin {
+  background: var(--glass-scene) fixed;
+  background-color: var(--glass-scene-solid);
+}
+
+[data-theme^="glass"] .signin__frame {
+  border-color: var(--glass-edge);
+  background: var(--glass-pane-strong);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    var(--glass-shadow);
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Reduced transparency: every pane is solid.                                                 */
+/* ------------------------------------------------------------------------------------------ */
+
+:root[data-theme^="glass"][data-lg-reduce-transparency="1"] {
+  --bg-surface: var(--glass-pane-solid);
+  --glass-pane: var(--glass-pane-solid);
+  --glass-pane-strong: var(--glass-pane-solid);
+  --nav-bg: var(--glass-pane-solid);
+}
+
+:root[data-theme^="glass"][data-lg-reduce-transparency="1"] :is(body, .signin) {
+  background: var(--glass-scene-solid);
+}
+
+:root[data-theme^="glass"][data-lg-reduce-transparency="1"] * {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-theme^="glass"] {
+    --bg-surface: var(--glass-pane-solid);
+    --glass-pane: var(--glass-pane-solid);
+    --glass-pane-strong: var(--glass-pane-solid);
+    --nav-bg: var(--glass-pane-solid);
+  }
+
+  :root[data-theme^="glass"] :is(body, .signin) {
+    background: var(--glass-scene-solid);
+  }
+
+  :root[data-theme^="glass"] * {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+/* Forced colours (Windows high contrast): the system draws the surfaces. */
+@media (forced-colors: active) {
+  [data-theme^="glass"] body {
+    background: Canvas;
+  }
+
+  [data-theme^="glass"] * {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}

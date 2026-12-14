@@ -47,8 +47,8 @@ const SAMPLE_LOCK: EnterprisePolicyLock = {
 };
 
 describe("themes", () => {
-  it("applies light, dark, and high-contrast themes on the root element", () => {
-    expect(THEMES).toEqual(["light", "dark", "high-contrast"]);
+  it("applies the legacy and the glass themes on the root element", () => {
+    expect(THEMES).toEqual(["light", "dark", "high-contrast", "glass-light", "glass-dark"]);
     expect(isThemeName("high-contrast")).toBe(true);
     expect(isThemeName("unknown")).toBe(false);
 
