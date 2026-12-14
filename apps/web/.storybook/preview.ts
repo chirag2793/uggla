@@ -1,6 +1,7 @@
 import * as React from "react";
 import { IntlProvider } from "react-intl";
 import type { ProjectAnnotations, WebRenderer } from "storybook/internal/types";
+import "../src/styles/tailwind.css";
 import "../src/tokens/index.css";
 import { DEFAULT_THEME, THEMES, applyTheme, isThemeName } from "../src/tokens/themes";
 

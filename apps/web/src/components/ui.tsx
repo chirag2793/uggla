@@ -8,6 +8,7 @@ import { Slot } from "@radix-ui/react-slot";
 import { AlertTriangle, Check, ChevronDown, Hand, Info, Lock, ShieldAlert, X } from "lucide-react";
 import { IntlContext, createIntl, createIntlCache, type IntlShape } from "react-intl";
 import "@fontsource-variable/inter";
+import "../styles/tailwind.css";
 import "../tokens/index.css";
 
 const fallbackIntlCache = createIntlCache();
