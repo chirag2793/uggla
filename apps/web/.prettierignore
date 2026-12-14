@@ -12,6 +12,9 @@ src/avatars/Avatar.tsx
 src/avatars/avatar-types.ts
 src/avatars/Avatar.css
 
+# Glassy UI registry source, installed by the shadcn CLI; kept close to upstream
+src/components/glassyui
+
 # Stryker mutation testing output
 .stryker-tmp
 reports
