@@ -1,3 +1,4 @@
+// The glass floats this far above its backdrop, in CSS pixels.
 export const SLAB_AIR_GAP = 8;
 
 // Fractions of full slab thickness at the rim and added across its curved top.

@@ -35,6 +35,7 @@ import { deliverVoiceTranscript, getPlatformCapabilities } from "../../platform"
 import { useUgglaApp } from "../../state/sessionStore";
 import { APPROVER_ROLES } from "../approvals/usePendingApprovals";
 import type { AvatarMood } from "../../avatars/avatar-types";
+import { GlassAvatarGroup } from "@/components/glassyui/glass-avatar";
 import { BotAvatar } from "./BotAvatar";
 import { ConversationPanel } from "./ConversationPanel";
 import { InlineApprovals } from "./InlineApprovals";
@@ -1136,8 +1137,8 @@ function ChatScreen({
             // A group's conversation is a chat with its lead, but the person opened the group:
             // name the group and show who is in it.
             <div key={openGroup.id} className="chat-head__title chat-head__title--group">
-              <span className="chat-head__avatars" aria-hidden="true">
-                {groupMembers.slice(0, 4).map((member) => (
+              <GlassAvatarGroup className="chat-head__avatars" max={4} size="xs" aria-hidden="true">
+                {groupMembers.map((member) => (
                   <BotAvatar
                     key={member.id}
                     name={member.name}
@@ -1146,10 +1147,7 @@ function ChatScreen({
                     mood={member.id === selectedBot.id ? avatarMood : "idle"}
                   />
                 ))}
-                {groupMembers.length > 4 ? (
-                  <span className="chat-head__more">+{groupMembers.length - 4}</span>
-                ) : null}
-              </span>
+              </GlassAvatarGroup>
               <div className="chat-head__group-text">
                 <h1>{openGroup.name}</h1>
                 <span className="chat-head__sub">

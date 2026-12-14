@@ -28,6 +28,7 @@ function initialsOf(name: string) {
 
   if (words.length === 0) return '';
 
+  // Uggla: `noUncheckedIndexedAccess` rejects a bare index, so the word is checked first.
   const first = Array.from(words[0] ?? '')[0] ?? '';
   const last = words.length > 1 ? (Array.from(words[words.length - 1] ?? '')[0] ?? '') : '';
 
