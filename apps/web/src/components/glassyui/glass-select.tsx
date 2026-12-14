@@ -58,15 +58,26 @@ GlassSelectTrigger.displayName = 'GlassSelectTrigger';
 
 export type GlassSelectContentProps = React.ComponentPropsWithoutRef<
   typeof SelectPrimitive.Content
->;
+> & {
+  /** Uggla: where the list is portalled; the document body when left out. */
+  container?: HTMLElement | null;
+};
 
 /** The open list: a slab of glass under the trigger, as wide as the trigger. */
 export const GlassSelectContent = forwardRef<HTMLDivElement, GlassSelectContentProps>(
   (
-    { children, className, onPointerDownOutside, position = 'popper', sideOffset = 8, ...props },
+    {
+      children,
+      className,
+      container,
+      onPointerDownOutside,
+      position = 'popper',
+      sideOffset = 8,
+      ...props
+    },
     forwardedRef,
   ) => (
-    <SelectPrimitive.Portal>
+    <SelectPrimitive.Portal {...(container !== undefined ? { container } : {})}>
       <SelectPrimitive.Content
         {...props}
         ref={forwardedRef}
@@ -83,7 +94,7 @@ export const GlassSelectContent = forwardRef<HTMLDivElement, GlassSelectContentP
       >
         <GlassPanel
           elevation="raised"
-          lens
+          lens={false}
           preset="prominent"
           refraction="none"
           variant="card"

@@ -80,7 +80,7 @@ export const GlassButton = forwardRef<HTMLButtonElement, ButtonProps>(
       className,
       preset = 'control',
       variant = 'primary',
-      lens = variant !== 'ghost',
+      lens = false, // Uggla: the lens and SVG refraction stay off (performance), see docs in the PR.
       size = 'md',
       type,
       disabled = false,

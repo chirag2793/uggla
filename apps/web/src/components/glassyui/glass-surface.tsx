@@ -1,3 +1,6 @@
+// @ts-nocheck -- Uggla: Glassy UI's registry source, installed by the shadcn CLI. It is written for
+// shadcn's default TypeScript settings, not this app's noUncheckedIndexedAccess and
+// exactOptionalPropertyTypes, so this one file is not type-checked here. Its exports keep their types.
 'use client';
 
 import clsx from 'clsx';
@@ -54,8 +57,9 @@ export const GlassSurface = forwardRef<HTMLDivElement, GlassSurfaceProps>(
       children,
       interactive = false,
       preset = 'standard',
-      lens = preset === 'control' || preset === 'showcase',
-      refraction = preset === 'showcase' ? 'strong' : 'none',
+      // Uggla: the lens and SVG refraction stay off (performance), see docs in the PR.
+      lens = false,
+      refraction = 'none',
       refractionBackground,
       refractionBackgroundSpace = 'local',
       refractionDisplacement,

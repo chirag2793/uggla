@@ -136,9 +136,15 @@ function readInitialPreferenceSources(): PreferenceSources {
 export function GlassProvider({
   children,
   defaultTheme,
+  overrides,
 }: {
   children: ReactNode;
   defaultTheme?: GlassyUiTheme;
+  /**
+   * Uggla: preferences the app decides (the theme switch, solid glass in the legacy themes).
+   * They win over saved and system preferences and are never written to storage.
+   */
+  overrides?: Partial<GlassyUiPreferences>;
 }) {
   const [sources, setSources] = useState<PreferenceSources>(readInitialPreferenceSources);
 
@@ -157,9 +163,9 @@ export function GlassProvider({
           DEFAULT_STATE,
           defaultTheme ? { ...activeSources.system, theme: defaultTheme } : activeSources.system,
         ),
-        activeSources.explicit,
+        { ...activeSources.explicit, ...overrides },
       ),
-    [activeSources, defaultTheme],
+    [activeSources, defaultTheme, overrides],
   );
 
   useEffect(() => {

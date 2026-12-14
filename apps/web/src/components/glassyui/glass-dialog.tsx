@@ -24,6 +24,8 @@ export type GlassDialogContentProps = React.ComponentPropsWithoutRef<
   typeof DialogPrimitive.Content
 > & {
   closeLabel?: string;
+  /** Uggla: where the dialog is portalled; the document body when left out. */
+  container?: HTMLElement | null;
   /** How thick the glass is, as a multiple of regular. See GlassSurface. */
   thickness?: number;
 };
@@ -32,14 +34,15 @@ export function GlassDialogContent({
   className,
   children,
   closeLabel = 'Close dialog',
+  container,
   ...props
 }: GlassDialogContentProps) {
   return (
-    <GlassDialogPortal>
+    <GlassDialogPortal {...(container !== undefined ? { container } : {})}>
       <GlassDialogOverlay />
       <DialogPrimitive.Content {...props} {...radixSlotProps}>
         <GlassPanel
-          lens
+          lens={false}
           preset="prominent"
           refraction="none"
           variant="panel"

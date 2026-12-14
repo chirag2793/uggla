@@ -16,7 +16,13 @@ function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const full = join(dir, name);
     if (statSync(full).isDirectory()) {
-      return name === "generated" || name === "__tests__" || name === "avatars"
+      // Generated code, the avatar pack and Glassy UI's registry source (src/components/glassyui,
+      // installed by the shadcn CLI) are copied in, not written here. Glassy UI colours itself
+      // from its own --lg-* tokens, which tailwind.css and glass.css point at the theme tokens.
+      return name === "generated" ||
+        name === "__tests__" ||
+        name === "avatars" ||
+        name === "glassyui"
         ? []
         : sourceFiles(full);
     }
@@ -66,6 +72,21 @@ describe("design rules", () => {
               !ALLOWED.some((re) => re.test(line)) &&
               !(name === "connectors.css" && /^\s*background:\s*#fff;/.test(line)),
           )
+          .map(({ name: n, index, line }) => `${n}:${String(index)} ${line.trim()}`),
+      );
+    expect(offenders).toEqual([]);
+  });
+
+  it("keeps literal colours out of the app's own Tailwind and glass styles", () => {
+    // The palette is defined once, in tokens.css; these files only point at its variables.
+    const dir = join(ROOT, "styles");
+    const offenders = readdirSync(dir)
+      .filter((name) => name.endsWith(".css"))
+      .flatMap((name) =>
+        readFileSync(join(dir, name), "utf8")
+          .split("\n")
+          .map((line, index) => ({ name, line, index: index + 1 }))
+          .filter(({ line }) => /(^|[^&\w-])#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/.test(line))
           .map(({ name: n, index, line }) => `${n}:${String(index)} ${line.trim()}`),
       );
     expect(offenders).toEqual([]);

@@ -1,3 +1,6 @@
+// @ts-nocheck -- Uggla: Glassy UI's registry source, installed by the shadcn CLI. It is written for
+// shadcn's default TypeScript settings, not this app's noUncheckedIndexedAccess and
+// exactOptionalPropertyTypes, so this one file is not type-checked here. Its exports keep their types.
 import { SLAB_AIR_GAP, SLAB_MAX_SLOPE, SLAB_MIN_RISE, SLAB_RISE_SPAN } from './slab-optics';
 
 export type GeneratedRefractionStrength = 'soft' | 'strong';

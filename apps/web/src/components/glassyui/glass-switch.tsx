@@ -74,7 +74,8 @@ export const GlassSwitch = forwardRef<HTMLButtonElement, GlassSwitchProps>(
 
     const lens = useCapsuleLensFilter(thumbRef, {
       dispersion: KNOB_DISPERSION,
-      enabled: !disabled && !preferences.reduceTransparency && preferences.quality !== 'low',
+      // Uggla: the lens and SVG refraction stay off (performance), see docs in the PR.
+      enabled: false,
       signature: `${preferences.theme}:${preferences.quality}:${preferences.thickness}`,
       supersample: LENS_SUPERSAMPLE,
     });
