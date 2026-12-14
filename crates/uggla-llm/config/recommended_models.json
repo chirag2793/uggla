@@ -1,11 +1,25 @@
 {
   "schema_version": 1,
-  "note": "Advisory recommended models list loaded as data by org admins (R6: never hard-coded as a default fallback).",
+  "note": "Advisory recommended models list loaded as data by org admins (R6: never hard-coded as a default fallback). Checked against each provider's model and pricing pages on 2026-12-14; every model listed has a price in pricing/v2026-12-14.json.",
   "recommended": {
-    "anthropic": ["claude-sonnet-4-5"],
-    "openai": ["gpt-4o"],
-    "gemini": ["gemini-2.5-pro"],
-    "deepseek": ["deepseek-chat"],
+    "anthropic": [
+      "claude-sonnet-5-5",
+      "claude-opus-5-5",
+      "claude-haiku-5-5"
+    ],
+    "openai": [
+      "gpt-6.2-sol",
+      "gpt-6.3-astra",
+      "gpt-6-luna"
+    ],
+    "gemini": [
+      "gemini-4-carbon",
+      "gemini-3.8-flash"
+    ],
+    "deepseek": [
+      "deepseek-flash",
+      "deepseek-v4-pro"
+    ],
     "openai_compat": []
   }
 }

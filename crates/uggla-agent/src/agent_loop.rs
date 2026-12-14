@@ -1822,7 +1822,20 @@ pub async fn execute_or_resume_run_governed(
             usage_tokens,
             price_table,
         );
-        let actual_cost = summary.cost_micro_eur.unwrap_or(0);
+        // A model with no price would otherwise count as free and run past every budget, so
+        // budgets charge it at the provider's highest listed price. The usage record itself
+        // keeps no cost figure, since none is known.
+        let actual_cost = summary.cost_micro_eur.or_else(|| {
+            let worst = price_table.worst_case_cost_micro_eur(provider.kind(), &usage_tokens);
+            if !held_reservations.is_empty() {
+                tracing::warn!(
+                    %run_id, model = %step_model, charged = ?worst,
+                    "no price for this model; charging budgets the provider's highest price"
+                );
+            }
+            worst
+        });
+        let actual_cost = actual_cost.unwrap_or(0);
         for rid in &held_reservations {
             let _ = BudgetService::settle(scope, *rid, actual_cost).await;
         }
