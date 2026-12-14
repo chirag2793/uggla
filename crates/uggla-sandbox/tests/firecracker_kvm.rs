@@ -16,9 +16,10 @@ use std::time::Duration;
 
 use uggla_core::SandboxId;
 use uggla_sandbox::driver::{SandboxDriver, SandboxQuota, SandboxSpec};
+use uggla_sandbox::drivers::firecracker::api::{FirecrackerApi as _, UdsApi};
 use uggla_sandbox::drivers::firecracker::jailer::{
-    BOOT_CONFIG_FILE, KERNEL_FILE, ROOTFS_FILE, VSOCK_FILE, VmSizing, WORKSPACE_FILE,
-    machine_requests,
+    API_SOCKET_FILE, BOOT_CONFIG_FILE, KERNEL_FILE, ROOTFS_FILE, VSOCK_FILE, VmSizing,
+    WORKSPACE_FILE, instance_start, machine_requests,
 };
 use uggla_sandbox::drivers::firecracker::{FirecrackerConfig, FirecrackerDriver};
 use uggla_sandbox::egress::EgressPolicyConfig;
@@ -138,9 +139,27 @@ async fn boots_the_guest_image_without_the_jailer_kvm() {
     .await
     .unwrap();
 
-    // The driver's API requests, written as a config file with paths in this folder.
-    let mut machine = serde_json::Map::new();
-    let mut drives = Vec::new();
+    let console = std::fs::File::create(at("console.log")).unwrap();
+    let api_socket = at(API_SOCKET_FILE);
+    let mut vm = tokio::process::Command::new(&cfg.firecracker_bin)
+        .arg("--api-sock")
+        .arg(&api_socket)
+        .stdin(std::process::Stdio::null())
+        .stdout(console.try_clone().unwrap())
+        .stderr(console)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !api_socket.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Firecracker API socket");
+
+    // The driver's API client and requests, with paths in this folder instead of in a jail.
+    let api = UdsApi::new(api_socket);
     let sizing = VmSizing::from_quota(&SandboxQuota::default());
     for (route, mut body) in machine_requests(&cfg, &sizing) {
         for key in ["kernel_image_path", "path_on_host", "uds_path"] {
@@ -149,26 +168,10 @@ async fn boots_the_guest_image_without_the_jailer_kvm() {
                 *value = at(&file).to_string_lossy().into_owned().into();
             }
         }
-        if route.starts_with("/drives/") {
-            drives.push(body);
-        } else {
-            machine.insert(route.trim_start_matches('/').to_string(), body);
-        }
+        api.put(&route, &body).await.unwrap();
     }
-    machine.insert("drives".into(), drives.into());
-    std::fs::write(at("vm.json"), serde_json::to_vec(&machine).unwrap()).unwrap();
-
-    let console = std::fs::File::create(at("console.log")).unwrap();
-    let mut vm = tokio::process::Command::new(&cfg.firecracker_bin)
-        .arg("--no-api")
-        .arg("--config-file")
-        .arg(at("vm.json"))
-        .stdin(std::process::Stdio::null())
-        .stdout(console.try_clone().unwrap())
-        .stderr(console)
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
+    let (route, body) = instance_start();
+    api.put(&route, &body).await.unwrap();
 
     let started = std::time::Instant::now();
     let session =

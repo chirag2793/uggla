@@ -53,6 +53,25 @@ pub fn encode_put(path: &str, body: &Value) -> Vec<u8> {
     out
 }
 
+/// Whether `raw` holds a whole response: the headers, then as many body bytes as
+/// `Content-Length` says. A response that names no length ends with the connection, except
+/// `204 No Content`, which has no body.
+fn is_complete(raw: &[u8]) -> bool {
+    let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return false;
+    };
+    let head = String::from_utf8_lossy(&raw[..end]);
+    let length = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("content-length")
+            .then(|| value.trim().parse::<usize>().ok())?
+    });
+    match length {
+        Some(length) => raw.len() - (end + 4) >= length,
+        None => head.split_whitespace().nth(1) == Some("204"),
+    }
+}
+
 /// Reads the status line and, on failure, the fault message from a whole response.
 pub fn decode_response(raw: &[u8]) -> Result<(), DriverError> {
     let text = String::from_utf8_lossy(raw);
@@ -85,11 +104,17 @@ impl FirecrackerApi for UdsApi {
         let exchange = async {
             let mut stream = UnixStream::connect(&self.socket).await?;
             stream.write_all(&encode_put(path, body)).await?;
+            // Firecracker keeps the connection open whatever the request asks, so read the
+            // one response rather than to the end of the stream.
             let mut raw = Vec::new();
-            (&mut stream)
-                .take(MAX_RESPONSE as u64)
-                .read_to_end(&mut raw)
-                .await?;
+            let mut chunk = [0u8; 4096];
+            while !is_complete(&raw) && raw.len() < MAX_RESPONSE {
+                let n = stream.read(&mut chunk).await?;
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&chunk[..n]);
+            }
             Ok::<_, std::io::Error>(raw)
         };
         let raw = tokio::time::timeout(self.timeout, exchange)
@@ -159,5 +184,46 @@ mod tests {
         let seen = server.await.unwrap();
         assert!(seen[0].starts_with("PUT /machine-config "));
         assert!(seen[1].contains("InstanceStart"));
+    }
+
+    /// What the real VMM does: it answers and leaves the connection open.
+    #[tokio::test]
+    async fn does_not_wait_for_the_server_to_close_the_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("api.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let server = tokio::spawn(async move {
+            let mut open = Vec::new();
+            for parts in [
+                &["HTTP/1.1 204 No Content\r\nServer: Firecracker API\r\n\r\n"][..],
+                &[
+                    "HTTP/1.1 400 Bad Request\r\nContent-Length: 24\r\n\r\n",
+                    "{\"fault_message\":\"nope\"}",
+                ],
+            ] {
+                let (mut s, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 4096];
+                let _ = s.read(&mut buf).await.unwrap();
+                for part in parts {
+                    s.write_all(part.as_bytes()).await.unwrap();
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                open.push(s);
+            }
+            open
+        });
+        let api = UdsApi {
+            socket: sock,
+            timeout: Duration::from_secs(2),
+        };
+        api.put("/machine-config", &serde_json::json!({}))
+            .await
+            .unwrap();
+        let err = api
+            .put("/actions", &serde_json::json!({}))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("400: nope"), "{err}");
+        drop(server.await.unwrap());
     }
 }
