@@ -188,6 +188,9 @@ function isValidHex(value: string, minLength: number): boolean {
   return value.length >= minLength && /^[0-9a-f]+$/i.test(value);
 }
 
+/** What signing added to a receipt body: left out again before the body is hashed. */
+const SIGNING_FIELDS = new Set(["payload_sha256", "ed25519_sig_hex", "public_key_hex"]);
+
 function extractCanonicalReceiptPayload(receipt: RoutineReceiptView): unknown {
   const body = receipt.body;
   if (isRecord(body) && body["payload"] !== undefined) {
@@ -198,7 +201,7 @@ function extractCanonicalReceiptPayload(receipt: RoutineReceiptView): unknown {
   }
   const stripped: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(body)) {
-    if (key === "payload_sha256" || key === "ed25519_sig_hex" || key === "public_key_hex") {
+    if (SIGNING_FIELDS.has(key)) {
       continue;
     }
     stripped[key] = val;
