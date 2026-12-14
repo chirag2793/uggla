@@ -356,6 +356,12 @@
   display: none;
 }
 
+/* Nor the notch cut out of the owl to make room for that dot. */
+:root:not([data-theme^="glass"]) .bot-avatar.lg-avatar > .lg-avatar-face {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
 /* ------------------------------------------------------------------------------------------ */
 /* Glass themes: the shell floats as panes on the brand gradient.                            */
 /* ------------------------------------------------------------------------------------------ */
