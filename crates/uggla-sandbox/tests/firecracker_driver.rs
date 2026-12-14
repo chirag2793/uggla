@@ -176,6 +176,12 @@ fn fixture() -> Fixture {
     std::fs::create_dir_all(&images).unwrap();
     std::fs::write(images.join("vmlinux"), b"pretend kernel").unwrap();
     std::fs::write(images.join("rootfs.ext4"), b"pretend rootfs").unwrap();
+    // The driver refuses group-writable images, which a umask of 0002 would create.
+    for image in ["vmlinux", "rootfs.ext4"] {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::Permissions::from_mode(0o644);
+        std::fs::set_permissions(images.join(image), mode).unwrap();
+    }
     let jail = dir.path().join("jail");
     std::fs::create_dir_all(&jail).unwrap();
     let cfg = FirecrackerConfig {
