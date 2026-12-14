@@ -150,3 +150,7 @@ tmp/
 # Local owner sign-in (password hash)
 *.credentials.json
 *.model.json
+
+# Stryker mutation testing output
+apps/web/.stryker-tmp/
+apps/web/reports/
