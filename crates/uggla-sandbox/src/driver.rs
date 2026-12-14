@@ -53,11 +53,17 @@ pub const fn check_driver_admission(
     tier: TenantTrustTier,
     driver: IsolationKind,
 ) -> Result<(), &'static str> {
+    // Every pair is spelled out, with no wildcard, so a new tier or isolation kind can't be
+    // admitted by default: the compiler asks for a decision (spec 008, R1).
     match (tier, driver) {
         (TenantTrustTier::UntrustedPublic, IsolationKind::Container) => Err(
             "untrusted public tenants require microVM isolation (ContainerDriver is dogfood-only)",
         ),
-        _ => Ok(()),
+        (TenantTrustTier::UntrustedPublic, IsolationKind::MicroVm)
+        | (TenantTrustTier::StaffDogfood, IsolationKind::Container | IsolationKind::MicroVm)
+        | (TenantTrustTier::SelfHostLocal, IsolationKind::Container | IsolationKind::MicroVm) => {
+            Ok(())
+        }
     }
 }
 
@@ -205,5 +211,25 @@ mod tests {
             check_driver_admission(TenantTrustTier::UntrustedPublic, IsolationKind::Container)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn only_untrusted_tenants_on_containers_are_refused() {
+        let tiers = [
+            TenantTrustTier::SelfHostLocal,
+            TenantTrustTier::StaffDogfood,
+            TenantTrustTier::UntrustedPublic,
+        ];
+        for tier in tiers {
+            for kind in [IsolationKind::Container, IsolationKind::MicroVm] {
+                let refused =
+                    tier == TenantTrustTier::UntrustedPublic && kind == IsolationKind::Container;
+                assert_eq!(
+                    check_driver_admission(tier, kind).is_err(),
+                    refused,
+                    "{tier:?} on {kind:?}"
+                );
+            }
+        }
     }
 }
