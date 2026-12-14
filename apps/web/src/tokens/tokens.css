@@ -612,7 +612,7 @@ body {
   padding: 0;
 }
 
-.ui-card {
+.ui-card:where(:root:not([data-theme^="glass"]) *, :not(.lg-glass-surface)) {
   box-shadow: none;
 }
 

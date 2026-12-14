@@ -124,7 +124,7 @@ body {
   backdrop-filter: blur(6px);
 }
 
-.ui-dialog-content {
+.ui-dialog-content:where(:root:not([data-theme^="glass"]) *, :not(.lg-dialog-content)) {
   border-color: var(--border-subtle);
   border-radius: 1rem;
 }
@@ -215,11 +215,17 @@ body {
     animation: orc-fade-out 160ms ease both;
   }
 
-  .ui-dialog-content[data-state="open"] {
+  .ui-dialog-content:where(
+      :root:not([data-theme^="glass"]) *,
+      :not(.lg-dialog-content)
+    )[data-state="open"] {
     animation: orc-dialog-in 320ms var(--ease-out) both;
   }
 
-  .ui-dialog-content[data-state="closed"] {
+  .ui-dialog-content:where(
+      :root:not([data-theme^="glass"]) *,
+      :not(.lg-dialog-content)
+    )[data-state="closed"] {
     animation: orc-dialog-out 160ms ease-in both;
   }
 
@@ -229,7 +235,7 @@ body {
     animation: orc-rise-in var(--dur-3) var(--ease-out) both;
   }
 
-  .ui-button,
+  .ui-button:where(:root:not([data-theme^="glass"]) *, :not(.lg-button)),
   .round-button,
   .icon-button,
   .connectors-chip,
@@ -248,7 +254,7 @@ body {
       transform var(--dur-2) var(--ease-spring);
   }
 
-  .ui-button:active:not(:disabled),
+  .ui-button:where(:root:not([data-theme^="glass"]) *, :not(.lg-button)):active:not(:disabled),
   .round-button:active:not(:disabled),
   .icon-button:active,
   .connectors-chip:active {
@@ -625,14 +631,14 @@ body {
 }
 
 /* Loading placeholders. */
-.ui-skeleton {
+.ui-skeleton:where(:root:not([data-theme^="glass"]) *, :not(.lg-skeleton)) {
   display: block;
   border-radius: var(--radius-md);
   background-color: var(--bg-muted);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .ui-skeleton {
+  .ui-skeleton:where(:root:not([data-theme^="glass"]) *, :not(.lg-skeleton)) {
     background-image: linear-gradient(
       90deg,
       transparent 0%,
@@ -670,7 +676,7 @@ body {
 }
 
 /* Live view: calmer chrome around the screen. */
-.liveview .ui-banner {
+.liveview .ui-banner:where(:root:not([data-theme^="glass"]) *, :not(.lg-alert)) {
   border-width: 1px;
   border-radius: var(--radius-lg);
   box-shadow: none;
@@ -679,17 +685,17 @@ body {
   color: var(--text-primary);
 }
 
-.liveview .ui-banner--danger {
+.liveview .ui-banner--danger:where(:root:not([data-theme^="glass"]) *, :not(.lg-alert)) {
   border-color: var(--status-danger-border);
   background-color: var(--status-danger-bg);
 }
 
-.liveview .ui-banner--warning {
+.liveview .ui-banner--warning:where(:root:not([data-theme^="glass"]) *, :not(.lg-alert)) {
   border-color: var(--status-warning-border);
   background-color: var(--status-warning-bg);
 }
 
-.liveview .ui-tabs-list {
+.liveview .ui-tabs-list:where(:root:not([data-theme^="glass"]) *, :not(.lg-tabs-list)) {
   display: inline-flex;
   gap: var(--space-1);
   padding: var(--space-1);
@@ -698,18 +704,22 @@ body {
   background-color: var(--bg-subtle);
 }
 
-.liveview .ui-tabs-trigger {
+.liveview .ui-tabs-trigger:where(:root:not([data-theme^="glass"]) *, :not(.lg-tabs-trigger)) {
   border: 0;
   border-radius: var(--radius-full);
 }
 
-.liveview .ui-tabs-trigger[data-state="active"] {
+.liveview
+  .ui-tabs-trigger:where(
+    :root:not([data-theme^="glass"]) *,
+    :not(.lg-tabs-trigger)
+  )[data-state="active"] {
   background-color: var(--bg-surface);
   box-shadow: var(--shadow-sm);
   color: var(--text-primary);
 }
 
-.liveview .ui-card {
+.liveview .ui-card:where(:root:not([data-theme^="glass"]) *, :not(.lg-glass-surface)) {
   border-radius: 1rem;
   box-shadow: var(--shadow-sm);
 }
@@ -729,11 +739,11 @@ body {
 }
 
 /* The tab bar: one bar that slides under the active tab. */
-.ui-tabs-list {
+.ui-tabs-list:where(:root:not([data-theme^="glass"]) *, :not(.lg-tabs-list)) {
   position: relative;
 }
 
-.ui-tabs-list::after {
+.ui-tabs-list:where(:root:not([data-theme^="glass"]) *, :not(.lg-tabs-list))::after {
   content: "";
   position: absolute;
   inset-block-end: -1px;
@@ -744,16 +754,24 @@ body {
   transform: translateX(var(--tab-x, 0));
 }
 
-.ui-tabs-trigger[data-state="active"] {
+.ui-tabs-trigger:where(
+    :root:not([data-theme^="glass"]) *,
+    :not(.lg-tabs-trigger)
+  )[data-state="active"] {
   border-bottom-color: transparent;
 }
 
-.liveview .ui-tabs-list::after,
-[data-theme="high-contrast"] .ui-tabs-list::after {
+.liveview .ui-tabs-list:where(:root:not([data-theme^="glass"]) *, :not(.lg-tabs-list))::after,
+[data-theme="high-contrast"]
+  .ui-tabs-list:where(:root:not([data-theme^="glass"]) *, :not(.lg-tabs-list))::after {
   display: none;
 }
 
-[data-theme="high-contrast"] .ui-tabs-trigger[data-state="active"] {
+[data-theme="high-contrast"]
+  .ui-tabs-trigger:where(
+    :root:not([data-theme^="glass"]) *,
+    :not(.lg-tabs-trigger)
+  )[data-state="active"] {
   border-bottom-color: var(--accent-subtle-text);
 }
 
@@ -791,19 +809,23 @@ body {
     animation: orc-fade-in 320ms ease both;
   }
 
-  .app-content:not(.app-content--chat) .ui-card {
+  .app-content:not(.app-content--chat)
+    .ui-card:where(:root:not([data-theme^="glass"]) *, :not(.lg-glass-surface)) {
     animation: orc-rise-in 480ms var(--ease-out) both;
   }
 
-  .app-content:not(.app-content--chat) .ui-card:nth-of-type(2) {
+  .app-content:not(.app-content--chat)
+    .ui-card:where(:root:not([data-theme^="glass"]) *, :not(.lg-glass-surface)):nth-of-type(2) {
     animation-delay: 70ms;
   }
 
-  .app-content:not(.app-content--chat) .ui-card:nth-of-type(3) {
+  .app-content:not(.app-content--chat)
+    .ui-card:where(:root:not([data-theme^="glass"]) *, :not(.lg-glass-surface)):nth-of-type(3) {
     animation-delay: 140ms;
   }
 
-  .app-content:not(.app-content--chat) .ui-card:nth-of-type(n + 4) {
+  .app-content:not(.app-content--chat)
+    .ui-card:where(:root:not([data-theme^="glass"]) *, :not(.lg-glass-surface)):nth-of-type(n + 4) {
     animation-delay: 210ms;
   }
 
@@ -843,7 +865,7 @@ body {
   }
 
   /* The tab bar glides. */
-  .ui-tabs-list::after {
+  .ui-tabs-list:where(:root:not([data-theme^="glass"]) *, :not(.lg-tabs-list))::after {
     transition:
       transform var(--dur-3) var(--ease-out),
       width var(--dur-3) var(--ease-out);
@@ -870,17 +892,29 @@ body {
   }
 
   /* Menus and tooltips open the way dialogs do. */
-  .ui-select-content[data-state="open"] {
+  .ui-select-content:where(
+      :root:not([data-theme^="glass"]) *,
+      :not(.lg-select-content)
+    )[data-state="open"] {
     animation: orc-menu-in 160ms var(--ease-out) both;
     transform-origin: var(--radix-select-content-transform-origin, top);
   }
 
-  .ui-select-content[data-state="closed"] {
+  .ui-select-content:where(
+      :root:not([data-theme^="glass"]) *,
+      :not(.lg-select-content)
+    )[data-state="closed"] {
     animation: orc-menu-out 110ms ease-in both;
   }
 
-  .ui-tooltip-content[data-state="delayed-open"],
-  .ui-tooltip-content[data-state="instant-open"] {
+  .ui-tooltip-content:where(
+      :root:not([data-theme^="glass"]) *,
+      :not(.lg-tooltip-content)
+    )[data-state="delayed-open"],
+  .ui-tooltip-content:where(
+      :root:not([data-theme^="glass"]) *,
+      :not(.lg-tooltip-content)
+    )[data-state="instant-open"] {
     animation: orc-menu-in 140ms var(--ease-out) both;
   }
 

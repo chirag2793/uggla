@@ -73,7 +73,8 @@
 }
 
 /* Large, mostly still regions: frosted glass. */
-[data-theme^="glass"] :is(.app-nav, .chat-head, .composer, .ui-dialog-content) {
+[data-theme^="glass"]
+  :is(.app-nav, .chat-head, .composer, .ui-dialog-content:not(.lg-glass-surface)) {
   background-color: var(--glass-pane);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
   backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
@@ -99,8 +100,20 @@
   box-shadow: inset 3px 0 0 var(--glass-highlight);
 }
 
-/* Cards, approval cards and rows: translucent, no blur (there can be many of them). */
-[data-theme^="glass"] :is(.ui-card, .bot-card, .turn__card, .chat-approval, .computer-card) {
+/* Cards, approval cards and rows: translucent, no blur (there can be many of them). Glassy
+   UI's card frosts on its ::before layer; here that layer is the tested pane colour instead. */
+[data-theme^="glass"] .lg-glass-surface.ui-card::before {
+  background: var(--glass-pane-strong);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+[data-theme^="glass"] .lg-glass-surface.ui-card {
+  border: 1px solid var(--glass-line);
+}
+
+[data-theme^="glass"]
+  :is(.ui-card:not(.lg-glass-surface), .bot-card, .turn__card, .chat-approval, .computer-card) {
   background-color: var(--glass-pane-strong);
   border-color: var(--glass-line);
   box-shadow:
@@ -189,4 +202,25 @@
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Glassy UI components in the opaque themes                                                  */
+/* ------------------------------------------------------------------------------------------ */
+
+/* The opaque themes keep Uggla's own component styles (tokens/components.css). Those draw the
+   whole control, so Glassy UI's decorative layers stay hidden there. */
+:root:not([data-theme^="glass"]) :is(.lg-button__layers, .lg-noise) {
+  display: none;
+}
+
+:root:not([data-theme^="glass"]) .lg-glass-surface:is(.ui-card, .ui-dialog-content)::before,
+:root:not([data-theme^="glass"]) .lg-glass-surface:is(.ui-card, .ui-dialog-content)::after {
+  display: none;
+}
+
+/* Glassy UI clips its panes; Uggla's cards hold focus rings and menus that must not be cut. */
+:root:not([data-theme^="glass"]) .lg-glass-surface.ui-card {
+  overflow: visible;
+  contain: none;
 }
