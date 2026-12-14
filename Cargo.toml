@@ -78,6 +78,7 @@ hmac = "0.12"
 http = "1"
 idna = "1"
 libc = "0.2"
+nix = { version = "0.31", default-features = false }
 jsonschema = { version = "0.64.1", default-features = false, features = ["idna"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 libsqlite3-sys = { version = "0.30", features = ["bundled-sqlcipher-vendored-openssl"] }

@@ -1,8 +1,8 @@
-use std::path::PathBuf;
-
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, TcpStream, UnixStream};
+use tokio::net::{TcpListener, TcpStream};
 use uggla_core::SandboxId;
+
+use crate::{ChannelEndpoint, connect_channel};
 use uggla_sandbox::protocol::{
     Frame, Message, PROTO_VERSION, compute_hello_mac, read_frame, write_frame,
 };
@@ -11,10 +11,11 @@ use uggla_sandbox::protocol::{
 /// strictly over the authenticated host channel UDS (`network_mode: none` stays preserved).
 pub async fn serve_loopback_proxy_bridge(
     listen_addr: &str,
-    channel_socket: PathBuf,
+    channel: impl Into<ChannelEndpoint>,
     sandbox_id: SandboxId,
     start_token: [u8; 32],
 ) -> std::io::Result<std::net::SocketAddr> {
+    let channel_socket: ChannelEndpoint = channel.into();
     let listener = TcpListener::bind(listen_addr).await?;
     let addr = listener.local_addr()?;
 
@@ -34,7 +35,7 @@ pub async fn serve_loopback_proxy_bridge(
 
 async fn handle_browser_proxy_conn(
     client: TcpStream,
-    channel_socket: &PathBuf,
+    channel_socket: &ChannelEndpoint,
     sandbox_id: SandboxId,
     start_token: [u8; 32],
 ) -> std::io::Result<()> {
@@ -79,7 +80,7 @@ async fn handle_browser_proxy_conn(
         return Ok(());
     };
 
-    let mut chan = UnixStream::connect(channel_socket).await?;
+    let mut chan = connect_channel(channel_socket).await?;
     let nonce: [u8; 16] = rand::random();
     let mac = compute_hello_mac(&start_token, sandbox_id, &nonce);
 
@@ -167,6 +168,7 @@ fn parse_http_url(url: &str) -> Option<(String, u16, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use tokio::io::AsyncReadExt;
 
     #[test]

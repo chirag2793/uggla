@@ -1,4 +1,6 @@
 pub mod detect_docker;
+#[cfg(all(feature = "firecracker", target_os = "linux"))]
+pub mod firecracker;
 pub mod hyperv;
 pub mod hyperv_windows;
 pub mod vz;
