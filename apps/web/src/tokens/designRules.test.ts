@@ -92,6 +92,21 @@ describe("design rules", () => {
     expect(offenders).toEqual([]);
   });
 
+  it("opens dialogs through GlassDialog, not a direct Radix dialog", () => {
+    const offenders = files
+      .filter((f) => f.text.includes("@radix-ui/react-dialog"))
+      .map((f) => f.rel);
+    expect(offenders).toEqual([]);
+  });
+
+  it("clears Glassy centring on sheets and keeps blur off the live desktop", () => {
+    const css = readFileSync(join(ROOT, "styles/glass.css"), "utf8");
+    expect(css).toContain(".lg-dialog-content:is(.bot-panel, .file-drawer)");
+    expect(css).toContain("translate: none");
+    expect(css).toMatch(/\.chat-computer[\s\S]*backdrop-filter:\s*none/);
+    expect(css).toContain('[class^="liveview"]');
+  });
+
   it("uses lucide icons, not emoji", () => {
     const offenders = files
       .filter((f) => /\p{Extended_Pictographic}/u.test(f.text))

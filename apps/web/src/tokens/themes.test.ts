@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_THEME,
@@ -83,6 +84,14 @@ describe("themes", () => {
 
   it("marks only the two glass themes as glass", () => {
     expect(THEMES.filter(isGlassTheme)).toEqual(["glass-light", "glass-dark"]);
+  });
+
+  it("gives both glass themes an amber action and a user bubble from the shared palette", () => {
+    const css = readFileSync("src/tokens/tokens.css", "utf8");
+    expect(css).toContain("--glass-amber-fill: var(--palette-amber);");
+    expect(css).toContain("--glass-amber-fill: var(--palette-amber-bright);");
+    expect(css).toContain("--glass-amber-ink: var(--palette-navy);");
+    expect(css.match(/--glass-user-bubble:/g)?.length).toBe(2);
   });
 
   it("handles missing document gracefully in applyTheme and getAppliedTheme", () => {

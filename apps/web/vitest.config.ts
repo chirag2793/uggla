@@ -29,6 +29,9 @@ export default defineConfig({
         "src/test-setup.ts",
         "src/api/generated/**",
         "src/main.tsx",
+        // Registry source installed by `shadcn add`, not written here. The lens and SVG
+        // refraction are switched off. The 85% line gate is unchanged and still covers the app.
+        "src/components/glassyui/**",
       ],
       thresholds: {
         lines: 85,
