@@ -1,7 +1,12 @@
 import * as React from "react";
-import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useMutation } from "@tanstack/react-query";
 import { FormattedMessage, useIntl } from "react-intl";
+import {
+  GlassDialog,
+  GlassDialogContent,
+  GlassDialogDescription,
+  GlassDialogTitle,
+} from "@/components/glassyui/glass-dialog";
 import type { McpServerView } from "../../api/types";
 import { Banner, Button, Input } from "../../components/ui";
 import { useUgglaApp } from "../../state/sessionStore";
@@ -38,7 +43,7 @@ export function AddServerDialog({ onClose, onAdded }: AddServerDialogProps): Rea
   const ready = length > 0 && !tooLong && url.trim().length > 0 && !add.isPending;
 
   return (
-    <DialogPrimitive.Root
+    <GlassDialog
       open
       onOpenChange={(next) => {
         if (!next) {
@@ -46,92 +51,95 @@ export function AddServerDialog({ onClose, onAdded }: AddServerDialogProps): Rea
         }
       }}
     >
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="ui-dialog-overlay" />
-        <DialogPrimitive.Content className="ui-dialog-content connector-dialog">
-          <DialogPrimitive.Title className="ui-dialog-title">
-            <FormattedMessage id="connectors.addServer" defaultMessage="Add your own server" />
-          </DialogPrimitive.Title>
-          <DialogPrimitive.Description className="connector-dialog__desc">
-            <FormattedMessage
-              id="connectors.addServerHint"
-              defaultMessage="An MCP server at a public https:// address. Uggla cannot vouch for it: every change it makes waits for your approval."
-            />
-          </DialogPrimitive.Description>
-          <form
-            className="stack"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (ready) {
-                add.mutate();
-              }
+      <GlassDialogContent
+        className="ui-dialog-content connector-dialog"
+        closeLabel={intl.formatMessage({
+          id: "ui.confirmDialog.close",
+          defaultMessage: "Close dialog",
+        })}
+      >
+        <GlassDialogTitle className="ui-dialog-title">
+          <FormattedMessage id="connectors.addServer" defaultMessage="Add your own server" />
+        </GlassDialogTitle>
+        <GlassDialogDescription className="connector-dialog__desc">
+          <FormattedMessage
+            id="connectors.addServerHint"
+            defaultMessage="An MCP server at a public https:// address. Uggla cannot vouch for it: every change it makes waits for your approval."
+          />
+        </GlassDialogDescription>
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (ready) {
+              add.mutate();
+            }
+          }}
+        >
+          <Input
+            label={intl.formatMessage({ id: "connectors.serverName", defaultMessage: "Name" })}
+            value={name}
+            hint={intl.formatMessage(
+              {
+                id: "connectors.serverNameCount",
+                defaultMessage: "{length, number} of {max, number} characters",
+              },
+              { length, max: MAX_NAME_CHARS },
+            )}
+            {...(tooLong
+              ? {
+                  error: intl.formatMessage(
+                    {
+                      id: "connectors.serverNameTooLong",
+                      defaultMessage: "Use at most {max, number} characters.",
+                    },
+                    { max: MAX_NAME_CHARS },
+                  ),
+                }
+              : {})}
+            onChange={(e) => {
+              setName(e.target.value);
             }}
-          >
-            <Input
-              label={intl.formatMessage({ id: "connectors.serverName", defaultMessage: "Name" })}
-              value={name}
-              hint={intl.formatMessage(
-                {
-                  id: "connectors.serverNameCount",
-                  defaultMessage: "{length, number} of {max, number} characters",
-                },
-                { length, max: MAX_NAME_CHARS },
-              )}
-              {...(tooLong
-                ? {
-                    error: intl.formatMessage(
-                      {
-                        id: "connectors.serverNameTooLong",
-                        defaultMessage: "Use at most {max, number} characters.",
-                      },
-                      { max: MAX_NAME_CHARS },
-                    ),
-                  }
-                : {})}
-              onChange={(e) => {
-                setName(e.target.value);
-              }}
-            />
-            <Input
-              label={intl.formatMessage({
-                id: "connectors.serverUrl",
-                defaultMessage: "Server URL",
-              })}
-              type="url"
-              value={url}
-              placeholder="https://example.com/mcp"
-              onChange={(e) => {
-                setUrl(e.target.value);
-              }}
-            />
-            <Input
-              label={intl.formatMessage({
-                id: "connectors.serverToken",
-                defaultMessage: "Access token (if required)",
-              })}
-              type="password"
-              autoComplete="off"
-              value={token}
-              onChange={(e) => {
-                setToken(e.target.value);
-              }}
-            />
-            {add.error ? (
-              <Banner variant="danger" role="alert">
-                {add.error instanceof Error ? add.error.message : String(add.error)}
-              </Banner>
-            ) : null}
-            <div className="cluster">
-              <Button type="submit" variant="primary" disabled={!ready}>
-                <FormattedMessage id="connectors.addServerSubmit" defaultMessage="Add server" />
-              </Button>
-              <Button type="button" variant="ghost" onClick={onClose}>
-                <FormattedMessage id="connectors.addServerCancel" defaultMessage="Cancel" />
-              </Button>
-            </div>
-          </form>
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+          />
+          <Input
+            label={intl.formatMessage({
+              id: "connectors.serverUrl",
+              defaultMessage: "Server URL",
+            })}
+            type="url"
+            value={url}
+            placeholder="https://example.com/mcp"
+            onChange={(e) => {
+              setUrl(e.target.value);
+            }}
+          />
+          <Input
+            label={intl.formatMessage({
+              id: "connectors.serverToken",
+              defaultMessage: "Access token (if required)",
+            })}
+            type="password"
+            autoComplete="off"
+            value={token}
+            onChange={(e) => {
+              setToken(e.target.value);
+            }}
+          />
+          {add.error ? (
+            <Banner variant="danger" role="alert">
+              {add.error instanceof Error ? add.error.message : String(add.error)}
+            </Banner>
+          ) : null}
+          <div className="cluster">
+            <Button type="submit" variant="primary" disabled={!ready}>
+              <FormattedMessage id="connectors.addServerSubmit" defaultMessage="Add server" />
+            </Button>
+            <Button type="button" variant="ghost" onClick={onClose}>
+              <FormattedMessage id="connectors.addServerCancel" defaultMessage="Cancel" />
+            </Button>
+          </div>
+        </form>
+      </GlassDialogContent>
+    </GlassDialog>
   );
 }

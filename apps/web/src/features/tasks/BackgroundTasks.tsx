@@ -1,6 +1,5 @@
 import * as React from "react";
 import { TaintBadge } from "../chat/TaintBadge";
-import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
   ChevronDown,
   ChevronUp,
@@ -10,8 +9,13 @@ import {
   Pause,
   Play,
   RotateCcw,
-  X,
 } from "lucide-react";
+import {
+  GlassDialog,
+  GlassDialogContent,
+  GlassDialogDescription,
+  GlassDialogTitle,
+} from "@/components/glassyui/glass-dialog";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { BackgroundTask, RunActivity, RunState } from "../../api/types";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
@@ -236,7 +240,7 @@ function TaskDialog({
   const long = task.instructions.length > 220;
 
   return (
-    <DialogPrimitive.Root
+    <GlassDialog
       open
       onOpenChange={(open) => {
         if (!open) {
@@ -244,109 +248,100 @@ function TaskDialog({
         }
       }}
     >
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="ui-dialog-overlay" />
-        <DialogPrimitive.Content className="ui-dialog-content task-dialog">
-          <div className="ui-dialog-header">
-            <DialogPrimitive.Title className="ui-dialog-title">{task.title}</DialogPrimitive.Title>
-            <Badge variant={task.state === "failed" ? "danger" : "info"}>
-              <StateLabel state={task.state} paused={task.paused} />
-            </Badge>
-            <DialogPrimitive.Close asChild>
+      <GlassDialogContent
+        className="ui-dialog-content task-dialog"
+        closeLabel={intl.formatMessage({
+          id: "ui.confirmDialog.close",
+          defaultMessage: "Close dialog",
+        })}
+      >
+        <div className="ui-dialog-header">
+          <GlassDialogTitle className="ui-dialog-title">{task.title}</GlassDialogTitle>
+          <Badge variant={task.state === "failed" ? "danger" : "info"}>
+            <StateLabel state={task.state} paused={task.paused} />
+          </Badge>
+        </div>
+        <GlassDialogDescription className="sr-only">
+          <FormattedMessage
+            id="tasks.dialogDescription"
+            defaultMessage="Instructions and activity of this background task"
+          />
+        </GlassDialogDescription>
+        <div
+          className="task-dialog__body"
+          // A scrollable region must be reachable by keyboard.
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+          tabIndex={0}
+        >
+          <div className="task-dialog__instructions">
+            <SafeMarkdown
+              content={
+                long && !expanded ? `${task.instructions.slice(0, 220)}…` : task.instructions
+              }
+            />
+            {long ? (
               <Button
                 variant="ghost"
                 size="sm"
-                aria-label={intl.formatMessage({
-                  id: "ui.confirmDialog.close",
-                  defaultMessage: "Close dialog",
-                })}
-              >
-                <X size={16} aria-hidden="true" />
-              </Button>
-            </DialogPrimitive.Close>
-          </div>
-          <DialogPrimitive.Description className="sr-only">
-            <FormattedMessage
-              id="tasks.dialogDescription"
-              defaultMessage="Instructions and activity of this background task"
-            />
-          </DialogPrimitive.Description>
-          <div
-            className="task-dialog__body"
-            // A scrollable region must be reachable by keyboard.
-            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-            tabIndex={0}
-          >
-            <div className="task-dialog__instructions">
-              <SafeMarkdown
-                content={
-                  long && !expanded ? `${task.instructions.slice(0, 220)}…` : task.instructions
-                }
-              />
-              {long ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-expanded={expanded}
-                  onClick={() => {
-                    setExpanded((prev) => !prev);
-                  }}
-                >
-                  {expanded ? (
-                    <FormattedMessage id="tasks.showLess" defaultMessage="Show less" />
-                  ) : (
-                    <FormattedMessage id="tasks.showMore" defaultMessage="Show more" />
-                  )}
-                </Button>
-              ) : null}
-            </div>
-            {task.tainted ? <TaintBadge /> : null}
-            {error !== null ? (
-              <Banner variant="danger" role="alert">
-                {error}
-              </Banner>
-            ) : null}
-            {activity ? (
-              <>
-                <ActivityTimeline steps={activity.steps} />
-                {activity.reply ? (
-                  <div className="turn__body">
-                    <SafeMarkdown content={activity.reply} />
-                  </div>
-                ) : null}
-                <JobResults activity={activity} />
-              </>
-            ) : null}
-            {active && task.stalled ? (
-              <Banner variant="warning">
-                <FormattedMessage
-                  id="tasks.stalledHelp"
-                  defaultMessage="Nothing has happened for {minutes} min. It may be stuck on a slow site or tool. Restart it from its last finished step; work already done is not repeated."
-                  values={{ minutes: idleMinutes(task) }}
-                />
-              </Banner>
-            ) : active && !task.paused ? (
-              <p role="status" className="task-dialog__working">
-                <FormattedMessage id="tasks.working" defaultMessage="Working…" />
-              </p>
-            ) : null}
-          </div>
-          {active ? (
-            <div className="ui-dialog-footer">
-              <ControlButtons task={task} controls={controls} />
-              <Button
-                variant="secondary"
+                aria-expanded={expanded}
                 onClick={() => {
-                  controls.onCancel(task.run_id);
+                  setExpanded((prev) => !prev);
                 }}
               >
-                <FormattedMessage id="tasks.cancelTask" defaultMessage="Cancel task" />
+                {expanded ? (
+                  <FormattedMessage id="tasks.showLess" defaultMessage="Show less" />
+                ) : (
+                  <FormattedMessage id="tasks.showMore" defaultMessage="Show more" />
+                )}
               </Button>
-            </div>
+            ) : null}
+          </div>
+          {task.tainted ? <TaintBadge /> : null}
+          {error !== null ? (
+            <Banner variant="danger" role="alert">
+              {error}
+            </Banner>
           ) : null}
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+          {activity ? (
+            <>
+              <ActivityTimeline steps={activity.steps} />
+              {activity.reply ? (
+                <div className="turn__body">
+                  <SafeMarkdown content={activity.reply} />
+                </div>
+              ) : null}
+              <JobResults activity={activity} />
+            </>
+          ) : null}
+          {active && task.stalled ? (
+            <Banner variant="warning">
+              <FormattedMessage
+                id="tasks.stalledHelp"
+                defaultMessage="Nothing has happened for {minutes} min. It may be stuck on a slow site or tool. Restart it from its last finished step; work already done is not repeated."
+                values={{ minutes: idleMinutes(task) }}
+              />
+            </Banner>
+          ) : active && !task.paused ? (
+            <p role="status" className="task-dialog__working">
+              <FormattedMessage id="tasks.working" defaultMessage="Working…" />
+            </p>
+          ) : null}
+        </div>
+        {active ? (
+          <div className="ui-dialog-footer">
+            <ControlButtons task={task} controls={controls} />
+            <Button
+              variant="secondary"
+              onClick={() => {
+                controls.onCancel(task.run_id);
+              }}
+            >
+              <FormattedMessage id="tasks.cancelTask" defaultMessage="Cancel task" />
+            </Button>
+          </div>
+        ) : null}
+      </GlassDialogContent>
+    </GlassDialog>
   );
 }
 

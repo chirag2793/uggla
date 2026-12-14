@@ -1,7 +1,10 @@
 import * as React from "react";
-import * as Dialog from "@radix-ui/react-dialog";
-import { X } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
+import {
+  GlassDialog,
+  GlassDialogContent,
+  GlassDialogTitle,
+} from "@/components/glassyui/glass-dialog";
 import { Banner, Button, Input } from "../../components/ui";
 import { BotAvatar } from "./BotAvatar";
 import { useWorkspace } from "./workspace";
@@ -60,102 +63,97 @@ export function NewGroupDialog({
   };
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="ui-dialog-overlay" />
-        <Dialog.Content className="ui-dialog-content bot-dialog" aria-describedby={undefined}>
-          <Dialog.Title className="ui-dialog-title">
-            <FormattedMessage id="groups.newTitle" defaultMessage="New group" />
-          </Dialog.Title>
-          <Dialog.Close
-            className="icon-button bot-dialog__close"
-            aria-label={intl.formatMessage({ id: "common.close", defaultMessage: "Close" })}
-          >
-            <X size={18} aria-hidden="true" />
-          </Dialog.Close>
-          <p className="ui-field__hint">
-            <FormattedMessage
-              id="groups.newHint"
-              defaultMessage="Bots in a group work on one conversation. The first one you pick leads: you talk to it, and it hands work to the others. Each bot keeps its own permissions."
-            />
-          </p>
-          {errorMessage !== null ? (
-            <Banner variant="danger" role="alert">
-              {errorMessage}
-            </Banner>
-          ) : null}
-          <Input
-            label={intl.formatMessage({ id: "groups.fieldName", defaultMessage: "Group name" })}
-            value={name}
-            maxLength={MAX_NAME}
-            required
-            onChange={(event) => {
-              setName(event.target.value);
-            }}
+    <GlassDialog open={open} onOpenChange={onOpenChange}>
+      <GlassDialogContent
+        className="ui-dialog-content bot-dialog"
+        aria-describedby={undefined}
+        closeLabel={intl.formatMessage({ id: "common.close", defaultMessage: "Close" })}
+      >
+        <GlassDialogTitle className="ui-dialog-title">
+          <FormattedMessage id="groups.newTitle" defaultMessage="New group" />
+        </GlassDialogTitle>
+        <p className="ui-field__hint">
+          <FormattedMessage
+            id="groups.newHint"
+            defaultMessage="Bots in a group work on one conversation. The first one you pick leads: you talk to it, and it hands work to the others. Each bot keeps its own permissions."
           />
-          <fieldset className="group-pick">
-            <legend className="ui-field__label">
+        </p>
+        {errorMessage !== null ? (
+          <Banner variant="danger" role="alert">
+            {errorMessage}
+          </Banner>
+        ) : null}
+        <Input
+          label={intl.formatMessage({ id: "groups.fieldName", defaultMessage: "Group name" })}
+          value={name}
+          maxLength={MAX_NAME}
+          required
+          onChange={(event) => {
+            setName(event.target.value);
+          }}
+        />
+        <fieldset className="group-pick">
+          <legend className="ui-field__label">
+            <FormattedMessage
+              id="groups.fieldMembers"
+              defaultMessage="Bots in this group ({count} of {max})"
+              values={{ count: picked.length, max: MAX_MEMBERS }}
+            />
+          </legend>
+          <ul className="group-pick__list">
+            {bots.map((bot) => {
+              const index = picked.indexOf(bot.id);
+              return (
+                <li key={bot.id}>
+                  <label className="group-pick__item">
+                    <input
+                      type="checkbox"
+                      checked={index >= 0}
+                      onChange={() => {
+                        toggle(bot.id);
+                      }}
+                    />
+                    <BotAvatar name={bot.name} config={bot.config} size={24} />
+                    <span>{bot.name}</span>
+                    {index === 0 ? (
+                      <span className="ui-badge">
+                        <FormattedMessage id="groups.lead" defaultMessage="Lead" />
+                      </span>
+                    ) : null}
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+          {picked.length > 0 && picked.length < MIN_MEMBERS ? (
+            <p className="ui-field__hint">
+              <FormattedMessage id="groups.needTwo" defaultMessage="Pick at least two bots." />
+            </p>
+          ) : null}
+          {lead ? (
+            <p className="ui-field__hint">
               <FormattedMessage
-                id="groups.fieldMembers"
-                defaultMessage="Bots in this group ({count} of {max})"
-                values={{ count: picked.length, max: MAX_MEMBERS }}
+                id="groups.leadNote"
+                defaultMessage="{botName} leads this group."
+                values={{ botName: lead.name }}
               />
-            </legend>
-            <ul className="group-pick__list">
-              {bots.map((bot) => {
-                const index = picked.indexOf(bot.id);
-                return (
-                  <li key={bot.id}>
-                    <label className="group-pick__item">
-                      <input
-                        type="checkbox"
-                        checked={index >= 0}
-                        onChange={() => {
-                          toggle(bot.id);
-                        }}
-                      />
-                      <BotAvatar name={bot.name} config={bot.config} size={24} />
-                      <span>{bot.name}</span>
-                      {index === 0 ? (
-                        <span className="ui-badge">
-                          <FormattedMessage id="groups.lead" defaultMessage="Lead" />
-                        </span>
-                      ) : null}
-                    </label>
-                  </li>
-                );
-              })}
-            </ul>
-            {picked.length > 0 && picked.length < MIN_MEMBERS ? (
-              <p className="ui-field__hint">
-                <FormattedMessage id="groups.needTwo" defaultMessage="Pick at least two bots." />
-              </p>
-            ) : null}
-            {lead ? (
-              <p className="ui-field__hint">
-                <FormattedMessage
-                  id="groups.leadNote"
-                  defaultMessage="{botName} leads this group."
-                  values={{ botName: lead.name }}
-                />
-              </p>
-            ) : null}
-          </fieldset>
-          <div className="ui-dialog-footer">
-            <Button
-              variant="ghost"
-              onClick={() => {
-                onOpenChange(false);
-              }}
-            >
-              <FormattedMessage id="common.cancel" defaultMessage="Cancel" />
-            </Button>
-            <Button disabled={!canCreate} onClick={create}>
-              <FormattedMessage id="groups.create" defaultMessage="Create group" />
-            </Button>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+            </p>
+          ) : null}
+        </fieldset>
+        <div className="ui-dialog-footer">
+          <Button
+            variant="ghost"
+            onClick={() => {
+              onOpenChange(false);
+            }}
+          >
+            <FormattedMessage id="common.cancel" defaultMessage="Cancel" />
+          </Button>
+          <Button disabled={!canCreate} onClick={create}>
+            <FormattedMessage id="groups.create" defaultMessage="Create group" />
+          </Button>
+        </div>
+      </GlassDialogContent>
+    </GlassDialog>
   );
 }

@@ -1,8 +1,12 @@
 import * as React from "react";
 import type { ReactElement } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
 import { Globe } from "lucide-react";
-import { FormattedMessage } from "react-intl";
+import { FormattedMessage, useIntl } from "react-intl";
+import {
+  GlassDialog,
+  GlassDialogContent,
+  GlassDialogTitle,
+} from "@/components/glassyui/glass-dialog";
 import type { ActivityStep, Artifact } from "../../api/types";
 import { Banner } from "../../components/ui";
 import { useUgglaApp } from "../../state/sessionStore";
@@ -84,6 +88,7 @@ function ResultDrawer({
   readonly onClose: () => void;
 }): ReactElement {
   const { api } = useUgglaApp();
+  const intl = useIntl();
   const [file, setFile] = React.useState<Artifact | null | "missing">(null);
 
   React.useEffect(() => {
@@ -107,7 +112,7 @@ function ResultDrawer({
   }, [api, botId, label]);
 
   return (
-    <Dialog.Root
+    <GlassDialog
       open
       onOpenChange={(open) => {
         if (!open) {
@@ -115,35 +120,36 @@ function ResultDrawer({
         }
       }}
     >
-      <Dialog.Portal>
-        <Dialog.Overlay className="ui-dialog-overlay" />
-        <Dialog.Content
-          className="file-drawer"
-          aria-labelledby="result-drawer-title"
-          aria-describedby={undefined}
-        >
-          {file === null ? (
-            <Dialog.Title className="sr-only" id="result-drawer-title">
+      <GlassDialogContent
+        className="file-drawer"
+        aria-labelledby="result-drawer-title"
+        aria-describedby={undefined}
+        closeLabel={intl.formatMessage({
+          id: "ui.confirmDialog.close",
+          defaultMessage: "Close dialog",
+        })}
+      >
+        {file === null ? (
+          <GlassDialogTitle className="sr-only" id="result-drawer-title">
+            {label}
+          </GlassDialogTitle>
+        ) : file === "missing" ? (
+          <>
+            <GlassDialogTitle className="file-panel__title" id="result-drawer-title">
               {label}
-            </Dialog.Title>
-          ) : file === "missing" ? (
-            <>
-              <Dialog.Title className="file-panel__title" id="result-drawer-title">
-                {label}
-              </Dialog.Title>
-              <Banner variant="info" role="status">
-                <FormattedMessage
-                  id="results.notListed"
-                  defaultMessage="This file is not in the list yet. Open Files to look for it."
-                />
-              </Banner>
-            </>
-          ) : (
-            <FilePanel botId={botId} file={file} onClose={onClose} titleId="result-drawer-title" />
-          )}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+            </GlassDialogTitle>
+            <Banner variant="info" role="status">
+              <FormattedMessage
+                id="results.notListed"
+                defaultMessage="This file is not in the list yet. Open Files to look for it."
+              />
+            </Banner>
+          </>
+        ) : (
+          <FilePanel botId={botId} file={file} onClose={onClose} titleId="result-drawer-title" />
+        )}
+      </GlassDialogContent>
+    </GlassDialog>
   );
 }
 

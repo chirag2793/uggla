@@ -1,7 +1,10 @@
 import * as React from "react";
-import * as Dialog from "@radix-ui/react-dialog";
-import { X } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
+import {
+  GlassDialog,
+  GlassDialogContent,
+  GlassDialogTitle,
+} from "@/components/glassyui/glass-dialog";
 import type { BotRecord } from "../../api/types";
 import { Banner, Button, Input, Switch, Textarea } from "../../components/ui";
 import { useUgglaApp } from "../../state/sessionStore";
@@ -81,108 +84,103 @@ export function NewSkillDialog({
     .trim();
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="ui-dialog-overlay" />
-        <Dialog.Content className="ui-dialog-content bot-dialog" aria-describedby={undefined}>
-          <Dialog.Title className="ui-dialog-title">
-            <FormattedMessage id="skills.newTitle" defaultMessage="New skill" />
-          </Dialog.Title>
-          <Dialog.Close
-            className="icon-button bot-dialog__close"
-            aria-label={intl.formatMessage({ id: "common.close", defaultMessage: "Close" })}
-          >
-            <X size={18} aria-hidden="true" />
-          </Dialog.Close>
-          <p className="ui-field__hint">
-            <FormattedMessage
-              id="skills.newHint"
-              defaultMessage="A skill is know-how the bot follows when it fits. It never gives the bot new tools or secrets."
-            />
-          </p>
-          {error !== null ? (
-            <Banner variant="danger" role="alert">
-              {error}
-            </Banner>
-          ) : null}
-          <div className="skill-form">
-            <div className="skill-form__fields">
-              <Input
-                label={intl.formatMessage({ id: "skills.fieldName", defaultMessage: "Name" })}
-                value={name}
-                maxLength={MAX_NAME}
-                required
-                onChange={(event) => {
-                  setName(event.target.value);
-                }}
-              />
-              <Input
-                label={intl.formatMessage({
-                  id: "skills.fieldAbout",
-                  defaultMessage: "When to use it",
-                })}
-                hint={intl.formatMessage({
-                  id: "skills.fieldAboutHint",
-                  defaultMessage: "One line the bot reads to decide if this skill fits.",
-                })}
-                value={about}
-                onChange={(event) => {
-                  setAbout(event.target.value);
-                }}
-              />
-              <Textarea
-                label={intl.formatMessage({ id: "skills.fieldSteps", defaultMessage: "Steps" })}
-                rows={8}
-                required
-                value={steps}
-                onChange={(event) => {
-                  setSteps(event.target.value);
-                }}
-              />
-              <Switch
-                label={intl.formatMessage(
-                  { id: "skills.allowNow", defaultMessage: "Allow for {botName} now" },
-                  { botName: bot.name },
-                )}
-                checked={allow}
-                onCheckedChange={setAllow}
-              />
-            </div>
-            <div className="stack">
-              <h3 className="ui-field__label">
-                <FormattedMessage
-                  id="skills.previewTitle"
-                  defaultMessage="What {botName} will see"
-                  values={{ botName: bot.name }}
-                />
-              </h3>
-              <pre className="skill-preview" data-testid="skill-preview">
-                {preview === "" ? (
-                  <FormattedMessage
-                    id="skills.previewEmpty"
-                    defaultMessage="Write the name and steps to see them here."
-                  />
-                ) : (
-                  preview
-                )}
-              </pre>
-            </div>
-          </div>
-          <div className="ui-dialog-footer">
-            <Button
-              variant="ghost"
-              onClick={() => {
-                onOpenChange(false);
+    <GlassDialog open={open} onOpenChange={onOpenChange}>
+      <GlassDialogContent
+        className="ui-dialog-content bot-dialog"
+        aria-describedby={undefined}
+        closeLabel={intl.formatMessage({ id: "common.close", defaultMessage: "Close" })}
+      >
+        <GlassDialogTitle className="ui-dialog-title">
+          <FormattedMessage id="skills.newTitle" defaultMessage="New skill" />
+        </GlassDialogTitle>
+        <p className="ui-field__hint">
+          <FormattedMessage
+            id="skills.newHint"
+            defaultMessage="A skill is know-how the bot follows when it fits. It never gives the bot new tools or secrets."
+          />
+        </p>
+        {error !== null ? (
+          <Banner variant="danger" role="alert">
+            {error}
+          </Banner>
+        ) : null}
+        <div className="skill-form">
+          <div className="skill-form__fields">
+            <Input
+              label={intl.formatMessage({ id: "skills.fieldName", defaultMessage: "Name" })}
+              value={name}
+              maxLength={MAX_NAME}
+              required
+              onChange={(event) => {
+                setName(event.target.value);
               }}
-            >
-              <FormattedMessage id="common.cancel" defaultMessage="Cancel" />
-            </Button>
-            <Button disabled={!canSave || saving} onClick={save}>
-              <FormattedMessage id="skills.save" defaultMessage="Save skill" />
-            </Button>
+            />
+            <Input
+              label={intl.formatMessage({
+                id: "skills.fieldAbout",
+                defaultMessage: "When to use it",
+              })}
+              hint={intl.formatMessage({
+                id: "skills.fieldAboutHint",
+                defaultMessage: "One line the bot reads to decide if this skill fits.",
+              })}
+              value={about}
+              onChange={(event) => {
+                setAbout(event.target.value);
+              }}
+            />
+            <Textarea
+              label={intl.formatMessage({ id: "skills.fieldSteps", defaultMessage: "Steps" })}
+              rows={8}
+              required
+              value={steps}
+              onChange={(event) => {
+                setSteps(event.target.value);
+              }}
+            />
+            <Switch
+              label={intl.formatMessage(
+                { id: "skills.allowNow", defaultMessage: "Allow for {botName} now" },
+                { botName: bot.name },
+              )}
+              checked={allow}
+              onCheckedChange={setAllow}
+            />
           </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+          <div className="stack">
+            <h3 className="ui-field__label">
+              <FormattedMessage
+                id="skills.previewTitle"
+                defaultMessage="What {botName} will see"
+                values={{ botName: bot.name }}
+              />
+            </h3>
+            <pre className="skill-preview" data-testid="skill-preview">
+              {preview === "" ? (
+                <FormattedMessage
+                  id="skills.previewEmpty"
+                  defaultMessage="Write the name and steps to see them here."
+                />
+              ) : (
+                preview
+              )}
+            </pre>
+          </div>
+        </div>
+        <div className="ui-dialog-footer">
+          <Button
+            variant="ghost"
+            onClick={() => {
+              onOpenChange(false);
+            }}
+          >
+            <FormattedMessage id="common.cancel" defaultMessage="Cancel" />
+          </Button>
+          <Button disabled={!canSave || saving} onClick={save}>
+            <FormattedMessage id="skills.save" defaultMessage="Save skill" />
+          </Button>
+        </div>
+      </GlassDialogContent>
+    </GlassDialog>
   );
 }
