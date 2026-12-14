@@ -85,7 +85,7 @@ export function PagesView(): React.ReactElement {
   };
 
   return (
-    <main className="stack" aria-labelledby="pages-title">
+    <section className="stack" aria-labelledby="pages-title">
       <header className="stack">
         <h1 id="pages-title">
           <FormattedMessage id="pages.title" defaultMessage="Pages" />
@@ -160,6 +160,6 @@ export function PagesView(): React.ReactElement {
           </Card>
         ) : null}
       </div>
-    </main>
+    </section>
   );
 }

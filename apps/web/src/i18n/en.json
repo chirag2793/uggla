@@ -523,6 +523,7 @@
   "chat.runNoReply": "Finished without writing a reply.",
   "chat.copy": "Copy",
   "chat.copied": "Copied",
+  "chat.copyFailed": "Couldn't copy",
   "chat.retry": "Retry",
   "chat.showMore": "Show more",
   "chat.showLess": "Show less",

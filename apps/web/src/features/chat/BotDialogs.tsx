@@ -122,6 +122,7 @@ function BotForm({ mode }: { readonly mode: "create" | "configure" }): React.Rea
         </div>
       )}
       <Input
+        data-bot-name=""
         label={intl.formatMessage(
           editing
             ? { id: "bots.editNameLabel", defaultMessage: "Edit bot name" }
@@ -329,6 +330,16 @@ export function BotDialogs(): React.ReactElement {
         <GlassDialogContent
           className={formMode === "configure" ? "bot-panel" : "ui-dialog-content bot-dialog"}
           aria-describedby={undefined}
+          onOpenAutoFocus={(event) => {
+            // A new bot starts with its name, not with the first template.
+            const field = (event.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>(
+              "[data-bot-name]",
+            );
+            if (formMode === "create" && field) {
+              event.preventDefault();
+              field.focus();
+            }
+          }}
           closeLabel={intl.formatMessage({ id: "common.close", defaultMessage: "Close" })}
         >
           <GlassDialogTitle className="ui-dialog-title">

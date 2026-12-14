@@ -6,7 +6,7 @@
  * reduced-motion rule above stops anything that slips through.
  * ------------------------------------------------------------------------------------------ */
 
-:root,
+:root:where(:not([data-theme="high-contrast"])),
 [data-theme="light"],
 [data-theme="glass-light"] {
   --font-sans:
@@ -594,8 +594,13 @@ body {
 }
 
 .turn__copy-done,
-.turn__copy[data-copied="true"] .turn__copy-idle {
+.turn__copy-failed,
+.turn__copy[data-copied] .turn__copy-idle {
   display: none;
+}
+
+.turn__copy[data-copied="failed"] .turn__copy-failed {
+  display: inline;
 }
 
 .turn__copy[data-copied="true"] .turn__copy-done {
@@ -1325,7 +1330,8 @@ body {
 }
 
 [data-theme="dark"],
-[data-theme="glass-dark"] {
+[data-theme="glass-dark"],
+[data-theme="high-contrast"] {
   --brand-ink: #f4f1ea;
   --brand-amber: #ffc857;
 }

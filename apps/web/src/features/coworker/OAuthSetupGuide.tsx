@@ -1,4 +1,5 @@
 import * as React from "react";
+import { copyText } from "../../components/copyText";
 import { useUgglaApp } from "../../state/sessionStore";
 
 const CONSOLES: Record<string, { name: string; url: string }> = {
@@ -38,7 +39,7 @@ export function OAuthSetupGuide({
   const { api } = useUgglaApp();
   const provider = providerOf(connectorId);
   const [bundled, setBundled] = React.useState(false);
-  const [copied, setCopied] = React.useState(false);
+  const [copied, setCopied] = React.useState<"no" | "yes" | "failed">("no");
   const redirect = api.apiOrigin() + "/v1/oauth/callback";
 
   React.useEffect(() => {
@@ -84,12 +85,12 @@ export function OAuthSetupGuide({
             type="button"
             className="ui-button ui-button--ghost"
             onClick={() => {
-              void navigator.clipboard.writeText(redirect).then(() => {
-                setCopied(true);
+              void copyText(redirect).then((ok) => {
+                setCopied(ok ? "yes" : "failed");
               });
             }}
           >
-            {copied ? "Copied" : "Copy"}
+            {copied === "yes" ? "Copied" : copied === "failed" ? "Couldn't copy" : "Copy"}
           </button>
         </li>
         <li>

@@ -666,7 +666,7 @@ export function ConnectorsView(): React.ReactElement {
   };
 
   return (
-    <main className="stack connectors-page" aria-labelledby="connectors-page-title">
+    <section className="stack connectors-page" aria-labelledby="connectors-page-title">
       <header className="connectors-head">
         <h1 id="connectors-page-title">
           <FormattedMessage id="connectors.title" defaultMessage="Connect apps" />
@@ -886,6 +886,6 @@ export function ConnectorsView(): React.ReactElement {
           }
         }}
       />
-    </main>
+    </section>
   );
 }

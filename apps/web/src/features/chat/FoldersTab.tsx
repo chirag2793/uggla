@@ -76,7 +76,11 @@ export function FoldersTab({ botId }: { readonly botId: string }): React.ReactEl
         />
       </p>
 
-      {active.length === 0 ? (
+      {grants.isLoading ? (
+        <p className="bot-panel__empty">
+          <FormattedMessage id="common.loading" defaultMessage="Loading..." />
+        </p>
+      ) : active.length === 0 ? (
         <p className="bot-panel__empty">
           <FormattedMessage id="folders.none" defaultMessage="No folders shared yet." />
         </p>

@@ -26,7 +26,8 @@ export default defineConfig({
         changeOrigin: true,
         ws: true,
       },
-      "/auth": {
+      // With the slash: "/auth" on its own is a page of this app, not an API call.
+      "^/auth/": {
         target: apiTarget,
         changeOrigin: true,
       },

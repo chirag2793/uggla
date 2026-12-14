@@ -352,7 +352,7 @@ export function UsageView(): React.ReactElement {
   const loadError = limitsQuery.error ?? usageQuery.error;
 
   return (
-    <main className="stack" aria-labelledby="usage-page-title">
+    <section className="stack" aria-labelledby="usage-page-title">
       <header className="stack">
         <h1 id="usage-page-title">
           <FormattedMessage id="usage.title" defaultMessage="Usage & Limits" />
@@ -903,6 +903,6 @@ export function UsageView(): React.ReactElement {
           </div>
         )}
       </Card>
-    </main>
+    </section>
   );
 }

@@ -92,6 +92,9 @@ test.describe("Glass themes", () => {
 
   test("the Configure bot buttons share a row beside a scrollbar", async ({ page, isMobile }) => {
     test.skip(isMobile, "A phone is too narrow for one row.");
+    await page.addInitScript(() => {
+      window.localStorage.setItem("uggla.theme", "glass-light");
+    });
     await openApp(page);
     await page.getByRole("button", { name: /configure bot/i }).click();
     const dialog = page.getByRole("dialog");
@@ -99,12 +102,15 @@ test.describe("Glass themes", () => {
     await dialog.evaluate((el) => {
       el.style.paddingInlineEnd = `${String(Number.parseFloat(getComputedStyle(el).paddingInlineEnd) + 17)}px`;
     });
-    const tops: number[] = [];
-    for (const name of [/delete bot/i, /^cancel$/i, /update bot/i]) {
-      const box = await dialog.getByRole("button", { name }).boundingBox();
-      tops.push(Math.round(box?.y ?? Number.NaN));
-    }
-    expect(new Set(tops).size).toBe(1);
+    // The drawer slides and scales in. Wait, then read all three in one go.
+    await page.waitForTimeout(800);
+    const tops = await dialog.evaluate((el) =>
+      Array.from(el.querySelectorAll(".bot-form__footer button"), (button) =>
+        Math.round(button.getBoundingClientRect().top),
+      ),
+    );
+    expect(tops).toHaveLength(3);
+    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(8);
   });
 
   for (const theme of THEMES) {

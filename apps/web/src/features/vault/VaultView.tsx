@@ -214,7 +214,7 @@ export function VaultView(): React.ReactElement {
   const loadError = secretsQuery.error;
 
   return (
-    <main className="stack" aria-labelledby="vault-page-title">
+    <section className="stack" aria-labelledby="vault-page-title">
       <header className="stack">
         <h1 id="vault-page-title">
           <FormattedMessage id="vault.title" defaultMessage="Vault" />
@@ -559,6 +559,6 @@ export function VaultView(): React.ReactElement {
           }
         }}
       />
-    </main>
+    </section>
   );
 }

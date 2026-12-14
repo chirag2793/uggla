@@ -590,3 +590,43 @@
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+
+/* A disabled action loses its fill as well as its label, or it still reads as ready to press. */
+[data-theme^="glass"]
+  .lg-button--prominent:is(:disabled, [aria-disabled="true"])
+  > .lg-button__layers {
+  opacity: var(--lg-disabled-opacity);
+}
+
+/* The selected tab is a filled chip: the moving bubble is nearly invisible on light glass. */
+[data-theme^="glass"] .lg-tabs-indicator {
+  display: none;
+}
+
+[data-theme^="glass"] .ui-tabs-trigger.lg-tabs-trigger[data-state="active"] {
+  background: var(--accent-subtle);
+  color: var(--accent-subtle-text);
+  font-weight: var(--font-semibold);
+  box-shadow: inset 0 0 0 1px var(--border-default);
+}
+
+/* The header's pills float apart on glass, so messages would show between them: the
+   conversation starts below the header instead of scrolling under it. */
+[data-theme^="glass"] .chat-head + .chat-timeline {
+  margin-top: 0;
+  padding-top: 0;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    var(--palette-black) 1rem,
+    var(--palette-black) calc(100% - 1.5rem),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    var(--palette-black) 1rem,
+    var(--palette-black) calc(100% - 1.5rem),
+    transparent
+  );
+}

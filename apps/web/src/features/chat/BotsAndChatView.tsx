@@ -37,6 +37,7 @@ import type { ActivityStep, BotRecord, MessageView, RunActivity } from "../../ap
 import { BrandMark } from "../../components/BrandMark";
 import { Constellation, useFitSize } from "../../components/Constellation";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
+import { copyText } from "../../components/copyText";
 import { Banner, Button } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
 import { deliverVoiceTranscript, getPlatformCapabilities } from "../../platform";
@@ -285,6 +286,7 @@ function Timestamp({
 interface CopyLabels {
   readonly copy: string;
   readonly copied: string;
+  readonly copyFailed: string;
   readonly retry: string;
   readonly more: string;
   readonly less: string;
@@ -303,8 +305,8 @@ function CopyButton({
       className="turn__copy"
       onClick={(event) => {
         const button = event.currentTarget;
-        void navigator.clipboard.writeText(text).then(() => {
-          button.dataset["copied"] = "true";
+        void copyText(text).then((ok) => {
+          button.dataset["copied"] = ok ? "true" : "failed";
           window.setTimeout(() => {
             delete button.dataset["copied"];
           }, 1_500);
@@ -313,12 +315,26 @@ function CopyButton({
     >
       <span className="turn__copy-idle">{labels.copy}</span>
       <span className="turn__copy-done">{labels.copied}</span>
+      <span className="turn__copy-failed" role="status">
+        {labels.copyFailed}
+      </span>
     </button>
   );
 }
 
 const CLAMP_CHARS = 700;
 const CLAMP_LINES = 12;
+
+/** On a phone the computer opens below the chat, out of sight: bring it into view. */
+function revealOnPhone(panel: HTMLElement | null): void {
+  if (
+    panel &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(max-width: 47.99rem)").matches
+  ) {
+    panel.scrollIntoView({ block: "start" });
+  }
+}
 
 /** A long message you sent folds to a few lines, so it does not push the conversation away. */
 function ClampedBody({
@@ -1081,6 +1097,7 @@ function ChatScreen({
     () => ({
       copy: intl.formatMessage({ id: "chat.copy", defaultMessage: "Copy" }),
       copied: intl.formatMessage({ id: "chat.copied", defaultMessage: "Copied" }),
+      copyFailed: intl.formatMessage({ id: "chat.copyFailed", defaultMessage: "Couldn't copy" }),
       retry: intl.formatMessage({ id: "chat.retry", defaultMessage: "Retry" }),
       more: intl.formatMessage({ id: "chat.showMore", defaultMessage: "Show more" }),
       less: intl.formatMessage({ id: "chat.showLess", defaultMessage: "Show less" }),
@@ -1722,6 +1739,7 @@ function ChatScreen({
 
       {showComputer ? (
         <aside
+          ref={revealOnPhone}
           className="chat-computer"
           aria-label={intl.formatMessage({ id: "chat.computerLabel", defaultMessage: "Computer" })}
         >
