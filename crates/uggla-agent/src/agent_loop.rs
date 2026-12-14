@@ -100,6 +100,8 @@ pub struct GovernanceContext {
     /// Pictures are never stored with the run, and once a private value has been put back into a
     /// tool call this run stops sending them, since it may be on screen.
     pub screenshots_to_model: bool,
+    /// The bot's own context window, in tokens, for a model the built-in table doesn't know.
+    pub context_window_tokens: Option<usize>,
 }
 
 impl GovernanceContext {
@@ -122,6 +124,7 @@ impl GovernanceContext {
             fallback_models: Vec::new(),
             tool_followup_model: None,
             screenshots_to_model: false,
+            context_window_tokens: None,
         }
     }
 
@@ -1527,6 +1530,21 @@ pub async fn execute_or_resume_run_governed(
             &provider.capabilities(),
             gov.screenshots_to_model && !private_values_shown,
         );
+        // Every step re-sends the history, so check it still fits the model's window.
+        let window = gov
+            .context_window_tokens
+            .unwrap_or_else(|| crate::context_window::model_window(&req.model));
+        match crate::context_window::fit_to_window(&mut req, window) {
+            crate::context_window::Fit::Fits => {}
+            crate::context_window::Fit::Shortened { before, after } => tracing::info!(
+                %run_id, step_no, window, before, after,
+                "shortened the request to fit the model's context window"
+            ),
+            crate::context_window::Fit::StillTooLarge { estimate, budget } => tracing::warn!(
+                %run_id, step_no, window, estimate, budget,
+                "request is still estimated larger than the model's context window; sending it anyway"
+            ),
+        }
 
         if let Some(vault) = gov.vault.as_deref()
             && !gov.local_llm_egress

@@ -14,6 +14,9 @@ All notable changes to Uggla are listed here. The format follows
   changes later is refused until you press **Refresh tools**. Self-hosted only.
 - A bot with a desktop can show its screenshots to the model (`"screenshots_to_model": true` in the
   bot's settings; Anthropic and OpenAI models). Off by default.
+- Each step's request is checked against the model's context window and shortened to fit, so a
+  long run no longer fails with "prompt too long". Set `"context_window_tokens"` on a bot that uses
+  a model Uggla doesn't know.
 
 ### Fixed
 

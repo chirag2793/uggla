@@ -405,6 +405,12 @@ are not stored with the run, only the last two go with each step, and a run stop
 a private value from the vault has been typed into a tool, since it may be on screen. A picture
 can't be tokenized, so anything on screen reaches the model provider as is.
 
+Before each step, the request is checked against the model's context window. When it would not
+fit, older tool output is cut first, then screenshots, then the newest tool output, then older
+messages; the person's last message is never cut. Known models have their window built in; for any
+other model (a local one, say) Uggla assumes 32,000 tokens unless the bot sets
+`"context_window_tokens"` in its `config`.
+
 ## When a model keeps failing
 
 If you approve a fallback chain in **Usage & Limits**, a run whose model keeps failing with a
