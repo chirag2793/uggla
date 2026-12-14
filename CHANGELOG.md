@@ -23,7 +23,8 @@ All notable changes to Uggla are listed here. The format follows
   every boot, a persistent workspace volume, and **no network interface**: the guest reaches
   the host only over vsock, through the same authenticated channel and egress-checked tunnels
   as containers. Not yet usable for bot computers: `UGGLA_SANDBOX=firecracker` refuses to start
-  them (and never falls back to containers). Tested against a mocked Firecracker only.
+  them (and never falls back to containers). Boots a real VM on KVM with the guest image from
+  `scripts/build-microvm-image.sh`; the rest is tested against a mocked Firecracker.
 
 ### Fixed
 

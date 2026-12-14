@@ -33,14 +33,22 @@ Linux. It implements `SandboxDriver` and reports `IsolationKind::MicroVm`.
 | Kernel and rootfs pinned by SHA-256 and re-hashed in the jail right before every boot; refused if they are writable by others | Built and tested. **Pinned, not signed** |
 | Workspace: persistent ext4 volume per bot, hard-linked into the jail (refused across filesystems rather than copied) | Built; **not encrypted** (T006) |
 | Fail closed: `FirecrackerDriver::new` checks KVM, binaries, images, chroot base and root, and lists every gap; a guest that doesn't authenticate in time is killed and its jail removed; `UGGLA_SANDBOX=firecracker` refuses to start bot computers | Built and tested |
-| Guest side: `sandboxd` reads `UGGLA_BOOT_CONFIG_DEVICE` and dials vsock | Built; never run in a VM |
+| Guest side: `sandboxd` reads `UGGLA_BOOT_CONFIG_DEVICE` and dials vsock | Built; booted on real KVM (below) |
 
-Not done in this slice: booting on real KVM (no KVM host was available; the
-`firecracker_kvm` test skips without `/dev/kvm`), the guest rootfs and its init (mount the
-workspace, start `sandboxd`), the host agent and its mTLS link, image signatures, volume
-encryption, snapshots, the 001 conformance suite against this driver, and wiring it into bot
-computers (the bot-computer manager still uses container-only calls: live terminal, browser,
-host-side workspace files).
+**Booted on real KVM** (Firecracker 1.18.0, guest kernel 6.1.155, x86-64 host): the
+`firecracker_kvm` tests boot the guest through the jailer (as root) and without it (no root).
+Both authenticate over vsock and see only loopback. The unjailed test also checks the guest
+runs as an ordinary user with a writable workspace and a read-only root. The guest image comes
+from `scripts/build-microvm-image.sh` and has no browser. Without `/dev/kvm` or the `UGGLA_FC_*`
+settings both tests skip, as they do in CI.
+
+Not checked on real hardware yet: the cgroup limits and seccomp filter actually in force, egress
+tunnels from inside a VM, and stop/restart with the workspace kept.
+
+Not done in this slice: the host agent and its mTLS link, image signatures, volume encryption,
+snapshots, the 001 conformance suite against this driver, and wiring it into bot computers (the
+bot-computer manager still uses container-only calls: live terminal, browser, host-side
+workspace files).
 
 ## What is missing
 
