@@ -117,6 +117,10 @@ pub enum DriverError {
     Disconnected,
     #[error("container runtime error: {0}")]
     Runtime(String),
+    /// The requested isolation can't be provided on this host. Callers must report it and
+    /// must not fall back to a weaker driver.
+    #[error("microVM isolation unavailable: {0}")]
+    IsolationUnavailable(String),
 }
 
 impl DriverError {
@@ -152,8 +156,19 @@ pub fn validate_no_secret_env(env: &BTreeMap<String, String>) -> Result<(), Driv
     Ok(())
 }
 
+/// Admission for a concrete driver: what it says it isolates with, checked against the tenant.
+pub fn admit_driver(tier: TenantTrustTier, driver: &dyn SandboxDriver) -> Result<(), &'static str> {
+    check_driver_admission(tier, driver.isolation())
+}
+
 #[async_trait]
 pub trait SandboxDriver: Send + Sync {
+    /// What this driver isolates guests with. The default is the weakest kind, so a driver that
+    /// forgets to say is treated as a container by admission.
+    fn isolation(&self) -> IsolationKind {
+        IsolationKind::Container
+    }
+
     /// Static driver capabilities (Firecracker always reports `gpu: false`).
     fn capabilities(&self) -> DriverCapabilities {
         DriverCapabilities::default()
