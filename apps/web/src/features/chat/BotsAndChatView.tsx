@@ -525,6 +525,9 @@ const TimelineRunRow = React.memo(function TimelineRunRow({
   const [wasLive] = React.useState(active);
   const working = active && (run.state === "running" || run.state === "queued");
   const replyRef = useFreshText(active);
+  // A model can put nothing but line breaks between two tool calls; drawn, that is an empty
+  // block with a divider under it.
+  const steps = run.steps.filter((s) => s.kind !== "note" || (s.text ?? "").trim() !== "");
   return (
     <article data-timeline-item="true" data-run-id={run.runId} className="turn turn--assistant">
       <span className="sr-only">assistant</span>
@@ -543,9 +546,9 @@ const TimelineRunRow = React.memo(function TimelineRunRow({
               <span />
             </span>
           ) : null}
-          {run.steps.length > 0 ? (
+          {steps.length > 0 ? (
             <div className="turn__activity">
-              <RunSteps steps={run.steps} finished={!active} {...(botId ? { botId } : {})} />
+              <RunSteps steps={steps} finished={!active} {...(botId ? { botId } : {})} />
             </div>
           ) : null}
           {run.reply.length > 0 ? (

@@ -122,6 +122,8 @@
   --radius-sm: 0.25rem;
   --radius-md: 0.5rem;
   --radius-lg: 0.75rem;
+  /* What you send, what a bot answers and the box you write in share one shape. */
+  --radius-turn: 0.875rem;
   --radius-full: 9999px;
 
   /* Z-index */
@@ -773,7 +775,9 @@ body {
 .turn--user .turn__body {
   max-width: 80%;
   padding: var(--space-2) var(--space-4);
-  border-radius: 1.25rem;
+  border-radius: var(--radius-turn);
+  /* The reply card has its small corner top left; this mirrors it. */
+  border-top-right-radius: 0.375rem;
   background-color: var(--accent-subtle);
 }
 
@@ -828,7 +832,7 @@ body {
   gap: var(--space-2);
   padding: var(--space-3);
   border: 1px solid var(--border-default);
-  border-radius: 1.25rem;
+  border-radius: var(--radius-turn);
   background-color: var(--bg-elevated);
   box-shadow: var(--shadow-sm);
 }

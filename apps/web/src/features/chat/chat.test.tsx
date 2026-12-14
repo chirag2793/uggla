@@ -960,6 +960,26 @@ describe("BotsAndChatView", () => {
     expect(screen.queryByText("raw tool text")).toBeNull();
   });
 
+  it("draws nothing for a note of only line breaks", async () => {
+    const harness = createTestHarness();
+    vi.spyOn(harness.api, "listSessionRuns").mockResolvedValue([
+      {
+        run_id: "run-blank",
+        state: "completed",
+        tainted: false,
+        created_at: "2026-01-10T12:00:01Z",
+        steps: [{ kind: "note", text: "\n\n" }],
+        reply: "Which topic?",
+        outputs: [],
+        links: [],
+      },
+    ]);
+    renderChatView(harness, { initialBotId: BOT_1.id, initialSessionId: SESSION_1.id });
+
+    expect(await screen.findByText("Which topic?")).toBeTruthy();
+    expect(document.querySelector(".turn__activity")).toBeNull();
+  });
+
   it("keeps what the bot says and does in order while streaming", async () => {
     const harness = createTestHarness();
     const { container } = renderChatView(harness, {
