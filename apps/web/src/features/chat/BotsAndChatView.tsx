@@ -15,6 +15,7 @@ import { ApiError } from "../../api/client";
 import { AnswerContext, RunSteps } from "../tasks/ActivityTimeline";
 import { RunResults, resultsOf } from "../tasks/RunResults";
 import { botTemplates } from "./botTemplates";
+import { useFreshText } from "./freshText";
 import {
   completeMention,
   leadingMention,
@@ -125,6 +126,19 @@ function moodFor(state: RunStreamState["state"] | null): AvatarMood {
   }
 }
 
+/** What the owl beside a reply is doing: looking about until there is something to show, then
+ *  busy while it uses a tool or writes. */
+function replyMood(run: RunTurn): AvatarMood {
+  if (run.state === "suspended_approval") {
+    return "needs-approval";
+  }
+  if (!isRunActive(run.state)) {
+    return "idle";
+  }
+  const usingTool = run.steps.some((s) => s.kind === "tool" && s.status === "pending");
+  return usingTool || run.reply.length > 0 ? "working" : "thinking";
+}
+
 /** One reply, from the live stream or from what the server stored. */
 interface RunTurn {
   readonly runId: string;
@@ -222,15 +236,20 @@ function dayKey(iso: string, timeZone: string): string {
 function AuthorColumn({
   name,
   config,
+  mood = "idle",
+  settled = false,
 }: {
   readonly name: string | undefined;
   readonly config: Readonly<Record<string, unknown>> | undefined;
+  readonly mood?: AvatarMood;
+  /** The reply was written while on screen and has just ended. */
+  readonly settled?: boolean;
 }): React.ReactElement {
   return (
-    <div className="turn__avatar">
+    <div className="turn__avatar" data-mood={mood} data-settled={settled}>
       {name !== undefined ? (
         <>
-          <BotAvatar name={name} config={config} />
+          <BotAvatar name={name} config={config} mood={mood} />
           <span className="sr-only">{name}</span>
         </>
       ) : null}
@@ -502,12 +521,21 @@ const TimelineRunRow = React.memo(function TimelineRunRow({
 } & AuthorProps): React.ReactElement {
   const { run, timestamp } = item;
   const active = isRunActive(run.state);
+  // Only a reply that was seen being written moves when it finishes; history stays still.
+  const [wasLive] = React.useState(active);
+  const working = active && (run.state === "running" || run.state === "queued");
+  const replyRef = useFreshText(active);
   return (
     <article data-timeline-item="true" data-run-id={run.runId} className="turn turn--assistant">
       <span className="sr-only">assistant</span>
-      <AuthorColumn name={authorName} config={authorConfig} />
+      <AuthorColumn
+        name={authorName}
+        config={authorConfig}
+        mood={replyMood(run)}
+        settled={wasLive && !active}
+      />
       <div className="turn__main">
-        <div className="turn__card">
+        <div className="turn__card" data-live={wasLive} data-working={working}>
           {active && run.steps.length === 0 && run.reply.length === 0 ? (
             <span className="typing-dots" aria-hidden="true">
               <span />
@@ -521,7 +549,7 @@ const TimelineRunRow = React.memo(function TimelineRunRow({
             </div>
           ) : null}
           {run.reply.length > 0 ? (
-            <div className={`turn__body${active ? " turn__body--streaming" : ""}`}>
+            <div ref={replyRef} className={`turn__body${active ? " turn__body--streaming" : ""}`}>
               <SafeMarkdown content={run.reply} />
             </div>
           ) : !active && run.state === "failed" && run.error === null ? (

@@ -734,3 +734,112 @@
 .turn__body > .mention-chip + .ui-markdown > p:first-child {
   display: inline;
 }
+
+/* Rows skip painting outside their own box (tokens.css); the one being written must not, or
+   its glow and its owl's nod are cut off. */
+.chat-timeline .chat-column > .turn:has(.turn__card[data-live="true"]) {
+  content-visibility: visible;
+}
+
+/* Motion while a reply is being written, in every theme. All of it sits behind the
+   no-preference query, so reduced motion gets a still screen. */
+@media (prefers-reduced-motion: no-preference) {
+  /* The owl looks about while there is nothing to show yet; its own "working" bob takes over
+     after that, and it gives one small nod when it finishes. */
+  .turn__avatar[data-mood="thinking"] .ug-avatar {
+    animation: ug-turn-ponder 2.4s ease-in-out infinite;
+  }
+
+  .turn__avatar[data-settled="true"] .bot-avatar {
+    animation: ug-turn-settle 600ms var(--ease-out) 1;
+  }
+
+  /* A new piece of the reply fades in. */
+  .fresh-text {
+    animation: ug-fresh-in 450ms ease-out both;
+  }
+
+  /* A step slides in as it starts and draws its tick as it finishes. */
+  .turn__card[data-live="true"] .tool-line {
+    animation: ug-step-in 260ms var(--ease-out) both;
+  }
+
+  .turn__card[data-live="true"] .lucide-circle-check {
+    animation: ug-tick-pop 420ms var(--ease-out) both;
+  }
+
+  .turn__card[data-live="true"] .lucide-circle-check > path {
+    stroke-dasharray: 12;
+    animation: ug-tick-draw 420ms ease-out both;
+  }
+
+  /* A soft glow breathes round the card while the bot works. Only its opacity animates. */
+  .turn__card[data-working="true"] {
+    position: relative;
+  }
+
+  .turn__card[data-working="true"]::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    border: 1px solid var(--brand-glow);
+    box-shadow: 0 0 14px 1px var(--brand-glow);
+    pointer-events: none;
+    animation: ug-card-glow 2s ease-in-out infinite;
+  }
+}
+
+@keyframes ug-turn-ponder {
+  0%,
+  100% {
+    transform: rotate(-7deg);
+  }
+  50% {
+    transform: rotate(7deg);
+  }
+}
+
+@keyframes ug-turn-settle {
+  40% {
+    transform: translateY(-4px) scale(1.12);
+  }
+}
+
+@keyframes ug-fresh-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes ug-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes ug-tick-pop {
+  from {
+    transform: scale(0.4);
+  }
+  60% {
+    transform: scale(1.25);
+  }
+}
+
+@keyframes ug-tick-draw {
+  from {
+    stroke-dashoffset: 12;
+  }
+}
+
+@keyframes ug-card-glow {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}

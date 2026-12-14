@@ -655,7 +655,12 @@ describe("BotsAndChatView", () => {
       });
     });
 
-    expect(await screen.findByText(/Part 1 Part 2/)).toBeInTheDocument();
+    // The newly arrived part is wrapped while it fades in, so read the reply as a whole.
+    await waitFor(() => {
+      expect(document.querySelector(".turn__body--streaming")?.textContent).toContain(
+        "Part 1 Part 2",
+      );
+    });
   });
 
   // Drawing 1200 messages is slow under coverage, so this test gets 20 s; the 100 ms check on

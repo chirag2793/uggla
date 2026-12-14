@@ -8,6 +8,8 @@
   --palette-navy: #0b2239;
   --palette-amber: #f5b63d;
   --palette-amber-bright: #ffc857;
+  /* The glow round a reply while it is being written; the same amber in every theme. */
+  --brand-glow: color-mix(in srgb, var(--palette-amber) 60%, transparent);
   --palette-teal: #0e9aa7;
   --palette-cream: #f4f1ea;
   --palette-white: #ffffff;
