@@ -251,6 +251,11 @@
   max-width: none;
 }
 
+/* `max-width: none` above lifts Glassy's cap, so every one of these needs its own width. */
+.lg-dialog-content:is(.bot-dialog, .task-dialog) {
+  width: min(calc(100vw - 2rem), 32rem);
+}
+
 .lg-dialog-content.conversation-panel {
   width: min(42rem, 94vw);
 }

@@ -15,7 +15,14 @@ import { ApiError } from "../../api/client";
 import { AnswerContext, RunSteps } from "../tasks/ActivityTimeline";
 import { RunResults, resultsOf } from "../tasks/RunResults";
 import { botTemplates } from "./botTemplates";
-import { completeMention, MentionMenu, mentionMatches, mentionQuery } from "./MentionMenu";
+import {
+  completeMention,
+  leadingMention,
+  MentionChip,
+  MentionMenu,
+  mentionMatches,
+  mentionQuery,
+} from "./MentionMenu";
 import { BackgroundTasks } from "../tasks/BackgroundTasks";
 import {
   createInitialAgentEventState,
@@ -298,9 +305,11 @@ const CLAMP_LINES = 12;
 function ClampedBody({
   content,
   labels,
+  lead,
 }: {
   readonly content: string;
   readonly labels: CopyLabels;
+  readonly lead?: React.ReactNode;
 }): React.ReactElement {
   const long =
     content.length > CLAMP_CHARS || content.split("\n", CLAMP_LINES + 1).length > CLAMP_LINES;
@@ -308,6 +317,7 @@ function ClampedBody({
   return (
     <>
       <div className="turn__body" data-clamped={long && !open}>
+        {lead}
         <SafeMarkdown content={content} />
       </div>
       {long ? (
@@ -330,17 +340,26 @@ function ClampedBody({
 function UserBody({
   content,
   copyLabels,
+  bots,
+  ownBotId,
 }: {
   readonly content: string;
   readonly copyLabels: CopyLabels | undefined;
+  readonly bots: readonly BotRecord[];
+  readonly ownBotId: string | undefined;
 }): React.ReactElement {
-  const { text, files } = splitAttachments(content);
+  const split = splitAttachments(content);
+  const { files } = split;
+  const addressed = leadingMention(bots, ownBotId, split.text);
+  const text = addressed ? addressed.rest : split.text;
+  const lead = addressed ? <MentionChip bot={addressed.bot} /> : null;
   return (
     <>
-      {text.length === 0 ? null : copyLabels ? (
-        <ClampedBody content={text} labels={copyLabels} />
+      {text.length === 0 && !lead ? null : copyLabels ? (
+        <ClampedBody content={text} labels={copyLabels} lead={lead} />
       ) : (
         <div className="turn__body">
+          {lead}
           <SafeMarkdown content={text} />
         </div>
       )}
@@ -356,8 +375,12 @@ const TimelineMessageRow = React.memo(function TimelineMessageRow({
   onRetry,
   authorName,
   authorConfig,
+  bots,
+  ownBotId,
 }: {
   readonly item: Extract<TimelineItem, { kind: "message" }>;
+  readonly bots: readonly BotRecord[];
+  readonly ownBotId: string | undefined;
   readonly timeZone: string;
   /** Left out for older rows, which keeps a long history light to draw. */
   readonly copyLabels: CopyLabels | undefined;
@@ -425,7 +448,12 @@ const TimelineMessageRow = React.memo(function TimelineMessageRow({
     >
       <span className="sr-only">{message.role}</span>
       {message.role === "user" ? (
-        <UserBody content={message.content} copyLabels={copyLabels} />
+        <UserBody
+          content={message.content}
+          copyLabels={copyLabels}
+          bots={bots}
+          ownBotId={ownBotId}
+        />
       ) : (
         <div className="turn__body">
           <SafeMarkdown content={message.content} />
@@ -1069,6 +1097,7 @@ function ChatScreen({
     ? mentionMatches(mentionable, selectedBot?.id, mention.query)
     : ([] as readonly BotRecord[]);
   const mentionOpen = mention !== null && mentionBots.length > 0 && !mentionClosed;
+  const addressed = leadingMention(mentionable, selectedBot?.id, draft);
   const activeMention = mentionBots[Math.min(mentionIndex, mentionBots.length - 1)];
   const pickMention = (bot: BotRecord): void => {
     if (!mention) {
@@ -1416,6 +1445,8 @@ function ChatScreen({
                       <TimelineMessageRow
                         {...author}
                         item={item}
+                        bots={bots}
+                        ownBotId={selectedBot?.id}
                         timeZone={timeZone}
                         copyLabels={
                           index >= visibleItems.length - RECENT_COPYABLE ? copyLabels : undefined
@@ -1579,24 +1610,27 @@ function ChatScreen({
               }}
             />
             <div className="composer__row">
-              {selectedBot ? (
-                <button
-                  type="button"
-                  className="composer__chip"
-                  aria-label={intl.formatMessage(
-                    { id: "chat.changeModel", defaultMessage: "Model: {model}. Change it" },
-                    { model: modelOf(selectedBot) },
-                  )}
-                  onClick={() => {
-                    setDialog("configure");
-                  }}
-                >
-                  <span>{modelOf(selectedBot)}</span>
-                  <ChevronDown size={12} aria-hidden="true" />
-                </button>
-              ) : (
-                <span />
-              )}
+              <div className="composer__to">
+                {selectedBot ? (
+                  <button
+                    type="button"
+                    className="composer__chip"
+                    aria-label={intl.formatMessage(
+                      { id: "chat.changeModel", defaultMessage: "Model: {model}. Change it" },
+                      { model: modelOf(selectedBot) },
+                    )}
+                    onClick={() => {
+                      setDialog("configure");
+                    }}
+                  >
+                    <span>{modelOf(selectedBot)}</span>
+                    <ChevronDown size={12} aria-hidden="true" />
+                  </button>
+                ) : (
+                  <span />
+                )}
+                {addressed ? <MentionChip bot={addressed.bot} /> : null}
+              </div>
               <div className="composer__buttons">
                 <input
                   ref={fileInputRef}

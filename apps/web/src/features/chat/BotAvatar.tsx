@@ -27,18 +27,21 @@ export function BotAvatar({
   config,
   size = 28,
   mood = "idle",
+  presence: showPresence = true,
 }: {
   readonly name: string;
   readonly config?: Readonly<Record<string, unknown>> | undefined;
   readonly size?: number;
   readonly mood?: AvatarMood;
+  /** Off where the owl stands for a look or a name rather than a bot that is there. */
+  readonly presence?: boolean;
 }): React.ReactElement {
   const look = lookOf(name, config);
   return (
     <GlassAvatar
       {...(name === "" ? {} : { name })}
       size={size >= 96 ? "xl" : size >= 56 ? "lg" : size >= 36 ? "md" : size >= 26 ? "sm" : "xs"}
-      status={presence(mood)}
+      {...(showPresence ? { status: presence(mood) } : {})}
       className="bot-avatar"
       aria-hidden="true"
       style={{ ["--lg-avatar-size" as string]: `${String(size)}px` }}

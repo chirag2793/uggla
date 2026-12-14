@@ -89,7 +89,7 @@ function BotForm({ mode }: { readonly mode: "create" | "configure" }): React.Rea
   return (
     <form className="stack" onSubmit={(e) => void submit(e)}>
       <div className="bot-dialog__hero">
-        <BotAvatar name={name} config={{ avatar: look }} size={112} />
+        <BotAvatar name={name} config={{ avatar: look }} size={112} presence={false} />
         <svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true">
           <path d="M0 5 Q15 0 35 5 T70 5 T100 4 V10 H0Z" />
         </svg>

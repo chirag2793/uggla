@@ -30,6 +30,45 @@ export function mentionMatches(
   return bots.filter((b) => b.id !== ownBotId && b.name.trim().toLowerCase().startsWith(typed));
 }
 
+/** The bot a message is addressed to and what is said to it, matched as the server matches it:
+ *  only at the start, the longest name wins, and the name must end there. */
+export function leadingMention(
+  bots: readonly BotRecord[],
+  ownBotId: string | undefined,
+  text: string,
+): { readonly bot: BotRecord; readonly rest: string } | null {
+  const trimmed = text.trimStart();
+  if (!trimmed.startsWith("@")) {
+    return null;
+  }
+  const typed = trimmed.slice(1);
+  let best: { bot: BotRecord; length: number } | null = null;
+  for (const bot of bots) {
+    const name = bot.name.trim();
+    if (bot.id === ownBotId || name === "" || (best && name.length <= best.length)) {
+      continue;
+    }
+    const after = typed.slice(name.length);
+    if (
+      typed.slice(0, name.length).toLowerCase() === name.toLowerCase() &&
+      !/^[\p{L}\p{N}_]/u.test(after)
+    ) {
+      best = { bot, length: name.length };
+    }
+  }
+  return best ? { bot: best.bot, rest: typed.slice(best.length).replace(/^[\s:,]+/, "") } : null;
+}
+
+/** A mentioned bot shown as its owl and name. */
+export function MentionChip({ bot }: { readonly bot: BotRecord }): React.ReactElement {
+  return (
+    <span className="mention-chip">
+      <BotAvatar name={bot.name} config={bot.config} size={18} presence={false} />
+      <span>{bot.name.trim()}</span>
+    </span>
+  );
+}
+
 /** The draft with the typed mention completed to the bot's name, and where the caret goes. */
 export function completeMention(
   draft: string,

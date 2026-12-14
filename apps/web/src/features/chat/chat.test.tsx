@@ -349,6 +349,10 @@ describe("BotsAndChatView", () => {
     await user.keyboard("{Enter}");
     expect(screen.getByRole("textbox")).toHaveValue("@Meeting follow-up ");
     expect(screen.queryByRole("listbox")).toBeNull();
+    // The bot it goes to is shown with its owl beside the box.
+    expect(document.querySelector(".composer__to .mention-chip")).toHaveTextContent(
+      "Meeting follow-up",
+    );
 
     // A mention that is not at the start is plain text.
     await user.clear(screen.getByRole("textbox"));

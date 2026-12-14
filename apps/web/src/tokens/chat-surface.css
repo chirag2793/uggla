@@ -695,3 +695,42 @@
   font-size: var(--text-sm);
   color: var(--text-muted);
 }
+
+/* A bot named at the start of a message: in the message box, and on what was sent. */
+.composer__to {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.mention-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 16rem;
+  padding: 2px var(--space-2) 2px 4px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.mention-chip > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The message runs on after the chip. */
+.turn__body > .mention-chip {
+  margin-inline-end: var(--space-2);
+}
+
+.turn__body > .mention-chip + .ui-markdown,
+.turn__body > .mention-chip + .ui-markdown > p:first-child {
+  display: inline;
+}

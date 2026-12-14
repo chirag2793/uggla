@@ -55,4 +55,19 @@ test.describe("Glass themes", () => {
       await runAxeAudit(page, `${theme} settings`);
     });
   }
+
+  for (const theme of THEMES) {
+    test(`${theme}: the Create bot window stays a window`, async ({ page }) => {
+      await page.addInitScript((name) => {
+        window.localStorage.setItem("uggla.theme", name);
+      }, theme);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await openApp(page);
+      await page.getByRole("button", { name: /create bot/i }).click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog).toBeVisible();
+      // Glassy's own width cap is lifted for Uggla's dialogs, so without one it fills the screen.
+      await expect.poll(async () => (await dialog.boundingBox())?.width).toBeLessThanOrEqual(520);
+    });
+  }
 });
