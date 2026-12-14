@@ -221,7 +221,8 @@ jobs:
     needs: [changes]
     if: github.event_name == 'pull_request' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # A cold nightly release build of uggla-agent alone takes about 14 minutes.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       # Keep the 9-target smoke matrix to 5 hosted runners at a time.
