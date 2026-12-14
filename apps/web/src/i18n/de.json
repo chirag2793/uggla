@@ -946,6 +946,12 @@
   "routines.new.cancel": "Abbrechen",
   "routines.new.create": "Routine erstellen",
   "routines.new.open": "Neue Routine",
+  "routines.deleted": "Routine gelöscht",
+  "routines.deleteNamed": "Routine {name} löschen",
+  "routines.delete": "Löschen",
+  "routines.deleteTitle": "Routine löschen",
+  "routines.deleteDescription": "{name} löschen? Die Routine läuft dann nicht mehr, und ihr Ausführungsverlauf verschwindet von dieser Seite. Belege und das Audit-Protokoll bleiben erhalten.",
+  "routines.deleteConfirm": "Routine löschen",
   "chat.autoApproved": "Automatisch freigegeben: läuft nur auf dem Computer des Bots",
   "tasks.history": "Aufgabenverlauf"
 }

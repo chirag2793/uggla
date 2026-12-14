@@ -2118,6 +2118,16 @@ async function handleApiRequest(
     return true;
   }
 
+  const deleteRoutineMatch = /^\/v1\/routines\/([^/]+)$/.exec(pathname);
+  if (deleteRoutineMatch && method === "DELETE") {
+    if (!state.routines.delete(deleteRoutineMatch[1] ?? "")) {
+      sendError(res, 404, "Routine not found", "NOT_FOUND");
+      return true;
+    }
+    sendNoContent(res, 204);
+    return true;
+  }
+
   const toggleRoutineMatch = /^\/v1\/routines\/([^/]+)\/toggle$/.exec(pathname);
   if (toggleRoutineMatch && method === "POST") {
     const id = decodeURIComponent(toggleRoutineMatch[1] ?? "");

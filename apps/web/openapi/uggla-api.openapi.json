@@ -964,6 +964,28 @@
         }
       }
     },
+    "/v1/routines/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "delete": {
+        "operationId": "deleteRoutine",
+        "summary": "Delete a routine",
+        "responses": {
+          "204": {
+            "description": "Routine deleted"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
     "/v1/routines/{id}/toggle": {
       "parameters": [
         {

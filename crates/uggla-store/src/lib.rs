@@ -520,12 +520,25 @@ pub trait ConnectorGrantRepo: Send + Sync {
     ) -> Result<bool, StoreError>;
 }
 
+/// What [`RoutineRepo::delete`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoutineDeletion {
+    Deleted,
+    NotFound,
+    /// A run is being started or has not finished. It reads the routine for its limits and its
+    /// receipt, so the routine stays until the run ends.
+    Busy,
+}
+
 #[async_trait]
 pub trait RoutineRepo: Send + Sync {
     async fn upsert(&self, record: RoutineRecord) -> Result<(), StoreError>;
     async fn get(&self, id: Uuid) -> Result<Option<RoutineRecord>, StoreError>;
     async fn list(&self, enabled_only: bool) -> Result<Vec<RoutineRecord>, StoreError>;
     async fn set_enabled(&self, id: Uuid, enabled: bool) -> Result<bool, StoreError>;
+    /// Deletes the routine with its fires, webhook deliveries and event subscriptions, unless a
+    /// run of it is under way. Runs, receipts and audit entries stay.
+    async fn delete(&self, id: Uuid, now: DateTime<Utc>) -> Result<RoutineDeletion, StoreError>;
     /// Inserts `(routine_id, due_at)` exactly once. Returns `Ok(true)` if inserted,
     /// `Ok(false)` on duplicate primary key.
     async fn record_fire(&self, fire: RoutineFireRecord) -> Result<bool, StoreError>;

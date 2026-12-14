@@ -930,13 +930,16 @@ export function Tooltip({
   side = "top",
   delayDuration = 300,
 }: TooltipProps): React.ReactElement {
+  // Its own provider, so a button can carry a tooltip wherever it is used.
   return (
-    <GlassTooltip delayDuration={delayDuration}>
-      <GlassTooltipTrigger asChild>{children}</GlassTooltipTrigger>
-      <GlassTooltipContent side={side} sideOffset={6} className="ui-tooltip-content">
-        {content}
-      </GlassTooltipContent>
-    </GlassTooltip>
+    <GlassTooltipProvider>
+      <GlassTooltip delayDuration={delayDuration}>
+        <GlassTooltipTrigger asChild>{children}</GlassTooltipTrigger>
+        <GlassTooltipContent side={side} sideOffset={6} className="ui-tooltip-content">
+          {content}
+        </GlassTooltipContent>
+      </GlassTooltip>
+    </GlassTooltipProvider>
   );
 }
 

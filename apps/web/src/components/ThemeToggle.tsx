@@ -149,25 +149,27 @@ export function ThemeToggle({ theme, choice, onChoice }: ThemeToggleProps): Reac
             {darkNow ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
           </button>
         </Tooltip>
-        <button
-          ref={menuButtonRef}
-          type="button"
-          className="icon-button theme-toggle__more"
-          data-testid="theme-menu"
-          aria-label={menuLabel}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-controls={menuId}
-          onClick={() => {
-            setOpen((prev) => !prev);
-          }}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            setOpen(true);
-          }}
-        >
-          <ChevronUp size={14} aria-hidden="true" />
-        </button>
+        <Tooltip content={menuLabel}>
+          <button
+            ref={menuButtonRef}
+            type="button"
+            className="icon-button theme-toggle__more"
+            data-testid="theme-menu"
+            aria-label={menuLabel}
+            aria-haspopup="menu"
+            aria-expanded={open}
+            aria-controls={menuId}
+            onClick={() => {
+              setOpen((prev) => !prev);
+            }}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              setOpen(true);
+            }}
+          >
+            <ChevronUp size={14} aria-hidden="true" />
+          </button>
+        </Tooltip>
         {open ? (
           <div
             ref={menuRef}

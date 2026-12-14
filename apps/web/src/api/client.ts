@@ -827,6 +827,10 @@ export class UgglaApiClient {
     return this.request<RoutineView[]>("GET", "/v1/routines");
   }
 
+  deleteRoutine(routineId: string): Promise<void> {
+    return this.requestNoContent("DELETE", `/v1/routines/${encodeSegment(routineId)}`);
+  }
+
   toggleRoutine(routineId: string, req: ToggleRoutineReq): Promise<RoutineView> {
     return this.request<RoutineView>("POST", `/v1/routines/${encodeSegment(routineId)}/toggle`, {
       body: req,

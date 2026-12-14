@@ -67,3 +67,100 @@ test.describe("Layout", () => {
     await expect(page.locator(".chat-computer")).toBeInViewport();
   });
 });
+
+test.describe("Sidebar, tooltips and pages", () => {
+  test.beforeEach(async ({ request }) => {
+    await resetE2eServer(request);
+  });
+
+  for (const height of [700, 900]) {
+    test(`the footer stays on a ${String(height)}px window with threads and a group`, async ({
+      page,
+      isMobile,
+    }) => {
+      test.skip(isMobile, "The sidebar is a drop-down menu on a phone.");
+      await page.route("**/v1/groups", async (route) => {
+        const bot = { id: "b1", name: "Scout" };
+        await route.fulfill({
+          json: [{ id: "g1", name: "Launch Team", session_id: "s1", lead: bot, members: [bot] }],
+        });
+      });
+      await page.route("**/v1/bots/*/sessions", async (route) => {
+        const list = (await (await route.fetch()).json()) as Array<Record<string, unknown>>;
+        await route.fulfill({
+          json: [1, 2, 3, 4].map((n) => ({
+            ...list[0],
+            id: `t${String(n)}`,
+            title: `Thread ${String(n)}`,
+          })),
+        });
+      });
+      await page.setViewportSize({ width: 1440, height });
+      await openApp(page);
+      const remove = page.getByRole("button", { name: "Delete group Launch Team" });
+      await expect.poll(() => onTop(remove)).toBe(true);
+      await expect(page.locator(".app-nav__footer")).toBeInViewport({ ratio: 1 });
+      // Nothing to scroll: the menu as a whole fits, and its lists scroll inside it.
+      const overflow = await page
+        .locator(".app-nav__menu")
+        .evaluate((el) => el.scrollHeight - el.clientHeight);
+      expect(overflow).toBeLessThanOrEqual(0);
+    });
+  }
+
+  test("an icon button's tooltip shows on focus and closes on Escape", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "A phone has no keyboard focus or hover.");
+    await openApp(page);
+    await page.getByRole("searchbox", { name: "Search conversations" }).focus();
+    await page.keyboard.press("Tab");
+    const tip = page.getByRole("tooltip");
+    await expect(tip).toHaveText("Create bot");
+    await page.keyboard.press("Escape");
+    await expect(tip).toHaveCount(0);
+  });
+
+  for (const theme of ["light", "dark", "high-contrast", "glass-light", "glass-dark"]) {
+    test(`a tooltip can be read in the ${theme} theme`, async ({ page, isMobile }) => {
+      test.skip(isMobile, "A phone has no hover.");
+      await page.addInitScript((t) => {
+        window.localStorage.setItem("uggla.theme", t);
+      }, theme);
+      await openApp(page);
+      await page.getByRole("button", { name: "Show computer" }).hover();
+      const tip = page.locator(".ui-tooltip-content");
+      await expect(tip).toBeVisible();
+      await page.waitForTimeout(400);
+      await runAxeAudit(page, `${theme} tooltip`);
+      const same = await tip.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return style.color === style.backgroundColor;
+      });
+      expect(same).toBe(false);
+    });
+  }
+
+  for (const path of ["/files", "/memory", "/skills"]) {
+    test(`${path} has one main landmark`, async ({ page }) => {
+      await openApp(page);
+      await page.goto(path);
+      await expect(page.locator("#main-content .work-page")).toBeVisible();
+      await expect(page.locator("main")).toHaveCount(1);
+    });
+  }
+
+  test("a routine can be deleted", async ({ page }) => {
+    await openApp(page);
+    await page.goto("/routines");
+    const remove = page.getByRole("button", { name: /^Delete routine / }).first();
+    const name = (await remove.getAttribute("aria-label"))?.replace("Delete routine ", "") ?? "";
+    await remove.click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete routine" }).click();
+    await expect(page.getByRole("heading", { name })).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Routines" }).first()).toBeVisible();
+    await expect(page.getByRole("heading", { name })).toHaveCount(0);
+  });
+});

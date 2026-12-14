@@ -411,15 +411,24 @@ body {
   overflow-y: auto;
 }
 
-/* With groups there is a second list and heading to fit. Too little room and they are cut off
-   above the links below. */
+/* With groups there is a second list and heading to fit: room for the fixed rows, one
+   conversation and one group. Both lists scroll inside that. */
 .side-chats:has(.side-groups) {
-  min-height: 27rem;
+  min-height: 18.5rem;
+}
+
+.side-chats:has(.side-groups) > .side-list:not(.side-groups) {
+  min-height: 3.5rem;
+}
+
+.app-nav__links {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
 }
 
 /* The links and footer keep their height so the menu scrolls; squeezed, the Manage links ended
    up underneath the footer. */
-
 .app-nav__menu > :not(.side-chats) {
   flex-shrink: 0;
 }
@@ -1313,16 +1322,38 @@ body {
 }
 
 .side-groups {
-  margin-bottom: var(--space-2);
   /* Groups size to their rows (up to a few) instead of splitting the column evenly with the
      Messages list, which used to leave Messages at ~94px on a 900px-tall window. */
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-height: 3.5rem;
   max-height: 9.5rem;
 }
 
+/* Takes what the groups leave, so a long history never squeezes them. */
 .side-list:not(.side-groups) {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 7rem;
+}
+
+/* Beside the page, the chats take what the links and footer leave. When that is too little the
+   links scroll in their own area, so the footer never leaves the window. */
+@media (min-width: 48rem) {
+  .app-shell:not([data-nav="collapsed"]) .side-chats {
+    flex-basis: 0;
+  }
+
+  .app-shell:not([data-nav="collapsed"]) .app-nav__menu > .app-nav__links {
+    flex: 0 1 auto;
+    min-height: 4.5rem;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+}
+
+@media (min-width: 48rem) and (max-height: 60rem) {
+  .app-shell:not([data-nav="collapsed"]) .app-nav__links .app-nav__link {
+    min-height: 2rem;
+  }
 }
 
 .side-group__icon {

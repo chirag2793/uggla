@@ -159,4 +159,28 @@ describe("skills", () => {
       expect(decide).toHaveBeenCalledWith("p1", false);
     });
   });
+
+  it("shows that it is loading, then an error with a way to try again", async () => {
+    const api = createApiClient();
+    let fail: (reason: Error) => void = () => {};
+    vi.spyOn(api, "listSkills")
+      .mockReturnValueOnce(
+        new Promise((_, reject) => {
+          fail = reject;
+        }),
+      )
+      .mockResolvedValue([SKILL]);
+    vi.spyOn(api, "listBotSkills").mockResolvedValue([]);
+    vi.spyOn(api, "listSkillProposals").mockResolvedValue([]);
+    mount(api);
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Loading...");
+    fail(new Error("skills are unavailable"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("skills are unavailable");
+    expect(screen.queryByText("Loading...")).toBeNull();
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("2 versions")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });

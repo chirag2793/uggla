@@ -36,7 +36,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
-import { Badge, Banner, Button, Card, SkipLink, TooltipProvider } from "../components/ui";
+import { Badge, Banner, Button, Card, SkipLink, TooltipProvider, Tooltip } from "../components/ui";
 import { BrandMark } from "../components/BrandMark";
 import { ThemeToggleButton } from "../components/ThemeToggle";
 import { CrashScreen } from "../components/ErrorBoundary";
@@ -432,12 +432,8 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
                   <span>Uggla</span>
                 </Link>
 
-                <button
-                  type="button"
-                  className="icon-button app-nav__collapse"
-                  aria-expanded={!navCollapsed}
-                  aria-controls="primary-navigation"
-                  aria-label={
+                <Tooltip
+                  content={
                     navCollapsed
                       ? intl.formatMessage({
                           id: "nav.expand",
@@ -448,34 +444,60 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
                           defaultMessage: "Hide the side panel",
                         })
                   }
-                  onClick={toggleNavCollapsed}
                 >
-                  {navCollapsed ? (
-                    <PanelLeftOpen size={18} aria-hidden="true" />
-                  ) : (
-                    <PanelLeftClose size={18} aria-hidden="true" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className="icon-button app-nav__toggle"
-                  aria-expanded={mobileMenuOpen}
-                  aria-controls="primary-navigation"
-                  aria-label={
+                  <button
+                    type="button"
+                    className="icon-button app-nav__collapse"
+                    aria-expanded={!navCollapsed}
+                    aria-controls="primary-navigation"
+                    aria-label={
+                      navCollapsed
+                        ? intl.formatMessage({
+                            id: "nav.expand",
+                            defaultMessage: "Show the side panel",
+                          })
+                        : intl.formatMessage({
+                            id: "nav.collapse",
+                            defaultMessage: "Hide the side panel",
+                          })
+                    }
+                    onClick={toggleNavCollapsed}
+                  >
+                    {navCollapsed ? (
+                      <PanelLeftOpen size={18} aria-hidden="true" />
+                    ) : (
+                      <PanelLeftClose size={18} aria-hidden="true" />
+                    )}
+                  </button>
+                </Tooltip>
+                <Tooltip
+                  content={
                     mobileMenuOpen
                       ? intl.formatMessage({ id: "nav.menuClose" })
                       : intl.formatMessage({ id: "nav.menuOpen" })
                   }
-                  onClick={() => {
-                    setMobileMenuOpen((prev) => !prev);
-                  }}
                 >
-                  {mobileMenuOpen ? (
-                    <X size={18} aria-hidden="true" />
-                  ) : (
-                    <Menu size={18} aria-hidden="true" />
-                  )}
-                </button>
+                  <button
+                    type="button"
+                    className="icon-button app-nav__toggle"
+                    aria-expanded={mobileMenuOpen}
+                    aria-controls="primary-navigation"
+                    aria-label={
+                      mobileMenuOpen
+                        ? intl.formatMessage({ id: "nav.menuClose" })
+                        : intl.formatMessage({ id: "nav.menuOpen" })
+                    }
+                    onClick={() => {
+                      setMobileMenuOpen((prev) => !prev);
+                    }}
+                  >
+                    {mobileMenuOpen ? (
+                      <X size={18} aria-hidden="true" />
+                    ) : (
+                      <Menu size={18} aria-hidden="true" />
+                    )}
+                  </button>
+                </Tooltip>
               </div>
 
               <nav
@@ -492,58 +514,74 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
                     }
                   }}
                 />
-                <ul className="app-nav__list">
-                  {shown(WORK_ITEMS).map(renderNavItem)}
-                  {loginEnabled ? renderNavItem(ACCOUNT_ITEM) : null}
-                </ul>
-                <details
-                  ref={manageRef}
-                  className="app-nav__manage"
-                  // Folded, the group is a pop-out menu from the dots, closed until asked for.
-                  open={
-                    (!navCollapsed && MANAGE_ITEMS.some((item) => item.to === currentPath)) ||
-                    undefined
-                  }
-                >
-                  <summary
-                    className="app-nav__link"
-                    data-label={intl.formatMessage({ id: "nav.manage", defaultMessage: "Manage" })}
+                {/* Scrolls on its own when the window is short, so the footer stays put. */}
+                <div className="app-nav__links">
+                  <ul className="app-nav__list">
+                    {shown(WORK_ITEMS).map(renderNavItem)}
+                    {loginEnabled ? renderNavItem(ACCOUNT_ITEM) : null}
+                  </ul>
+                  <details
+                    ref={manageRef}
+                    className="app-nav__manage"
+                    // Folded, the group is a pop-out menu from the dots, closed until asked for.
+                    open={
+                      (!navCollapsed && MANAGE_ITEMS.some((item) => item.to === currentPath)) ||
+                      undefined
+                    }
                   >
-                    <Ellipsis size={18} aria-hidden="true" />
-                    <span>
-                      <FormattedMessage id="nav.manage" defaultMessage="Manage" />
-                    </span>
-                  </summary>
-                  <ul className="app-nav__list">{shown(MANAGE_ITEMS).map(renderNavItem)}</ul>
-                </details>
+                    <summary
+                      className="app-nav__link"
+                      data-label={intl.formatMessage({
+                        id: "nav.manage",
+                        defaultMessage: "Manage",
+                      })}
+                    >
+                      <Ellipsis size={18} aria-hidden="true" />
+                      <span>
+                        <FormattedMessage id="nav.manage" defaultMessage="Manage" />
+                      </span>
+                    </summary>
+                    <ul className="app-nav__list">{shown(MANAGE_ITEMS).map(renderNavItem)}</ul>
+                  </details>
+                </div>
                 <div className="app-nav__footer">
                   <span className="conn" data-state={wsState} data-testid="ws-status-badge">
                     {wsLabel}
                   </span>
                   <span className="app-nav__who">{session?.display_name ?? session?.org_id}</span>
                   <ThemeToggleButton />
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-expanded={notificationsOpen}
-                    aria-controls="shell-notifications-panel"
-                    aria-label={intl.formatMessage(
+                  <Tooltip
+                    content={intl.formatMessage(
                       {
                         id: "shell.notificationsButton",
                         defaultMessage: "Notifications ({count})",
                       },
                       { count: notifications.length },
                     )}
-                    onClick={() => {
-                      setNotificationsOpen((prev) => !prev);
-                      closeMenu();
-                    }}
                   >
-                    <Bell size={16} aria-hidden="true" />
-                    {notifications.length > 0 ? (
-                      <span className="app-nav__dot" aria-hidden="true" />
-                    ) : null}
-                  </button>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-expanded={notificationsOpen}
+                      aria-controls="shell-notifications-panel"
+                      aria-label={intl.formatMessage(
+                        {
+                          id: "shell.notificationsButton",
+                          defaultMessage: "Notifications ({count})",
+                        },
+                        { count: notifications.length },
+                      )}
+                      onClick={() => {
+                        setNotificationsOpen((prev) => !prev);
+                        closeMenu();
+                      }}
+                    >
+                      <Bell size={16} aria-hidden="true" />
+                      {notifications.length > 0 ? (
+                        <span className="app-nav__dot" aria-hidden="true" />
+                      ) : null}
+                    </button>
+                  </Tooltip>
                   {loginEnabled && !isAuthRoute ? (
                     <button
                       type="button"

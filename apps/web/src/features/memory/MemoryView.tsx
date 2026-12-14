@@ -3,7 +3,15 @@ import { FormattedMessage, useIntl } from "react-intl";
 import type { BotRecord, MemoryItem } from "../../api/types";
 import { Brain, Pencil, Trash2 } from "lucide-react";
 import { EmptyState } from "../../components/EmptyState";
-import { Badge, Banner, Button, ConfirmDialog, Input, Textarea } from "../../components/ui";
+import {
+  Badge,
+  Banner,
+  Button,
+  ConfirmDialog,
+  Input,
+  Textarea,
+  Tooltip,
+} from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
 import { BotPicker } from "./BotPicker";
@@ -30,7 +38,6 @@ export function MemoryView({
   const intl = useIntl();
   const [picked, setPicked] = React.useState<BotRecord | null>(null);
   const bot = fixedBot ?? picked;
-  const Root = fixedBot ? "section" : "main";
   const Heading = fixedBot ? "h3" : "h1";
   const [items, setItems] = React.useState<readonly MemoryItem[] | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -196,29 +203,40 @@ export function MemoryView({
                   </Button>
                 ) : null}
                 <span className="work-card__hover">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={intl.formatMessage({ id: "memory.edit", defaultMessage: "Edit" })}
-                    onClick={() => {
-                      setEditing({ id: memory.id, text: memory.content });
-                    }}
+                  <Tooltip
+                    content={intl.formatMessage({ id: "memory.edit", defaultMessage: "Edit" })}
                   >
-                    <Pencil size={14} aria-hidden="true" />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={intl.formatMessage({
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={intl.formatMessage({ id: "memory.edit", defaultMessage: "Edit" })}
+                      onClick={() => {
+                        setEditing({ id: memory.id, text: memory.content });
+                      }}
+                    >
+                      <Pencil size={14} aria-hidden="true" />
+                    </Button>
+                  </Tooltip>
+                  <Tooltip
+                    content={intl.formatMessage({
                       id: "memory.delete",
                       defaultMessage: "Delete",
                     })}
-                    onClick={() => {
-                      setRemoving(memory);
-                    }}
                   >
-                    <Trash2 size={14} aria-hidden="true" />
-                  </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={intl.formatMessage({
+                        id: "memory.delete",
+                        defaultMessage: "Delete",
+                      })}
+                      onClick={() => {
+                        setRemoving(memory);
+                      }}
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                    </Button>
+                  </Tooltip>
                 </span>
               </div>
             </>
@@ -229,7 +247,7 @@ export function MemoryView({
   };
 
   return (
-    <Root className="work-page" aria-labelledby="memory-title">
+    <section className="work-page" aria-labelledby="memory-title">
       <header className="work-page__head">
         <div className="work-page__intro">
           <Heading id="memory-title">
@@ -377,6 +395,6 @@ export function MemoryView({
           setRemoving(null);
         }}
       />
-    </Root>
+    </section>
   );
 }

@@ -947,5 +947,11 @@
   "routines.new.create": "Create routine",
   "routines.new.open": "New routine",
   "chat.autoApproved": "Auto-approved: runs only inside the bot's computer",
-  "tasks.history": "Task history"
+  "tasks.history": "Task history",
+  "routines.deleted": "Routine deleted",
+  "routines.deleteNamed": "Delete routine {name}",
+  "routines.delete": "Delete",
+  "routines.deleteTitle": "Delete routine",
+  "routines.deleteDescription": "Delete {name}? It stops running and its run history leaves this page. Receipts and the audit log are kept.",
+  "routines.deleteConfirm": "Delete routine"
 }

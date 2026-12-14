@@ -3,7 +3,7 @@ import { FormattedMessage, useIntl } from "react-intl";
 import type { BotRecord, BotSkill, SkillProposal, SkillSummary } from "../../api/types";
 import { Sparkles } from "lucide-react";
 import { EmptyState } from "../../components/EmptyState";
-import { Badge, Banner, Button, Input, Switch } from "../../components/ui";
+import { Badge, Banner, Button, Input, Skeleton, Switch } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
 import { BotPicker } from "../memory/BotPicker";
@@ -31,7 +31,6 @@ export function SkillsView({
   const intl = useIntl();
   const [picked, setPicked] = React.useState<BotRecord | null>(null);
   const bot = fixedBot ?? picked;
-  const Root = fixedBot ? "section" : "main";
   const Heading = fixedBot ? "h3" : "h1";
   const [loaded, setLoaded] = React.useState<Loaded | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -165,7 +164,7 @@ export function SkillsView({
   };
 
   return (
-    <Root className="work-page" aria-labelledby="skills-title">
+    <section className="work-page" aria-labelledby="skills-title">
       <header className="work-page__head">
         <div className="work-page__intro">
           <Heading id="skills-title">
@@ -200,9 +199,38 @@ export function SkillsView({
         </div>
       </header>
       {error !== null ? (
-        <Banner variant="danger" role="alert">
+        <Banner
+          variant="danger"
+          role="alert"
+          title={intl.formatMessage({
+            id: "error.genericTitle",
+            defaultMessage: "Something went wrong",
+          })}
+          actions={
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setError(null);
+                setReload((n) => n + 1);
+              }}
+            >
+              <FormattedMessage id="error.retry" defaultMessage="Retry" />
+            </Button>
+          }
+        >
           {error}
         </Banner>
+      ) : null}
+      {bot !== null && loaded === null && error === null ? (
+        <div className="stack" role="status">
+          <span className="sr-only">
+            <FormattedMessage id="common.loading" defaultMessage="Loading..." />
+          </span>
+          <Skeleton height="4.5rem" />
+          <Skeleton height="4.5rem" />
+          <Skeleton height="4.5rem" />
+        </div>
       ) : null}
       {bot !== null && loaded !== null ? (
         <>
@@ -360,6 +388,6 @@ export function SkillsView({
           />
         </>
       ) : null}
-    </Root>
+    </section>
   );
 }

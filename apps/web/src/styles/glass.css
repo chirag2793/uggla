@@ -219,9 +219,18 @@
   display: none;
 }
 
-:root:not([data-theme^="glass"]) .lg-glass-surface:is(.ui-card, .ui-dialog-content)::before,
-:root:not([data-theme^="glass"]) .lg-glass-surface:is(.ui-card, .ui-dialog-content)::after {
+:root:not([data-theme^="glass"])
+  .lg-glass-surface:is(.ui-card, .ui-dialog-content, .ui-tooltip-content)::before,
+:root:not([data-theme^="glass"])
+  .lg-glass-surface:is(.ui-card, .ui-dialog-content, .ui-tooltip-content)::after {
   display: none;
+}
+
+/* A tooltip is inverted: without its own fill the light text sits on the pane's white. These
+   themes ask Glassy UI for less transparency, which fills the pane with its opaque colour. */
+:root:not([data-theme^="glass"]) .lg-glass-surface.ui-tooltip-content {
+  --lg-opaque-surface: var(--text-primary);
+  background: var(--text-primary);
 }
 
 /* Glassy UI clips its panes; Uggla's cards hold focus rings and menus that must not be cut. */

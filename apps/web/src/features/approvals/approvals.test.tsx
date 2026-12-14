@@ -534,6 +534,25 @@ describe("ApprovalsView (T013)", () => {
     await user.keyboard(" ");
     expect(firstItem).toHaveAttribute("aria-pressed", "true");
   });
+
+  it("does not call the list empty before it has been loaded", async () => {
+    let answer: (items: ApprovalView[]) => void = () => {};
+    renderApprovalsView(
+      createMockApi({
+        listApprovals: vi.fn().mockReturnValue(
+          new Promise<ApprovalView[]>((resolve) => {
+            answer = resolve;
+          }),
+        ),
+      }),
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent("Loading...");
+    expect(screen.queryByText(/No pending approval/)).toBeNull();
+    answer([]);
+    expect(await screen.findByText("No pending approvals")).toBeInTheDocument();
+    expect(screen.getByText("No pending approval requests.")).toBeInTheDocument();
+  });
 });
 
 describe("isOneAtATime (spec 011)", () => {

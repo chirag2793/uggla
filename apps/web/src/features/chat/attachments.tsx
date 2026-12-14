@@ -1,4 +1,5 @@
 import type * as React from "react";
+import { Tooltip } from "../../components/ui";
 import { FileText, LoaderCircle, TriangleAlert, X } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
 
@@ -102,19 +103,26 @@ export function ComposerAttachments({
               )}
             </span>
           </span>
-          <button
-            type="button"
-            className="attachment__remove"
-            aria-label={intl.formatMessage(
+          <Tooltip
+            content={intl.formatMessage(
               { id: "chat.attachmentRemove", defaultMessage: "Remove {fileName}" },
               { fileName: item.name },
             )}
-            onClick={() => {
-              onRemove(item.key);
-            }}
           >
-            <X size={12} aria-hidden="true" />
-          </button>
+            <button
+              type="button"
+              className="attachment__remove"
+              aria-label={intl.formatMessage(
+                { id: "chat.attachmentRemove", defaultMessage: "Remove {fileName}" },
+                { fileName: item.name },
+              )}
+              onClick={() => {
+                onRemove(item.key);
+              }}
+            >
+              <X size={12} aria-hidden="true" />
+            </button>
+          </Tooltip>
         </li>
       ))}
     </ul>

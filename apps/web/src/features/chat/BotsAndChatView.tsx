@@ -38,7 +38,7 @@ import { BrandMark } from "../../components/BrandMark";
 import { Constellation, useFitSize } from "../../components/Constellation";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
 import { copyText } from "../../components/copyText";
-import { Banner, Button } from "../../components/ui";
+import { Banner, Button, Tooltip } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
 import { deliverVoiceTranscript, getPlatformCapabilities } from "../../platform";
 import { useUgglaApp } from "../../state/sessionStore";
@@ -1246,51 +1246,73 @@ function ChatScreen({
           )}
           <div className="chat-head__actions">
             {selectedBot && selectedSession ? (
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={intl.formatMessage({
+              <Tooltip
+                content={intl.formatMessage({
                   id: "conversation.open",
                   defaultMessage: "Conversation summary, notes and history",
                 })}
-                onClick={() => {
-                  setShowConversation(true);
-                }}
               >
-                <History size={18} aria-hidden="true" />
-              </button>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label={intl.formatMessage({
+                    id: "conversation.open",
+                    defaultMessage: "Conversation summary, notes and history",
+                  })}
+                  onClick={() => {
+                    setShowConversation(true);
+                  }}
+                >
+                  <History size={18} aria-hidden="true" />
+                </button>
+              </Tooltip>
             ) : null}
             {selectedBot ? (
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={intl.formatMessage({
+              <Tooltip
+                content={intl.formatMessage({
                   id: "bots.configure",
                   defaultMessage: "Configure bot",
                 })}
-                onClick={() => {
-                  setDialog("configure");
-                }}
               >
-                <Settings2 size={18} aria-hidden="true" />
-              </button>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label={intl.formatMessage({
+                    id: "bots.configure",
+                    defaultMessage: "Configure bot",
+                  })}
+                  onClick={() => {
+                    setDialog("configure");
+                  }}
+                >
+                  <Settings2 size={18} aria-hidden="true" />
+                </button>
+              </Tooltip>
             ) : null}
             {hasRole(APPROVER_ROLES) ? (
-              <button
-                type="button"
-                className="icon-button"
-                data-active={showComputer}
-                aria-label={intl.formatMessage(
+              <Tooltip
+                content={intl.formatMessage(
                   showComputer
                     ? { id: "chat.hideComputer", defaultMessage: "Hide computer" }
                     : { id: "chat.showComputer", defaultMessage: "Show computer" },
                 )}
-                onClick={() => {
-                  setShowComputer((prev) => !prev);
-                }}
               >
-                <Monitor size={18} aria-hidden="true" />
-              </button>
+                <button
+                  type="button"
+                  className="icon-button"
+                  data-active={showComputer}
+                  aria-label={intl.formatMessage(
+                    showComputer
+                      ? { id: "chat.hideComputer", defaultMessage: "Hide computer" }
+                      : { id: "chat.showComputer", defaultMessage: "Show computer" },
+                  )}
+                  onClick={() => {
+                    setShowComputer((prev) => !prev);
+                  }}
+                >
+                  <Monitor size={18} aria-hidden="true" />
+                </button>
+              </Tooltip>
             ) : null}
           </div>
         </header>
@@ -1527,19 +1549,26 @@ function ChatScreen({
 
         <div className="chat-column chat-dock">
           {!pinnedToBottom && !empty ? (
-            <button
-              type="button"
-              className="jump-latest"
-              aria-label={intl.formatMessage({
+            <Tooltip
+              content={intl.formatMessage({
                 id: "chat.jumpToLatest",
                 defaultMessage: "Jump to latest",
               })}
-              onClick={() => {
-                setPinnedToBottom(true);
-              }}
             >
-              <ArrowDown size={16} aria-hidden="true" />
-            </button>
+              <button
+                type="button"
+                className="jump-latest"
+                aria-label={intl.formatMessage({
+                  id: "chat.jumpToLatest",
+                  defaultMessage: "Jump to latest",
+                })}
+                onClick={() => {
+                  setPinnedToBottom(true);
+                }}
+              >
+                <ArrowDown size={16} aria-hidden="true" />
+              </button>
+            </Tooltip>
           ) : null}
           <ModelKeyNudge />
           {sessionEvents?.errors.map((e) => (
@@ -1691,46 +1720,62 @@ function ChatScreen({
                   })}
                   onChange={(e) => void handleAttach(e)}
                 />
-                <button
-                  type="button"
-                  className="round-button round-button--quiet"
-                  aria-label={intl.formatMessage({
+                <Tooltip
+                  content={intl.formatMessage({
                     id: "chat.attachButton",
                     defaultMessage: "Add a file",
                   })}
-                  disabled={!selectedBot || isSending || isUploading}
-                  onClick={() => fileInputRef.current?.click()}
                 >
-                  <Plus size={16} aria-hidden="true" />
-                </button>
-                {activeRunId ? (
                   <button
                     type="button"
-                    className="round-button"
+                    className="round-button round-button--quiet"
                     aria-label={intl.formatMessage({
+                      id: "chat.attachButton",
+                      defaultMessage: "Add a file",
+                    })}
+                    disabled={!selectedBot || isSending || isUploading}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Plus size={16} aria-hidden="true" />
+                  </button>
+                </Tooltip>
+                {activeRunId ? (
+                  <Tooltip
+                    content={intl.formatMessage({
                       id: "chat.cancelRun",
                       defaultMessage: "Cancel run",
                     })}
-                    onClick={() => {
-                      handleCancelRun(activeRunId);
-                    }}
                   >
-                    <Square size={14} aria-hidden="true" />
-                  </button>
+                    <button
+                      type="button"
+                      className="round-button"
+                      aria-label={intl.formatMessage({
+                        id: "chat.cancelRun",
+                        defaultMessage: "Cancel run",
+                      })}
+                      onClick={() => {
+                        handleCancelRun(activeRunId);
+                      }}
+                    >
+                      <Square size={14} aria-hidden="true" />
+                    </button>
+                  </Tooltip>
                 ) : null}
-                <button
-                  type="submit"
-                  className="round-button"
-                  aria-label={intl.formatMessage({ id: "chat.send", defaultMessage: "Send" })}
-                  disabled={
-                    !selectedBot ||
-                    isSending ||
-                    attachmentsUploading ||
-                    (draft.trim().length === 0 && readyAttachments.length === 0)
-                  }
-                >
-                  <ArrowUp size={18} aria-hidden="true" />
-                </button>
+                <Tooltip content={intl.formatMessage({ id: "chat.send", defaultMessage: "Send" })}>
+                  <button
+                    type="submit"
+                    className="round-button"
+                    aria-label={intl.formatMessage({ id: "chat.send", defaultMessage: "Send" })}
+                    disabled={
+                      !selectedBot ||
+                      isSending ||
+                      attachmentsUploading ||
+                      (draft.trim().length === 0 && readyAttachments.length === 0)
+                    }
+                  >
+                    <ArrowUp size={18} aria-hidden="true" />
+                  </button>
+                </Tooltip>
               </div>
             </div>
           </form>

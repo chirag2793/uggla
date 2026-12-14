@@ -421,4 +421,64 @@ describe("RoutinesView (T015)", () => {
       });
     }
   });
+
+  it("deletes a routine only after it is confirmed", async () => {
+    const user = userEvent.setup();
+    const deleteRoutine = vi.fn().mockResolvedValue(undefined);
+    renderRoutinesView(
+      createMockApi({
+        listRoutines: vi.fn().mockResolvedValue([makeRoutine()]),
+        deleteRoutine,
+      }),
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: "Delete routine Nightly Security Audit" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(deleteRoutine).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Delete routine" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: "Nightly Security Audit" })).toBeNull();
+    });
+    expect(deleteRoutine).toHaveBeenCalledWith("rt-1");
+    expect(screen.getByText(/routines configured/)).toBeInTheDocument();
+  });
+
+  it("keeps a routine the server would not delete and says why", async () => {
+    const user = userEvent.setup();
+    renderRoutinesView(
+      createMockApi({
+        listRoutines: vi.fn().mockResolvedValue([makeRoutine()]),
+        deleteRoutine: vi.fn().mockRejectedValue(new Error("a run has not finished")),
+      }),
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: "Delete routine Nightly Security Audit" }),
+    );
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete routine" }),
+    );
+
+    expect(await screen.findByText("a run has not finished")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Nightly Security Audit" })).toBeInTheDocument();
+  });
+
+  it("shows only the error and Retry when the list cannot be loaded", async () => {
+    const user = userEvent.setup();
+    const listRoutines = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("routines are unavailable"))
+      .mockResolvedValue([makeRoutine()]);
+    renderRoutinesView(createMockApi({ listRoutines }));
+
+    expect(await screen.findByText("routines are unavailable")).toBeInTheDocument();
+    expect(screen.queryByText(/routines configured/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByRole("heading", { name: "Nightly Security Audit" }),
+    ).toBeInTheDocument();
+  });
 });

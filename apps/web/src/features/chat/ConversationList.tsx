@@ -1,4 +1,5 @@
 import * as React from "react";
+import { Tooltip } from "../../components/ui";
 import { ChevronDown, ChevronRight, Plus, Settings, SquarePen, Trash2, Users } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useBusyBotIds } from "../../state/busyBots";
@@ -76,17 +77,18 @@ export function ConversationList({ onOpen }: { readonly onOpen?: () => void }): 
         <span aria-hidden="true">
           <FormattedMessage id="chat.messages" defaultMessage="Messages" />
         </span>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={intl.formatMessage({ id: "bots.create", defaultMessage: "Create bot" })}
-          title={intl.formatMessage({ id: "bots.create", defaultMessage: "Create bot" })}
-          onClick={() => {
-            setDialog("create");
-          }}
-        >
-          <Plus size={18} aria-hidden="true" />
-        </button>
+        <Tooltip content={intl.formatMessage({ id: "bots.create", defaultMessage: "Create bot" })}>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={intl.formatMessage({ id: "bots.create", defaultMessage: "Create bot" })}
+            onClick={() => {
+              setDialog("create");
+            }}
+          >
+            <Plus size={18} aria-hidden="true" />
+          </button>
+        </Tooltip>
       </div>
 
       {!loading && bots.length === 0 ? (
@@ -170,34 +172,48 @@ export function ConversationList({ onOpen }: { readonly onOpen?: () => void }): 
                     )
                   ) : null}
                 </button>
-                <button
-                  type="button"
-                  className="icon-button side-bot__delete side-bot__settings"
-                  aria-label={intl.formatMessage(
+                <Tooltip
+                  content={intl.formatMessage(
                     { id: "bots.settingsNamed", defaultMessage: "Settings for {botName}" },
                     { botName: bot.name },
                   )}
-                  onClick={() => {
-                    selectBot(bot.id);
-                    setDialog("configure");
-                  }}
                 >
-                  <Settings size={16} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="icon-button side-bot__delete"
-                  aria-label={intl.formatMessage(
+                  <button
+                    type="button"
+                    className="icon-button side-bot__delete side-bot__settings"
+                    aria-label={intl.formatMessage(
+                      { id: "bots.settingsNamed", defaultMessage: "Settings for {botName}" },
+                      { botName: bot.name },
+                    )}
+                    onClick={() => {
+                      selectBot(bot.id);
+                      setDialog("configure");
+                    }}
+                  >
+                    <Settings size={16} aria-hidden="true" />
+                  </button>
+                </Tooltip>
+                <Tooltip
+                  content={intl.formatMessage(
                     { id: "bots.deleteNamed", defaultMessage: "Delete {botName}" },
                     { botName: bot.name },
                   )}
-                  onClick={() => {
-                    selectBot(bot.id);
-                    setDialog("delete");
-                  }}
                 >
-                  <Trash2 size={16} aria-hidden="true" />
-                </button>
+                  <button
+                    type="button"
+                    className="icon-button side-bot__delete"
+                    aria-label={intl.formatMessage(
+                      { id: "bots.deleteNamed", defaultMessage: "Delete {botName}" },
+                      { botName: bot.name },
+                    )}
+                    onClick={() => {
+                      selectBot(bot.id);
+                      setDialog("delete");
+                    }}
+                  >
+                    <Trash2 size={16} aria-hidden="true" />
+                  </button>
+                </Tooltip>
               </div>
               {nested.length > 0 ? (
                 <ul className="side-sessions">
@@ -227,18 +243,19 @@ export function ConversationList({ onOpen }: { readonly onOpen?: () => void }): 
         <span aria-hidden="true">
           <FormattedMessage id="groups.title" defaultMessage="Groups" />
         </span>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={intl.formatMessage({ id: "groups.new", defaultMessage: "New group" })}
-          title={intl.formatMessage({ id: "groups.new", defaultMessage: "New group" })}
-          disabled={bots.length < 2}
-          onClick={() => {
-            setGroupOpen(true);
-          }}
-        >
-          <Plus size={18} aria-hidden="true" />
-        </button>
+        <Tooltip content={intl.formatMessage({ id: "groups.new", defaultMessage: "New group" })}>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={intl.formatMessage({ id: "groups.new", defaultMessage: "New group" })}
+            disabled={bots.length < 2}
+            onClick={() => {
+              setGroupOpen(true);
+            }}
+          >
+            <Plus size={18} aria-hidden="true" />
+          </button>
+        </Tooltip>
       </div>
       {groups.length > 0 ? (
         <ul
@@ -276,19 +293,26 @@ export function ConversationList({ onOpen }: { readonly onOpen?: () => void }): 
                     </span>
                   </span>
                 </button>
-                <button
-                  type="button"
-                  className="icon-button side-bot__delete"
-                  aria-label={intl.formatMessage(
+                <Tooltip
+                  content={intl.formatMessage(
                     { id: "groups.deleteNamed", defaultMessage: "Delete group {name}" },
                     { name: group.name },
                   )}
-                  onClick={() => {
-                    void removeGroup(group);
-                  }}
                 >
-                  <Trash2 size={16} aria-hidden="true" />
-                </button>
+                  <button
+                    type="button"
+                    className="icon-button side-bot__delete"
+                    aria-label={intl.formatMessage(
+                      { id: "groups.deleteNamed", defaultMessage: "Delete group {name}" },
+                      { name: group.name },
+                    )}
+                    onClick={() => {
+                      void removeGroup(group);
+                    }}
+                  >
+                    <Trash2 size={16} aria-hidden="true" />
+                  </button>
+                </Tooltip>
               </li>
             );
           })}

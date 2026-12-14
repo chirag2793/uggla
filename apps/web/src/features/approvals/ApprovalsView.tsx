@@ -132,6 +132,8 @@ export function ApprovalsView(): React.ReactElement {
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState<boolean>(true);
   const [loadError, setLoadError] = React.useState<string | null>(null);
+  // False until the list has come back once, so nothing claims it is empty before then.
+  const [listed, setListed] = React.useState<boolean>(false);
   const [submittingId, setSubmittingId] = React.useState<string | null>(null);
   const [alwaysDialogOpen, setAlwaysDialogOpen] = React.useState<boolean>(false);
   const [statusBanner, setStatusBanner] = React.useState<StatusMessage | null>(null);
@@ -145,6 +147,7 @@ export function ApprovalsView(): React.ReactElement {
     try {
       const items = await api.listApprovals();
       setApprovals(items);
+      setListed(true);
       setSelectedId((prev) => {
         if (prev !== null && items.some((item) => item.id === prev)) {
           return prev;
@@ -369,7 +372,7 @@ export function ApprovalsView(): React.ReactElement {
           <h1 id="approvals-heading" style={{ margin: 0 }}>
             {titleText}
           </h1>
-          <p className="ui-field__hint">{pendingSummary}</p>
+          {listed ? <p className="ui-field__hint">{pendingSummary}</p> : null}
         </div>
         <Button
           variant="secondary"
