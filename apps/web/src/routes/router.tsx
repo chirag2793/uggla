@@ -38,6 +38,7 @@ import {
 import { FormattedMessage, useIntl } from "react-intl";
 import { Badge, Banner, Button, Card, SkipLink, TooltipProvider } from "../components/ui";
 import { BrandMark } from "../components/BrandMark";
+import { ThemeToggleButton } from "../components/ThemeToggle";
 import { CrashScreen } from "../components/ErrorBoundary";
 import { usePendingApprovals } from "../features/approvals/usePendingApprovals";
 import { AuthView } from "../features/auth/AuthView";
@@ -520,6 +521,7 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
                     {wsLabel}
                   </span>
                   <span className="app-nav__who">{session?.display_name ?? session?.org_id}</span>
+                  <ThemeToggleButton />
                   <button
                     type="button"
                     className="icon-button"

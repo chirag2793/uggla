@@ -7,12 +7,16 @@ import {
   THEME_DESCRIPTORS,
   THEMES,
   applyTheme,
+  flippedTheme,
   getAppliedTheme,
   getSystemPreferredTheme,
   glassToneOf,
   isGlassTheme,
+  isThemeChoice,
   isThemeName,
   prefersReducedMotion,
+  SYSTEM_THEME,
+  watchSystemTheme,
 } from "./themes";
 
 describe("themes", () => {
@@ -80,6 +84,53 @@ describe("themes", () => {
       expect(glassToneOf(theme)).toBe(expected[theme]);
       expect(getAppliedTheme()).toBe(theme);
     }
+  });
+
+  it("flips light and dark inside a family and leaves high contrast alone", () => {
+    expect(flippedTheme("light")).toBe("dark");
+    expect(flippedTheme("dark")).toBe("light");
+    expect(flippedTheme("glass-light")).toBe("glass-dark");
+    expect(flippedTheme("glass-dark")).toBe("glass-light");
+    // High contrast has no light/dark pair, so the sidebar click must not leave it.
+    expect(flippedTheme("high-contrast")).toBeNull();
+    expect(isThemeChoice(SYSTEM_THEME)).toBe(true);
+    expect(isThemeChoice("glass-dark")).toBe(true);
+    expect(isThemeChoice("sepia")).toBe(false);
+  });
+
+  it("watches the system scheme and stops when released", () => {
+    const listeners = new Map<string, Set<() => void>>();
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: (_type: string, listener: () => void) => {
+          const set = listeners.get(query) ?? new Set();
+          set.add(listener);
+          listeners.set(query, set);
+        },
+        removeEventListener: (_type: string, listener: () => void) => {
+          listeners.get(query)?.delete(listener);
+        },
+        dispatchEvent: vi.fn(),
+      }),
+    });
+    const onChange = vi.fn();
+    const stop = watchSystemTheme(onChange);
+    listeners.get("(prefers-color-scheme: dark)")?.forEach((listener) => {
+      listener();
+    });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    stop();
+    listeners.get("(prefers-color-scheme: dark)")?.forEach((listener) => {
+      listener();
+    });
+    expect(onChange).toHaveBeenCalledTimes(1);
   });
 
   it("marks only the two glass themes as glass", () => {

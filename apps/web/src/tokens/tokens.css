@@ -544,6 +544,68 @@ body {
   white-space: nowrap;
 }
 
+/* Theme control in the footer, just before the notification bell. The menu opens upward so the
+   sidebar's own scroll box does not clip it. */
+.theme-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.theme-toggle__more {
+  width: 1.25rem;
+  min-width: 1.25rem;
+  padding: 0;
+}
+
+.theme-toggle__flip[aria-disabled="true"] {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.theme-toggle__menu {
+  position: absolute;
+  z-index: var(--z-popover);
+  inset-inline-end: 0;
+  bottom: calc(100% + var(--space-1));
+  display: flex;
+  flex-direction: column;
+  min-width: 12rem;
+  margin: 0;
+  padding: var(--space-1);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-md);
+}
+
+.theme-toggle__item {
+  display: flex;
+  width: 100%;
+  min-height: var(--touch-target-min);
+  align-items: center;
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm, 0.375rem);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: start;
+  cursor: pointer;
+}
+
+.theme-toggle__item[aria-checked="true"],
+.theme-toggle__item:hover {
+  background-color: var(--bg-subtle);
+}
+
+.theme-toggle__item:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
 /* "Connected · Owner": a dot between the two, silent for screen readers. */
 .app-nav__who::before {
   content: "·" / "";

@@ -75,6 +75,51 @@ export function isThemeName(value: unknown): value is ThemeName {
   );
 }
 
+/** Stored when the app should follow the operating system instead of a fixed theme. */
+export const SYSTEM_THEME = "system";
+
+export type ThemeChoice = ThemeName | typeof SYSTEM_THEME;
+
+export function isThemeChoice(value: unknown): value is ThemeChoice {
+  return value === SYSTEM_THEME || isThemeName(value);
+}
+
+/**
+ * The other theme in the same family. Light and dark swap, and so do the two glass themes.
+ * High contrast has no pair, so a click must not leave it; the menu is how you pick another theme.
+ */
+export function flippedTheme(theme: ThemeName): ThemeName | null {
+  switch (theme) {
+    case "light":
+      return "dark";
+    case "dark":
+      return "light";
+    case "glass-light":
+      return "glass-dark";
+    case "glass-dark":
+      return "glass-light";
+    case "high-contrast":
+      return null;
+  }
+}
+
+/** Calls `onChange` when the system's colour scheme or contrast preference changes. */
+export function watchSystemTheme(onChange: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return () => {};
+  }
+  const queries = ["(prefers-color-scheme: dark)", "(prefers-contrast: more)"];
+  const lists = queries.map((query) => window.matchMedia(query));
+  for (const list of lists) {
+    list.addEventListener("change", onChange);
+  }
+  return () => {
+    for (const list of lists) {
+      list.removeEventListener("change", onChange);
+    }
+  };
+}
+
 /**
  * Applies the selected theme via `[data-theme="..."]` on the root element (`<html>` by default),
  * and keeps Glassy UI's `[data-lg-theme]` on the same element in step with it.
