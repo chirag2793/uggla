@@ -1,9 +1,4 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/uggla-logo-animated-dark.svg">
-    <img src="assets/logo/uggla-logo-animated-light.svg" alt="Uggla" width="480">
-  </picture>
-</p>
+<p align="center"><img src="assets/logo/uggla-logo-universal.svg" alt="Uggla" width="480"></p>
 
 <p align="center"><b>AI coworkers, each with a computer of its own.</b></p>
 
