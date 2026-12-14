@@ -281,6 +281,67 @@
   padding-inline-end: 2.75rem;
 }
 
+/* The drawers scroll. Glassy's decorative layers are one screen tall and scroll with the content,
+   leaving an outline across the middle; the drawer's own tint and frost stay put. */
+.lg-dialog-content:is(.bot-panel, .file-drawer)::before,
+.lg-dialog-content:is(.bot-panel, .file-drawer)::after {
+  display: none;
+}
+
+/* Configure bot has eight tabs: two rows of four, not one row of overlapping names. */
+.bot-panel .ui-tabs-list.lg-tabs-list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  flex: none;
+  padding: 0.25rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--lg-radius-md);
+  box-shadow: none;
+}
+
+/* The one bar that slides under a row of tabs cannot follow a second row. */
+.bot-panel .ui-tabs-list.lg-tabs-list::before,
+.bot-panel .ui-tabs-list.lg-tabs-list::after {
+  display: none;
+}
+
+.bot-panel .ui-tabs-trigger.lg-tabs-trigger {
+  min-height: var(--touch-target-min);
+  padding: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-md);
+  text-align: center;
+}
+
+/* The selected tab is a filled chip in place of the moving bubble, which all but vanishes on a
+   light drawer. */
+.bot-panel .lg-tabs-indicator {
+  display: none;
+}
+
+.bot-panel .ui-tabs-trigger.lg-tabs-trigger[data-state="active"] {
+  background: var(--accent-subtle);
+  color: var(--accent-subtle-text);
+  font-weight: var(--font-semibold);
+  box-shadow: inset 0 0 0 1px var(--border-default);
+}
+
+/* The drawer is already a surface. A card inside it only narrows what it holds. */
+.bot-panel .ui-tabs-content.lg-tabs-content {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  contain: none;
+}
+
+.bot-panel .ui-tabs-content.lg-tabs-content::before,
+.bot-panel .ui-tabs-content.lg-tabs-content::after {
+  display: none;
+}
+
 /* A file that brings its own Close keeps that one; the missing-file state keeps Glassy's. */
 .lg-dialog-content.file-drawer:has(.file-panel__head) > button {
   display: none;
@@ -300,7 +361,7 @@
 }
 
 .lg-dialog-content.bot-panel {
-  width: min(100vw, 26rem);
+  width: min(100vw, 28rem);
 }
 
 .lg-dialog-content.file-drawer {
@@ -407,6 +468,9 @@
   [data-theme^="glass"] .app-nav {
     border: 1px solid var(--glass-line);
     border-radius: var(--lg-radius-lg);
+    /* The frost makes the sidebar its own layer, so without a z-index the chat pane, which comes
+       after it, paints over the folded sidebar's pop-out menu and names. */
+    z-index: var(--z-sticky);
   }
 }
 

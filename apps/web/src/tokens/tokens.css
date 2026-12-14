@@ -950,6 +950,15 @@ body {
   right: var(--space-3);
 }
 
+/* Delete on one side, Cancel and save together on the other, also when the row has to wrap. */
+.bot-form__footer {
+  justify-content: space-between;
+}
+
+.bot-form__actions {
+  margin-inline-start: auto;
+}
+
 .bot-dialog__note {
   margin: 0;
   color: var(--text-muted);

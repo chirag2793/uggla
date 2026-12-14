@@ -70,4 +70,63 @@ test.describe("Glass themes", () => {
       await expect.poll(async () => (await dialog.boundingBox())?.width).toBeLessThanOrEqual(520);
     });
   }
+
+  for (const theme of ["glass-light", "light"]) {
+    test(`${theme}: the Configure bot tabs do not run into each other`, async ({ page }) => {
+      await page.addInitScript((name) => {
+        window.localStorage.setItem("uggla.theme", name);
+      }, theme);
+      await openApp(page);
+      await page.getByRole("button", { name: /configure bot/i }).click();
+      const tabs = page.getByRole("dialog").getByRole("tab");
+      await expect(tabs).toHaveCount(8);
+      const spilling = await tabs.evaluateAll((all) =>
+        all.filter((tab) => tab.scrollWidth > tab.clientWidth + 1).map((tab) => tab.textContent),
+      );
+      expect(spilling).toEqual([]);
+      // The drawer fades in. Axe during that fade reads its text as washed out.
+      await page.waitForTimeout(800);
+      await runAxeAudit(page, `${theme} configure bot`);
+    });
+  }
+
+  test("the Configure bot buttons share a row beside a scrollbar", async ({ page, isMobile }) => {
+    test.skip(isMobile, "A phone is too narrow for one row.");
+    await openApp(page);
+    await page.getByRole("button", { name: /configure bot/i }).click();
+    const dialog = page.getByRole("dialog");
+    // Headless browsers hide scrollbars; a desktop one takes its width out of the drawer.
+    await dialog.evaluate((el) => {
+      el.style.paddingInlineEnd = `${String(Number.parseFloat(getComputedStyle(el).paddingInlineEnd) + 17)}px`;
+    });
+    const tops: number[] = [];
+    for (const name of [/delete bot/i, /^cancel$/i, /update bot/i]) {
+      const box = await dialog.getByRole("button", { name }).boundingBox();
+      tops.push(Math.round(box?.y ?? Number.NaN));
+    }
+    expect(new Set(tops).size).toBe(1);
+  });
+
+  for (const theme of THEMES) {
+    test(`${theme}: the folded sidebar's menu is drawn over the chat`, async ({
+      page,
+      isMobile,
+    }) => {
+      test.skip(isMobile, "The sidebar folds to a rail only on wide screens.");
+      await page.addInitScript((name) => {
+        window.localStorage.setItem("uggla.theme", name);
+      }, theme);
+      await openApp(page);
+      await page.getByRole("button", { name: /hide the side panel/i }).click();
+      await page.locator(".app-nav__manage summary").click();
+      const link = page.getByRole("link", { name: "Settings" });
+      await expect(link).toBeVisible();
+      // What a click at the far end of the row would hit: the chat pane, if it is on top.
+      const onTop = await link.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(box.right - 4, box.top + box.height / 2));
+      });
+      expect(onTop).toBe(true);
+    });
+  }
 });

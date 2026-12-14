@@ -192,7 +192,7 @@ function BotForm({ mode }: { readonly mode: "create" | "configure" }): React.Rea
           defaultMessage="The avatar changes mood as your bot works."
         />
       </p>
-      <div className="cluster" style={{ justifyContent: "space-between" }}>
+      <div className="cluster bot-form__footer">
         {editing ? (
           <Button
             variant="danger"
@@ -205,7 +205,7 @@ function BotForm({ mode }: { readonly mode: "create" | "configure" }): React.Rea
         ) : (
           <span />
         )}
-        <div className="cluster">
+        <div className="cluster bot-form__actions">
           <Button
             variant="ghost"
             onClick={() => {

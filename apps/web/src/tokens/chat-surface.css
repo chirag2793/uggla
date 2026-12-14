@@ -6,7 +6,7 @@
   inset-block: 0;
   inset-inline-end: 0;
   z-index: var(--z-modal);
-  width: min(100vw, 26rem);
+  width: min(100vw, 28rem);
   overflow-y: auto;
   padding: var(--space-6);
   background: var(--bg-elevated);
