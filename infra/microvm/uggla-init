@@ -1,0 +1,29 @@
+#!/bin/sh
+# PID 1 of an Uggla microVM guest. The root drive is read-only and there is no network
+# interface: the only way out is sandboxd's vsock channel to the host.
+set -eu
+mount -t proc -o nosuid,nodev,noexec proc /proc
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+mount -t tmpfs -o nosuid,nodev tmpfs /tmp
+mount -t tmpfs -o nosuid,nodev,mode=755 tmpfs /run
+ip link set lo up
+
+# The host names the boot config drive on the kernel command line.
+boot_config=
+for arg in $(cat /proc/cmdline); do
+    case "$arg" in
+    uggla.boot_config=*) boot_config=${arg#uggla.boot_config=} ;;
+    esac
+done
+[ -n "$boot_config" ] || { echo "uggla-init: no boot config drive named" >&2; exit 1; }
+
+# The workspace is the second drive; sandboxd runs as an ordinary user.
+mount -t ext4 -o nosuid,nodev /dev/vdb /workspace
+chown uggla:uggla /workspace
+chgrp uggla "$boot_config"
+chmod 440 "$boot_config"
+
+export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+export HOME=/workspace UGGLA_WORKSPACE=/workspace UGGLA_BOOT_CONFIG_DEVICE="$boot_config"
+# When sandboxd stops, PID 1 exits, the kernel panics and `panic=1 reboot=k` ends the VM.
+exec su -s /bin/sh uggla -c 'exec /usr/local/bin/sandboxd'
