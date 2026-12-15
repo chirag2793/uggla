@@ -620,6 +620,9 @@ pub fn openapi_spec() -> serde_json::Value {
             "/v1/bots/{id}/sessions": {
                 "post": {"summary": "Create session for bot"}
             },
+            "/v1/sessions/{id}": {
+                "delete": {"summary": "Delete a conversation; its receipts and audit entries stay"}
+            },
             "/v1/sessions/{id}/messages": {
                 "get": {"summary": "Paginated session transcript"},
                 "post": {"summary": "Append user message and start agent run"}
@@ -763,6 +766,7 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
             "/v1/bots/{id}/sessions",
             get(list_sessions).post(create_session),
         )
+        .route("/v1/sessions/{id}", delete(delete_session))
         .route(
             "/v1/sessions/{id}/messages",
             get(list_messages).post(post_message),
@@ -1635,6 +1639,55 @@ async fn create_session(
     )
     .await?;
     Ok((StatusCode::CREATED, Json(session)))
+}
+
+async fn delete_session(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(session_id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let (principal, scope) = authenticate(&state, &headers).await?;
+    if scope.sessions().get(session_id).await?.is_none() {
+        return Err(ApiError::not_found("session not found"));
+    }
+    // A group's conversation goes with the group.
+    if crate::groups::group_of_session(&*scope, session_id)
+        .await
+        .is_some()
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "this chat belongs to a group; delete the group instead",
+        ));
+    }
+    let unfinished = scope
+        .runs()
+        .list_by_session(session_id)
+        .await?
+        .iter()
+        .any(|run| {
+            !matches!(
+                run.state,
+                RunState::Completed | RunState::Failed | RunState::Cancelled
+            )
+        });
+    if unfinished {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "a run in this chat has not finished; stop it first",
+        ));
+    }
+    if !scope.sessions().delete(session_id).await? {
+        return Err(ApiError::not_found("session not found"));
+    }
+    append_audit(
+        &*scope,
+        &principal,
+        "session.delete",
+        &session_id.to_string(),
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn list_messages(

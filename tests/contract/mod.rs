@@ -16,5 +16,6 @@ mod pg;
 mod routine_delete_006;
 mod run_leases;
 mod scheduler_006;
+mod session_delete_002;
 mod sqlite;
 mod tasks_004;

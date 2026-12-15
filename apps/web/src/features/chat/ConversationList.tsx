@@ -1,7 +1,8 @@
 import * as React from "react";
-import { Tooltip } from "../../components/ui";
+import { ConfirmDialog, Tooltip } from "../../components/ui";
 import { ChevronDown, ChevronRight, Plus, Settings, SquarePen, Trash2, Users } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
+import type { SessionRecord } from "../../api/types";
 import { useBusyBotIds } from "../../state/busyBots";
 import { BotAvatar } from "./BotAvatar";
 import { NewGroupDialog } from "./NewGroupDialog";
@@ -22,8 +23,12 @@ export function ConversationList({ onOpen }: { readonly onOpen?: () => void }): 
     setDialog,
     groups,
     removeGroup,
+    removeSession,
   } = useWorkspace();
   const [groupOpen, setGroupOpen] = React.useState(false);
+  // The conversation waiting for a yes to being deleted.
+  const [deleting, setDeleting] = React.useState<SessionRecord | null>(null);
+  const [deletingBusy, setDeletingBusy] = React.useState(false);
   const busyBotIds = useBusyBotIds();
   const [query, setQuery] = React.useState("");
   // Bots whose chat list is folded away; clicking the open bot again folds or unfolds it.
@@ -217,21 +222,40 @@ export function ConversationList({ onOpen }: { readonly onOpen?: () => void }): 
               </div>
               {nested.length > 0 ? (
                 <ul className="side-sessions">
-                  {nested.map((session) => (
-                    <li key={session.id}>
-                      <button
-                        type="button"
-                        className="side-chat"
-                        aria-current={session.id === selectedSession?.id ? "true" : undefined}
-                        onClick={() => {
-                          selectSession(session);
-                          onOpen?.();
-                        }}
-                      >
-                        <span className="side-chat__title">{session.title ?? untitled}</span>
-                      </button>
-                    </li>
-                  ))}
+                  {nested.map((session) => {
+                    const sessionName = session.title ?? untitled;
+                    const deleteLabel = intl.formatMessage(
+                      { id: "chat.deleteNamed", defaultMessage: "Delete chat {name}" },
+                      { name: sessionName },
+                    );
+                    return (
+                      <li key={session.id} className="side-bot">
+                        <button
+                          type="button"
+                          className="side-chat"
+                          aria-current={session.id === selectedSession?.id ? "true" : undefined}
+                          onClick={() => {
+                            selectSession(session);
+                            onOpen?.();
+                          }}
+                        >
+                          <span className="side-chat__title">{sessionName}</span>
+                        </button>
+                        <Tooltip content={deleteLabel}>
+                          <button
+                            type="button"
+                            className="icon-button side-bot__delete"
+                            aria-label={deleteLabel}
+                            onClick={() => {
+                              setDeleting(session);
+                            }}
+                          >
+                            <Trash2 size={14} aria-hidden="true" />
+                          </button>
+                        </Tooltip>
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : null}
             </li>
@@ -318,6 +342,38 @@ export function ConversationList({ onOpen }: { readonly onOpen?: () => void }): 
           })}
         </ul>
       ) : null}
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleting(null);
+          }
+        }}
+        title={intl.formatMessage({ id: "chat.deleteTitle", defaultMessage: "Delete chat" })}
+        description={intl.formatMessage(
+          {
+            id: "chat.deleteDescription",
+            defaultMessage:
+              "Delete {name}? It leaves your list and cannot be opened again. Receipts and the audit log are kept.",
+          },
+          { name: deleting?.title ?? untitled },
+        )}
+        confirmLabel={intl.formatMessage({
+          id: "chat.deleteConfirm",
+          defaultMessage: "Delete chat",
+        })}
+        isConfirming={deletingBusy}
+        onConfirm={() => {
+          if (deleting === null) {
+            return;
+          }
+          setDeletingBusy(true);
+          void removeSession(deleting).then(() => {
+            setDeletingBusy(false);
+            setDeleting(null);
+          });
+        }}
+      />
       <NewGroupDialog
         open={groupOpen}
         onOpenChange={setGroupOpen}

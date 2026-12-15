@@ -262,7 +262,7 @@ impl SessionRepo for SqliteOrgScope {
     async fn get(&self, session_id: Uuid) -> Result<Option<SessionRecord>, StoreError> {
         let row = sqlx::query(
             "SELECT id, org_id, bot_id, subject_id, title, created_at
-             FROM sessions WHERE org_id = ?1 AND id = ?2",
+             FROM sessions WHERE org_id = ?1 AND id = ?2 AND tombstoned = 0",
         )
         .bind(self.org_id.as_uuid().as_bytes().as_slice())
         .bind(session_id.as_bytes().as_slice())
@@ -295,7 +295,8 @@ impl SessionRepo for SqliteOrgScope {
     ) -> Result<Vec<SessionRecord>, StoreError> {
         let rows = sqlx::query(
             "SELECT id, org_id, bot_id, subject_id, title, created_at
-             FROM sessions WHERE org_id = ?1 AND bot_id = ?2 ORDER BY created_at ASC LIMIT ?3 OFFSET ?4",
+             FROM sessions WHERE org_id = ?1 AND bot_id = ?2 AND tombstoned = 0
+             ORDER BY created_at ASC LIMIT ?3 OFFSET ?4",
         )
         .bind(self.org_id.as_uuid().as_bytes().as_slice())
         .bind(bot_id.as_bytes().as_slice())
@@ -321,6 +322,36 @@ impl SessionRepo for SqliteOrgScope {
                 })
             })
             .collect()
+    }
+
+    async fn delete(&self, session_id: Uuid) -> Result<bool, StoreError> {
+        let _guard = self.append_lock.lock().await;
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_sqlx_error)?;
+        let changed = sqlx::query(
+            "UPDATE sessions SET tombstoned = 1 WHERE org_id = ?1 AND id = ?2 AND tombstoned = 0",
+        )
+        .bind(self.org_id.as_uuid().as_bytes().as_slice())
+        .bind(session_id.as_bytes().as_slice())
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?
+        .rows_affected();
+        if changed == 0 {
+            tx.rollback().await.map_err(map_sqlx_error)?;
+            return Ok(false);
+        }
+        sqlx::query("UPDATE messages SET tombstoned = 1 WHERE org_id = ?1 AND session_id = ?2")
+            .bind(self.org_id.as_uuid().as_bytes().as_slice())
+            .bind(session_id.as_bytes().as_slice())
+            .execute(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(true)
     }
 }
 

@@ -133,12 +133,23 @@ test.describe("Sidebar, tooltips and pages", () => {
       const tip = page.locator(".ui-tooltip-content");
       await expect(tip).toBeVisible();
       await page.waitForTimeout(400);
-      await runAxeAudit(page, `${theme} tooltip`);
-      const same = await tip.evaluate((el) => {
+      // Not axe: with a tooltip open it crashes Firefox's page. The old bug was text the colour
+      // of its own box, so measure that. Glass panes are see-through; they only need to differ.
+      const ratio = await tip.evaluate((el) => {
+        const channels = (css: string): number[] =>
+          (css.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+        const luminance = (css: string): number => {
+          const [r = 0, g = 0, b = 0] = channels(css).map((v) => {
+            const c = v / 255;
+            return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
         const style = getComputedStyle(el);
-        return style.color === style.backgroundColor;
+        const [a, b] = [luminance(style.color), luminance(style.backgroundColor)];
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
       });
-      expect(same).toBe(false);
+      expect(ratio).toBeGreaterThan(theme.startsWith("glass") ? 1.01 : 4.5);
     });
   }
 
@@ -150,6 +161,29 @@ test.describe("Sidebar, tooltips and pages", () => {
       await expect(page.locator("main")).toHaveCount(1);
     });
   }
+
+  test("a thread under a bot can be deleted and stays gone", async ({ page, isMobile }) => {
+    await openApp(page);
+    const bots = (await (await page.request.get("/v1/bots")).json()) as Array<{ id: string }>;
+    const made = await page.request.post(`/v1/bots/${bots[0]?.id ?? ""}/sessions`, {
+      data: { title: "Side thread" },
+    });
+    expect(made.ok()).toBe(true);
+    await page.reload();
+    await openSidebar(page);
+    const remove = page.getByRole("button", { name: "Delete chat Side thread" });
+    await expect(remove).toBeVisible();
+    if (!isMobile) {
+      await remove.hover();
+      await expect(page.getByRole("tooltip")).toHaveText("Delete chat Side thread");
+    }
+    await remove.click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete chat" }).click();
+    await expect(remove).toHaveCount(0);
+    await page.reload();
+    await openSidebar(page);
+    await expect(page.getByText("Side thread")).toHaveCount(0);
+  });
 
   test("a routine can be deleted", async ({ page }) => {
     await openApp(page);

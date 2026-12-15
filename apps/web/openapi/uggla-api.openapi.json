@@ -356,6 +356,28 @@
         }
       }
     },
+    "/v1/sessions/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "delete": {
+        "operationId": "deleteSession",
+        "summary": "Delete a conversation; its receipts and audit entries stay",
+        "responses": {
+          "204": {
+            "description": "Conversation deleted"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
     "/v1/sessions/{id}/messages": {
       "parameters": [
         {

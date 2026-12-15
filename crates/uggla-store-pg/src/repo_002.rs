@@ -234,7 +234,7 @@ impl SessionRepo for PgOrgScope {
         let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
         let row = sqlx::query(
             "SELECT id, org_id, bot_id, subject_id, title, created_at
-             FROM sessions WHERE id = $1",
+             FROM sessions WHERE id = $1 AND NOT tombstoned",
         )
         .bind(session_id)
         .fetch_optional(&mut *tx)
@@ -260,7 +260,8 @@ impl SessionRepo for PgOrgScope {
         let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
         let rows = sqlx::query(
             "SELECT id, org_id, bot_id, subject_id, title, created_at
-             FROM sessions WHERE bot_id = $1 ORDER BY created_at ASC LIMIT $2 OFFSET $3",
+             FROM sessions WHERE bot_id = $1 AND NOT tombstoned
+             ORDER BY created_at ASC LIMIT $2 OFFSET $3",
         )
         .bind(bot_id)
         .bind(limit as i64)
@@ -280,6 +281,28 @@ impl SessionRepo for PgOrgScope {
                 created_at: audit::normalize_timestamp(r.get("created_at")),
             })
             .collect())
+    }
+
+    async fn delete(&self, session_id: Uuid) -> Result<bool, StoreError> {
+        let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
+        let changed =
+            sqlx::query("UPDATE sessions SET tombstoned = true WHERE id = $1 AND NOT tombstoned")
+                .bind(session_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(map_sqlx_error)?
+                .rows_affected();
+        if changed == 0 {
+            tx.rollback().await.map_err(map_sqlx_error)?;
+            return Ok(false);
+        }
+        sqlx::query("UPDATE messages SET tombstoned = true WHERE session_id = $1")
+            .bind(session_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(true)
     }
 }
 

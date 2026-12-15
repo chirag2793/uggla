@@ -160,6 +160,11 @@ pub trait SessionRepo: Send + Sync {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<SessionRecord>, StoreError>;
+    /// Deletes a conversation: it and its messages are tombstoned, the same mark the erasure
+    /// pipeline compacts, so `get` and `list_by_bot` stop returning it. Runs, receipts and the
+    /// audit log are kept. Returns `false` when there is no such conversation, or it is already
+    /// deleted.
+    async fn delete(&self, session_id: Uuid) -> Result<bool, StoreError>;
 }
 
 #[async_trait]

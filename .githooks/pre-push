@@ -8,7 +8,15 @@ if ! command -v gitleaks >/dev/null 2>&1; then
   exit 1
 fi
 gitleaks git --redact -c .gitleaks.toml --no-banner . || { echo "pre-push: gitleaks found secrets in history — push blocked." >&2; exit 1; }
-gitleaks dir --redact -c .gitleaks.toml --no-banner . || { echo "pre-push: gitleaks found secrets in working tree — push blocked." >&2; exit 1; }
+# The working tree scan covers what git could publish: tracked files and new files that are not
+# ignored. Ignored ones (your .config/uggla/env, reports, bot sandbox folders that this user may
+# not even read) can never be committed, and a fresh checkout in CI has none of them either.
+snapshot="$(mktemp -d)"
+trap 'rm -rf "$snapshot"' EXIT
+git ls-files -z --cached --others --exclude-standard |
+  while IFS= read -r -d '' f; do [ -e "$f" ] && printf '%s\0' "$f"; done |
+  xargs -0 cp --parents -P -t "$snapshot"
+(cd "$snapshot" && gitleaks dir --redact -c "$OLDPWD/.gitleaks.toml" --no-banner .) || { echo "pre-push: gitleaks found secrets in working tree — push blocked." >&2; exit 1; }
 
 # Heavy gates (mirror CI). Optional tools warn locally; set UGGLA_STRICT=1 to make them mandatory.
 need() { command -v "$1" >/dev/null 2>&1 || { [ "${UGGLA_STRICT:-0}" = 1 ] && { echo "pre-push: $1 missing (strict)" >&2; exit 1; }; echo "pre-push: skipping $2 ($1 not installed)" >&2; return 1; }; }

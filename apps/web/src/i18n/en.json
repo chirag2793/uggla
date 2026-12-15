@@ -953,5 +953,9 @@
   "routines.delete": "Delete",
   "routines.deleteTitle": "Delete routine",
   "routines.deleteDescription": "Delete {name}? It stops running and its run history leaves this page. Receipts and the audit log are kept.",
-  "routines.deleteConfirm": "Delete routine"
+  "routines.deleteConfirm": "Delete routine",
+  "chat.deleteNamed": "Delete chat {name}",
+  "chat.deleteTitle": "Delete chat",
+  "chat.deleteDescription": "Delete {name}? It leaves your list and cannot be opened again. Receipts and the audit log are kept.",
+  "chat.deleteConfirm": "Delete chat"
 }

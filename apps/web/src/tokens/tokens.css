@@ -1081,6 +1081,11 @@ body {
   flex: none;
 }
 
+/* A thread has one button, the bin, so its title may run closer to it. */
+.side-sessions .side-bot .side-chat {
+  padding-inline-end: 2.5rem;
+}
+
 /* Always shown, quietly, so a bot can be edited or deleted without hunting for the controls. */
 .side-bot__delete {
   opacity: 0.6;
