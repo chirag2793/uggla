@@ -313,3 +313,45 @@ impl VaultService {
         Ok((meta, secret))
     }
 }
+
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+
+    #[test]
+    fn dek_context_binds_org_scope_key_and_subject() {
+        let (org, sub, key) = (OrgId::new(), SubjectId::new(), Uuid::new_v4());
+
+        let with_subject = dek_context(org, "subject", Some(sub), key);
+        assert_eq!(
+            with_subject,
+            BTreeMap::from([
+                ("org_id".to_string(), org.to_string()),
+                ("scope".to_string(), "subject".to_string()),
+                ("key_id".to_string(), key.to_string()),
+                ("subject_id".to_string(), sub.to_string()),
+            ])
+        );
+
+        let org_wide = dek_context(org, "org", None, key);
+        assert_eq!(
+            org_wide,
+            BTreeMap::from([
+                ("org_id".to_string(), org.to_string()),
+                ("scope".to_string(), "org".to_string()),
+                ("key_id".to_string(), key.to_string()),
+            ])
+        );
+    }
+
+    #[test]
+    fn secret_aad_binds_org_handle_and_origin_in_order() {
+        let org = OrgId::new();
+        let aad = secret_aad(org, "github-token", "https://github.com");
+        assert_eq!(
+            aad,
+            format!("{org}|github-token|https://github.com").into_bytes()
+        );
+        assert_ne!(aad, secret_aad(org, "https://github.com", "github-token"));
+    }
+}
