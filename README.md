@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://www.rust-lang.org"><img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust%20%F0%9F%A6%80-dea584?logo=rust&logoColor=white"></a>
-  <a href="https://github.com/chirag2793/uggla/releases/tag/v0.1.0-beta.1"><img alt="Release: v0.1.0-beta.1" src="https://img.shields.io/badge/release-v0.1.0--beta.1-orange"></a>
+  <a href="https://github.com/chirag2793/uggla/releases/tag/v0.1.0-beta.2"><img alt="Release: v0.1.0-beta.2" src="https://img.shields.io/badge/release-v0.1.0--beta.2-orange"></a>
   <img alt="Platform: Linux" src="https://img.shields.io/badge/platform-Linux-blue">
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
 </p>
@@ -22,6 +22,7 @@ What Uggla gives each bot:
 - **Routines.** Work that runs on a schedule, from a webhook, or when something happens in a connected app.
 - **Memory and skills.** Bots can remember facts and reuse skills, including skills taught by demonstration. Changes that matter wait for your approval.
 - **Connectors.** Bots reach outside tools through MCP servers, from the built-in catalog or your own server. Saved logins stay in an encrypted vault and are never shown to the model.
+- **Looks.** Light, dark, high-contrast and two glass themes, switched from the sidebar.
 - **Human approvals.** Sending, posting, spending, deleting, using a secret and similar actions stop and ask you first.
 
 Uggla is planned in two editions from one codebase: a **self-hosted** edition that runs on your own machine, and a **hosted** multi-tenant service. Created by [Chirag Panchal](https://github.com/chirag2793).
@@ -29,7 +30,7 @@ Uggla is planned in two editions from one codebase: a **self-hosted** edition th
 ## Status
 
 > [!WARNING]
-> **Uggla is in beta.** The first public beta, [v0.1.0-beta.1](https://github.com/chirag2793/uggla/releases/tag/v0.1.0-beta.1), is for Linux. **Windows and macOS apps will come in a future release.** Interfaces and behaviour will change, there has been no independent security review, and it is not ready for production use.
+> **Uggla is in beta.** The latest public beta, [v0.1.0-beta.2](https://github.com/chirag2793/uggla/releases/tag/v0.1.0-beta.2), is for Linux. **Windows and macOS apps will come in a future release.** Interfaces and behaviour will change, there has been no independent security review, and it is not ready for production use.
 
 - **Linux x86-64 is the supported platform** (Debian 13+, Ubuntu 24.04+, or another distribution that new). There is no native desktop app yet, and no ARM, Windows or macOS builds.
 - **The self-hosted (local) edition is what the beta ships.** It has one owner account. The hosted edition exists in the code but has not been run against real cloud infrastructure.

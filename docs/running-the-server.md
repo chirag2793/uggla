@@ -158,12 +158,13 @@ There is no browser sign-in for the hosted edition yet. It has not been run agai
 
 ## Routines, memory, skills and receipts
 
-There is no screen for creating these yet. Use the API with `Authorization: Bearer <token>`; the
-full list is in `apps/web/openapi/uggla-api.openapi.json`.
+Routines, Memory, Skills, Files and Approvals have screens in the app. This table is for using them
+through the API with `Authorization: Bearer <token>`; the full list is in
+`apps/web/openapi/uggla-api.openapi.json`.
 
 | Path | Purpose |
 | --- | --- |
-| `/v1/routines` | List and create; `{id}/toggle`, `{id}/trigger`, `{id}/runs`, `{id}/forecast`. |
+| `/v1/routines` | List and create; `{id}` (delete), `{id}/toggle`, `{id}/trigger`, `{id}/runs`, `{id}/forecast`. |
 | `/v1/memories` | List, edit, delete, and approve pending ones. |
 | `/v1/skills` | List, publish, allow for a bot, revoke. |
 | `/v1/proposals` | Review taught skills. |

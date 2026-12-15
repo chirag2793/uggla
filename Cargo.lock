@@ -4215,7 +4215,7 @@ dependencies = [
 
 [[package]]
 name = "sandboxd-host"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "hex",
  "tokio",
@@ -4493,7 +4493,7 @@ dependencies = [
 
 [[package]]
 name = "server-hosted"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "axum",
  "serde_json",
@@ -4510,7 +4510,7 @@ dependencies = [
 
 [[package]]
 name = "server-local"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "axum",
  "secrecy",
@@ -5641,7 +5641,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-agent"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "argon2",
  "async-trait",
@@ -5699,7 +5699,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-approvals"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -5723,7 +5723,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-core"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "chrono",
  "idna",
@@ -5737,7 +5737,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-desktop"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "chrono",
  "ed25519-dalek",
@@ -5761,7 +5761,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-extdriver"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -5779,7 +5779,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-forecast"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "chrono",
  "serde",
@@ -5796,7 +5796,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-guest"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -5818,7 +5818,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-guest-macos"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "serde",
@@ -5831,7 +5831,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-guest-windows"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "serde",
@@ -5844,7 +5844,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-import"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "chrono",
  "serde",
@@ -5861,7 +5861,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-llm"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "bytes",
@@ -5891,7 +5891,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-localpc"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -5914,7 +5914,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-mcp"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "axum",
@@ -5953,7 +5953,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-mcp-first"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "axum",
@@ -5978,7 +5978,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-mcp-kit"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "axum",
@@ -6008,7 +6008,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-memory"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -6029,7 +6029,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-receipts"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -6052,7 +6052,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-redactor"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "regex",
  "serde",
@@ -6063,7 +6063,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-sandbox"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "bollard",
@@ -6098,7 +6098,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-scheduler"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -6123,7 +6123,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-search"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "axum",
@@ -6141,7 +6141,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-skills"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -6164,7 +6164,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-store"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "chacha20poly1305",
@@ -6187,7 +6187,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-store-pg"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -6206,7 +6206,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-store-sqlite"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "argon2",
  "async-trait",
@@ -6230,7 +6230,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-stt"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "serde",
  "sha2 0.10.9",
@@ -6242,7 +6242,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-teach"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -6263,7 +6263,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-tests"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "async-trait",
  "axum",
@@ -6326,7 +6326,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-tools"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "chrono",
  "proptest",
@@ -6347,7 +6347,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-vault"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "argon2",
  "async-trait",
@@ -7083,7 +7083,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "worker"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "hex",
  "tokio",

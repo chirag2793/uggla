@@ -1,6 +1,6 @@
 # Uggla on Linux — beta guide
 
-Uggla `0.1.0-beta.1` is the first public beta. It runs on your own Linux machine as a service and
+Uggla `0.1.0-beta.2` is the second public beta. It runs on your own Linux machine as a service and
 you use it in a browser, or from the applications menu after a `.deb` install. This page covers installing, upgrading, removing, backing up, and what to
 do when something goes wrong. For every setting, see [running-the-server.md](running-the-server.md).
 
@@ -35,8 +35,8 @@ notice, not an error: the file is in a folder that `apt`'s own user cannot read.
 **Other distributions (tarball)**
 
 ```bash
-tar -xzf uggla-local-0.1.0-beta.1-linux-x86_64.tar.gz
-cd uggla-0.1.0-beta.1
+tar -xzf uggla-local-0.1.0-beta.2-linux-x86_64.tar.gz
+cd uggla-0.1.0-beta.2
 sudo ./install.sh install --pubkey ../uggla-release.pub
 ```
 
@@ -101,6 +101,26 @@ run `uggla-server` as your own user with `systemctl --user enable --now podman.s
 The database is encrypted. Its key comes from `/etc/uggla/credentials/db-passphrase`, created at
 install and never replaced. **Without that file the data cannot be read.**
 
+## Looks and themes
+
+The theme button in the sidebar footer switches between **Light**, **Dark**, **High contrast**,
+**Glass light** and **Glass dark**; the choice is remembered in your browser. The glass themes blur
+the page behind panels.
+
+Buttons that show only an icon have a tooltip with their name; hover or focus one, and press
+Escape to close it.
+
+## Deleting things
+
+| What | How | What stays |
+| --- | --- | --- |
+| A side chat | The bin beside it in the sidebar | Receipts and the audit log |
+| A routine | **Delete** on its card | Receipts and the audit log |
+
+A chat or routine with a run still under way is not deleted: stop the run first. A group's
+conversation goes with the group. A deleted chat is hidden and cannot be opened again. Deleting it does not erase its messages from
+the database: they stay there, encrypted, marked as deleted.
+
 ## Upgrade
 
 ```bash
@@ -108,7 +128,8 @@ sudo apt install ./uggla_<new-version>_amd64.deb                      # .deb
 sudo ./install.sh upgrade --pubkey uggla-release.pub                  # tarball, from the new bundle
 ```
 
-Data, settings and secrets are kept. Running jobs stop for the restart and continue from their
+Data, settings and secrets are kept; going from 0.1.0-beta.1 to 0.1.0-beta.2 has no database
+changes. Running jobs stop for the restart and continue from their
 last step afterwards. The tarball keeps the previous version: `sudo ./install.sh rollback`.
 
 ## Back up and restore
@@ -176,6 +197,7 @@ address in [SECURITY.md](../SECURITY.md), not a public issue.
 
 - **Linux x86-64 only.** No native desktop app (the menu entry opens the web app), Windows/macOS
   installers, ARM builds or auto-update yet; upgrade by installing the next release.
+- **Deleting is hiding, not purging.** A deleted chat keeps its messages in the encrypted database.
 - **One owner account.** There are no other users or roles in the local edition.
 - **Bot computers use containers**, which suit your own use, not untrusted users. The system
   service supports Docker; Podman only when you run the server as your own user.
