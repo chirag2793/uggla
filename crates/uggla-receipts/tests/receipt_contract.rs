@@ -1,5 +1,8 @@
 use std::fs;
-use std::process::Command;
+use std::io;
+use std::process::{Command, ExitStatus, Output, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use sha2::{Digest, Sha256};
@@ -15,6 +18,40 @@ use uggla_store::{BotRecord, BotState, Store, audit};
 use uggla_store_sqlite::{SqliteKeySource, SqliteStore, SqliteStoreConfig};
 use uuid::Uuid;
 use zeroize::Zeroizing;
+
+/// Runs a child process, but never for longer than [CLI_DEADLINE]. A CLI that stops advancing
+/// through its arguments would otherwise hang this test for good. Under mutation testing that
+/// shows up as a timeout, which fails the nightly job, instead of as a failed test.
+const CLI_DEADLINE: Duration = Duration::from_secs(10);
+
+trait BoundedRun {
+    fn bounded_output(&mut self) -> io::Result<Output>;
+    fn bounded_status(&mut self) -> io::Result<ExitStatus>;
+}
+
+impl BoundedRun for Command {
+    fn bounded_output(&mut self) -> io::Result<Output> {
+        let mut child = self
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let start = Instant::now();
+        while child.try_wait()?.is_none() {
+            if start.elapsed() > CLI_DEADLINE {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{self:?} did not exit within {CLI_DEADLINE:?}");
+            }
+            sleep(Duration::from_millis(20));
+        }
+        child.wait_with_output()
+    }
+
+    fn bounded_status(&mut self) -> io::Result<ExitStatus> {
+        self.bounded_output().map(|out| out.status)
+    }
+}
 
 fn h(tag: &[u8]) -> [u8; 32] {
     Sha256::digest(tag).into()
@@ -154,7 +191,7 @@ async fn receipt_chain_tamper_wrong_key_rotation_cosign_and_store_immutability()
         .arg(&r_path)
         .arg("--pubkey")
         .arg(&pk_path)
-        .output()
+        .bounded_output()
         .expect("run receipt-verify");
     assert!(
         out_ok.status.success(),
@@ -166,7 +203,7 @@ async fn receipt_chain_tamper_wrong_key_rotation_cosign_and_store_immutability()
         .arg(&bad_path)
         .arg("--pubkey")
         .arg(&pk_path)
-        .output()
+        .bounded_output()
         .expect("run receipt-verify on tampered");
     assert!(!out_bad.status.success());
 
@@ -186,7 +223,7 @@ async fn receipt_chain_tamper_wrong_key_rotation_cosign_and_store_immutability()
             .arg(&bundle_path)
             .arg("--pubkey")
             .arg(&pk_raw_path)
-            .status()
+            .bounded_status()
             .unwrap()
             .success()
     );
@@ -195,11 +232,17 @@ async fn receipt_chain_tamper_wrong_key_rotation_cosign_and_store_immutability()
             .arg(&r_path)
             .arg("--pubkey")
             .arg(&pk_b64_path)
-            .status()
+            .bounded_status()
             .unwrap()
             .success()
     );
-    assert!(!Command::new(bin).arg("--bogus").status().unwrap().success());
+    assert!(
+        !Command::new(bin)
+            .arg("--bogus")
+            .bounded_status()
+            .unwrap()
+            .success()
+    );
 
     // Exercise canonical_signing_message sensitivity, trait verifying_key_bytes, PEM pubkey CLI, and bundle mismatch
     let msg_a = canonical_signing_message(receipt.id, &receipt.final_hash, "key-v1", now).unwrap();
@@ -230,7 +273,7 @@ async fn receipt_chain_tamper_wrong_key_rotation_cosign_and_store_immutability()
             .arg(&r_path)
             .arg("--pubkey")
             .arg(&pk_pem_path)
-            .status()
+            .bounded_status()
             .unwrap()
             .success()
     );
