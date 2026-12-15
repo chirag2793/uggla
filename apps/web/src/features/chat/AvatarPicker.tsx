@@ -31,7 +31,12 @@ export function AvatarPicker({
                   onChange({ ...look, shape: shape.id });
                 }}
               />
-              <BotAvatar name="" config={{ avatar: { ...look, shape: shape.id } }} size={40} />
+              <BotAvatar
+                name=""
+                config={{ avatar: { ...look, shape: shape.id } }}
+                size={40}
+                presence={false}
+              />
               <span>{shape.name}</span>
             </label>
           ))}

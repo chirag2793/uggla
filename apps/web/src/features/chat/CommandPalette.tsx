@@ -1,8 +1,13 @@
 import * as React from "react";
-import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useNavigate } from "@tanstack/react-router";
 import { Plus, Search, SquarePen } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
+import {
+  GlassDialog,
+  GlassDialogContent,
+  GlassDialogDescription,
+  GlassDialogTitle,
+} from "@/components/glassyui/glass-dialog";
 import { BotAvatar } from "./BotAvatar";
 import { useWorkspace } from "./workspace";
 
@@ -103,65 +108,65 @@ export function CommandPalette(): React.ReactElement {
   const current = Math.min(active, Math.max(shown.length - 1, 0));
 
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="ui-dialog-overlay" />
-        <DialogPrimitive.Content className="ui-dialog-content palette">
-          <DialogPrimitive.Title className="sr-only">
-            <FormattedMessage id="palette.title" defaultMessage="Jump to" />
-          </DialogPrimitive.Title>
-          <DialogPrimitive.Description className="sr-only">
-            <FormattedMessage
-              id="palette.description"
-              defaultMessage="Type to find a bot or conversation, then press Enter."
-            />
-          </DialogPrimitive.Description>
-          <input
-            className="palette__input"
-            value={query}
-            aria-label={intl.formatMessage({ id: "palette.search", defaultMessage: "Jump to" })}
-            placeholder={intl.formatMessage({
-              id: "palette.placeholder",
-              defaultMessage: "Jump to a bot or conversation…",
-            })}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setActive(0);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                setActive((n) => Math.min(n + 1, shown.length - 1));
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                setActive((n) => Math.max(n - 1, 0));
-              } else if (e.key === "Enter") {
-                e.preventDefault();
-                shown[current]?.run();
-              }
-            }}
+    <GlassDialog open={open} onOpenChange={setOpen}>
+      <GlassDialogContent
+        className="ui-dialog-content palette"
+        closeLabel={intl.formatMessage({ id: "common.close", defaultMessage: "Close" })}
+      >
+        <GlassDialogTitle className="sr-only">
+          <FormattedMessage id="palette.title" defaultMessage="Jump to" />
+        </GlassDialogTitle>
+        <GlassDialogDescription className="sr-only">
+          <FormattedMessage
+            id="palette.description"
+            defaultMessage="Type to find a bot or conversation, then press Enter."
           />
-          <ul className="palette__list">
-            {shown.map((entry, index) => (
-              <li key={entry.key}>
-                <button
-                  type="button"
-                  className="palette__item"
-                  data-active={index === current}
-                  onMouseEnter={() => {
-                    setActive(index);
-                  }}
-                  onClick={entry.run}
-                >
-                  {entry.icon}
-                  <span>{entry.label}</span>
-                  {entry.hint ? <small>{entry.hint}</small> : null}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+        </GlassDialogDescription>
+        <input
+          className="palette__input"
+          value={query}
+          aria-label={intl.formatMessage({ id: "palette.search", defaultMessage: "Jump to" })}
+          placeholder={intl.formatMessage({
+            id: "palette.placeholder",
+            defaultMessage: "Jump to a bot or conversation…",
+          })}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setActive(0);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setActive((n) => Math.min(n + 1, shown.length - 1));
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setActive((n) => Math.max(n - 1, 0));
+            } else if (e.key === "Enter") {
+              e.preventDefault();
+              shown[current]?.run();
+            }
+          }}
+        />
+        <ul className="palette__list">
+          {shown.map((entry, index) => (
+            <li key={entry.key}>
+              <button
+                type="button"
+                className="palette__item"
+                data-active={index === current}
+                onMouseEnter={() => {
+                  setActive(index);
+                }}
+                onClick={entry.run}
+              >
+                {entry.icon}
+                <span>{entry.label}</span>
+                {entry.hint ? <small>{entry.hint}</small> : null}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </GlassDialogContent>
+    </GlassDialog>
   );
 }

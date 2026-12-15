@@ -16,7 +16,13 @@ function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const full = join(dir, name);
     if (statSync(full).isDirectory()) {
-      return name === "generated" || name === "__tests__" || name === "avatars"
+      // Generated code, the avatar pack and Glassy UI's registry source (src/components/glassyui,
+      // installed by the shadcn CLI) are copied in, not written here. Glassy UI colours itself
+      // from its own --lg-* tokens, which tailwind.css and glass.css point at the theme tokens.
+      return name === "generated" ||
+        name === "__tests__" ||
+        name === "avatars" ||
+        name === "glassyui"
         ? []
         : sourceFiles(full);
     }
@@ -69,6 +75,36 @@ describe("design rules", () => {
           .map(({ name: n, index, line }) => `${n}:${String(index)} ${line.trim()}`),
       );
     expect(offenders).toEqual([]);
+  });
+
+  it("keeps literal colours out of the app's own Tailwind and glass styles", () => {
+    // The palette is defined once, in tokens.css; these files only point at its variables.
+    const dir = join(ROOT, "styles");
+    const offenders = readdirSync(dir)
+      .filter((name) => name.endsWith(".css"))
+      .flatMap((name) =>
+        readFileSync(join(dir, name), "utf8")
+          .split("\n")
+          .map((line, index) => ({ name, line, index: index + 1 }))
+          .filter(({ line }) => /(^|[^&\w-])#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/.test(line))
+          .map(({ name: n, index, line }) => `${n}:${String(index)} ${line.trim()}`),
+      );
+    expect(offenders).toEqual([]);
+  });
+
+  it("opens dialogs through GlassDialog, not a direct Radix dialog", () => {
+    const offenders = files
+      .filter((f) => f.text.includes("@radix-ui/react-dialog"))
+      .map((f) => f.rel);
+    expect(offenders).toEqual([]);
+  });
+
+  it("clears Glassy centring on sheets and keeps blur off the live desktop", () => {
+    const css = readFileSync(join(ROOT, "styles/glass.css"), "utf8");
+    expect(css).toContain(".lg-dialog-content:is(.bot-panel, .file-drawer)");
+    expect(css).toContain("translate: none");
+    expect(css).toMatch(/\.chat-computer[\s\S]*backdrop-filter:\s*none/);
+    expect(css).toContain('[class^="liveview"]');
   });
 
   it("uses lucide icons, not emoji", () => {

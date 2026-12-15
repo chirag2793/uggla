@@ -58,6 +58,8 @@ export interface Workspace {
   readonly createBot: (name: string, model: string, prompt: string, look: BotLook) => Promise<void>;
   readonly updateBot: (name: string, model: string, prompt: string, look: BotLook) => Promise<void>;
   readonly deleteBot: () => Promise<void>;
+  /** Deletes one conversation. Resolves to whether the server deleted it. */
+  readonly removeSession: (session: SessionRecord) => Promise<boolean>;
 }
 
 const WorkspaceContext = React.createContext<Workspace | null>(null);
@@ -364,6 +366,22 @@ export function WorkspaceProvider({
       } catch (err: unknown) {
         setError(messageOf(err, "Failed to update bot"));
       }
+    },
+    removeSession: async (target) => {
+      setError(null);
+      try {
+        await api.deleteSession(target.id);
+      } catch (err: unknown) {
+        setError(messageOf(err, "Failed to delete chat"));
+        return false;
+      }
+      setSessions((prev) => prev.filter((s) => s.id !== target.id));
+      if (sessionId === target.id) {
+        setSessionId(
+          sessions.find((s) => s.bot_id === target.bot_id && s.id !== target.id)?.id ?? null,
+        );
+      }
+      return true;
     },
     deleteBot: async () => {
       if (!selectedBot) {

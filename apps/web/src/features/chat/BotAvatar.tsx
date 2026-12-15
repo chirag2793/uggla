@@ -1,26 +1,59 @@
 import type * as React from "react";
+import { GlassAvatar, type GlassAvatarStatus } from "@/components/glassyui/glass-avatar";
 import { Avatar } from "../../avatars/Avatar";
 import "../../avatars/Avatar.css";
 import spriteUrl from "../../avatars/avatars-sprite.svg?url";
 import type { AvatarMood } from "../../avatars/avatar-types";
 import { lookOf } from "../../avatars/botLook";
 
-/** Decorative: the bot's name is always written next to it. */
+/** GlassAvatar's presence dot. Idle reads as available; the older themes hide the dot. */
+function presence(mood: AvatarMood): GlassAvatarStatus {
+  switch (mood) {
+    case "working":
+    case "error":
+      return "busy";
+    case "thinking":
+    case "needs-approval":
+      return "away";
+    default:
+      return "online";
+  }
+}
+
+/** Decorative: the bot's name is always written next to it. The owl is the face; GlassAvatar
+ *  shows initials when no face is given. */
 export function BotAvatar({
   name,
   config,
   size = 28,
   mood = "idle",
+  presence: showPresence = true,
 }: {
   readonly name: string;
   readonly config?: Readonly<Record<string, unknown>> | undefined;
   readonly size?: number;
   readonly mood?: AvatarMood;
+  /** Off where the owl stands for a look or a name rather than a bot that is there. */
+  readonly presence?: boolean;
 }): React.ReactElement {
   const look = lookOf(name, config);
   return (
-    <span className="bot-avatar" aria-hidden="true">
-      <Avatar shape={look.shape} color={look.color} size={size} mood={mood} spriteUrl={spriteUrl} />
-    </span>
+    <GlassAvatar
+      {...(name === "" ? {} : { name })}
+      size={size >= 96 ? "xl" : size >= 56 ? "lg" : size >= 36 ? "md" : size >= 26 ? "sm" : "xs"}
+      {...(showPresence ? { status: presence(mood) } : {})}
+      className="bot-avatar"
+      aria-hidden="true"
+      style={{ ["--lg-avatar-size" as string]: `${String(size)}px` }}
+      fallback={
+        <Avatar
+          shape={look.shape}
+          color={look.color}
+          size={size}
+          mood={mood}
+          spriteUrl={spriteUrl}
+        />
+      }
+    />
   );
 }

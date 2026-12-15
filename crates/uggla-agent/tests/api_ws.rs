@@ -19,7 +19,7 @@ use uggla_llm::{
     Delta, FakeProvider, FakeResponse, FinishReason, PriceTable, ProviderKind, TokenUsage,
     ToolCall, ToolDefinition,
 };
-use uggla_store::{BotRecord, RunState, Store};
+use uggla_store::{BotRecord, RunRecord, RunState, Store};
 use uggla_store_sqlite::{SqliteKeySource, SqliteStore, SqliteStoreConfig};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -575,4 +575,133 @@ async fn ws_hub_handles_slow_subscriber_backpressure_without_blocking() {
     );
     let missed = hub.replay_since(session_id, 0).await;
     assert_eq!(missed.len(), 8);
+}
+
+async fn make_bot_and_chat(
+    h: &TestHarness,
+    client: &Client,
+) -> (BotRecord, uggla_store::SessionRecord) {
+    let bot: BotRecord = client
+        .post(format!("{}/v1/bots", h.base_url))
+        .bearer_auth(&h.token)
+        .json(&json!({"name":"deleter"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let chat: uggla_store::SessionRecord = client
+        .post(format!("{}/v1/bots/{}/sessions", h.base_url, bot.id))
+        .bearer_auth(&h.token)
+        .json(&json!({"title":"Side thread"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    (bot, chat)
+}
+
+#[tokio::test]
+async fn a_deleted_chat_leaves_the_list_and_takes_no_more_messages() {
+    let h = start_harness().await;
+    let client = Client::new();
+    let (bot, chat) = make_bot_and_chat(&h, &client).await;
+    let url = format!("{}/v1/sessions/{}", h.base_url, chat.id);
+
+    // Not without signing in.
+    assert_eq!(
+        client.delete(&url).send().await.unwrap().status().as_u16(),
+        401
+    );
+
+    let gone = client
+        .delete(&url)
+        .bearer_auth(&h.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(gone.status().as_u16(), 204);
+
+    let list: Vec<uggla_store::SessionRecord> = client
+        .get(format!("{}/v1/bots/{}/sessions", h.base_url, bot.id))
+        .bearer_auth(&h.token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(list.iter().all(|s| s.id != chat.id));
+
+    let post = client
+        .post(format!("{url}/messages"))
+        .bearer_auth(&h.token)
+        .json(&json!({"content":"hello","model":"fake-model"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(post.status().as_u16(), 404);
+    // Deleting again finds nothing.
+    let again = client
+        .delete(&url)
+        .bearer_auth(&h.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(again.status().as_u16(), 404);
+
+    // The deletion is in the audit log.
+    let scope = h.store.scope(h.org_id).await.unwrap();
+    let audit_rows = scope.audit().list_from(1).await.unwrap();
+    assert!(
+        audit_rows
+            .iter()
+            .any(|r| r.action_class == "session.delete")
+    );
+}
+
+#[tokio::test]
+async fn a_chat_with_an_unfinished_run_is_not_deleted() {
+    let h = start_harness().await;
+    let client = Client::new();
+    let (bot, chat) = make_bot_and_chat(&h, &client).await;
+    let scope = h.store.scope(h.org_id).await.unwrap();
+    scope
+        .runs()
+        .create(RunRecord {
+            id: Uuid::new_v4(),
+            org_id: h.org_id,
+            session_id: chat.id,
+            bot_id: bot.id,
+            state: RunState::SuspendedApproval,
+            claimed_by: None,
+            claim_expires_at: None,
+            tainted: false,
+            created_at: chrono::Utc::now(),
+            finished_at: None,
+        })
+        .await
+        .unwrap();
+
+    let url = format!("{}/v1/sessions/{}", h.base_url, chat.id);
+    let busy = client
+        .delete(&url)
+        .bearer_auth(&h.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(busy.status().as_u16(), 409);
+    let list: Vec<uggla_store::SessionRecord> = client
+        .get(format!("{}/v1/bots/{}/sessions", h.base_url, bot.id))
+        .bearer_auth(&h.token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(list.iter().any(|s| s.id == chat.id));
 }

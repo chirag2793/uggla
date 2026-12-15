@@ -349,6 +349,10 @@ describe("BotsAndChatView", () => {
     await user.keyboard("{Enter}");
     expect(screen.getByRole("textbox")).toHaveValue("@Meeting follow-up ");
     expect(screen.queryByRole("listbox")).toBeNull();
+    // The bot it goes to is shown with its owl beside the box.
+    expect(document.querySelector(".composer__to .mention-chip")).toHaveTextContent(
+      "Meeting follow-up",
+    );
 
     // A mention that is not at the start is plain text.
     await user.clear(screen.getByRole("textbox"));
@@ -371,6 +375,47 @@ describe("BotsAndChatView", () => {
     expect(nav.getByRole("button", { expanded: false })).toBeInTheDocument();
     await user.click(nav.getByRole("button", { expanded: false }));
     expect(await nav.findByText("Second chat")).toBeInTheDocument();
+  });
+
+  it("deletes one of a bot's chats after it is confirmed, and keeps the others", async () => {
+    const user = userEvent.setup();
+    const harness = createTestHarness({
+      sessions: [SESSION_1, { ...SESSION_1, id: "session-2", title: "Second chat" }],
+    });
+    const deleteSession = vi.spyOn(harness.api, "deleteSession").mockResolvedValue(undefined);
+    renderChatView(harness, { initialBotId: "bot-1", initialSessionId: "session-2" });
+
+    const nav = within(await screen.findByRole("navigation", { name: "Conversations nav" }));
+    await user.click(await nav.findByRole("button", { name: "Delete chat Second chat" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(deleteSession).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Delete chat" }));
+
+    await waitFor(() => {
+      expect(nav.queryByText("Second chat")).toBeNull();
+    });
+    expect(deleteSession).toHaveBeenCalledWith("session-2");
+    expect(nav.getByText(SESSION_1.title ?? "")).toBeInTheDocument();
+  });
+
+  it("keeps a chat the server would not delete", async () => {
+    const user = userEvent.setup();
+    const harness = createTestHarness({
+      sessions: [SESSION_1, { ...SESSION_1, id: "session-2", title: "Second chat" }],
+    });
+    vi.spyOn(harness.api, "deleteSession").mockRejectedValue(
+      new ApiError(409, "a run in this chat has not finished; stop it first", "CONFLICT"),
+    );
+    renderChatView(harness, { initialBotId: "bot-1" });
+
+    const nav = within(await screen.findByRole("navigation", { name: "Conversations nav" }));
+    await user.click(await nav.findByRole("button", { name: "Delete chat Second chat" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete chat" }),
+    );
+
+    expect(await screen.findByText(/has not finished/)).toBeInTheDocument();
+    expect(nav.getByText("Second chat")).toBeInTheDocument();
   });
 
   it("makes a group from two bots, opens its conversation and lists only members to mention", async () => {
@@ -651,7 +696,12 @@ describe("BotsAndChatView", () => {
       });
     });
 
-    expect(await screen.findByText(/Part 1 Part 2/)).toBeInTheDocument();
+    // The newly arrived part is wrapped while it fades in, so read the reply as a whole.
+    await waitFor(() => {
+      expect(document.querySelector(".turn__body--streaming")?.textContent).toContain(
+        "Part 1 Part 2",
+      );
+    });
   });
 
   // Drawing 1200 messages is slow under coverage, so this test gets 20 s; the 100 ms check on
@@ -949,6 +999,26 @@ describe("BotsAndChatView", () => {
       expect(screen.getAllByText("All good.")).toHaveLength(1);
     });
     expect(screen.queryByText("raw tool text")).toBeNull();
+  });
+
+  it("draws nothing for a note of only line breaks", async () => {
+    const harness = createTestHarness();
+    vi.spyOn(harness.api, "listSessionRuns").mockResolvedValue([
+      {
+        run_id: "run-blank",
+        state: "completed",
+        tainted: false,
+        created_at: "2026-01-10T12:00:01Z",
+        steps: [{ kind: "note", text: "\n\n" }],
+        reply: "Which topic?",
+        outputs: [],
+        links: [],
+      },
+    ]);
+    renderChatView(harness, { initialBotId: BOT_1.id, initialSessionId: SESSION_1.id });
+
+    expect(await screen.findByText("Which topic?")).toBeTruthy();
+    expect(document.querySelector(".turn__activity")).toBeNull();
   });
 
   it("keeps what the bot says and does in order while streaming", async () => {

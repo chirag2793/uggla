@@ -1,8 +1,13 @@
 import * as React from "react";
 import { OAuthSetupGuide } from "../coworker/OAuthSetupGuide";
-import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Plug, Search, ShieldAlert, X } from "lucide-react";
+import { Plug, Search, ShieldAlert } from "lucide-react";
+import {
+  GlassDialog,
+  GlassDialogContent,
+  GlassDialogDescription,
+  GlassDialogTitle,
+} from "@/components/glassyui/glass-dialog";
 import { FormattedMessage, useIntl } from "react-intl";
 import type {
   ConnectorGrantView,
@@ -394,7 +399,7 @@ export function ConnectorsView(): React.ReactElement {
       defaultMessage: "Close dialog",
     });
     return (
-      <DialogPrimitive.Root
+      <GlassDialog
         open
         onOpenChange={(next) => {
           if (!next) {
@@ -402,282 +407,266 @@ export function ConnectorsView(): React.ReactElement {
           }
         }}
       >
-        <DialogPrimitive.Portal>
-          <DialogPrimitive.Overlay className="ui-dialog-overlay" />
-          <DialogPrimitive.Content className="ui-dialog-content connector-dialog">
-            <div className="connector-dialog__head">
-              <ConnectorLogo connectorId={connector.connector_id} size={48} />
-              <div className="connector-dialog__title">
-                <DialogPrimitive.Title className="ui-dialog-title">
-                  {info.name}
-                </DialogPrimitive.Title>
-                <DialogPrimitive.Description className="connector-dialog__desc">
-                  {info.description}
-                </DialogPrimitive.Description>
-              </div>
-              <DialogPrimitive.Close asChild>
-                <Button variant="ghost" size="sm" aria-label={closeLabel}>
-                  <X size={16} aria-hidden="true" />
-                </Button>
-              </DialogPrimitive.Close>
+        <GlassDialogContent className="ui-dialog-content connector-dialog" closeLabel={closeLabel}>
+          <div className="connector-dialog__head">
+            <ConnectorLogo connectorId={connector.connector_id} size={48} />
+            <div className="connector-dialog__title">
+              <GlassDialogTitle className="ui-dialog-title">{info.name}</GlassDialogTitle>
+              <GlassDialogDescription className="connector-dialog__desc">
+                {info.description}
+              </GlassDialogDescription>
             </div>
+          </div>
 
-            <div className="cluster">
-              <Badge variant={badgeVariantForTrust(connector.trust)}>
-                {isVerified
-                  ? intl.formatMessage({
-                      id: "connectors.verifiedBadge",
-                      defaultMessage: "Verified",
-                    })
-                  : intl.formatMessage({
-                      id: "connectors.unverifiedBadge",
-                      defaultMessage: "Unverified",
-                    })}
-              </Badge>
-              <Badge variant={badgeVariantForReviewStatus(connector.review_status)}>
-                {connector.review_status}
-              </Badge>
-              <Badge variant={badgeVariantForInstallState(connector.install_state)}>
-                {connector.install_state}
-              </Badge>
-            </div>
-            <p className="ui-field__hint">
+          <div className="cluster">
+            <Badge variant={badgeVariantForTrust(connector.trust)}>
+              {isVerified
+                ? intl.formatMessage({
+                    id: "connectors.verifiedBadge",
+                    defaultMessage: "Verified",
+                  })
+                : intl.formatMessage({
+                    id: "connectors.unverifiedBadge",
+                    defaultMessage: "Unverified",
+                  })}
+            </Badge>
+            <Badge variant={badgeVariantForReviewStatus(connector.review_status)}>
+              {connector.review_status}
+            </Badge>
+            <Badge variant={badgeVariantForInstallState(connector.install_state)}>
+              {connector.install_state}
+            </Badge>
+          </div>
+          <p className="ui-field__hint">
+            <FormattedMessage
+              id="connectors.metadataSummary"
+              defaultMessage="Publisher: {publisher} • Version {version} • Visibility: {visibility} • Registered {createdAt}"
+              values={{
+                publisher: connector.publisher,
+                version: connector.version,
+                visibility: connector.visibility,
+                createdAt: formatExplicitTimestamp(connector.created_at, timeZone, intl.locale),
+              }}
+            />
+          </p>
+
+          {!isVerified && !isLockedByPolicy ? (
+            <Banner variant="warning" role="status">
+              <ShieldAlert size={14} aria-hidden="true" />{" "}
               <FormattedMessage
-                id="connectors.metadataSummary"
-                defaultMessage="Publisher: {publisher} • Version {version} • Visibility: {visibility} • Registered {createdAt}"
-                values={{
-                  publisher: connector.publisher,
-                  version: connector.version,
-                  visibility: connector.visibility,
-                  createdAt: formatExplicitTimestamp(connector.created_at, timeZone, intl.locale),
-                }}
+                id="connectors.unverifiedWarning"
+                defaultMessage="This connector is not verified by Uggla. Review requested scopes before enabling."
               />
-            </p>
+            </Banner>
+          ) : null}
 
-            {!isVerified && !isLockedByPolicy ? (
-              <Banner variant="warning" role="status">
-                <ShieldAlert size={14} aria-hidden="true" />{" "}
+          {connector.added_by_you ? null : (
+            <div className="cluster">
+              <span>
                 <FormattedMessage
-                  id="connectors.unverifiedWarning"
-                  defaultMessage="This connector is not verified by Uggla. Review requested scopes before enabling."
+                  id="connectors.permissionsHeading"
+                  defaultMessage="Permissions:"
                 />
-              </Banner>
-            ) : null}
-
-            {connector.added_by_you ? null : (
-              <div className="cluster">
+              </span>
+              {connector.permissions.length > 0 ? (
+                connector.permissions.map((perm) => (
+                  <Badge key={perm} variant="neutral">
+                    {perm}
+                  </Badge>
+                ))
+              ) : (
                 <span>
-                  <FormattedMessage
-                    id="connectors.permissionsHeading"
-                    defaultMessage="Permissions:"
-                  />
+                  <FormattedMessage id="connectors.noPermissions" defaultMessage="None" />
                 </span>
-                {connector.permissions.length > 0 ? (
-                  connector.permissions.map((perm) => (
-                    <Badge key={perm} variant="neutral">
-                      {perm}
-                    </Badge>
-                  ))
-                ) : (
-                  <span>
-                    <FormattedMessage id="connectors.noPermissions" defaultMessage="None" />
-                  </span>
-                )}
-              </div>
-            )}
+              )}
+            </div>
+          )}
 
-            {connector.added_by_you && connector.install_id ? (
-              <section className="connector-dialog__section">
-                <p className="ui-field__hint">{connector.tools.join(", ")}</p>
-                <div className="cluster">
-                  <Button
-                    variant="secondary"
-                    disabled={refreshServerMutation.isPending}
-                    onClick={() => {
-                      refreshServerMutation.mutate(connector.install_id ?? "");
-                    }}
-                  >
-                    <FormattedMessage id="connectors.refreshTools" defaultMessage="Refresh tools" />
-                  </Button>
-                  <Button
-                    variant="danger"
-                    disabled={removeServerMutation.isPending}
-                    onClick={() => {
-                      removeServerMutation.mutate(connector.install_id ?? "");
-                    }}
-                  >
-                    <FormattedMessage id="connectors.removeServer" defaultMessage="Remove server" />
-                  </Button>
-                </div>
-              </section>
-            ) : null}
-
-            {connector.added_by_you ? null : (
-              <section className="connector-dialog__section">
-                <h4>
-                  <FormattedMessage
-                    id="connectors.signInHeading"
-                    defaultMessage="Sign in with your own OAuth app"
-                  />
-                </h4>
-                <OAuthSetupGuide
-                  connectorId={connector.connector_id}
-                  onUseBundled={() => {
-                    oauthMutation.mutate({ connector, clientId: "", clientSecret: "" });
+          {connector.added_by_you && connector.install_id ? (
+            <section className="connector-dialog__section">
+              <p className="ui-field__hint">{connector.tools.join(", ")}</p>
+              <div className="cluster">
+                <Button
+                  variant="secondary"
+                  disabled={refreshServerMutation.isPending}
+                  onClick={() => {
+                    refreshServerMutation.mutate(connector.install_id ?? "");
                   }}
-                />
-                <div className="cluster">
-                  <Input
-                    label={intl.formatMessage({
-                      id: "connectors.oauthClientId",
-                      defaultMessage: "OAuth client ID",
-                    })}
-                    value={clientId}
-                    disabled={isLockedByPolicy}
-                    onChange={(e) => {
-                      setClientId(e.target.value);
-                    }}
-                  />
-                  <Input
-                    label={intl.formatMessage({
-                      id: "connectors.oauthClientSecret",
-                      defaultMessage: "Client secret (if required)",
-                    })}
-                    type="password"
-                    autoComplete="off"
-                    value={clientSecret}
-                    disabled={isLockedByPolicy}
-                    onChange={(e) => {
-                      setClientSecret(e.target.value);
-                    }}
-                  />
-                  <Button
-                    variant="primary"
-                    disabled={clientId.trim().length === 0 || oauthMutation.isPending}
-                    onClick={() => {
-                      if (clientId.trim().length > 0) {
-                        oauthMutation.mutate({
-                          connector,
-                          clientId: clientId.trim(),
-                          clientSecret: clientSecret.trim(),
-                        });
-                      }
-                    }}
-                  >
-                    <FormattedMessage id="connectors.oauthConnect" defaultMessage="Connect" />
-                  </Button>
-                </div>
-              </section>
-            )}
+                >
+                  <FormattedMessage id="connectors.refreshTools" defaultMessage="Refresh tools" />
+                </Button>
+                <Button
+                  variant="danger"
+                  disabled={removeServerMutation.isPending}
+                  onClick={() => {
+                    removeServerMutation.mutate(connector.install_id ?? "");
+                  }}
+                >
+                  <FormattedMessage id="connectors.removeServer" defaultMessage="Remove server" />
+                </Button>
+              </div>
+            </section>
+          ) : null}
 
+          {connector.added_by_you ? null : (
             <section className="connector-dialog__section">
               <h4>
                 <FormattedMessage
-                  id="connectors.accessHeading"
-                  defaultMessage="Give a bot access"
+                  id="connectors.signInHeading"
+                  defaultMessage="Sign in with your own OAuth app"
                 />
               </h4>
+              <OAuthSetupGuide
+                connectorId={connector.connector_id}
+                onUseBundled={() => {
+                  oauthMutation.mutate({ connector, clientId: "", clientSecret: "" });
+                }}
+              />
               <div className="cluster">
-                {botOptions.length > 0 ? (
-                  <Select
-                    label={intl.formatMessage({
-                      id: "connectors.targetBotLabel",
-                      defaultMessage: "Target bot",
-                    })}
-                    options={botOptions}
-                    value={selectedBotId || (botOptions[0]?.value ?? "")}
-                    disabled={isLockedByPolicy}
-                    onValueChange={setSelectedBotId}
-                  />
-                ) : (
-                  <Input
-                    label={intl.formatMessage({
-                      id: "connectors.targetBotIdLabel",
-                      defaultMessage: "Target bot ID",
-                    })}
-                    value={manualBotId}
-                    disabled={isLockedByPolicy}
-                    onChange={(e) => {
-                      setManualBotId(e.target.value);
-                    }}
-                    placeholder="UUID"
-                  />
-                )}
+                <Input
+                  label={intl.formatMessage({
+                    id: "connectors.oauthClientId",
+                    defaultMessage: "OAuth client ID",
+                  })}
+                  value={clientId}
+                  disabled={isLockedByPolicy}
+                  onChange={(e) => {
+                    setClientId(e.target.value);
+                  }}
+                />
+                <Input
+                  label={intl.formatMessage({
+                    id: "connectors.oauthClientSecret",
+                    defaultMessage: "Client secret (if required)",
+                  })}
+                  type="password"
+                  autoComplete="off"
+                  value={clientSecret}
+                  disabled={isLockedByPolicy}
+                  onChange={(e) => {
+                    setClientSecret(e.target.value);
+                  }}
+                />
                 <Button
                   variant="primary"
-                  disabled={effectiveBotId.length === 0 || grantConnectorMutation.isPending}
-                  {...(isLockedByPolicy ? { policyLock: marketplaceLock } : {})}
+                  disabled={clientId.trim().length === 0 || oauthMutation.isPending}
                   onClick={() => {
-                    if (isLockedByPolicy || effectiveBotId.length === 0) {
-                      return;
+                    if (clientId.trim().length > 0) {
+                      oauthMutation.mutate({
+                        connector,
+                        clientId: clientId.trim(),
+                        clientSecret: clientSecret.trim(),
+                      });
                     }
-                    grantConnectorMutation.mutate({
-                      connector,
-                      botId: effectiveBotId,
-                      botName: matchedBot?.name ?? effectiveBotId,
-                    });
                   }}
                 >
-                  <Plug size={14} aria-hidden="true" />
-                  <FormattedMessage id="connectors.grantAccess" defaultMessage="Grant access" />
+                  <FormattedMessage id="connectors.oauthConnect" defaultMessage="Connect" />
                 </Button>
               </div>
-              {isLockedByPolicy ? <PolicyLockIndicator lock={marketplaceLock} /> : null}
             </section>
+          )}
 
-            {grants.length > 0 ? (
-              <section className="connector-dialog__section">
-                <h4>
-                  <FormattedMessage id="connectors.grantsTitle" defaultMessage="Connector grants" />
-                </h4>
-                {grants.map(({ grant, connectorId, botName }) => (
-                  <div key={grant.id} className="ui-switch-row">
-                    <div>
-                      <strong>{botName}</strong> ({grant.id})
-                      <p className="ui-field__hint">
-                        <FormattedMessage
-                          id="connectors.grantedToolsSummary"
-                          defaultMessage="Tools: {tools} • Granted at {timestamp}"
-                          values={{
-                            tools: grant.tools_allowed.join(", ") || "none",
-                            timestamp: formatExplicitTimestamp(
-                              grant.created_at,
-                              timeZone,
-                              intl.locale,
-                            ),
-                          }}
-                        />
-                      </p>
-                    </div>
-                    <Button
-                      variant="danger"
-                      size="sm"
-                      onClick={() => {
-                        setPendingRevocation({
-                          connectorRecordId: grant.install_id,
-                          connectorId,
-                          grantId: grant.id,
-                          botLabel: botName,
-                        });
-                      }}
-                    >
+          <section className="connector-dialog__section">
+            <h4>
+              <FormattedMessage id="connectors.accessHeading" defaultMessage="Give a bot access" />
+            </h4>
+            <div className="cluster">
+              {botOptions.length > 0 ? (
+                <Select
+                  label={intl.formatMessage({
+                    id: "connectors.targetBotLabel",
+                    defaultMessage: "Target bot",
+                  })}
+                  options={botOptions}
+                  value={selectedBotId || (botOptions[0]?.value ?? "")}
+                  disabled={isLockedByPolicy}
+                  onValueChange={setSelectedBotId}
+                />
+              ) : (
+                <Input
+                  label={intl.formatMessage({
+                    id: "connectors.targetBotIdLabel",
+                    defaultMessage: "Target bot ID",
+                  })}
+                  value={manualBotId}
+                  disabled={isLockedByPolicy}
+                  onChange={(e) => {
+                    setManualBotId(e.target.value);
+                  }}
+                  placeholder="UUID"
+                />
+              )}
+              <Button
+                variant="primary"
+                disabled={effectiveBotId.length === 0 || grantConnectorMutation.isPending}
+                {...(isLockedByPolicy ? { policyLock: marketplaceLock } : {})}
+                onClick={() => {
+                  if (isLockedByPolicy || effectiveBotId.length === 0) {
+                    return;
+                  }
+                  grantConnectorMutation.mutate({
+                    connector,
+                    botId: effectiveBotId,
+                    botName: matchedBot?.name ?? effectiveBotId,
+                  });
+                }}
+              >
+                <Plug size={14} aria-hidden="true" />
+                <FormattedMessage id="connectors.grantAccess" defaultMessage="Grant access" />
+              </Button>
+            </div>
+            {isLockedByPolicy ? <PolicyLockIndicator lock={marketplaceLock} /> : null}
+          </section>
+
+          {grants.length > 0 ? (
+            <section className="connector-dialog__section">
+              <h4>
+                <FormattedMessage id="connectors.grantsTitle" defaultMessage="Connector grants" />
+              </h4>
+              {grants.map(({ grant, connectorId, botName }) => (
+                <div key={grant.id} className="ui-switch-row">
+                  <div>
+                    <strong>{botName}</strong> ({grant.id})
+                    <p className="ui-field__hint">
                       <FormattedMessage
-                        id="connectors.revokeAccess"
-                        defaultMessage="Revoke access"
+                        id="connectors.grantedToolsSummary"
+                        defaultMessage="Tools: {tools} • Granted at {timestamp}"
+                        values={{
+                          tools: grant.tools_allowed.join(", ") || "none",
+                          timestamp: formatExplicitTimestamp(
+                            grant.created_at,
+                            timeZone,
+                            intl.locale,
+                          ),
+                        }}
                       />
-                    </Button>
+                    </p>
                   </div>
-                ))}
-              </section>
-            ) : null}
-          </DialogPrimitive.Content>
-        </DialogPrimitive.Portal>
-      </DialogPrimitive.Root>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => {
+                      setPendingRevocation({
+                        connectorRecordId: grant.install_id,
+                        connectorId,
+                        grantId: grant.id,
+                        botLabel: botName,
+                      });
+                    }}
+                  >
+                    <FormattedMessage id="connectors.revokeAccess" defaultMessage="Revoke access" />
+                  </Button>
+                </div>
+              ))}
+            </section>
+          ) : null}
+        </GlassDialogContent>
+      </GlassDialog>
     );
   };
 
   return (
-    <main className="stack connectors-page" aria-labelledby="connectors-page-title">
+    <section className="stack connectors-page" aria-labelledby="connectors-page-title">
       <header className="connectors-head">
         <h1 id="connectors-page-title">
           <FormattedMessage id="connectors.title" defaultMessage="Connect apps" />
@@ -897,6 +886,6 @@ export function ConnectorsView(): React.ReactElement {
           }
         }}
       />
-    </main>
+    </section>
   );
 }

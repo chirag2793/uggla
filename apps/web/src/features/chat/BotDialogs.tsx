@@ -2,10 +2,13 @@ import * as React from "react";
 import { ArtifactsView } from "../artifacts/ArtifactsView";
 import { MemoryView } from "../memory/MemoryView";
 import { SkillsView } from "../skills/SkillsView";
-import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
-import { X } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
+import {
+  GlassDialog,
+  GlassDialogContent,
+  GlassDialogTitle,
+} from "@/components/glassyui/glass-dialog";
 import { lookOf, type BotLook } from "../../avatars/botLook";
 import {
   Button,
@@ -86,7 +89,7 @@ function BotForm({ mode }: { readonly mode: "create" | "configure" }): React.Rea
   return (
     <form className="stack" onSubmit={(e) => void submit(e)}>
       <div className="bot-dialog__hero">
-        <BotAvatar name={name} config={{ avatar: look }} size={112} />
+        <BotAvatar name={name} config={{ avatar: look }} size={112} presence={false} />
         <svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true">
           <path d="M0 5 Q15 0 35 5 T70 5 T100 4 V10 H0Z" />
         </svg>
@@ -119,6 +122,7 @@ function BotForm({ mode }: { readonly mode: "create" | "configure" }): React.Rea
         </div>
       )}
       <Input
+        data-bot-name=""
         label={intl.formatMessage(
           editing
             ? { id: "bots.editNameLabel", defaultMessage: "Edit bot name" }
@@ -189,7 +193,7 @@ function BotForm({ mode }: { readonly mode: "create" | "configure" }): React.Rea
           defaultMessage="The avatar changes mood as your bot works."
         />
       </p>
-      <div className="cluster" style={{ justifyContent: "space-between" }}>
+      <div className="cluster bot-form__footer">
         {editing ? (
           <Button
             variant="danger"
@@ -202,7 +206,7 @@ function BotForm({ mode }: { readonly mode: "create" | "configure" }): React.Rea
         ) : (
           <span />
         )}
-        <div className="cluster">
+        <div className="cluster bot-form__actions">
           <Button
             variant="ghost"
             onClick={() => {
@@ -315,7 +319,7 @@ export function BotDialogs(): React.ReactElement {
 
   return (
     <>
-      <Dialog.Root
+      <GlassDialog
         open={formMode !== null}
         onOpenChange={(open) => {
           if (!open) {
@@ -323,86 +327,88 @@ export function BotDialogs(): React.ReactElement {
           }
         }}
       >
-        <Dialog.Portal>
-          <Dialog.Overlay className="ui-dialog-overlay" />
-          <Dialog.Content
-            className={formMode === "configure" ? "bot-panel" : "ui-dialog-content bot-dialog"}
-            aria-describedby={undefined}
-          >
-            <Dialog.Title className="ui-dialog-title">
-              {formMode === "configure" ? (
-                <FormattedMessage id="bots.configure" defaultMessage="Configure bot" />
-              ) : (
-                <FormattedMessage id="bots.create" defaultMessage="Create bot" />
-              )}
-            </Dialog.Title>
-            <Dialog.Close
-              className="icon-button bot-dialog__close"
-              aria-label={intl.formatMessage({ id: "common.close", defaultMessage: "Close" })}
-            >
-              <X size={18} aria-hidden="true" />
-            </Dialog.Close>
+        <GlassDialogContent
+          className={formMode === "configure" ? "bot-panel" : "ui-dialog-content bot-dialog"}
+          aria-describedby={undefined}
+          onOpenAutoFocus={(event) => {
+            // A new bot starts with its name, not with the first template.
+            const field = (event.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>(
+              "[data-bot-name]",
+            );
+            if (formMode === "create" && field) {
+              event.preventDefault();
+              field.focus();
+            }
+          }}
+          closeLabel={intl.formatMessage({ id: "common.close", defaultMessage: "Close" })}
+        >
+          <GlassDialogTitle className="ui-dialog-title">
             {formMode === "configure" ? (
-              <Tabs defaultValue="settings">
-                <TabsList>
-                  <TabsTrigger value="settings">
-                    <FormattedMessage id="bots.tabSettings" defaultMessage="Settings" />
-                  </TabsTrigger>
-                  <TabsTrigger value="coworker">Role & limits</TabsTrigger>
-                  <TabsTrigger value="threads">
-                    <FormattedMessage id="bots.tabThreads" defaultMessage="Threads" />
-                  </TabsTrigger>
-                  <TabsTrigger value="pages">
-                    <FormattedMessage id="bots.tabPages" defaultMessage="Pages" />
-                  </TabsTrigger>
-                  <TabsTrigger value="folders">
-                    <FormattedMessage id="bots.tabFolders" defaultMessage="Folders" />
-                  </TabsTrigger>
-                  <TabsTrigger value="memory">
-                    <FormattedMessage id="bots.tabMemory" defaultMessage="Memory" />
-                  </TabsTrigger>
-                  <TabsTrigger value="skills">
-                    <FormattedMessage id="bots.tabSkills" defaultMessage="Skills" />
-                  </TabsTrigger>
-                  <TabsTrigger value="files">
-                    <FormattedMessage id="bots.tabFiles" defaultMessage="Files" />
-                  </TabsTrigger>
-                </TabsList>
-                <TabsContent value="settings">
-                  <BotForm mode="configure" />
-                </TabsContent>
-                <TabsContent value="coworker">
-                  {selectedBot ? <CoworkerTab botId={selectedBot.id} /> : null}
-                </TabsContent>
-                <TabsContent value="threads">
-                  <ThreadsTab
-                    onOpen={() => {
-                      setDialog(null);
-                    }}
-                  />
-                </TabsContent>
-                <TabsContent value="pages">
-                  <PagesTab />
-                </TabsContent>
-                <TabsContent value="folders">
-                  {selectedBot ? <FoldersTab botId={selectedBot.id} /> : null}
-                </TabsContent>
-                <TabsContent value="memory">
-                  {selectedBot ? <MemoryView bot={selectedBot} /> : null}
-                </TabsContent>
-                <TabsContent value="skills">
-                  {selectedBot ? <SkillsView bot={selectedBot} /> : null}
-                </TabsContent>
-                <TabsContent value="files">
-                  {selectedBot ? <ArtifactsView bot={selectedBot} /> : null}
-                </TabsContent>
-              </Tabs>
-            ) : formMode ? (
-              <BotForm mode={formMode} />
-            ) : null}
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+              <FormattedMessage id="bots.configure" defaultMessage="Configure bot" />
+            ) : (
+              <FormattedMessage id="bots.create" defaultMessage="Create bot" />
+            )}
+          </GlassDialogTitle>
+          {formMode === "configure" ? (
+            <Tabs defaultValue="settings">
+              <TabsList>
+                <TabsTrigger value="settings">
+                  <FormattedMessage id="bots.tabSettings" defaultMessage="Settings" />
+                </TabsTrigger>
+                <TabsTrigger value="coworker">Role & limits</TabsTrigger>
+                <TabsTrigger value="threads">
+                  <FormattedMessage id="bots.tabThreads" defaultMessage="Threads" />
+                </TabsTrigger>
+                <TabsTrigger value="pages">
+                  <FormattedMessage id="bots.tabPages" defaultMessage="Pages" />
+                </TabsTrigger>
+                <TabsTrigger value="folders">
+                  <FormattedMessage id="bots.tabFolders" defaultMessage="Folders" />
+                </TabsTrigger>
+                <TabsTrigger value="memory">
+                  <FormattedMessage id="bots.tabMemory" defaultMessage="Memory" />
+                </TabsTrigger>
+                <TabsTrigger value="skills">
+                  <FormattedMessage id="bots.tabSkills" defaultMessage="Skills" />
+                </TabsTrigger>
+                <TabsTrigger value="files">
+                  <FormattedMessage id="bots.tabFiles" defaultMessage="Files" />
+                </TabsTrigger>
+              </TabsList>
+              <TabsContent value="settings">
+                <BotForm mode="configure" />
+              </TabsContent>
+              <TabsContent value="coworker">
+                {selectedBot ? <CoworkerTab botId={selectedBot.id} /> : null}
+              </TabsContent>
+              <TabsContent value="threads">
+                <ThreadsTab
+                  onOpen={() => {
+                    setDialog(null);
+                  }}
+                />
+              </TabsContent>
+              <TabsContent value="pages">
+                <PagesTab />
+              </TabsContent>
+              <TabsContent value="folders">
+                {selectedBot ? <FoldersTab botId={selectedBot.id} /> : null}
+              </TabsContent>
+              <TabsContent value="memory">
+                {selectedBot ? <MemoryView bot={selectedBot} /> : null}
+              </TabsContent>
+              <TabsContent value="skills">
+                {selectedBot ? <SkillsView bot={selectedBot} /> : null}
+              </TabsContent>
+              <TabsContent value="files">
+                {selectedBot ? <ArtifactsView bot={selectedBot} /> : null}
+              </TabsContent>
+            </Tabs>
+          ) : formMode ? (
+            <BotForm mode={formMode} />
+          ) : null}
+        </GlassDialogContent>
+      </GlassDialog>
 
       <ConfirmDialog
         open={dialog === "delete"}

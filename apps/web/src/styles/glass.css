@@ -1,0 +1,641 @@
+/* ------------------------------------------------------------------------------------------
+ * Glassy UI in Uggla.
+ *
+ * 1. Every theme: Glassy UI's --lg-* tokens point at the theme tokens, so its components use
+ *    the Uggla palette, type and focus ring. In the legacy themes (light, dark, high contrast)
+ *    the provider also turns on reduce-transparency, so the components draw as solid surfaces.
+ * 2. The glass themes (glass-light, glass-dark): a soft brand gradient behind the app and
+ *    translucent panes over it. Backdrop blur is kept to the few large, mostly still regions
+ *    (sidebar, chat header, composer, dialogs); cards and lists are translucent without blur,
+ *    and the bot's computer (the live desktop stream) is always solid with no blur on it or
+ *    over it.
+ * 3. Reduced transparency (the system setting or Glassy UI's own switch) makes every pane
+ *    solid. Reduced motion is handled by tokens.css and liquid.css.
+ *
+ * Colours live in tokens.css; this file only points at variables.
+ * ------------------------------------------------------------------------------------------ */
+
+:root {
+  --lg-bg: var(--bg-canvas);
+  --lg-foreground: var(--text-primary);
+  --lg-muted-foreground: var(--text-secondary);
+  --lg-border: var(--border-default);
+  --lg-accent: var(--accent-primary);
+  --lg-accent-foreground: var(--accent-primary-text);
+  --lg-prominent-fill: var(--accent-primary);
+  --lg-switch-on: var(--accent-primary);
+  --lg-focus-ring: var(--focus-ring-color);
+  --lg-invalid: var(--status-danger-border);
+  --lg-radius-md: var(--radius-lg);
+  --lg-radius-lg: calc(var(--radius-lg) * 1.5);
+}
+
+/* Legacy themes: solid surfaces from the theme's own tokens. */
+:root:not([data-theme^="glass"]) {
+  --lg-opaque-surface: var(--bg-elevated);
+  --lg-overlay-surface: var(--bg-elevated);
+  --lg-control-surface: var(--bg-surface);
+  --lg-control-surface-hover: var(--bg-subtle);
+  --lg-track: var(--border-default);
+  --lg-panel: var(--bg-surface);
+}
+
+/* Uggla's primary action is a solid fill in every theme. Prominent glass tints whatever lies
+   behind it, which cannot promise the accent colour or its contrast. */
+.lg-button--prominent > .lg-button__layers > .lg-button__distortion,
+.lg-button--prominent:not(:disabled, [aria-disabled="true"]):hover
+  > .lg-button__layers
+  > .lg-button__distortion {
+  background: var(--lg-prominent-fill);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Glass themes                                                                               */
+/* ------------------------------------------------------------------------------------------ */
+
+[data-theme^="glass"] {
+  --bg-surface: var(--glass-pane-strong);
+  --lg-opaque-surface: var(--glass-pane-solid);
+  --lg-prominent-shade: var(--glass-prominent-shade);
+  --lg-prominent-glow: var(--glass-prominent-glow);
+}
+
+[data-theme^="glass"] body {
+  min-height: 100dvh;
+  background: var(--glass-scene) fixed;
+  background-color: var(--glass-scene-solid);
+}
+
+[data-theme^="glass"] .app-main {
+  background-color: transparent;
+}
+
+/* Large, mostly still regions: frosted glass. */
+/* The chat header is not in this list: its title and actions are already small frosted chips
+   (chat-surface.css). Frosting the whole header paints a square slab over the rounded chat pane. */
+[data-theme^="glass"] :is(.app-nav, .composer, .ui-dialog-content:not(.lg-glass-surface)) {
+  background-color: var(--glass-pane);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    var(--glass-shadow);
+}
+
+[data-theme^="glass"] .app-nav {
+  border-inline-end-color: var(--glass-line);
+}
+
+[data-theme^="glass"] .chat-main > .chat-head {
+  background-color: transparent;
+  border: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+[data-theme^="glass"] .composer {
+  border-color: var(--glass-edge);
+}
+
+/* The active sidebar link carries the brand's amber as a thin marker. */
+[data-theme^="glass"] .app-nav__link[aria-current="page"] {
+  box-shadow: inset 3px 0 0 var(--glass-highlight);
+}
+
+/* Cards, approval cards and rows: translucent, no blur (there can be many of them). Glassy
+   UI's card frosts on its ::before layer; here that layer is the tested pane colour instead. */
+[data-theme^="glass"] .lg-glass-surface.ui-card::before {
+  background: var(--glass-pane-strong);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+[data-theme^="glass"] .lg-glass-surface.ui-card {
+  border: 1px solid var(--glass-line);
+}
+
+[data-theme^="glass"]
+  :is(.ui-card:not(.lg-glass-surface), .bot-card, .turn__card, .chat-approval, .computer-card) {
+  background-color: var(--glass-pane-strong);
+  border-color: var(--glass-line);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    var(--glass-shadow);
+}
+
+/* The bot's computer and its live desktop stream: solid, and nothing blurs on or over it. */
+[data-theme^="glass"]
+  :is(.chat-computer, .chat-computer *, [class^="liveview"], [class*=" liveview"]) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+[data-theme^="glass"] .chat-computer {
+  background-color: var(--glass-pane-solid);
+}
+
+/* Long scrolling lists stay free of backdrop blur. */
+[data-theme^="glass"] :is(.chat-timeline, .conversation-timeline, .app-nav__list) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Sign-in: the same gradient, with the card as one pane of frosted glass. */
+[data-theme^="glass"] .signin {
+  background: var(--glass-scene) fixed;
+  background-color: var(--glass-scene-solid);
+}
+
+[data-theme^="glass"] .signin__frame {
+  border-color: var(--glass-edge);
+  background: var(--glass-pane-strong);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    var(--glass-shadow);
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Reduced transparency: every pane is solid.                                                 */
+/* ------------------------------------------------------------------------------------------ */
+
+:root[data-theme^="glass"][data-lg-reduce-transparency="1"] {
+  --bg-surface: var(--glass-pane-solid);
+  --glass-pane: var(--glass-pane-solid);
+  --glass-pane-strong: var(--glass-pane-solid);
+  --nav-bg: var(--glass-pane-solid);
+}
+
+:root[data-theme^="glass"][data-lg-reduce-transparency="1"] :is(body, .signin) {
+  background: var(--glass-scene-solid);
+}
+
+:root[data-theme^="glass"][data-lg-reduce-transparency="1"] * {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-theme^="glass"] {
+    --bg-surface: var(--glass-pane-solid);
+    --glass-pane: var(--glass-pane-solid);
+    --glass-pane-strong: var(--glass-pane-solid);
+    --nav-bg: var(--glass-pane-solid);
+  }
+
+  :root[data-theme^="glass"] :is(body, .signin) {
+    background: var(--glass-scene-solid);
+  }
+
+  :root[data-theme^="glass"] * {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+/* Forced colours (Windows high contrast): the system draws the surfaces. */
+@media (forced-colors: active) {
+  [data-theme^="glass"] body {
+    background: Canvas;
+  }
+
+  [data-theme^="glass"] * {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Glassy UI components in the opaque themes                                                  */
+/* ------------------------------------------------------------------------------------------ */
+
+/* The opaque themes keep Uggla's own component styles (tokens/components.css). Those draw the
+   whole control, so Glassy UI's decorative layers stay hidden there. */
+:root:not([data-theme^="glass"]) :is(.lg-button__layers, .lg-noise) {
+  display: none;
+}
+
+:root:not([data-theme^="glass"])
+  .lg-glass-surface:is(.ui-card, .ui-dialog-content, .ui-tooltip-content)::before,
+:root:not([data-theme^="glass"])
+  .lg-glass-surface:is(.ui-card, .ui-dialog-content, .ui-tooltip-content)::after {
+  display: none;
+}
+
+/* A tooltip is inverted: without its own fill the light text sits on the pane's white. These
+   themes ask Glassy UI for less transparency, which fills the pane with its opaque colour. */
+:root:not([data-theme^="glass"]) .lg-glass-surface.ui-tooltip-content {
+  --lg-opaque-surface: var(--text-primary);
+  background: var(--text-primary);
+}
+
+/* Glassy UI clips its panes; Uggla's cards hold focus rings and menus that must not be cut. */
+:root:not([data-theme^="glass"]) .lg-glass-surface.ui-card {
+  overflow: visible;
+  contain: none;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Dialogs. Glassy centres with `translate`; Uggla centres with `transform`. One of those is
+   enough. Sheets and the command palette place themselves, so their centring is cleared.
+   ------------------------------------------------------------------------------------------ */
+
+.lg-dialog-overlay.lg-dialog-overlay {
+  z-index: var(--z-overlay);
+}
+
+.lg-dialog-content.lg-dialog-content {
+  z-index: var(--z-modal);
+}
+
+.lg-dialog-content.ui-dialog-content {
+  transform: none;
+}
+
+.lg-dialog-content:is(.conversation-panel, .connector-dialog, .bot-dialog, .task-dialog) {
+  max-width: none;
+}
+
+/* `max-width: none` above lifts Glassy's cap, so every one of these needs its own width. */
+.lg-dialog-content:is(.bot-dialog, .task-dialog) {
+  width: min(calc(100vw - 2rem), 32rem);
+}
+
+.lg-dialog-content.conversation-panel {
+  width: min(42rem, 94vw);
+}
+
+.lg-dialog-content.connector-dialog {
+  width: min(calc(100vw - 2rem), 40rem);
+}
+
+.lg-dialog-content.bot-dialog:has(.skill-form) {
+  width: min(calc(100vw - 2rem), 52rem);
+}
+
+.lg-dialog-content:is(
+    .bot-panel,
+    .file-drawer,
+    .palette,
+    .bot-dialog,
+    .task-dialog,
+    .connector-dialog,
+    .conversation-panel
+  )
+  > :is(.ui-dialog-title, .ui-dialog-header, .connector-dialog__head) {
+  padding-inline-end: 2.75rem;
+}
+
+/* The drawers scroll. Glassy's decorative layers are one screen tall and scroll with the content,
+   leaving an outline across the middle; the drawer's own tint and frost stay put. */
+.lg-dialog-content:is(.bot-panel, .file-drawer)::before,
+.lg-dialog-content:is(.bot-panel, .file-drawer)::after {
+  display: none;
+}
+
+/* Configure bot has eight tabs: two rows of four, not one row of overlapping names. */
+.bot-panel .ui-tabs-list.lg-tabs-list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  flex: none;
+  padding: 0.25rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--lg-radius-md);
+  box-shadow: none;
+}
+
+/* The one bar that slides under a row of tabs cannot follow a second row. */
+.bot-panel .ui-tabs-list.lg-tabs-list::before,
+.bot-panel .ui-tabs-list.lg-tabs-list::after {
+  display: none;
+}
+
+.bot-panel .ui-tabs-trigger.lg-tabs-trigger {
+  min-height: var(--touch-target-min);
+  padding: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-md);
+  text-align: center;
+}
+
+/* The selected tab is a filled chip in place of the moving bubble, which all but vanishes on a
+   light drawer. */
+.bot-panel .lg-tabs-indicator {
+  display: none;
+}
+
+.bot-panel .ui-tabs-trigger.lg-tabs-trigger[data-state="active"] {
+  background: var(--accent-subtle);
+  color: var(--accent-subtle-text);
+  font-weight: var(--font-semibold);
+  box-shadow: inset 0 0 0 1px var(--border-default);
+}
+
+/* The drawer is already a surface. A card inside it only narrows what it holds. */
+.bot-panel .ui-tabs-content.lg-tabs-content {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  contain: none;
+}
+
+.bot-panel .ui-tabs-content.lg-tabs-content::before,
+.bot-panel .ui-tabs-content.lg-tabs-content::after {
+  display: none;
+}
+
+/* A file that brings its own Close keeps that one; the missing-file state keeps Glassy's. */
+.lg-dialog-content.file-drawer:has(.file-panel__head) > button {
+  display: none;
+}
+
+.lg-dialog-content:is(.bot-panel, .file-drawer) {
+  translate: none;
+  top: 0;
+  bottom: 0;
+  left: auto;
+  max-width: none;
+  max-height: none;
+  height: auto;
+  inset-inline-end: 0;
+  --lg-pop-x: 1rem;
+  --lg-pop-y: 0;
+}
+
+.lg-dialog-content.bot-panel {
+  width: min(100vw, 28rem);
+}
+
+.lg-dialog-content.file-drawer {
+  width: min(30rem, 100vw);
+}
+
+.lg-dialog-content.palette {
+  top: 18%;
+  left: 50%;
+  translate: -50% 0;
+  transform: none;
+  width: min(calc(100vw - 2rem), 34rem);
+  max-width: none;
+  padding-inline-end: 3.25rem;
+  --lg-pop-x: -50%;
+  --lg-pop-y: 0.5rem;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Owl avatars sit in GlassAvatar. The circle crop and initials wash are for photos; an owl
+   keeps its own silhouette. Presence dots are a glass-theme detail.
+   ------------------------------------------------------------------------------------------ */
+
+.bot-avatar.lg-avatar > .lg-avatar-face,
+.bot-avatar.lg-avatar > .lg-avatar-face > .lg-avatar-fallback {
+  overflow: visible;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  text-shadow: none;
+}
+
+.chat-head__avatars.lg-avatar-group > .bot-avatar.lg-avatar:not(:last-child) > .lg-avatar-face {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.bot-avatar.lg-avatar > .lg-avatar-face::after {
+  content: none;
+}
+
+.bot-avatar .ug-avatar,
+.bot-avatar .ug-avatar > svg {
+  width: 100%;
+  height: 100%;
+}
+
+.chat-head__avatars.lg-avatar-group > .bot-avatar.lg-avatar + .bot-avatar.lg-avatar {
+  margin-inline-start: -8px;
+}
+
+:root:not([data-theme^="glass"]) .bot-avatar > .lg-avatar-status {
+  display: none;
+}
+
+/* Nor the notch cut out of the owl to make room for that dot. */
+:root:not([data-theme^="glass"]) .bot-avatar.lg-avatar > .lg-avatar-face {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Glass themes: the shell floats as panes on the brand gradient.                            */
+/* ------------------------------------------------------------------------------------------ */
+
+[data-theme^="glass"] .ui-button--primary.lg-button--prominent {
+  --lg-ink: var(--glass-amber-ink);
+  color: var(--glass-amber-ink);
+}
+
+[data-theme^="glass"]
+  .ui-button--primary.lg-button--prominent
+  > .lg-button__layers
+  > .lg-button__distortion,
+[data-theme^="glass"]
+  .ui-button--primary.lg-button--prominent:not(:disabled, [aria-disabled="true"]):hover
+  > .lg-button__layers
+  > .lg-button__distortion {
+  background: var(--glass-amber-fill);
+}
+
+[data-theme^="glass"] .ui-button--danger.lg-button--prominent {
+  --lg-ink: var(--danger-solid-text);
+  color: var(--danger-solid-text);
+}
+
+[data-theme^="glass"]
+  .ui-button--danger.lg-button--prominent
+  > .lg-button__layers
+  > .lg-button__distortion,
+[data-theme^="glass"]
+  .ui-button--danger.lg-button--prominent:not(:disabled, [aria-disabled="true"]):hover
+  > .lg-button__layers
+  > .lg-button__distortion {
+  background: var(--danger-solid);
+}
+
+@media (min-width: 48rem) {
+  [data-theme^="glass"] .app-shell:not(.app-shell--signed-out) {
+    gap: 0.75rem;
+    padding: 0.75rem;
+  }
+
+  [data-theme^="glass"] .app-nav {
+    border: 1px solid var(--glass-line);
+    border-radius: var(--lg-radius-lg);
+    /* The frost makes the sidebar its own layer, so without a z-index the chat pane, which comes
+       after it, paints over the folded sidebar's pop-out menu and names. */
+    z-index: var(--z-sticky);
+  }
+}
+
+[data-theme^="glass"] .side-action {
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--glass-amber-fill);
+  color: var(--glass-amber-ink);
+  font-weight: var(--font-semibold);
+}
+
+[data-theme^="glass"] .side-action:hover {
+  background: var(--glass-amber-fill);
+  color: var(--glass-amber-ink);
+}
+
+[data-theme^="glass"] .side-section {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+[data-theme^="glass"] :is(.side-chat[aria-current="true"], .app-nav__link[aria-current="page"]) {
+  background: color-mix(in srgb, var(--glass-highlight) 22%, transparent);
+}
+
+[data-theme^="glass"] .chat-main {
+  border: 1px solid var(--glass-line);
+  border-radius: var(--lg-radius-lg);
+  background-color: var(--glass-pane);
+}
+
+[data-theme^="glass"] .chat-day {
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+[data-theme^="glass"] .turn--user .turn__body {
+  border: 1px solid var(--glass-line);
+  background-color: var(--glass-user-bubble);
+  color: var(--text-primary);
+}
+
+[data-theme^="glass"] .chat-approval {
+  background-color: var(--glass-pane-strong);
+  border-color: var(--glass-line);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    var(--glass-shadow);
+}
+
+[data-theme^="glass"] .composer .round-button:not(.round-button--quiet) {
+  background-color: var(--accent-primary);
+  color: var(--accent-primary-text);
+}
+
+[data-theme^="glass"] .chat-computer {
+  border: 1px solid var(--glass-line);
+  border-radius: var(--lg-radius-lg);
+}
+
+@media (min-width: 70rem) {
+  [data-theme^="glass"] .chat[data-computer="open"] {
+    gap: 0.75rem;
+    padding-inline-end: 0.75rem;
+  }
+
+  [data-theme^="glass"] .chat-computer {
+    margin-block: 0.75rem;
+  }
+}
+
+[data-theme^="glass"] :is(.settings__nav, .work-page__section, .tasks__list, .connectors-section) {
+  border: 1px solid var(--glass-line);
+  border-radius: var(--lg-radius-lg);
+  background-color: var(--glass-pane-strong);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+
+[data-theme^="glass"] .settings__nav,
+[data-theme^="glass"] .tasks__list,
+[data-theme^="glass"] .work-page__section,
+[data-theme^="glass"] .connectors-section {
+  padding: var(--space-3);
+}
+
+/* The selected section sits on an opaque tint. A translucent wash let the page show through
+   and dropped the label under 4.5:1. */
+[data-theme^="glass"] .settings__nav-item {
+  color: var(--text-secondary);
+}
+
+[data-theme^="glass"] .settings__nav-item[aria-current="page"],
+[data-theme^="glass"] .settings__nav-item:hover {
+  background-color: color-mix(in srgb, var(--glass-highlight) 24%, var(--glass-pane-solid));
+  color: var(--text-primary);
+}
+
+[data-theme^="glass"] .tasks__item {
+  border-radius: var(--radius-md);
+}
+
+[data-theme^="glass"] .tasks__item:hover {
+  background-color: color-mix(in srgb, var(--glass-highlight) 12%, transparent);
+}
+
+[data-theme^="glass"] .signin__frame {
+  border-radius: var(--lg-radius-lg);
+}
+
+/* The live desktop stays solid. Repeated here so a later pane rule cannot frost it. */
+[data-theme^="glass"]
+  :is(.chat-computer, .chat-computer *, [class^="liveview"], [class*=" liveview"]) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* A disabled action loses its fill as well as its label, or it still reads as ready to press. */
+[data-theme^="glass"]
+  .lg-button--prominent:is(:disabled, [aria-disabled="true"])
+  > .lg-button__layers {
+  opacity: var(--lg-disabled-opacity);
+}
+
+/* The selected tab is a filled chip: the moving bubble is nearly invisible on light glass. */
+[data-theme^="glass"] .lg-tabs-indicator {
+  display: none;
+}
+
+[data-theme^="glass"] .ui-tabs-trigger.lg-tabs-trigger[data-state="active"] {
+  background: var(--accent-subtle);
+  color: var(--accent-subtle-text);
+  font-weight: var(--font-semibold);
+  box-shadow: inset 0 0 0 1px var(--border-default);
+}
+
+/* The header's pills float apart on glass, so messages would show between them: the
+   conversation starts below the header instead of scrolling under it. */
+[data-theme^="glass"] .chat-head + .chat-timeline {
+  margin-top: 0;
+  padding-top: 0;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    var(--palette-black) 1rem,
+    var(--palette-black) calc(100% - 1.5rem),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    var(--palette-black) 1rem,
+    var(--palette-black) calc(100% - 1.5rem),
+    transparent
+  );
+}

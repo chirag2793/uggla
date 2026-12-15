@@ -3,7 +3,7 @@ import { Eye, EyeOff, KeyRound, ShieldCheck } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { ApiError } from "../../api/client";
 import type { ModelSettingsView } from "../../api/types";
-import { Badge, Banner, Button, Card, Input, Select } from "../../components/ui";
+import { Badge, Banner, Button, Card, Input, Select, Tooltip } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
 
@@ -332,24 +332,31 @@ export function ModelKeyCard({ onChanged }: ModelKeyCardProps): React.ReactEleme
               setKey(event.target.value);
             }}
           />
-          <button
-            type="button"
-            className="login__reveal"
-            aria-pressed={reveal}
-            aria-label={intl.formatMessage({
+          <Tooltip
+            content={intl.formatMessage({
               id: "auth.revealToken",
               defaultMessage: "Show what I typed",
             })}
-            onClick={() => {
-              setReveal((prev) => !prev);
-            }}
           >
-            {reveal ? (
-              <EyeOff size={16} aria-hidden="true" />
-            ) : (
-              <Eye size={16} aria-hidden="true" />
-            )}
-          </button>
+            <button
+              type="button"
+              className="login__reveal"
+              aria-pressed={reveal}
+              aria-label={intl.formatMessage({
+                id: "auth.revealToken",
+                defaultMessage: "Show what I typed",
+              })}
+              onClick={() => {
+                setReveal((prev) => !prev);
+              }}
+            >
+              {reveal ? (
+                <EyeOff size={16} aria-hidden="true" />
+              ) : (
+                <Eye size={16} aria-hidden="true" />
+              )}
+            </button>
+          </Tooltip>
         </div>
         <div className="cluster">
           <Button type="submit" variant="primary" disabled={busy}>

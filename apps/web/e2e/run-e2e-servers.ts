@@ -1755,6 +1755,18 @@ async function handleApiRequest(
     }
   }
 
+  const deleteSessionMatch = /^\/v1\/sessions\/([^/]+)$/.exec(pathname);
+  if (deleteSessionMatch && method === "DELETE") {
+    const sessionId = decodeURIComponent(deleteSessionMatch[1] ?? "");
+    if (!state.chatSessions.delete(sessionId)) {
+      sendError(res, 404, "Session not found", "NOT_FOUND");
+      return true;
+    }
+    state.messagesBySession.delete(sessionId);
+    sendNoContent(res, 204);
+    return true;
+  }
+
   const botSessionsMatch = /^\/v1\/bots\/([^/]+)\/sessions$/.exec(pathname);
   if (botSessionsMatch) {
     const botId = decodeURIComponent(botSessionsMatch[1] ?? "");
@@ -2115,6 +2127,16 @@ async function handleApiRequest(
   // Routines
   if (pathname === "/v1/routines" && method === "GET") {
     sendJson(res, 200, Array.from(state.routines.values()));
+    return true;
+  }
+
+  const deleteRoutineMatch = /^\/v1\/routines\/([^/]+)$/.exec(pathname);
+  if (deleteRoutineMatch && method === "DELETE") {
+    if (!state.routines.delete(deleteRoutineMatch[1] ?? "")) {
+      sendError(res, 404, "Routine not found", "NOT_FOUND");
+      return true;
+    }
+    sendNoContent(res, 204);
     return true;
   }
 

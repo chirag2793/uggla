@@ -1,10 +1,17 @@
+import { fileURLToPath, URL } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 
 const apiTarget = process.env.UGGLA_API_URL ?? "http://127.0.0.1:8081";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: {
+      "@": fileURLToPath(new URL("./src", import.meta.url)),
+    },
+  },
   build: {
     outDir: "dist",
     sourcemap: true,
@@ -19,7 +26,8 @@ export default defineConfig({
         changeOrigin: true,
         ws: true,
       },
-      "/auth": {
+      // With the slash: "/auth" on its own is a page of this app, not an API call.
+      "^/auth/": {
         target: apiTarget,
         changeOrigin: true,
       },

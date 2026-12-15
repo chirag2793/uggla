@@ -145,12 +145,19 @@ export function SettingsView(): React.ReactElement {
   const themeOptions: readonly SelectOption[] = React.useMemo(
     () =>
       THEMES.map((id: ThemeName) => {
-        const label =
-          id === "light"
-            ? intl.formatMessage({ id: "common.themeLight" })
-            : id === "dark"
-              ? intl.formatMessage({ id: "common.themeDark" })
-              : intl.formatMessage({ id: "common.themeHighContrast" });
+        const label = {
+          light: intl.formatMessage({ id: "common.themeLight" }),
+          dark: intl.formatMessage({ id: "common.themeDark" }),
+          "high-contrast": intl.formatMessage({ id: "common.themeHighContrast" }),
+          "glass-light": intl.formatMessage({
+            id: "common.themeGlassLight",
+            defaultMessage: "Glass light theme",
+          }),
+          "glass-dark": intl.formatMessage({
+            id: "common.themeGlassDark",
+            defaultMessage: "Glass dark theme",
+          }),
+        }[id];
         return { value: id, label };
       }),
     [intl],

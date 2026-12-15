@@ -1,6 +1,8 @@
 import * as React from "react";
+import { ConfirmDialog, Tooltip } from "../../components/ui";
 import { ChevronDown, ChevronRight, Plus, Settings, SquarePen, Trash2, Users } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
+import type { SessionRecord } from "../../api/types";
 import { useBusyBotIds } from "../../state/busyBots";
 import { BotAvatar } from "./BotAvatar";
 import { NewGroupDialog } from "./NewGroupDialog";
@@ -21,8 +23,12 @@ export function ConversationList({ onOpen }: { readonly onOpen?: () => void }): 
     setDialog,
     groups,
     removeGroup,
+    removeSession,
   } = useWorkspace();
   const [groupOpen, setGroupOpen] = React.useState(false);
+  // The conversation waiting for a yes to being deleted.
+  const [deleting, setDeleting] = React.useState<SessionRecord | null>(null);
+  const [deletingBusy, setDeletingBusy] = React.useState(false);
   const busyBotIds = useBusyBotIds();
   const [query, setQuery] = React.useState("");
   // Bots whose chat list is folded away; clicking the open bot again folds or unfolds it.
@@ -76,17 +82,18 @@ export function ConversationList({ onOpen }: { readonly onOpen?: () => void }): 
         <span aria-hidden="true">
           <FormattedMessage id="chat.messages" defaultMessage="Messages" />
         </span>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={intl.formatMessage({ id: "bots.create", defaultMessage: "Create bot" })}
-          title={intl.formatMessage({ id: "bots.create", defaultMessage: "Create bot" })}
-          onClick={() => {
-            setDialog("create");
-          }}
-        >
-          <Plus size={18} aria-hidden="true" />
-        </button>
+        <Tooltip content={intl.formatMessage({ id: "bots.create", defaultMessage: "Create bot" })}>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={intl.formatMessage({ id: "bots.create", defaultMessage: "Create bot" })}
+            onClick={() => {
+              setDialog("create");
+            }}
+          >
+            <Plus size={18} aria-hidden="true" />
+          </button>
+        </Tooltip>
       </div>
 
       {!loading && bots.length === 0 ? (
@@ -170,52 +177,85 @@ export function ConversationList({ onOpen }: { readonly onOpen?: () => void }): 
                     )
                   ) : null}
                 </button>
-                <button
-                  type="button"
-                  className="icon-button side-bot__delete side-bot__settings"
-                  aria-label={intl.formatMessage(
+                <Tooltip
+                  content={intl.formatMessage(
                     { id: "bots.settingsNamed", defaultMessage: "Settings for {botName}" },
                     { botName: bot.name },
                   )}
-                  onClick={() => {
-                    selectBot(bot.id);
-                    setDialog("configure");
-                  }}
                 >
-                  <Settings size={16} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="icon-button side-bot__delete"
-                  aria-label={intl.formatMessage(
+                  <button
+                    type="button"
+                    className="icon-button side-bot__delete side-bot__settings"
+                    aria-label={intl.formatMessage(
+                      { id: "bots.settingsNamed", defaultMessage: "Settings for {botName}" },
+                      { botName: bot.name },
+                    )}
+                    onClick={() => {
+                      selectBot(bot.id);
+                      setDialog("configure");
+                    }}
+                  >
+                    <Settings size={16} aria-hidden="true" />
+                  </button>
+                </Tooltip>
+                <Tooltip
+                  content={intl.formatMessage(
                     { id: "bots.deleteNamed", defaultMessage: "Delete {botName}" },
                     { botName: bot.name },
                   )}
-                  onClick={() => {
-                    selectBot(bot.id);
-                    setDialog("delete");
-                  }}
                 >
-                  <Trash2 size={16} aria-hidden="true" />
-                </button>
+                  <button
+                    type="button"
+                    className="icon-button side-bot__delete"
+                    aria-label={intl.formatMessage(
+                      { id: "bots.deleteNamed", defaultMessage: "Delete {botName}" },
+                      { botName: bot.name },
+                    )}
+                    onClick={() => {
+                      selectBot(bot.id);
+                      setDialog("delete");
+                    }}
+                  >
+                    <Trash2 size={16} aria-hidden="true" />
+                  </button>
+                </Tooltip>
               </div>
               {nested.length > 0 ? (
                 <ul className="side-sessions">
-                  {nested.map((session) => (
-                    <li key={session.id}>
-                      <button
-                        type="button"
-                        className="side-chat"
-                        aria-current={session.id === selectedSession?.id ? "true" : undefined}
-                        onClick={() => {
-                          selectSession(session);
-                          onOpen?.();
-                        }}
-                      >
-                        <span className="side-chat__title">{session.title ?? untitled}</span>
-                      </button>
-                    </li>
-                  ))}
+                  {nested.map((session) => {
+                    const sessionName = session.title ?? untitled;
+                    const deleteLabel = intl.formatMessage(
+                      { id: "chat.deleteNamed", defaultMessage: "Delete chat {name}" },
+                      { name: sessionName },
+                    );
+                    return (
+                      <li key={session.id} className="side-bot">
+                        <button
+                          type="button"
+                          className="side-chat"
+                          aria-current={session.id === selectedSession?.id ? "true" : undefined}
+                          onClick={() => {
+                            selectSession(session);
+                            onOpen?.();
+                          }}
+                        >
+                          <span className="side-chat__title">{sessionName}</span>
+                        </button>
+                        <Tooltip content={deleteLabel}>
+                          <button
+                            type="button"
+                            className="icon-button side-bot__delete"
+                            aria-label={deleteLabel}
+                            onClick={() => {
+                              setDeleting(session);
+                            }}
+                          >
+                            <Trash2 size={14} aria-hidden="true" />
+                          </button>
+                        </Tooltip>
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : null}
             </li>
@@ -227,18 +267,19 @@ export function ConversationList({ onOpen }: { readonly onOpen?: () => void }): 
         <span aria-hidden="true">
           <FormattedMessage id="groups.title" defaultMessage="Groups" />
         </span>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={intl.formatMessage({ id: "groups.new", defaultMessage: "New group" })}
-          title={intl.formatMessage({ id: "groups.new", defaultMessage: "New group" })}
-          disabled={bots.length < 2}
-          onClick={() => {
-            setGroupOpen(true);
-          }}
-        >
-          <Plus size={18} aria-hidden="true" />
-        </button>
+        <Tooltip content={intl.formatMessage({ id: "groups.new", defaultMessage: "New group" })}>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={intl.formatMessage({ id: "groups.new", defaultMessage: "New group" })}
+            disabled={bots.length < 2}
+            onClick={() => {
+              setGroupOpen(true);
+            }}
+          >
+            <Plus size={18} aria-hidden="true" />
+          </button>
+        </Tooltip>
       </div>
       {groups.length > 0 ? (
         <ul
@@ -276,24 +317,63 @@ export function ConversationList({ onOpen }: { readonly onOpen?: () => void }): 
                     </span>
                   </span>
                 </button>
-                <button
-                  type="button"
-                  className="icon-button side-bot__delete"
-                  aria-label={intl.formatMessage(
+                <Tooltip
+                  content={intl.formatMessage(
                     { id: "groups.deleteNamed", defaultMessage: "Delete group {name}" },
                     { name: group.name },
                   )}
-                  onClick={() => {
-                    void removeGroup(group);
-                  }}
                 >
-                  <Trash2 size={16} aria-hidden="true" />
-                </button>
+                  <button
+                    type="button"
+                    className="icon-button side-bot__delete"
+                    aria-label={intl.formatMessage(
+                      { id: "groups.deleteNamed", defaultMessage: "Delete group {name}" },
+                      { name: group.name },
+                    )}
+                    onClick={() => {
+                      void removeGroup(group);
+                    }}
+                  >
+                    <Trash2 size={16} aria-hidden="true" />
+                  </button>
+                </Tooltip>
               </li>
             );
           })}
         </ul>
       ) : null}
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleting(null);
+          }
+        }}
+        title={intl.formatMessage({ id: "chat.deleteTitle", defaultMessage: "Delete chat" })}
+        description={intl.formatMessage(
+          {
+            id: "chat.deleteDescription",
+            defaultMessage:
+              "Delete {name}? It leaves your list and cannot be opened again. Receipts and the audit log are kept.",
+          },
+          { name: deleting?.title ?? untitled },
+        )}
+        confirmLabel={intl.formatMessage({
+          id: "chat.deleteConfirm",
+          defaultMessage: "Delete chat",
+        })}
+        isConfirming={deletingBusy}
+        onConfirm={() => {
+          if (deleting === null) {
+            return;
+          }
+          setDeletingBusy(true);
+          void removeSession(deleting).then(() => {
+            setDeletingBusy(false);
+            setDeleting(null);
+          });
+        }}
+      />
       <NewGroupDialog
         open={groupOpen}
         onOpenChange={setGroupOpen}

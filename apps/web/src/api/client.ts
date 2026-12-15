@@ -483,6 +483,10 @@ export class UgglaApiClient {
     return this.requestNoContent("DELETE", `/v1/bots/${encodeSegment(botId)}`);
   }
 
+  deleteSession(sessionId: string): Promise<void> {
+    return this.requestNoContent("DELETE", `/v1/sessions/${encodeSegment(sessionId)}`);
+  }
+
   listBotSessions(botId: string): Promise<SessionRecord[]> {
     return this.request<SessionRecord[]>("GET", `/v1/bots/${encodeSegment(botId)}/sessions`);
   }
@@ -825,6 +829,10 @@ export class UgglaApiClient {
 
   listRoutines(): Promise<RoutineView[]> {
     return this.request<RoutineView[]>("GET", "/v1/routines");
+  }
+
+  deleteRoutine(routineId: string): Promise<void> {
+    return this.requestNoContent("DELETE", `/v1/routines/${encodeSegment(routineId)}`);
   }
 
   toggleRoutine(routineId: string, req: ToggleRoutineReq): Promise<RoutineView> {

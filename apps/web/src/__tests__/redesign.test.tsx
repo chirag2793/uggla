@@ -18,7 +18,12 @@ const layers = [css, readFileSync(resolve(process.cwd(), "src/tokens/polish.css"
 function themeTokens(theme: "light" | "dark" | "high-contrast"): Map<string, string> {
   const tokens = new Map<string, string>();
   const read = (name: string): void => {
-    const pattern = new RegExp(`\\[data-theme="${name}"\\]\\s*\\{([^}]*)\\}`, "g");
+    // A block may be shared with the glass theme of the same tone:
+    // [data-theme="light"],\n[data-theme="glass-light"] { ... }
+    const pattern = new RegExp(
+      `\\[data-theme="${name}"\\](?:\\s*,\\s*\\[data-theme="[\\w-]+"\\])*\\s*\\{([^}]*)\\}`,
+      "g",
+    );
     for (const layer of layers) {
       for (const block of layer.matchAll(pattern)) {
         for (const match of (block[1] ?? "").matchAll(/(--[\w-]+):\s*(#[0-9a-fA-F]{6})\s*;/g)) {
@@ -72,6 +77,93 @@ describe("Uggla palette tokens (FR-011)", () => {
       const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
       const ratio = (hi + 0.05) / (lo + 0.05);
       return ratio >= 4.5 ? [] : [`${fg} on ${bg}: ${ratio.toFixed(2)}`];
+    });
+    expect(failures).toEqual([]);
+  });
+
+  it.each([
+    ["glass-light", "light"],
+    ["glass-dark", "dark"],
+  ] as const)("meets 4.5:1 in %s, over every colour of its gradient", (glass, tone) => {
+    const base = themeTokens(tone);
+    // The glass block of tokens.css; the blocks it shares with its tone come first and are
+    // already in `base`, so the last value of each name wins.
+    const blocks = Array.from(
+      css.matchAll(new RegExp(`\\[data-theme="${glass}"\\]\\s*\\{([^}]*)\\}`, "g")),
+      (m) => m[1] ?? "",
+    ).join("\n");
+    const raw = (name: string): string =>
+      Array.from(blocks.matchAll(new RegExp(`${name}:\\s*([^;]+);`, "g")))
+        .at(-1)?.[1]
+        ?.trim() ?? "";
+    const rgba = (value: string): [number, number, number, number] => {
+      const hex = /^#([0-9a-fA-F]{6})$/.exec(value)?.[1];
+      if (hex) {
+        return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)).concat(1) as [
+          number,
+          number,
+          number,
+          number,
+        ];
+      }
+      const m = /rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/.exec(value);
+      if (!m) {
+        throw new Error(`unreadable colour ${value}`);
+      }
+      return [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+    };
+    const over = (
+      top: [number, number, number, number],
+      under: [number, number, number, number],
+    ): [number, number, number, number] => [
+      top[0] * top[3] + under[0] * (1 - top[3]),
+      top[1] * top[3] + under[1] * (1 - top[3]),
+      top[2] * top[3] + under[2] * (1 - top[3]),
+      1,
+    ];
+    const toHex = (c: [number, number, number, number]): string =>
+      `#${c
+        .slice(0, 3)
+        .map((v) => Math.round(v).toString(16).padStart(2, "0"))
+        .join("")}`;
+    // The page behind the panes: the solid colour, and that colour under each glow.
+    const solid = rgba(raw("--glass-scene-solid"));
+    const backdrops = [
+      solid,
+      ...Array.from(raw("--glass-scene").matchAll(/rgb\([^)]*\)/g), (m) => over(rgba(m[0]), solid)),
+    ];
+    const panes = {
+      "--glass-pane": rgba(raw("--glass-pane")),
+      "--glass-pane-strong": rgba(raw("--glass-pane-strong")),
+      "--nav-bg": rgba(raw("--nav-bg")),
+    };
+    const ratio = (fg: string, bg: string): number => {
+      const [hi, lo] = [luminance(fg), luminance(bg)].sort((x, y) => y - x) as [number, number];
+      return (hi + 0.05) / (lo + 0.05);
+    };
+    const failures = backdrops.flatMap((backdrop) => {
+      const pane = (name: keyof typeof panes): string => toHex(over(panes[name], backdrop));
+      const navActive = toHex(
+        over(rgba(raw("--nav-active-bg")), over(panes["--nav-bg"], backdrop)),
+      );
+      const checks: Array<[string, string, string]> = [
+        ...(["--glass-pane", "--glass-pane-strong"] as const).flatMap((p) =>
+          ["--text-primary", "--text-secondary", "--text-muted", "--accent-primary"].map(
+            (fg) => [fg, p, pane(p)] as [string, string, string],
+          ),
+        ),
+        ["--nav-text", "--nav-bg", pane("--nav-bg")],
+        ["--nav-text-muted", "--nav-bg", pane("--nav-bg")],
+        ["--nav-active-text", "--nav-active-bg", navActive],
+      ];
+      return checks.flatMap(([fg, name, bg]) => {
+        const colour = base.get(fg);
+        if (!colour) {
+          return [`${fg}: missing`];
+        }
+        const r = ratio(colour, bg);
+        return r >= 4.5 ? [] : [`${fg} on ${name} (${bg}): ${r.toFixed(2)}`];
+      });
     });
     expect(failures).toEqual([]);
   });

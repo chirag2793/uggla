@@ -7,8 +7,8 @@ use uggla_store::{
     BotSkillAllowRecord, EventDeliveryRecord, EventDeliveryState, EventRepo,
     EventSubscriptionRecord, MemoryRecord, MemoryRepo, MemoryStatus, ProposalKind, ProposalRecord,
     ProposalRepo, ProposalState, ReceiptRecord, ReceiptRepo, RoutineAutonomy, RoutineCatchup,
-    RoutineFireRecord, RoutineFireState, RoutineRecord, RoutineRepo, RunState, SkillRecord,
-    SkillRepo, SkillVersionRecord, StoreError, TeachRecordingRecord,
+    RoutineDeletion, RoutineFireRecord, RoutineFireState, RoutineRecord, RoutineRepo, RunState,
+    SkillRecord, SkillRepo, SkillVersionRecord, StoreError, TeachRecordingRecord,
 };
 use uuid::Uuid;
 
@@ -234,6 +234,55 @@ impl RoutineRepo for PgOrgScope {
             .map_err(map_sqlx_error)?;
         tx.commit().await.map_err(map_sqlx_error)?;
         Ok(res.rows_affected() > 0)
+    }
+
+    async fn delete(&self, id: Uuid, now: DateTime<Utc>) -> Result<RoutineDeletion, StoreError> {
+        let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
+        // Lock the fires first: a claim skips locked rows, so none can start under us.
+        sqlx::query("SELECT 1 FROM routine_fires WHERE routine_id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+        let busy: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM routine_fires rf
+             LEFT JOIN runs r ON r.id = rf.run_id
+             WHERE rf.routine_id = $1
+               AND (r.state IN ('queued','running','paused_lease','suspended_approval','needs_attention')
+                    OR (rf.state = 'pending' AND rf.claim_expires_at > $2))",
+        )
+        .bind(id)
+        .bind(now)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        if busy > 0 {
+            return Ok(RoutineDeletion::Busy);
+        }
+        for sql in [
+            "DELETE FROM event_deliveries WHERE subscription_id IN
+               (SELECT id FROM event_subscriptions WHERE routine_id = $1)",
+            "DELETE FROM event_subscriptions WHERE routine_id = $1",
+            "DELETE FROM webhook_deliveries WHERE routine_id = $1",
+            "DELETE FROM routine_fires WHERE routine_id = $1",
+        ] {
+            sqlx::query(sql)
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(map_sqlx_error)?;
+        }
+        let res = sqlx::query("DELETE FROM routines WHERE id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(if res.rows_affected() > 0 {
+            RoutineDeletion::Deleted
+        } else {
+            RoutineDeletion::NotFound
+        })
     }
 
     async fn record_fire(&self, fire: RoutineFireRecord) -> Result<bool, StoreError> {

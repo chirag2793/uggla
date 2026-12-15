@@ -1,14 +1,47 @@
 import * as React from "react";
-import * as DialogPrimitive from "@radix-ui/react-dialog";
-import * as SelectPrimitive from "@radix-ui/react-select";
-import * as SwitchPrimitive from "@radix-ui/react-switch";
-import * as TabsPrimitive from "@radix-ui/react-tabs";
-import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import { Slot } from "@radix-ui/react-slot";
-import { AlertTriangle, Check, ChevronDown, Hand, Info, Lock, ShieldAlert, X } from "lucide-react";
+import { AlertTriangle, Hand, Info, Lock, ShieldAlert } from "lucide-react";
 import { IntlContext, createIntl, createIntlCache, type IntlShape } from "react-intl";
 import "@fontsource-variable/inter";
+import "../styles/tailwind.css";
 import "../tokens/index.css";
+import "../styles/glass.css";
+import { GlassAlert, type GlassAlertTone } from "@/components/glassyui/glass-alert";
+import { GlassBadge, type GlassBadgeTone } from "@/components/glassyui/glass-badge";
+import {
+  GlassButton,
+  type ButtonVariant as GlassButtonVariant,
+} from "@/components/glassyui/glass-button";
+import {
+  GlassDialog,
+  GlassDialogContent,
+  GlassDialogDescription,
+  GlassDialogTitle,
+  GlassDialogTrigger,
+} from "@/components/glassyui/glass-dialog";
+import { GlassInput } from "@/components/glassyui/glass-input";
+import { GlassPanel } from "@/components/glassyui/glass-panel";
+import {
+  GlassSelect,
+  GlassSelectContent,
+  GlassSelectItem,
+  GlassSelectTrigger,
+  GlassSelectValue,
+} from "@/components/glassyui/glass-select";
+import { GlassSkeleton } from "@/components/glassyui/glass-skeleton";
+import { GlassSwitch } from "@/components/glassyui/glass-switch";
+import {
+  GlassTabs,
+  GlassTabsContent,
+  GlassTabsList,
+  GlassTabsTrigger,
+} from "@/components/glassyui/glass-tabs";
+import { GlassTextarea } from "@/components/glassyui/glass-textarea";
+import {
+  GlassTooltip,
+  GlassTooltipContent,
+  GlassTooltipProvider,
+  GlassTooltipTrigger,
+} from "@/components/glassyui/glass-tooltip";
 
 const fallbackIntlCache = createIntlCache();
 const fallbackIntl = createIntl(
@@ -114,6 +147,12 @@ export function PolicyLockIndicator({
   );
 }
 
+/*
+ * The building blocks below are Glassy UI components behind Uggla's own names and props. Each
+ * keeps its `ui-*` class: the opaque light, dark and high-contrast themes style those as before
+ * (see tokens/components.css), and the glass themes leave them to Glassy UI.
+ */
+
 /* -------------------------------------------------------------------------- */
 /* Button                                                                     */
 /* -------------------------------------------------------------------------- */
@@ -127,6 +166,13 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
   readonly asChild?: boolean;
   readonly policyLock?: EnterprisePolicyLock;
 }
+
+const GLASS_BUTTON_VARIANT: Record<ButtonVariant, GlassButtonVariant> = {
+  primary: "prominent",
+  secondary: "primary",
+  danger: "prominent",
+  ghost: "ghost",
+};
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   {
@@ -163,32 +209,21 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
     onClick?.(event);
   };
 
-  if (asChild) {
-    return (
-      <Slot
-        ref={ref}
-        className={classes}
-        aria-disabled={isDisabled ? true : undefined}
-        onClick={handleClick}
-        {...rest}
-      >
-        {children}
-      </Slot>
-    );
-  }
-
   return (
-    <button
+    <GlassButton
       ref={ref}
-      type={type}
-      disabled={Boolean(disabled || policyLock)}
-      aria-disabled={isDisabled ? true : undefined}
+      asChild={asChild}
+      variant={GLASS_BUTTON_VARIANT[variant]}
+      size={size}
+      data-variant={variant}
       className={classes}
+      aria-disabled={isDisabled ? true : undefined}
       onClick={handleClick}
+      {...(asChild ? {} : { type, disabled: Boolean(disabled || policyLock) })}
       {...rest}
     >
       {children}
-    </button>
+    </GlassButton>
   );
 });
 
@@ -203,6 +238,15 @@ export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
   readonly children: React.ReactNode;
 }
 
+const GLASS_BADGE_TONE: Record<BadgeVariant, GlassBadgeTone> = {
+  neutral: "neutral",
+  info: "blue",
+  warning: "orange",
+  danger: "red",
+  success: "green",
+  taint: "purple",
+};
+
 export function Badge({
   variant = "neutral",
   className,
@@ -210,14 +254,15 @@ export function Badge({
   ...rest
 }: BadgeProps): React.ReactElement {
   return (
-    <span
+    <GlassBadge
+      tone={GLASS_BADGE_TONE[variant]}
       data-variant={variant}
       className={cx("ui-badge", variant !== "neutral" && `ui-badge--${variant}`, className)}
       {...rest}
     >
       {variant === "taint" ? <ShieldAlert size={12} aria-hidden="true" /> : null}
       {children}
-    </span>
+    </GlassBadge>
   );
 }
 
@@ -249,6 +294,13 @@ function getDefaultBannerIcon(variant: BannerVariant): React.ReactElement {
   }
 }
 
+const GLASS_ALERT_TONE: Record<BannerVariant, GlassAlertTone> = {
+  info: "info",
+  warning: "warning",
+  danger: "danger",
+  control: "info",
+};
+
 export function Banner({
   variant = "info",
   role,
@@ -260,25 +312,25 @@ export function Banner({
   ...rest
 }: BannerProps): React.ReactElement {
   const resolvedRole = role ?? (variant === "danger" || variant === "warning" ? "alert" : "status");
+  const hasBody = Boolean(children) || Boolean(actions);
 
   return (
-    <div
+    <GlassAlert
       role={resolvedRole}
+      tone={GLASS_ALERT_TONE[variant]}
       data-variant={variant}
       className={cx("ui-banner", variant !== "info" && `ui-banner--${variant}`, className)}
+      icon={<span className="ui-banner__icon">{icon ?? getDefaultBannerIcon(variant)}</span>}
+      title={title ? <span className="ui-banner__title">{title}</span> : undefined}
       {...rest}
     >
-      <div className="ui-banner__lead">
-        <span className="ui-banner__icon" aria-hidden="true">
-          {icon ?? getDefaultBannerIcon(variant)}
-        </span>
-        <div>
-          {title ? <p className="ui-banner__title">{title}</p> : null}
+      {hasBody ? (
+        <>
           {children ? <div className="ui-banner__body">{children}</div> : null}
-        </div>
-      </div>
-      {actions ? <div className="ui-banner__actions">{actions}</div> : null}
-    </div>
+          {actions ? <div className="ui-banner__actions">{actions}</div> : null}
+        </>
+      ) : null}
+    </GlassAlert>
   );
 }
 
@@ -295,6 +347,12 @@ export interface CardProps extends Omit<React.HTMLAttributes<HTMLElement>, "titl
   readonly children: React.ReactNode;
 }
 
+const CARD_ROLE: Record<"div" | "section" | "article", React.AriaRole | undefined> = {
+  div: undefined,
+  section: "region",
+  article: "article",
+};
+
 export function Card({
   title,
   description,
@@ -306,11 +364,13 @@ export function Card({
   ...rest
 }: CardProps): React.ReactElement {
   const titleId = React.useId();
-  const Component = as ?? (title ? "section" : "div");
+  const kind = as ?? (title ? "section" : "div");
   const hasHeader = Boolean(title || description || headerActions);
 
   return (
-    <Component
+    <GlassPanel
+      variant="card"
+      role={CARD_ROLE[kind]}
       className={cx("ui-card", className)}
       aria-labelledby={title ? titleId : undefined}
       {...rest}
@@ -330,7 +390,7 @@ export function Card({
       ) : null}
       <div>{children}</div>
       {footer ? <div className="ui-card__footer">{footer}</div> : null}
-    </Component>
+    </GlassPanel>
   );
 }
 
@@ -344,6 +404,43 @@ export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> 
   readonly error?: string;
   readonly hideLabel?: boolean;
   readonly policyLock?: EnterprisePolicyLock;
+}
+
+function describedByOf(...parts: Array<string | false | null | undefined>): string | undefined {
+  const joined = parts.filter((part): part is string => Boolean(part)).join(" ");
+  return joined || undefined;
+}
+
+function FieldFooter({
+  hint,
+  hintId,
+  error,
+  errorId,
+  policyLock,
+  lockId,
+}: {
+  readonly hint?: string | undefined;
+  readonly hintId: string;
+  readonly error?: string | undefined;
+  readonly errorId: string;
+  readonly policyLock?: EnterprisePolicyLock | undefined;
+  readonly lockId: string;
+}): React.ReactElement {
+  return (
+    <>
+      {hint ? (
+        <p id={hintId} className="ui-field__hint">
+          {hint}
+        </p>
+      ) : null}
+      {error ? (
+        <p id={errorId} className="ui-field__error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {policyLock ? <PolicyLockIndicator id={lockId} lock={policyLock} /> : null}
+    </>
+  );
 }
 
 export const Input = React.forwardRef<HTMLInputElement, InputProps>(function Input(
@@ -368,42 +465,35 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(function Inp
   const errorId = `${inputId}-error`;
   const lockId = `${inputId}-lock`;
 
-  const describedBy = [
-    hint ? hintId : undefined,
-    error ? errorId : undefined,
-    policyLock ? lockId : undefined,
-    ariaDescribedByProp,
-  ]
-    .filter((part): part is string => Boolean(part))
-    .join(" ");
-
   return (
     <div className="ui-field">
       <label htmlFor={inputId} className={cx("ui-field__label", hideLabel && "sr-only")}>
         {label}
         {required ? <span aria-hidden="true"> *</span> : null}
       </label>
-      <input
+      <GlassInput
         ref={ref}
         id={inputId}
         required={required}
         disabled={Boolean(disabled || policyLock)}
         aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy || undefined}
+        aria-describedby={describedByOf(
+          hint && hintId,
+          error && errorId,
+          policyLock && lockId,
+          ariaDescribedByProp,
+        )}
         className={cx("ui-field__input", className)}
         {...rest}
       />
-      {hint ? (
-        <p id={hintId} className="ui-field__hint">
-          {hint}
-        </p>
-      ) : null}
-      {error ? (
-        <p id={errorId} className="ui-field__error" role="alert">
-          {error}
-        </p>
-      ) : null}
-      {policyLock ? <PolicyLockIndicator id={lockId} lock={policyLock} /> : null}
+      <FieldFooter
+        hint={hint}
+        hintId={hintId}
+        error={error}
+        errorId={errorId}
+        policyLock={policyLock}
+        lockId={lockId}
+      />
     </div>
   );
 });
@@ -438,42 +528,35 @@ export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(fun
   const errorId = `${textareaId}-error`;
   const lockId = `${textareaId}-lock`;
 
-  const describedBy = [
-    hint ? hintId : undefined,
-    error ? errorId : undefined,
-    policyLock ? lockId : undefined,
-    ariaDescribedByProp,
-  ]
-    .filter((part): part is string => Boolean(part))
-    .join(" ");
-
   return (
     <div className="ui-field">
       <label htmlFor={textareaId} className={cx("ui-field__label", hideLabel && "sr-only")}>
         {label}
         {required ? <span aria-hidden="true"> *</span> : null}
       </label>
-      <textarea
+      <GlassTextarea
         ref={ref}
         id={textareaId}
         required={required}
         disabled={Boolean(disabled || policyLock)}
         aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy || undefined}
+        aria-describedby={describedByOf(
+          hint && hintId,
+          error && errorId,
+          policyLock && lockId,
+          ariaDescribedByProp,
+        )}
         className={cx("ui-field__textarea", className)}
         {...rest}
       />
-      {hint ? (
-        <p id={hintId} className="ui-field__hint">
-          {hint}
-        </p>
-      ) : null}
-      {error ? (
-        <p id={errorId} className="ui-field__error" role="alert">
-          {error}
-        </p>
-      ) : null}
-      {policyLock ? <PolicyLockIndicator id={lockId} lock={policyLock} /> : null}
+      <FieldFooter
+        hint={hint}
+        hintId={hintId}
+        error={error}
+        errorId={errorId}
+        policyLock={policyLock}
+        lockId={lockId}
+      />
     </div>
   );
 });
@@ -542,44 +625,42 @@ export function ConfirmDialog({
   };
 
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-      {trigger ? <DialogPrimitive.Trigger asChild>{trigger}</DialogPrimitive.Trigger> : null}
-      <DialogPrimitive.Portal
+    <GlassDialog open={open} onOpenChange={onOpenChange}>
+      {trigger ? <GlassDialogTrigger asChild>{trigger}</GlassDialogTrigger> : null}
+      <GlassDialogContent
+        className="ui-dialog-content"
+        closeLabel={closeAriaLabel}
         {...(portalContainer !== undefined ? { container: portalContainer } : {})}
       >
-        <DialogPrimitive.Overlay className="ui-dialog-overlay" />
-        <DialogPrimitive.Content className="ui-dialog-content">
-          <div className="ui-dialog-header">
-            <DialogPrimitive.Title className="ui-dialog-title">{title}</DialogPrimitive.Title>
-            <DialogPrimitive.Close asChild>
-              <Button variant="ghost" size="sm" aria-label={closeAriaLabel}>
-                <X size={16} aria-hidden="true" />
-              </Button>
-            </DialogPrimitive.Close>
-          </div>
-          <DialogPrimitive.Description className="ui-dialog-description">
-            {description}
-          </DialogPrimitive.Description>
-          {children}
-          {policyLock ? <PolicyLockIndicator lock={policyLock} /> : null}
-          <div className="ui-dialog-footer">
-            <DialogPrimitive.Close asChild>
-              <Button variant="secondary" disabled={isConfirming}>
-                {resolvedCancelLabel}
-              </Button>
-            </DialogPrimitive.Close>
-            <Button
-              variant={confirmVariant}
-              disabled={isConfirming}
-              {...(policyLock ? { policyLock } : {})}
-              onClick={handleConfirm}
-            >
-              {resolvedConfirmLabel}
-            </Button>
-          </div>
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+        <div className="ui-dialog-header">
+          <GlassDialogTitle className="ui-dialog-title">{title}</GlassDialogTitle>
+        </div>
+        <GlassDialogDescription className="ui-dialog-description">
+          {description}
+        </GlassDialogDescription>
+        {children}
+        {policyLock ? <PolicyLockIndicator lock={policyLock} /> : null}
+        <div className="ui-dialog-footer">
+          <Button
+            variant="secondary"
+            disabled={isConfirming}
+            onClick={() => {
+              onOpenChange(false);
+            }}
+          >
+            {resolvedCancelLabel}
+          </Button>
+          <Button
+            variant={confirmVariant}
+            disabled={isConfirming}
+            {...(policyLock ? { policyLock } : {})}
+            onClick={handleConfirm}
+          >
+            {resolvedConfirmLabel}
+          </Button>
+        </div>
+      </GlassDialogContent>
+    </GlassDialog>
   );
 }
 
@@ -587,26 +668,26 @@ export function ConfirmDialog({
 /* Tabs                                                                       */
 /* -------------------------------------------------------------------------- */
 
-export type TabsProps = React.ComponentPropsWithoutRef<typeof TabsPrimitive.Root>;
-export type TabsListProps = React.ComponentPropsWithoutRef<typeof TabsPrimitive.List>;
-export type TabsTriggerProps = React.ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger>;
-export type TabsContentProps = React.ComponentPropsWithoutRef<typeof TabsPrimitive.Content>;
+export type TabsProps = React.ComponentPropsWithoutRef<typeof GlassTabs>;
+export type TabsListProps = React.ComponentPropsWithoutRef<typeof GlassTabsList>;
+export type TabsTriggerProps = React.ComponentPropsWithoutRef<typeof GlassTabsTrigger>;
+export type TabsContentProps = React.ComponentPropsWithoutRef<typeof GlassTabsContent>;
 
 export function Tabs({ className, ...props }: TabsProps): React.ReactElement {
-  return <TabsPrimitive.Root className={cx("ui-tabs", className)} {...props} />;
+  return <GlassTabs className={cx("ui-tabs", className)} {...props} />;
 }
 
-export function TabsList({ className, ...props }: TabsListProps): React.ReactElement {
-  const ref = React.useRef<HTMLDivElement | null>(null);
+export function TabsList({ className, children, ...props }: TabsListProps): React.ReactElement {
+  const anchor = React.useRef<HTMLSpanElement | null>(null);
 
-  // A bar under the active tab slides to the next one instead of jumping.
+  // The opaque themes draw a bar under the active tab that slides to the next one.
   React.useLayoutEffect(() => {
-    const list = ref.current;
+    const list = anchor.current?.parentElement;
     if (!list) {
       return;
     }
     const place = (): void => {
-      const active = list.querySelector<HTMLElement>('[data-state="active"]');
+      const active = list.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
       if (active) {
         list.style.setProperty("--tab-x", `${String(active.offsetLeft)}px`);
         list.style.setProperty("--tab-w", `${String(active.offsetWidth)}px`);
@@ -623,15 +704,20 @@ export function TabsList({ className, ...props }: TabsListProps): React.ReactEle
     };
   }, []);
 
-  return <TabsPrimitive.List ref={ref} className={cx("ui-tabs-list", className)} {...props} />;
+  return (
+    <GlassTabsList className={cx("ui-tabs-list", className)} {...props}>
+      <span ref={anchor} hidden />
+      {children}
+    </GlassTabsList>
+  );
 }
 
 export function TabsTrigger({ className, ...props }: TabsTriggerProps): React.ReactElement {
-  return <TabsPrimitive.Trigger className={cx("ui-tabs-trigger", className)} {...props} />;
+  return <GlassTabsTrigger className={cx("ui-tabs-trigger", className)} {...props} />;
 }
 
 export function TabsContent({ className, ...props }: TabsContentProps): React.ReactElement {
-  return <TabsPrimitive.Content className={cx("ui-tabs-content", className)} {...props} />;
+  return <GlassTabsContent className={cx("ui-tabs-content", className)} {...props} />;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -672,10 +758,6 @@ export function Switch({
   const descriptionId = `${switchId}-description`;
   const lockId = `${switchId}-lock`;
 
-  const describedBy = [description ? descriptionId : undefined, policyLock ? lockId : undefined]
-    .filter((part): part is string => Boolean(part))
-    .join(" ");
-
   return (
     <div className={cx("stack", className)}>
       <div className="ui-switch-row">
@@ -693,19 +775,17 @@ export function Switch({
             </p>
           ) : null}
         </div>
-        <SwitchPrimitive.Root
+        <GlassSwitch
           id={switchId}
           aria-labelledby={labelId}
-          aria-describedby={describedBy || undefined}
+          aria-describedby={describedByOf(description && descriptionId, policyLock && lockId)}
           disabled={Boolean(disabled || policyLock)}
           className="ui-switch-root"
           {...(checked !== undefined ? { checked } : {})}
           {...(defaultChecked !== undefined ? { defaultChecked } : {})}
           {...(onCheckedChange !== undefined ? { onCheckedChange } : {})}
           {...(name !== undefined ? { name } : {})}
-        >
-          <SwitchPrimitive.Thumb className="ui-switch-thumb" />
-        </SwitchPrimitive.Root>
+        />
       </div>
       {policyLock ? <PolicyLockIndicator id={lockId} lock={policyLock} /> : null}
     </div>
@@ -774,14 +854,6 @@ export function Select({
       defaultMessage: "Select an option",
     });
 
-  const describedBy = [
-    hint ? hintId : undefined,
-    error ? errorId : undefined,
-    policyLock ? lockId : undefined,
-  ]
-    .filter((part): part is string => Boolean(part))
-    .join(" ");
-
   return (
     <div className={cx("ui-field", className)}>
       <label
@@ -792,7 +864,7 @@ export function Select({
         {label}
         {required ? <span aria-hidden="true"> *</span> : null}
       </label>
-      <SelectPrimitive.Root
+      <GlassSelect
         disabled={Boolean(disabled || policyLock)}
         {...(required !== undefined ? { required } : {})}
         {...(value !== undefined ? { value } : {})}
@@ -800,51 +872,41 @@ export function Select({
         {...(onValueChange !== undefined ? { onValueChange } : {})}
         {...(name !== undefined ? { name } : {})}
       >
-        <SelectPrimitive.Trigger
+        <GlassSelectTrigger
           id={selectId}
           aria-labelledby={labelId}
-          aria-describedby={describedBy || undefined}
+          aria-describedby={describedByOf(hint && hintId, error && errorId, policyLock && lockId)}
           aria-invalid={error ? true : undefined}
           className="ui-select-trigger"
         >
-          <SelectPrimitive.Value placeholder={resolvedPlaceholder} />
-          <SelectPrimitive.Icon aria-hidden="true">
-            <ChevronDown size={16} />
-          </SelectPrimitive.Icon>
-        </SelectPrimitive.Trigger>
-        <SelectPrimitive.Portal
+          <GlassSelectValue placeholder={resolvedPlaceholder} />
+        </GlassSelectTrigger>
+        <GlassSelectContent
+          className="ui-select-content"
+          position="popper"
+          sideOffset={4}
           {...(portalContainer !== undefined ? { container: portalContainer } : {})}
         >
-          <SelectPrimitive.Content className="ui-select-content" position="popper" sideOffset={4}>
-            <SelectPrimitive.Viewport className="ui-select-viewport">
-              {options.map((option) => (
-                <SelectPrimitive.Item
-                  key={option.value}
-                  value={option.value}
-                  {...(option.disabled !== undefined ? { disabled: option.disabled } : {})}
-                  className="ui-select-item"
-                >
-                  <SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText>
-                  <SelectPrimitive.ItemIndicator aria-hidden="true">
-                    <Check size={14} />
-                  </SelectPrimitive.ItemIndicator>
-                </SelectPrimitive.Item>
-              ))}
-            </SelectPrimitive.Viewport>
-          </SelectPrimitive.Content>
-        </SelectPrimitive.Portal>
-      </SelectPrimitive.Root>
-      {hint ? (
-        <p id={hintId} className="ui-field__hint">
-          {hint}
-        </p>
-      ) : null}
-      {error ? (
-        <p id={errorId} className="ui-field__error" role="alert">
-          {error}
-        </p>
-      ) : null}
-      {policyLock ? <PolicyLockIndicator id={lockId} lock={policyLock} /> : null}
+          {options.map((option) => (
+            <GlassSelectItem
+              key={option.value}
+              value={option.value}
+              {...(option.disabled !== undefined ? { disabled: option.disabled } : {})}
+              className="ui-select-item"
+            >
+              {option.label}
+            </GlassSelectItem>
+          ))}
+        </GlassSelectContent>
+      </GlassSelect>
+      <FieldFooter
+        hint={hint}
+        hintId={hintId}
+        error={error}
+        errorId={errorId}
+        policyLock={policyLock}
+        lockId={lockId}
+      />
     </div>
   );
 }
@@ -853,7 +915,7 @@ export function Select({
 /* Tooltip                                                                    */
 /* -------------------------------------------------------------------------- */
 
-export const TooltipProvider = TooltipPrimitive.Provider;
+export const TooltipProvider = GlassTooltipProvider;
 
 export interface TooltipProps {
   readonly content: React.ReactNode;
@@ -868,20 +930,20 @@ export function Tooltip({
   side = "top",
   delayDuration = 300,
 }: TooltipProps): React.ReactElement {
+  // Its own provider, so a button can carry a tooltip wherever it is used.
   return (
-    <TooltipPrimitive.Root delayDuration={delayDuration}>
-      <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
-      <TooltipPrimitive.Portal>
-        <TooltipPrimitive.Content side={side} sideOffset={6} className="ui-tooltip-content">
+    <GlassTooltipProvider>
+      <GlassTooltip delayDuration={delayDuration}>
+        <GlassTooltipTrigger asChild>{children}</GlassTooltipTrigger>
+        <GlassTooltipContent side={side} sideOffset={6} className="ui-tooltip-content">
           {content}
-          <TooltipPrimitive.Arrow />
-        </TooltipPrimitive.Content>
-      </TooltipPrimitive.Portal>
-    </TooltipPrimitive.Root>
+        </GlassTooltipContent>
+      </GlassTooltip>
+    </GlassTooltipProvider>
   );
 }
 
-/** A grey placeholder shaped like what is loading. Decorative: the page also says "Loading". */
+/** A placeholder shaped like what is loading. Decorative: the page also says "Loading". */
 export function Skeleton({
   width,
   height = "1rem",
@@ -892,7 +954,7 @@ export function Skeleton({
   readonly className?: string;
 }): React.ReactElement {
   return (
-    <span
+    <GlassSkeleton
       aria-hidden="true"
       className={cx("ui-skeleton", className)}
       style={{ width: width ?? "100%", height }}

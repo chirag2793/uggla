@@ -1,8 +1,14 @@
+import { fileURLToPath, URL } from "node:url";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
+  resolve: {
+    alias: {
+      "@": fileURLToPath(new URL("./src", import.meta.url)),
+    },
+  },
   test: {
     environment: "jsdom",
     globals: true,
@@ -23,6 +29,9 @@ export default defineConfig({
         "src/test-setup.ts",
         "src/api/generated/**",
         "src/main.tsx",
+        // Registry source installed by `shadcn add`, not written here. The lens and SVG
+        // refraction are switched off. The 85% line gate is unchanged and still covers the app.
+        "src/components/glassyui/**",
       ],
       thresholds: {
         lines: 85,

@@ -49,7 +49,6 @@ export function ArtifactsView({
   const intl = useIntl();
   const [picked, setPicked] = React.useState<BotRecord | null>(null);
   const bot = fixedBot ?? picked;
-  const Root = fixedBot ? "section" : "main";
   const Heading = fixedBot ? "h3" : "h1";
   const [files, setFiles] = React.useState<readonly Artifact[] | null>(null);
   const [selected, setSelected] = React.useState<Artifact | null>(null);
@@ -124,7 +123,7 @@ export function ArtifactsView({
   };
 
   return (
-    <Root className="work-page" aria-labelledby="files-title">
+    <section className="work-page" aria-labelledby="files-title">
       <header className="work-page__head">
         <div className="work-page__intro">
           <Heading id="files-title">
@@ -267,6 +266,6 @@ export function ArtifactsView({
         </div>
       ) : null}
       {bot !== null ? <SharedFolders botId={bot.id} /> : null}
-    </Root>
+    </section>
   );
 }

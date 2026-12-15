@@ -433,6 +433,50 @@ jobs:
         working-directory: apps/web
         run: pnpm dlx @lhci/cli@0.14.x autorun --config=lighthouserc.json
 
+  # Pictures of the chat, settings and sign-in screens in every theme, for reviewing UI changes.
+  # Chromium only; nothing is asserted beyond the screens loading.
+  web-screenshots:
+    name: Web review screenshots (Chromium)
+    needs: [changes]
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      # `pnpm/action-setup` is not on the repository's allowed-actions list.
+      - name: Install pnpm
+        run: npm install --global pnpm@12
+      - name: Install web dependencies (frozen lockfile)
+        run: pnpm --dir apps/web install --frozen-lockfile
+      - name: Install Playwright Chromium
+        run: pnpm --dir apps/web exec playwright install --with-deps chromium
+      - name: Chat and settings
+        working-directory: apps/web
+        env:
+          UGGLA_SCREENSHOTS: ${{ github.workspace }}/screenshots
+        run: |
+          pnpm exec vite build
+          pnpm exec playwright test e2e/screenshots.spec.ts --project=chromium
+      - name: Sign-in page
+        working-directory: apps/web
+        env:
+          UGGLA_SCREENSHOTS: ${{ github.workspace }}/screenshots
+          UGGLA_SCREENSHOTS_LOGIN: "1"
+          E2E_REQUIRE_LOGIN: "1"
+          VITE_LOGIN_ENABLED: "1"
+        run: |
+          pnpm exec vite build
+          pnpm exec playwright test e2e/screenshots.spec.ts --project=chromium
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-screenshots
+          path: screenshots/
+          if-no-files-found: warn
+
   extra-surfaces-011-cross-platform:
     name: 011 Extra Surfaces Portable Suites (${{ matrix.os }})
     needs: [changes]

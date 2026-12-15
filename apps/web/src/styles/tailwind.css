@@ -1,0 +1,408 @@
+/*
+ * Tailwind CSS 4, set up to live next to the app's own token stylesheets (src/tokens).
+ *
+ * Cascade: Tailwind's layers sit below the unlayered app stylesheets, so every existing rule
+ * still wins over Tailwind's reset and utilities where both set the same property. The order
+ * below is theme, base, legacy-base, components, utilities: Glassy UI puts its defaults in
+ * `components`, so a utility on a glass component overrides the library default.
+ */
+@layer theme, base, legacy-base, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+/*
+ * One palette for both systems. Tailwind's own colour scale is switched off, so a utility can
+ * only reach the app's tokens (src/tokens/tokens.css) and the brand palette. Each name points at
+ * a token, so utilities follow the active theme.
+ */
+@theme inline {
+  --color-*: initial;
+
+  /* Brand palette */
+  --color-navy: var(--palette-navy);
+  --color-amber: var(--palette-amber);
+  --color-amber-bright: var(--palette-amber-bright);
+  --color-teal: var(--palette-teal);
+  --color-cream: var(--palette-cream);
+  --color-white: var(--palette-white);
+  --color-black: var(--palette-black);
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  /* Surfaces and text, per theme */
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-elevated: var(--bg-elevated);
+  --color-subtle: var(--bg-subtle);
+  --color-muted: var(--bg-muted);
+  --color-foreground: var(--text-primary);
+  --color-foreground-secondary: var(--text-secondary);
+  --color-foreground-muted: var(--text-muted);
+  --color-foreground-inverse: var(--text-inverse);
+  --color-border: var(--border-default);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+  --color-accent: var(--accent-primary);
+  --color-accent-hover: var(--accent-primary-hover);
+  --color-accent-foreground: var(--accent-primary-text);
+  --color-accent-subtle: var(--accent-subtle);
+  --color-brand: var(--brand-amber);
+  --color-ring: var(--focus-ring-color);
+
+  /* Status */
+  --color-info: var(--status-info-text);
+  --color-info-surface: var(--status-info-bg);
+  --color-success: var(--status-success-text);
+  --color-success-surface: var(--status-success-bg);
+  --color-warning: var(--status-warning-text);
+  --color-warning-surface: var(--status-warning-bg);
+  --color-danger: var(--status-danger-text);
+  --color-danger-surface: var(--status-danger-bg);
+  --color-danger-solid: var(--danger-solid);
+
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+}
+
+/*
+ * Tailwind's reset (preflight) and the existing screens.
+ *
+ * The app's stylesheets were written against the browser's default styles: headings keep their
+ * size and margins, lists keep their bullets, icons sit inline in text, and native buttons and
+ * fields keep their look until a class restyles them. Preflight removes all of that. This layer
+ * hands those properties back to the browser (`revert`) for everything outside a Glassy UI
+ * component, so current screens render exactly as before. Glassy UI parts and anything
+ * styled with utilities still get preflight, because the components and utilities layers sit
+ * above this one and the selectors below skip any element whose class starts with `lg-` (every
+ * Glassy UI part carries one) and the insides of Glassy's controls. Content inside a Glassy
+ * card, dialog or tab panel is the app's own, so it keeps the browser defaults.
+ */
+@layer legacy-base {
+  :where(h1, h2, h3, h4, h5, h6):not(
+    :where(
+      [class^="lg-"],
+      [class*=" lg-"],
+      :is(
+          .lg-button,
+          .lg-switch,
+          .lg-badge,
+          .lg-avatar,
+          .lg-spinner,
+          .lg-tabs-trigger,
+          .lg-select-trigger,
+          .lg-select-content
+        )
+        *
+    )
+  ) {
+    font-size: revert;
+    font-weight: revert;
+  }
+
+  :where(h1, h2, h3, h4, h5, h6, p, blockquote, figure, dl, dd, hr, pre, menu, ul, ol):not(
+    :where(
+      [class^="lg-"],
+      [class*=" lg-"],
+      :is(
+          .lg-button,
+          .lg-switch,
+          .lg-badge,
+          .lg-avatar,
+          .lg-spinner,
+          .lg-tabs-trigger,
+          .lg-select-trigger,
+          .lg-select-content
+        )
+        *
+    )
+  ) {
+    margin: revert;
+  }
+
+  :where(ul, ol, menu):not(
+    :where(
+      [class^="lg-"],
+      [class*=" lg-"],
+      :is(
+          .lg-button,
+          .lg-switch,
+          .lg-badge,
+          .lg-avatar,
+          .lg-spinner,
+          .lg-tabs-trigger,
+          .lg-select-trigger,
+          .lg-select-content
+        )
+        *
+    )
+  ) {
+    list-style: revert;
+    padding: revert;
+  }
+
+  :where(img, svg, video, canvas, audio, iframe, embed, object):not(
+    :where(
+      [class^="lg-"],
+      [class*=" lg-"],
+      :is(
+          .lg-button,
+          .lg-switch,
+          .lg-badge,
+          .lg-avatar,
+          .lg-spinner,
+          .lg-tabs-trigger,
+          .lg-select-trigger,
+          .lg-select-content
+        )
+        *
+    )
+  ) {
+    display: revert;
+    vertical-align: revert;
+  }
+
+  :where(img, video):not(
+    :where(
+      [class^="lg-"],
+      [class*=" lg-"],
+      :is(
+          .lg-button,
+          .lg-switch,
+          .lg-badge,
+          .lg-avatar,
+          .lg-spinner,
+          .lg-tabs-trigger,
+          .lg-select-trigger,
+          .lg-select-content
+        )
+        *
+    )
+  ) {
+    max-width: revert;
+    height: revert;
+  }
+
+  :where(button, input, select, optgroup, textarea, fieldset, legend, iframe):not(
+    :where(
+      [class^="lg-"],
+      [class*=" lg-"],
+      :is(
+          .lg-button,
+          .lg-switch,
+          .lg-badge,
+          .lg-avatar,
+          .lg-spinner,
+          .lg-tabs-trigger,
+          .lg-select-trigger,
+          .lg-select-content
+        )
+        *
+    )
+  ) {
+    font: revert;
+    font-feature-settings: revert;
+    font-variation-settings: revert;
+    letter-spacing: revert;
+    color: revert;
+    background-color: revert;
+    border: revert;
+    border-radius: revert;
+    padding: revert;
+    margin: revert;
+    opacity: revert;
+    appearance: revert;
+  }
+
+  :where(a):not(
+    :where(
+      [class^="lg-"],
+      [class*=" lg-"],
+      :is(
+          .lg-button,
+          .lg-switch,
+          .lg-badge,
+          .lg-avatar,
+          .lg-spinner,
+          .lg-tabs-trigger,
+          .lg-select-trigger,
+          .lg-select-content
+        )
+        *
+    )
+  ) {
+    color: revert;
+    text-decoration: revert;
+  }
+
+  :where(table):not(
+    :where(
+      [class^="lg-"],
+      [class*=" lg-"],
+      :is(
+          .lg-button,
+          .lg-switch,
+          .lg-badge,
+          .lg-avatar,
+          .lg-spinner,
+          .lg-tabs-trigger,
+          .lg-select-trigger,
+          .lg-select-content
+        )
+        *
+    )
+  ) {
+    text-indent: revert;
+    border-color: revert;
+    border-collapse: revert;
+  }
+
+  :where(td, th, dialog):not(
+    :where(
+      [class^="lg-"],
+      [class*=" lg-"],
+      :is(
+          .lg-button,
+          .lg-switch,
+          .lg-badge,
+          .lg-avatar,
+          .lg-spinner,
+          .lg-tabs-trigger,
+          .lg-select-trigger,
+          .lg-select-content
+        )
+        *
+    )
+  ) {
+    padding: revert;
+  }
+
+  :where(hr):not(
+    :where(
+      [class^="lg-"],
+      [class*=" lg-"],
+      :is(
+          .lg-button,
+          .lg-switch,
+          .lg-badge,
+          .lg-avatar,
+          .lg-spinner,
+          .lg-tabs-trigger,
+          .lg-select-trigger,
+          .lg-select-content
+        )
+        *
+    )
+  ) {
+    height: revert;
+    color: revert;
+    border: revert;
+  }
+
+  :where(textarea):not(
+    :where(
+      [class^="lg-"],
+      [class*=" lg-"],
+      :is(
+          .lg-button,
+          .lg-switch,
+          .lg-badge,
+          .lg-avatar,
+          .lg-spinner,
+          .lg-tabs-trigger,
+          .lg-select-trigger,
+          .lg-select-content
+        )
+        *
+    )
+  ) {
+    resize: revert;
+  }
+
+  :where(summary):not(
+    :where(
+      [class^="lg-"],
+      [class*=" lg-"],
+      :is(
+          .lg-button,
+          .lg-switch,
+          .lg-badge,
+          .lg-avatar,
+          .lg-spinner,
+          .lg-tabs-trigger,
+          .lg-select-trigger,
+          .lg-select-content
+        )
+        *
+    )
+  ) {
+    display: revert;
+  }
+
+  :where(input, textarea):not(
+      :where(
+        [class^="lg-"],
+        [class*=" lg-"],
+        :is(
+            .lg-button,
+            .lg-switch,
+            .lg-badge,
+            .lg-avatar,
+            .lg-spinner,
+            .lg-tabs-trigger,
+            .lg-select-trigger,
+            .lg-select-content
+          )
+          *
+      )
+    )::placeholder {
+    color: revert;
+    opacity: revert;
+  }
+
+  :where(abbr, b, strong, code, kbd, samp, pre, small, sub, sup):not(
+    :where(
+      [class^="lg-"],
+      [class*=" lg-"],
+      :is(
+          .lg-button,
+          .lg-switch,
+          .lg-badge,
+          .lg-avatar,
+          .lg-spinner,
+          .lg-tabs-trigger,
+          .lg-select-trigger,
+          .lg-select-content
+        )
+        *
+    )
+  ) {
+    font: revert;
+    vertical-align: revert;
+    text-decoration: revert;
+    line-height: revert;
+  }
+
+  /* Preflight sets `border: 0 solid` on everything; the browser default is `medium none`. */
+  :where(*, ::before, ::after):not(
+    :where(
+      [class^="lg-"],
+      [class*=" lg-"],
+      :is(
+          .lg-button,
+          .lg-switch,
+          .lg-badge,
+          .lg-avatar,
+          .lg-spinner,
+          .lg-tabs-trigger,
+          .lg-select-trigger,
+          .lg-select-content
+        )
+        *
+    )
+  ) {
+    border-width: revert;
+    border-style: revert;
+  }
+}

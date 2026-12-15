@@ -23,8 +23,8 @@ use uggla_skills::bundle::SkillBundle;
 use uggla_skills::loader::SkillStoreService;
 use uggla_store::{
     BotState, EventSubscriptionRecord, MemoryRecord, MemoryStatus, OrgScope, ProposalState,
-    ReceiptRecord, RoutineAutonomy, RoutineCatchup, RoutineFireRecord, RoutineFireState,
-    RoutineRecord, RunState,
+    ReceiptRecord, RoutineAutonomy, RoutineCatchup, RoutineDeletion, RoutineFireRecord,
+    RoutineFireState, RoutineRecord, RunState,
 };
 use uggla_teach::{ProposalService, RawTakeControlEvent, TeachRecorder};
 use uuid::Uuid;
@@ -49,6 +49,7 @@ pub(crate) fn routes() -> Router<ApiState> {
     Router::new()
         .route("/v1/routines", get(list_routines).post(create_routine))
         .route("/v1/routines/schedule-preview", post(schedule_preview))
+        .route("/v1/routines/{id}", delete(delete_routine))
         .route("/v1/routines/{id}/toggle", post(toggle_routine))
         .route("/v1/routines/{id}/trigger", post(trigger_routine))
         .route("/v1/routines/{id}/runs", get(list_runs))
@@ -91,6 +92,9 @@ pub(crate) fn openapi_paths() -> Value {
         "/v1/routines": {
             "get": {"summary": "List routines"},
             "post": {"summary": "Create a cron, webhook, event or manual routine"}
+        },
+        "/v1/routines/{id}": {
+            "delete": {"summary": "Delete a routine"}
         },
         "/v1/routines/{id}/toggle": {
             "post": {"summary": "Enable or disable a routine"}
@@ -430,6 +434,32 @@ async fn create_routine(
     )
     .await?;
     Ok((StatusCode::CREATED, Json(record.into())))
+}
+
+async fn delete_routine(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let (principal, scope) = authenticate(&state, &headers).await?;
+    match scope.routines().delete(id, Utc::now()).await? {
+        RoutineDeletion::Deleted => {}
+        RoutineDeletion::NotFound => return Err(ApiError::not_found("routine not found")),
+        RoutineDeletion::Busy => {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "a run of this routine has not finished; stop it first",
+            ));
+        }
+    }
+    append_audit(
+        scope.as_ref(),
+        &principal,
+        "routine.delete",
+        &id.to_string(),
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize)]

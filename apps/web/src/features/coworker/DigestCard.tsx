@@ -32,7 +32,7 @@ export function DigestCard(): React.ReactElement {
 
   return (
     <Card>
-      <h2 className="font-semibold">What I did today</h2>
+      <h2>What I did today</h2>
       <Select
         label="Bot"
         options={bots.map((b) => ({ value: b.id, label: b.name }))}

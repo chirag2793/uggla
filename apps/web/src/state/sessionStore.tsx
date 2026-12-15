@@ -5,7 +5,16 @@ import { UgglaWsClient, type WsConnectionState } from "../api/wsClient";
 import type { PolicyLockState, UiSession } from "../api/types";
 import { AppIntlProvider, detectLocale, getBrowserTimeZone, resolveTimeZone } from "../i18n";
 import { LOGIN_ENABLED } from "../features/auth/flags";
-import { applyTheme, getSystemPreferredTheme, isThemeName, type ThemeName } from "../tokens/themes";
+import { GlassThemeProvider } from "../components/GlassThemeProvider";
+import {
+  applyTheme,
+  getSystemPreferredTheme,
+  isThemeChoice,
+  SYSTEM_THEME,
+  watchSystemTheme,
+  type ThemeChoice,
+  type ThemeName,
+} from "../tokens/themes";
 
 export const PREF_THEME_KEY = "uggla.theme";
 export const PREF_TIMEZONE_KEY = "uggla.timezone";
@@ -36,7 +45,10 @@ export interface UgglaAppContextValue {
   readonly policyLock: PolicyLockState | null;
   readonly refreshPolicyLock: () => Promise<PolicyLockState | null>;
   readonly theme: ThemeName;
+  /** `system` while the app follows the operating system; otherwise the theme the person picked. */
+  readonly themeChoice: ThemeChoice;
   readonly setTheme: (theme: ThemeName) => void;
+  readonly setThemeChoice: (choice: ThemeChoice) => void;
   readonly timeZone: string;
   readonly setTimeZone: (tz: string) => void;
   readonly density: UiDensity;
@@ -137,10 +149,23 @@ export function UgglaAppProvider({
     initialPolicyLock ?? null,
   );
 
-  const [theme, setThemeState] = React.useState<ThemeName>(() => {
+  const [themeChoice, setThemeChoiceState] = React.useState<ThemeChoice>(() => {
     const stored = safeReadStorage(PREF_THEME_KEY);
-    return isThemeName(stored) ? stored : getSystemPreferredTheme();
+    // Nothing saved yet means follow the system, and keep following it when it changes.
+    return isThemeChoice(stored) ? stored : SYSTEM_THEME;
   });
+  const [systemTheme, setSystemTheme] = React.useState<ThemeName>(() => getSystemPreferredTheme());
+  const theme = themeChoice === SYSTEM_THEME ? systemTheme : themeChoice;
+
+  React.useEffect(() => {
+    if (themeChoice !== SYSTEM_THEME) {
+      return;
+    }
+    setSystemTheme(getSystemPreferredTheme());
+    return watchSystemTheme(() => {
+      setSystemTheme(getSystemPreferredTheme());
+    });
+  }, [themeChoice]);
 
   const [timeZone, setTimeZoneState] = React.useState<string>(() => {
     // An explicit choice from Settings wins; otherwise follow the browser's own zone
@@ -300,11 +325,21 @@ export function UgglaAppProvider({
     }
   }, [api, queryClient, session?.edition, ws]);
 
-  const setTheme = React.useCallback((next: ThemeName) => {
-    setThemeState(next);
+  const setThemeChoice = React.useCallback((next: ThemeChoice) => {
+    setThemeChoiceState(next);
     safeWriteStorage(PREF_THEME_KEY, next);
-    applyTheme(next);
+    applyTheme(next === SYSTEM_THEME ? getSystemPreferredTheme() : next);
+    if (next === SYSTEM_THEME) {
+      setSystemTheme(getSystemPreferredTheme());
+    }
   }, []);
+
+  const setTheme = React.useCallback(
+    (next: ThemeName) => {
+      setThemeChoice(next);
+    },
+    [setThemeChoice],
+  );
 
   const setTimeZone = React.useCallback((next: string) => {
     const resolved = resolveTimeZone(next);
@@ -362,7 +397,9 @@ export function UgglaAppProvider({
       policyLock,
       refreshPolicyLock,
       theme,
+      themeChoice,
       setTheme,
+      setThemeChoice,
       timeZone,
       setTimeZone,
       density,
@@ -386,7 +423,9 @@ export function UgglaAppProvider({
       policyLock,
       refreshPolicyLock,
       theme,
+      themeChoice,
       setTheme,
+      setThemeChoice,
       timeZone,
       setTimeZone,
       density,
@@ -401,7 +440,9 @@ export function UgglaAppProvider({
   return (
     <QueryClientProvider client={queryClient}>
       <AppIntlProvider locale={detectLocale()} timeZone={timeZone}>
-        <UgglaAppContext.Provider value={value}>{children}</UgglaAppContext.Provider>
+        <UgglaAppContext.Provider value={value}>
+          <GlassThemeProvider theme={theme}>{children}</GlassThemeProvider>
+        </UgglaAppContext.Provider>
       </AppIntlProvider>
     </QueryClientProvider>
   );

@@ -1,6 +1,7 @@
 import * as React from "react";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
+import "../styles/tailwind.css";
 import "../tokens/index.css";
 
 const ALLOWED_TAGS: string[] = [

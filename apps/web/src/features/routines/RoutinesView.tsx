@@ -7,7 +7,15 @@ import type {
   RoutineView,
 } from "../../api/types";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
-import { Badge, Banner, Button, Card, Switch, type BadgeVariant } from "../../components/ui";
+import {
+  Badge,
+  Banner,
+  Button,
+  Card,
+  Switch,
+  type BadgeVariant,
+  ConfirmDialog,
+} from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
 import { NewRoutineForm } from "./NewRoutineForm";
@@ -180,6 +188,9 @@ function isValidHex(value: string, minLength: number): boolean {
   return value.length >= minLength && /^[0-9a-f]+$/i.test(value);
 }
 
+/** What signing added to a receipt body: left out again before the body is hashed. */
+const SIGNING_FIELDS = new Set(["payload_sha256", "ed25519_sig_hex", "public_key_hex"]);
+
 function extractCanonicalReceiptPayload(receipt: RoutineReceiptView): unknown {
   const body = receipt.body;
   if (isRecord(body) && body["payload"] !== undefined) {
@@ -190,7 +201,7 @@ function extractCanonicalReceiptPayload(receipt: RoutineReceiptView): unknown {
   }
   const stripped: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(body)) {
-    if (key === "payload_sha256" || key === "ed25519_sig_hex" || key === "public_key_hex") {
+    if (SIGNING_FIELDS.has(key)) {
       continue;
     }
     stripped[key] = val;
@@ -336,6 +347,7 @@ export function RoutinesView(): React.ReactElement {
   const [busyRunId, setBusyRunId] = React.useState<string | null>(null);
   const [verification, setVerification] = React.useState<ReceiptVerificationResult | null>(null);
   const [creating, setCreating] = React.useState(false);
+  const [deleting, setDeleting] = React.useState<RoutineView | null>(null);
 
   const loadRuns = React.useCallback(
     async (routineId: string): Promise<void> => {
@@ -444,6 +456,35 @@ export function RoutinesView(): React.ReactElement {
       setErrorBanner(err instanceof Error ? err.message : "Failed to trigger routine.");
     } finally {
       setBusyRoutineId(null);
+    }
+  };
+
+  const handleDelete = async (routine: RoutineView): Promise<void> => {
+    setBusyRoutineId(routine.id);
+    setErrorBanner(null);
+    try {
+      await api.deleteRoutine(routine.id);
+      const left = routines.filter((r) => r.id !== routine.id);
+      setRoutines(left);
+      setVerification(null);
+      const next = left[0]?.id ?? null;
+      setSelectedRoutineId(next);
+      if (next === null) {
+        setRuns([]);
+      } else {
+        await loadRuns(next);
+      }
+      pushNotification({
+        title: intl.formatMessage({ id: "routines.deleted", defaultMessage: "Routine deleted" }),
+        detail: routine.name,
+        severity: "info",
+        route: "/routines",
+      });
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Failed to delete routine.");
+    } finally {
+      setBusyRoutineId(null);
+      setDeleting(null);
     }
   };
 
@@ -580,7 +621,7 @@ export function RoutinesView(): React.ReactElement {
         </p>
       ) : null}
 
-      {!loadingRoutines && routines.length === 0 ? (
+      {!loadingRoutines && !errorBanner && routines.length === 0 ? (
         <Card title={titleText}>
           <p>
             {intl.formatMessage({
@@ -662,6 +703,20 @@ export function RoutinesView(): React.ReactElement {
                         id: "routines.runHistory",
                         defaultMessage: "Run history",
                       })}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={isBusy}
+                      aria-label={intl.formatMessage(
+                        { id: "routines.deleteNamed", defaultMessage: "Delete routine {name}" },
+                        { name: routine.name },
+                      )}
+                      onClick={() => {
+                        setDeleting(routine);
+                      }}
+                    >
+                      {intl.formatMessage({ id: "routines.delete", defaultMessage: "Delete" })}
                     </Button>
                   </div>
                 </div>
@@ -912,6 +967,38 @@ export function RoutinesView(): React.ReactElement {
           </div>
         </Card>
       ) : null}
+
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleting(null);
+          }
+        }}
+        title={intl.formatMessage({
+          id: "routines.deleteTitle",
+          defaultMessage: "Delete routine",
+        })}
+        description={intl.formatMessage(
+          {
+            id: "routines.deleteDescription",
+            defaultMessage:
+              "Delete {name}? It stops running and its run history leaves this page. Receipts and the audit log are kept.",
+          },
+          { name: deleting?.name ?? "" },
+        )}
+        confirmLabel={intl.formatMessage({
+          id: "routines.deleteConfirm",
+          defaultMessage: "Delete routine",
+        })}
+        confirmVariant="danger"
+        isConfirming={deleting !== null && busyRoutineId === deleting.id}
+        onConfirm={() => {
+          if (deleting) {
+            void handleDelete(deleting);
+          }
+        }}
+      />
     </section>
   );
 }

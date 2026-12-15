@@ -1,14 +1,22 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_THEME,
+  GLASS_THEME_ATTRIBUTE,
   THEME_ATTRIBUTE,
   THEME_DESCRIPTORS,
   THEMES,
   applyTheme,
+  flippedTheme,
   getAppliedTheme,
   getSystemPreferredTheme,
+  glassToneOf,
+  isGlassTheme,
+  isThemeChoice,
   isThemeName,
   prefersReducedMotion,
+  SYSTEM_THEME,
+  watchSystemTheme,
 } from "./themes";
 
 describe("themes", () => {
@@ -18,6 +26,7 @@ describe("themes", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     document.documentElement.removeAttribute(THEME_ATTRIBUTE);
+    document.documentElement.removeAttribute(GLASS_THEME_ATTRIBUTE);
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
       writable: true,
@@ -26,13 +35,16 @@ describe("themes", () => {
   });
 
   it("validates theme names with isThemeName and exposes descriptors", () => {
-    expect(THEMES).toEqual(["light", "dark", "high-contrast"]);
+    expect(THEMES).toEqual(["light", "dark", "high-contrast", "glass-light", "glass-dark"]);
     expect(DEFAULT_THEME).toBe("light");
     expect(THEME_DESCRIPTORS["high-contrast"].defaultLabel).toBe("High contrast");
 
     expect(isThemeName("light")).toBe(true);
     expect(isThemeName("dark")).toBe(true);
     expect(isThemeName("high-contrast")).toBe(true);
+    expect(isThemeName("glass-light")).toBe(true);
+    expect(isThemeName("glass-dark")).toBe(true);
+    expect(THEME_DESCRIPTORS["glass-dark"].defaultLabel).toBe("Glass dark");
 
     expect(isThemeName("sepia")).toBe(false);
     expect(isThemeName("")).toBe(false);
@@ -55,6 +67,82 @@ describe("themes", () => {
     applyTheme("high-contrast");
     expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("high-contrast");
     expect(getAppliedTheme()).toBe("high-contrast");
+  });
+
+  it("keeps Glassy UI's data-lg-theme in step with the theme switch", () => {
+    const expected = {
+      light: "light",
+      dark: "dark",
+      "high-contrast": "light",
+      "glass-light": "light",
+      "glass-dark": "dark",
+    } as const;
+    for (const theme of THEMES) {
+      applyTheme(theme);
+      expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe(theme);
+      expect(document.documentElement.getAttribute(GLASS_THEME_ATTRIBUTE)).toBe(expected[theme]);
+      expect(glassToneOf(theme)).toBe(expected[theme]);
+      expect(getAppliedTheme()).toBe(theme);
+    }
+  });
+
+  it("flips light and dark inside a family and leaves high contrast alone", () => {
+    expect(flippedTheme("light")).toBe("dark");
+    expect(flippedTheme("dark")).toBe("light");
+    expect(flippedTheme("glass-light")).toBe("glass-dark");
+    expect(flippedTheme("glass-dark")).toBe("glass-light");
+    // High contrast has no light/dark pair, so the sidebar click must not leave it.
+    expect(flippedTheme("high-contrast")).toBeNull();
+    expect(isThemeChoice(SYSTEM_THEME)).toBe(true);
+    expect(isThemeChoice("glass-dark")).toBe(true);
+    expect(isThemeChoice("sepia")).toBe(false);
+  });
+
+  it("watches the system scheme and stops when released", () => {
+    const listeners = new Map<string, Set<() => void>>();
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: (_type: string, listener: () => void) => {
+          const set = listeners.get(query) ?? new Set();
+          set.add(listener);
+          listeners.set(query, set);
+        },
+        removeEventListener: (_type: string, listener: () => void) => {
+          listeners.get(query)?.delete(listener);
+        },
+        dispatchEvent: vi.fn(),
+      }),
+    });
+    const onChange = vi.fn();
+    const stop = watchSystemTheme(onChange);
+    listeners.get("(prefers-color-scheme: dark)")?.forEach((listener) => {
+      listener();
+    });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    stop();
+    listeners.get("(prefers-color-scheme: dark)")?.forEach((listener) => {
+      listener();
+    });
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks only the two glass themes as glass", () => {
+    expect(THEMES.filter(isGlassTheme)).toEqual(["glass-light", "glass-dark"]);
+  });
+
+  it("gives both glass themes an amber action and a user bubble from the shared palette", () => {
+    const css = readFileSync("src/tokens/tokens.css", "utf8");
+    expect(css).toContain("--glass-amber-fill: var(--palette-amber);");
+    expect(css).toContain("--glass-amber-fill: var(--palette-amber-bright);");
+    expect(css).toContain("--glass-amber-ink: var(--palette-navy);");
+    expect(css.match(/--glass-user-bubble:/g)?.length).toBe(2);
   });
 
   it("handles missing document gracefully in applyTheme and getAppliedTheme", () => {

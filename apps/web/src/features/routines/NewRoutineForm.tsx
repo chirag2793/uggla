@@ -2,6 +2,7 @@ import * as React from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { RoutineWebhookInfo, SchedulePreview } from "../../api/client";
 import type { BotRecord, RoutineView } from "../../api/types";
+import { copyText } from "../../components/copyText";
 import { Banner, Button, Card, Input, Select, Textarea } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
@@ -43,6 +44,12 @@ export function NewRoutineForm({
     hook: RoutineWebhookInfo;
   } | null>(null);
   const [showSecret, setShowSecret] = React.useState(false);
+  const [copyNote, setCopyNote] = React.useState("");
+  const copy = async (text: string): Promise<void> => {
+    setCopyNote(
+      (await copyText(text)) ? "Copied." : "Couldn't copy. Select the text and copy it yourself.",
+    );
+  };
 
   React.useEffect(() => {
     let stopped = false;
@@ -153,11 +160,7 @@ export function NewRoutineForm({
           </p>
           <div className="cluster">
             <code data-testid="webhook-url">{url}</code>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => void navigator.clipboard.writeText(url)}
-            >
+            <Button size="sm" variant="ghost" onClick={() => void copy(url)}>
               Copy URL
             </Button>
           </div>
@@ -174,14 +177,11 @@ export function NewRoutineForm({
             >
               {showSecret ? "Hide secret" : "Show secret"}
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => void navigator.clipboard.writeText(created.hook.secret)}
-            >
+            <Button size="sm" variant="ghost" onClick={() => void copy(created.hook.secret)}>
               Copy secret
             </Button>
           </div>
+          <p role="status">{copyNote}</p>
           <details>
             <summary>Example with curl (set SECRET first)</summary>
             <pre style={{ whiteSpace: "pre-wrap" }}>{curl}</pre>

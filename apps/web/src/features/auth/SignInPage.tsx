@@ -1,4 +1,5 @@
 import * as React from "react";
+import { Tooltip } from "../../components/ui";
 import {
   ArrowLeft,
   ArrowRight,
@@ -97,20 +98,31 @@ function LoginField({
           spellCheck={false}
         />
         {secret ? (
-          <button
-            type="button"
-            className="signin__reveal"
-            aria-pressed={shown}
-            aria-label={
+          <Tooltip
+            content={
               revealLabel ??
               intl.formatMessage({ id: "auth.revealPassword", defaultMessage: "Show password" })
             }
-            onClick={() => {
-              setShown((prev) => !prev);
-            }}
           >
-            {shown ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
-          </button>
+            <button
+              type="button"
+              className="signin__reveal"
+              aria-pressed={shown}
+              aria-label={
+                revealLabel ??
+                intl.formatMessage({ id: "auth.revealPassword", defaultMessage: "Show password" })
+              }
+              onClick={() => {
+                setShown((prev) => !prev);
+              }}
+            >
+              {shown ? (
+                <EyeOff size={18} aria-hidden="true" />
+              ) : (
+                <Eye size={18} aria-hidden="true" />
+              )}
+            </button>
+          </Tooltip>
         ) : null}
       </div>
       {trailing ? <div className="signin__trailing">{trailing}</div> : null}

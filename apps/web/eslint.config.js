@@ -14,6 +14,8 @@ export default tseslint.config(
       "test-results/**",
       "node_modules/**",
       "src/api/generated/**",
+      // Glassy UI registry source, installed by the shadcn CLI; kept close to upstream.
+      "src/components/glassyui/**",
       ".storybook/**",
       "eslint.config.js",
       "playwright.config.ts",

@@ -2,8 +2,23 @@
  * WCAG 2.2 AA+ compliant contrast, focus rings, reduced-motion, and responsive layout utilities.
  */
 
+/* Brand palette, the same in every theme. Tailwind's colour names map onto these and onto the
+ * theme tokens below (src/styles/tailwind.css). */
+:root {
+  --palette-navy: #0b2239;
+  --palette-amber: #f5b63d;
+  --palette-amber-bright: #ffc857;
+  /* The glow round a reply while it is being written; the same amber in every theme. */
+  --brand-glow: color-mix(in srgb, var(--palette-amber) 60%, transparent);
+  --palette-teal: #0e9aa7;
+  --palette-cream: #f4f1ea;
+  --palette-white: #ffffff;
+  --palette-black: #000000;
+}
+
 :root,
-[data-theme="light"] {
+[data-theme="light"],
+[data-theme="glass-light"] {
   color-scheme: light;
 
   /* Surfaces */
@@ -107,6 +122,8 @@
   --radius-sm: 0.25rem;
   --radius-md: 0.5rem;
   --radius-lg: 0.75rem;
+  /* What you send, what a bot answers and the box you write in share one shape. */
+  --radius-turn: 0.875rem;
   --radius-full: 9999px;
 
   /* Z-index */
@@ -142,7 +159,8 @@
   --nav-accent: #0a6784;
 }
 
-[data-theme="dark"] {
+[data-theme="dark"],
+[data-theme="glass-dark"] {
   color-scheme: dark;
 
   --bg-canvas: #06121d;
@@ -393,6 +411,22 @@ body {
   overflow-y: auto;
 }
 
+/* With groups there is a second list and heading to fit: room for the fixed rows, one
+   conversation and one group. Both lists scroll inside that. */
+.side-chats:has(.side-groups) {
+  min-height: 18.5rem;
+}
+
+.side-chats:has(.side-groups) > .side-list:not(.side-groups) {
+  min-height: 3.5rem;
+}
+
+.app-nav__links {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
 /* The links and footer keep their height so the menu scrolls; squeezed, the Manage links ended
    up underneath the footer. */
 .app-nav__menu > :not(.side-chats) {
@@ -523,11 +557,75 @@ body {
 }
 
 .app-nav__who {
-  flex: 1;
+  /* Room for a name: when there is less, the theme and notification buttons wrap below. */
+  flex: 1 1 7rem;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Theme control in the footer, just before the notification bell. The menu opens upward so the
+   sidebar's own scroll box does not clip it. */
+.theme-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: auto;
+}
+
+.theme-toggle__more {
+  width: 1.25rem;
+  min-width: 1.25rem;
+  padding: 0;
+}
+
+.theme-toggle__flip[aria-disabled="true"] {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.theme-toggle__menu {
+  position: absolute;
+  z-index: var(--z-popover);
+  inset-inline-end: 0;
+  bottom: calc(100% + var(--space-1));
+  display: flex;
+  flex-direction: column;
+  min-width: 12rem;
+  margin: 0;
+  padding: var(--space-1);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-md);
+}
+
+.theme-toggle__item {
+  display: flex;
+  width: 100%;
+  min-height: var(--touch-target-min);
+  align-items: center;
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm, 0.375rem);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: start;
+  cursor: pointer;
+}
+
+.theme-toggle__item[aria-checked="true"],
+.theme-toggle__item:hover {
+  background-color: var(--bg-subtle);
+}
+
+.theme-toggle__item:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: 2px;
 }
 
 /* "Connected · Owner": a dot between the two, silent for screen readers. */
@@ -598,7 +696,7 @@ body {
   padding: 0;
 }
 
-.ui-card {
+.ui-card:where(:root:not([data-theme^="glass"]) *, :not(.lg-glass-surface)) {
   box-shadow: none;
 }
 
@@ -695,7 +793,9 @@ body {
 .turn--user .turn__body {
   max-width: 80%;
   padding: var(--space-2) var(--space-4);
-  border-radius: 1.25rem;
+  border-radius: var(--radius-turn);
+  /* The reply card has its small corner top left; this mirrors it. */
+  border-top-right-radius: 0.375rem;
   background-color: var(--accent-subtle);
 }
 
@@ -750,7 +850,7 @@ body {
   gap: var(--space-2);
   padding: var(--space-3);
   border: 1px solid var(--border-default);
-  border-radius: 1.25rem;
+  border-radius: var(--radius-turn);
   background-color: var(--bg-elevated);
   box-shadow: var(--shadow-sm);
 }
@@ -842,6 +942,10 @@ body {
   --ug-blink-state: running;
 }
 
+.bot-dialog > .ui-dialog-title {
+  margin-bottom: var(--space-3);
+}
+
 /* The owl's night sky. */
 .bot-dialog__hero {
   position: relative;
@@ -866,6 +970,15 @@ body {
   position: absolute;
   top: var(--space-3);
   right: var(--space-3);
+}
+
+/* Delete on one side, Cancel and save together on the other, also when the row has to wrap. */
+.bot-form__footer {
+  justify-content: space-between;
+}
+
+.bot-form__actions {
+  margin-inline-start: auto;
 }
 
 .bot-dialog__note {
@@ -957,7 +1070,8 @@ body {
   color: var(--text-muted);
 }
 
-.side-bot__settings {
+/* Beside Delete, not under it. The settings button carries both classes. */
+.side-bot__delete.side-bot__settings {
   inset-inline-end: calc(var(--space-1) + 2.25rem);
 }
 
@@ -965,6 +1079,11 @@ body {
   position: absolute;
   inset-inline-end: var(--space-1);
   flex: none;
+}
+
+/* A thread has one button, the bin, so its title may run closer to it. */
+.side-sessions .side-bot .side-chat {
+  padding-inline-end: 2.5rem;
 }
 
 /* Always shown, quietly, so a bot can be edited or deleted without hunting for the controls. */
@@ -1007,6 +1126,30 @@ body {
   border: 1px solid var(--status-warning-border);
   border-radius: var(--radius-lg);
   background-color: var(--bg-elevated);
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+/* On a phone the menu opens over the page. In the flow it pushed the page off the screen. */
+@media (max-width: 47.99rem) {
+  .app-shell .app-nav {
+    position: relative;
+    z-index: var(--z-sticky);
+  }
+
+  .app-nav__menu[data-mobile-open="true"] {
+    position: absolute;
+    inset-inline: 0;
+    top: 100%;
+    max-height: calc(100dvh - 4rem);
+    overflow-y: auto;
+    padding: var(--space-3);
+    border-block-end: 1px solid var(--border-default);
+    background-color: var(--glass-pane-solid, var(--nav-bg));
+    box-shadow: var(--shadow-lg);
+  }
 }
 
 .chat-computer {
@@ -1184,16 +1327,38 @@ body {
 }
 
 .side-groups {
-  margin-bottom: var(--space-2);
   /* Groups size to their rows (up to a few) instead of splitting the column evenly with the
      Messages list, which used to leave Messages at ~94px on a 900px-tall window. */
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-height: 3.5rem;
   max-height: 9.5rem;
 }
 
+/* Takes what the groups leave, so a long history never squeezes them. */
 .side-list:not(.side-groups) {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 7rem;
+}
+
+/* Beside the page, the chats take what the links and footer leave. When that is too little the
+   links scroll in their own area, so the footer never leaves the window. */
+@media (min-width: 48rem) {
+  .app-shell:not([data-nav="collapsed"]) .side-chats {
+    flex-basis: 0;
+  }
+
+  .app-shell:not([data-nav="collapsed"]) .app-nav__menu > .app-nav__links {
+    flex: 0 1 auto;
+    min-height: 4.5rem;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+}
+
+@media (min-width: 48rem) and (max-height: 60rem) {
+  .app-shell:not([data-nav="collapsed"]) .app-nav__links .app-nav__link {
+    min-height: 2rem;
+  }
 }
 
 .side-group__icon {
@@ -1233,4 +1398,60 @@ body {
 
 .group-pick__item:hover {
   background: var(--bg-subtle);
+}
+
+/* ------------------------------------------------------------------------------------------
+ * Glass themes. They take the light or dark token set above (see the selectors that name
+ * glass-light and glass-dark) and add the glass layer: a soft gradient of the brand palette
+ * behind everything, and translucent panes over it. src/styles/glass.css uses these.
+ * The brand teal (#0e9aa7) is only decoration here: as text or a button fill on white it is
+ * 3.3:1, under the 4.5:1 the app keeps. Primary actions in the glass themes use amber with navy
+ * ink (about 9:1). Everything else keeps the deeper accent of each theme.
+ * ------------------------------------------------------------------------------------------ */
+[data-theme="glass-light"] {
+  --glass-scene:
+    radial-gradient(60rem 42rem at 8% 0%, rgb(14 154 167 / 0.32), transparent 62%),
+    radial-gradient(48rem 36rem at 96% 12%, rgb(245 182 61 / 0.28), transparent 60%),
+    radial-gradient(64rem 48rem at 55% 115%, rgb(11 34 57 / 0.14), transparent 62%),
+    linear-gradient(160deg, #f4f1ea 0%, #f9f7f2 48%, #edf3f2 100%);
+  --glass-scene-solid: #f4f1ea;
+  --glass-pane: rgb(255 255 255 / 0.6);
+  --glass-pane-strong: rgb(255 255 255 / 0.82);
+  --glass-pane-solid: #ffffff;
+  --glass-edge: rgb(255 255 255 / 0.75);
+  --glass-line: rgb(11 34 57 / 0.1);
+  --glass-shadow: 0 1px 2px rgb(11 34 57 / 0.06), 0 14px 36px -14px rgb(11 34 57 / 0.22);
+  --glass-blur: 18px;
+  --glass-highlight: #f5b63d;
+  --glass-prominent-shade: 11 34 57;
+  --glass-prominent-glow: 214 236 239;
+  --nav-bg: rgb(255 255 255 / 0.5);
+  --nav-active-bg: rgb(255 255 255 / 0.85);
+  --glass-amber-fill: var(--palette-amber);
+  --glass-amber-ink: var(--palette-navy);
+  --glass-user-bubble: color-mix(in srgb, var(--palette-teal) 18%, var(--palette-white));
+}
+
+[data-theme="glass-dark"] {
+  --glass-scene:
+    radial-gradient(60rem 42rem at 6% 0%, rgb(14 154 167 / 0.38), transparent 62%),
+    radial-gradient(44rem 34rem at 96% 10%, rgb(255 200 87 / 0.2), transparent 60%),
+    radial-gradient(64rem 48rem at 50% 115%, rgb(14 154 167 / 0.18), transparent 62%),
+    linear-gradient(160deg, #0b2239 0%, #08192b 52%, #0a1f2e 100%);
+  --glass-scene-solid: #0b2239;
+  --glass-pane: rgb(15 36 58 / 0.56);
+  --glass-pane-strong: rgb(15 36 58 / 0.8);
+  --glass-pane-solid: #10263a;
+  --glass-edge: rgb(244 241 234 / 0.12);
+  --glass-line: rgb(244 241 234 / 0.1);
+  --glass-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 18px 40px -16px rgb(0 0 0 / 0.6);
+  --glass-blur: 18px;
+  --glass-highlight: #ffc857;
+  --glass-prominent-shade: 3 12 22;
+  --glass-prominent-glow: 210 232 240;
+  --nav-bg: rgb(7 20 34 / 0.55);
+  --nav-active-bg: rgb(244 241 234 / 0.1);
+  --glass-amber-fill: var(--palette-amber-bright);
+  --glass-amber-ink: var(--palette-navy);
+  --glass-user-bubble: color-mix(in srgb, var(--palette-teal) 32%, var(--palette-navy));
 }

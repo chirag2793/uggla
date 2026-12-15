@@ -23,6 +23,7 @@ import {
   Select,
   type SelectOption,
   Switch,
+  Tooltip,
 } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
@@ -352,7 +353,7 @@ export function UsageView(): React.ReactElement {
   const loadError = limitsQuery.error ?? usageQuery.error;
 
   return (
-    <main className="stack" aria-labelledby="usage-page-title">
+    <section className="stack" aria-labelledby="usage-page-title">
       <header className="stack">
         <h1 id="usage-page-title">
           <FormattedMessage id="usage.title" defaultMessage="Usage & Limits" />
@@ -643,56 +644,86 @@ export function UsageView(): React.ReactElement {
                   </Badge>
                   <Badge variant="info">{entry.provider}</Badge>
                   <span>{entry.model}</span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={index === 0}
-                    aria-label={intl.formatMessage(
+                  <Tooltip
+                    content={intl.formatMessage(
                       {
                         id: "usage.moveUp",
                         defaultMessage: "Move up {model}",
                       },
                       { model: entry.model },
                     )}
-                    onClick={() => {
-                      handleMoveFallback(index, -1);
-                    }}
                   >
-                    <ArrowUp size={14} aria-hidden="true" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={index === chain.length - 1}
-                    aria-label={intl.formatMessage(
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={index === 0}
+                      aria-label={intl.formatMessage(
+                        {
+                          id: "usage.moveUp",
+                          defaultMessage: "Move up {model}",
+                        },
+                        { model: entry.model },
+                      )}
+                      onClick={() => {
+                        handleMoveFallback(index, -1);
+                      }}
+                    >
+                      <ArrowUp size={14} aria-hidden="true" />
+                    </Button>
+                  </Tooltip>
+                  <Tooltip
+                    content={intl.formatMessage(
                       {
                         id: "usage.moveDown",
                         defaultMessage: "Move down {model}",
                       },
                       { model: entry.model },
                     )}
-                    onClick={() => {
-                      handleMoveFallback(index, 1);
-                    }}
                   >
-                    <ArrowDown size={14} aria-hidden="true" />
-                  </Button>
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    aria-label={intl.formatMessage(
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={index === chain.length - 1}
+                      aria-label={intl.formatMessage(
+                        {
+                          id: "usage.moveDown",
+                          defaultMessage: "Move down {model}",
+                        },
+                        { model: entry.model },
+                      )}
+                      onClick={() => {
+                        handleMoveFallback(index, 1);
+                      }}
+                    >
+                      <ArrowDown size={14} aria-hidden="true" />
+                    </Button>
+                  </Tooltip>
+                  <Tooltip
+                    content={intl.formatMessage(
                       {
                         id: "usage.removeFallback",
                         defaultMessage: "Remove fallback {model}",
                       },
                       { model: entry.model },
                     )}
-                    onClick={() => {
-                      handleRemoveFallback(index);
-                    }}
                   >
-                    <Trash2 size={14} aria-hidden="true" />
-                  </Button>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      aria-label={intl.formatMessage(
+                        {
+                          id: "usage.removeFallback",
+                          defaultMessage: "Remove fallback {model}",
+                        },
+                        { model: entry.model },
+                      )}
+                      onClick={() => {
+                        handleRemoveFallback(index);
+                      }}
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                    </Button>
+                  </Tooltip>
                 </li>
               ))}
             </ol>
@@ -903,6 +934,6 @@ export function UsageView(): React.ReactElement {
           </div>
         )}
       </Card>
-    </main>
+    </section>
   );
 }

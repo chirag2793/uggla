@@ -2,7 +2,7 @@ import * as React from "react";
 import { X } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { Artifact, ArtifactPreview, ArtifactVersion } from "../../api/types";
-import { Badge, Banner, Button } from "../../components/ui";
+import { Badge, Banner, Button, Tooltip } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
 import { describeError, formatSize } from "./fileUtils";
@@ -83,14 +83,16 @@ export function FilePanel({
     <div className="file-panel__body">
       <div className="file-panel__head">
         <h2 id={titleId}>{file.name}</h2>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-label={intl.formatMessage({ id: "files.close", defaultMessage: "Close" })}
-          onClick={onClose}
-        >
-          <X size={16} aria-hidden="true" />
-        </Button>
+        <Tooltip content={intl.formatMessage({ id: "files.close", defaultMessage: "Close" })}>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={intl.formatMessage({ id: "files.close", defaultMessage: "Close" })}
+            onClick={onClose}
+          >
+            <X size={16} aria-hidden="true" />
+          </Button>
+        </Tooltip>
       </div>
       {error !== null ? (
         <Banner variant="danger" role="alert">

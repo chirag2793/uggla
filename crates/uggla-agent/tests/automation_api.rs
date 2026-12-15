@@ -1613,3 +1613,61 @@ async fn a_later_run_in_a_conversation_with_untrusted_content_cannot_save_a_trus
     assert_eq!(status("Beta"), "active");
     assert_eq!(status("Eve"), "pending");
 }
+
+#[tokio::test]
+async fn a_deleted_routine_is_gone_and_its_receipt_stays() {
+    let app = App::start().await;
+    let bot = app.bot().await;
+    let routine = app.routine(bot, json!({"kind": "manual"})).await;
+    app.model.push_response(text_reply("done")).await;
+    app.post(
+        &format!("/v1/routines/{routine}/trigger"),
+        json!({}),
+        StatusCode::ACCEPTED,
+    )
+    .await;
+    let run = app.wait_runs(&routine, 1, "completed").await;
+    let run_id = run["run_id"].as_str().unwrap().to_string();
+
+    let delete = || async {
+        let path = format!("/v1/routines/{routine}");
+        app.send(reqwest::Method::DELETE, &path, None).await.0
+    };
+    assert_eq!(delete().await, StatusCode::NO_CONTENT);
+    let listed = app.get("/v1/routines").await;
+    assert!(listed.as_array().unwrap().is_empty());
+    assert_eq!(delete().await, StatusCode::NOT_FOUND);
+    // The record of what already happened is kept.
+    app.get(&format!("/v1/runs/{run_id}/receipt")).await;
+}
+
+#[tokio::test]
+async fn a_routine_with_an_unfinished_run_is_not_deleted() {
+    let app = App::start().await;
+    let bot = app.bot().await;
+    let routine = app.routine(bot, json!({"kind": "webhook"})).await;
+    let id = Uuid::parse_str(&routine).unwrap();
+    let scope = app.scope().await;
+    // A fire a worker has just claimed: its run is being started.
+    let now = Utc::now();
+    scope
+        .routines()
+        .record_fire(uggla_store::RoutineFireRecord {
+            routine_id: id,
+            org_id: scope.org_id(),
+            due_at: uggla_store::audit::normalize_timestamp(now),
+            run_id: None,
+            state: uggla_store::RoutineFireState::Pending,
+            attempt: 0,
+            claimed_by: Some("worker".into()),
+            claim_expires_at: Some(now + chrono::Duration::minutes(5)),
+            next_attempt_at: None,
+        })
+        .await
+        .unwrap();
+
+    let path = format!("/v1/routines/{routine}");
+    let (status, _) = app.send(reqwest::Method::DELETE, &path, None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(scope.routines().get(id).await.unwrap().is_some());
+}
