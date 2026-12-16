@@ -297,6 +297,36 @@ impl StreamGateway {
     }
 }
 
+// Desktop frames live here rather than in `host_channel`, which only builds on Unix, so the
+// Windows build (and the agent on Windows) can name them too.
+/// The guest's answer to a desktop screenshot request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DesktopScreen {
+    /// No desktop has been started on this computer (yet).
+    NotRunning,
+    /// The screen is the same as the last frame sent.
+    Unchanged,
+    Frame(DesktopFrame),
+}
+
+/// One frame of the bot computer's desktop, encoded as JPEG.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DesktopFrame {
+    pub width: u16,
+    pub height: u16,
+    pub jpeg: Vec<u8>,
+}
+
+impl std::fmt::Debug for DesktopFrame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DesktopFrame")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("jpeg_len", &self.jpeg.len())
+            .finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};

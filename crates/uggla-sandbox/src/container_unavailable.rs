@@ -172,7 +172,7 @@ impl ContainerDriver {
         &self,
         _sandbox_id: SandboxId,
         _force: bool,
-    ) -> Result<crate::host_channel::DesktopScreen, DriverError> {
+    ) -> Result<crate::stream::DesktopScreen, DriverError> {
         match self.never {}
     }
 

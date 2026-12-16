@@ -37,7 +37,7 @@ use uggla_mcp::{
 };
 use uggla_mcp_first::all_builtin_manifests;
 use uggla_sandbox::driver::SandboxDriver;
-use uggla_sandbox::host_channel::DesktopScreen;
+use uggla_sandbox::stream::DesktopScreen;
 use uggla_sandbox::stream::{
     LeaseAuthorizer, ScreenFrame, ScreenSource, StreamClientMessage, StreamGateway, StreamMode,
     StreamServerMessage,
@@ -4485,7 +4485,7 @@ mod screen_picker_tests {
 
     use super::*;
     use uggla_sandbox::driver::DriverError;
-    use uggla_sandbox::host_channel::DesktopFrame;
+    use uggla_sandbox::stream::DesktopFrame;
     use uggla_sandbox::stream::ScreenFormat;
 
     /// A bot computer whose desktop and browser are set by the test. Records each `force`.

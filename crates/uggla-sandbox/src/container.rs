@@ -681,7 +681,7 @@ impl ContainerDriver {
         &self,
         sandbox_id: SandboxId,
         force: bool,
-    ) -> Result<crate::host_channel::DesktopScreen, DriverError> {
+    ) -> Result<crate::stream::DesktopScreen, DriverError> {
         let session = self.session_for(sandbox_id).await?;
         let mut guard = session.lock().await;
         guard.desktop_screenshot(force).await

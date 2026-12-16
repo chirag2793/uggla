@@ -723,33 +723,7 @@ impl HostChannelSession {
 
 pub use crate::browser_output::{BrowserOpenOutput, BrowserReadOutput};
 
-/// The guest's answer to a desktop screenshot request.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DesktopScreen {
-    /// No desktop has been started on this computer (yet).
-    NotRunning,
-    /// The screen is the same as the last frame sent.
-    Unchanged,
-    Frame(DesktopFrame),
-}
-
-/// One frame of the bot computer's desktop, encoded as JPEG.
-#[derive(Clone, PartialEq, Eq)]
-pub struct DesktopFrame {
-    pub width: u16,
-    pub height: u16,
-    pub jpeg: Vec<u8>,
-}
-
-impl std::fmt::Debug for DesktopFrame {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DesktopFrame")
-            .field("width", &self.width)
-            .field("height", &self.height)
-            .field("jpeg_len", &self.jpeg.len())
-            .finish()
-    }
-}
+pub use crate::stream::{DesktopFrame, DesktopScreen};
 
 #[cfg(test)]
 mod tests {
