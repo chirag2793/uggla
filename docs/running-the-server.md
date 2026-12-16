@@ -318,6 +318,21 @@ step. Simple, the default, hides them; nothing is lost by switching. A bot's set
 other bots opened with it, and its pages are in one panel: open it with the settings button in the
 chat header.
 
+### Saved logins and bots
+
+A bot that has a computer (`UGGLA_SANDBOX`) has a tool, `list_vault_handles`, that lists the saved
+logins it may use. For each one it returns the handle, the kind and the origin the login is allowed
+on, and nothing else: never the value, the ciphertext or a key. Only logins with an active grant for
+that bot are listed, so a login that was never granted, whose grant was revoked, or that was granted
+to another bot does not appear. The tool needs no approval. A bot that lends its computer to
+another bot lists the lending bot's grants, because those are the ones `browser_type` checks.
+
+Such a bot is also told, in its instructions, how to use them: pass the handle as `secret_handle` to
+`browser_type` on the allowed origin; if there is no suitable handle, ask you to add one on the
+**Vault** page and grant that bot access (the page is shown when **Advanced tools** is on); never
+ask you to paste a password or token into the chat; saved logins are not used in the local browser
+or in terminal commands. Bots without a computer get neither the tool nor this note.
+
 ## Handing work to other bots
 
 - A task that fails now says why on its row in the task panel (and in the report posted back

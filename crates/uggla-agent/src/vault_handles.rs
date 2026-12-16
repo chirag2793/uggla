@@ -29,6 +29,25 @@ pub(crate) fn tool_risk(name: &str) -> Option<RiskClass> {
     (name == LIST_VAULT_HANDLES_TOOL).then_some(RiskClass::Read)
 }
 
+/// What a bot is told about saved logins. Added only to runs that have the sandbox browser,
+/// the same runs that get [`LIST_VAULT_HANDLES_TOOL`] and `browser_type` with `secret_handle`.
+pub(crate) const VAULT_NOTE: &str = "\
+Saved logins:
+- To sign in to a site, call list_vault_handles to see the logins you may use, then pass the handle as `secret_handle` to browser_type while the page is on the origin that login allows. You never see the secret itself.
+- If there is no suitable handle, ask the person to add one on the Vault page and grant this bot access. The Vault page is shown when Settings > Interface > Advanced tools is on.
+- Never ask the person to paste a password or token into the chat.
+- Saved logins are not used in the local browser: if you are working in the person's own browser window, ask them to sign in there themselves.
+- Saved logins cannot be used in terminal commands. Do not say or suggest that they can.";
+
+/// Adds [`VAULT_NOTE`] to the prompt when the run can use saved logins.
+pub(crate) fn with_vault_note(prompt: String, has_vault: bool) -> String {
+    if has_vault {
+        format!("{prompt}\n\n{VAULT_NOTE}")
+    } else {
+        prompt
+    }
+}
+
 pub(crate) struct VaultHandlesTools {
     pub inner: Arc<dyn ToolExecutor>,
     pub store: Arc<dyn uggla_store::Store>,
@@ -410,6 +429,38 @@ mod tests {
         };
         let out = f.tools(f.org, mine).execute(&sneaky, "k").await.unwrap();
         assert!(names(&out).is_empty());
+    }
+
+    #[test]
+    fn the_note_is_added_only_where_saved_logins_can_be_used() {
+        let with = with_vault_note("Base.".into(), true);
+        assert!(with.starts_with("Base."));
+        assert!(with.ends_with(VAULT_NOTE));
+        assert_eq!(with_vault_note("Base.".into(), false), "Base.");
+    }
+
+    #[test]
+    fn the_note_says_what_a_bot_needs_and_no_more() {
+        for needed in [
+            LIST_VAULT_HANDLES_TOOL,
+            "secret_handle",
+            "browser_type",
+            "Vault page",
+            "Settings > Interface > Advanced tools",
+            "Never ask the person to paste a password or token",
+            "not used in the local browser",
+            "cannot be used in terminal commands",
+        ] {
+            assert!(VAULT_NOTE.contains(needed), "missing `{needed}`");
+        }
+        assert!(VAULT_NOTE.len() < 1200, "the note should stay short");
+    }
+
+    #[test]
+    fn the_note_never_promises_use_in_the_local_browser_or_terminal() {
+        let lower = VAULT_NOTE.to_lowercase();
+        assert!(!lower.contains("can be used in the local browser"));
+        assert!(!lower.contains("can be used in terminal commands"));
     }
 
     #[test]

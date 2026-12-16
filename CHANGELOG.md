@@ -7,6 +7,14 @@ All notable changes to Uggla are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Bots know about the vault.** A bot with a computer has a new read-only tool,
+  `list_vault_handles`, that lists the saved logins granted to it: handle, kind and allowed
+  origin, never the value. It needs no approval. Such bots are also told how to use a saved login
+  with `browser_type`, to ask you to add one on the Vault page when none fits, and that saved logins
+  do not work in the local browser or in terminal commands.
+
 ## [0.1.0-beta.2] - 2026-12-16
 
 Second public beta, for Linux. Install the `.deb` (Debian 13+, Ubuntu 24.04+) or the signed
