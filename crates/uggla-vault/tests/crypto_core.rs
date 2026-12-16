@@ -67,7 +67,8 @@ fn zeroize_and_debug_redaction_on_vault_types() {
     let dek = PlaintextDek::from_bytes([0xABu8; 32]);
     let dek_dbg = format!("{dek:?}");
     assert!(dek_dbg.contains("REDACTED"));
-    assert!(!dek_dbg.contains("171"));
+    // 0xAB is 171. Look for the byte pattern a leaked array would print, not the bare number.
+    assert!(!dek_dbg.contains("171, 171"));
 
     let sec = SecretBytes::from_vec(canary_secret.as_bytes().to_vec());
     let sec_dbg = format!("{sec:?}");
@@ -86,7 +87,9 @@ fn zeroize_and_debug_redaction_on_vault_types() {
     };
     let env_dbg = format!("{env_rec:?}");
     assert!(env_dbg.contains("REDACTED"));
-    assert!(!env_dbg.contains("205"));
+    // 0xCD is 205. The Debug output also holds a random Uuid and a timestamp, which can contain a
+    // bare "205" by chance, so look for the byte pattern a leaked Vec<u8> would print.
+    assert!(!env_dbg.contains("205, 205"));
 
     let src = LocalKeySource::Passphrase {
         passphrase: SecretString::from(canary_pass.to_string()),
