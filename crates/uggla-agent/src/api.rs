@@ -1863,6 +1863,16 @@ pub(crate) async fn spawn_run_execution(
                     session_id,
                     run_id,
                 });
+                // Only where `browser_type` can take a `secret_handle`, and for the bot whose
+                // grants that fill checks (the computer's owner), so the list matches what works.
+                if let Some((_, owner)) = &sandbox {
+                    tools = Arc::new(crate::vault_handles::VaultHandlesTools {
+                        inner: tools,
+                        store: Arc::clone(&state.store),
+                        org_id: principal.org_id,
+                        bot_id: *owner,
+                    });
+                }
                 if let Some(session) = &session {
                     tools = Arc::new(crate::pages::PageTools {
                         inner: tools,
@@ -1918,6 +1928,9 @@ pub(crate) async fn spawn_run_execution(
                 {
                     base_prompt = format!("{base_prompt}\n\n{carried}");
                 }
+                // Only where `browser_type` can take a `secret_handle` (see `VaultHandlesTools`).
+                let base_prompt =
+                    crate::vault_handles::with_vault_note(base_prompt, sandbox.is_some());
                 let base_prompt = Some(base_prompt);
                 let context =
                     run_context::prepare(bg_scope.as_ref(), &gov, run_id, base_prompt).await;

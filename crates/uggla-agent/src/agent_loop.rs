@@ -1244,6 +1244,8 @@ pub async fn execute_or_resume_run_governed(
                     Some(RiskClass::Read)
                 } else if let Some(risk) = crate::automation::coworker::tool_risk(&tc.name) {
                     Some(risk)
+                } else if let Some(risk) = crate::vault_handles::tool_risk(&tc.name) {
+                    Some(risk)
                 } else if let Some(risk) = crate::tasks::tool_risk_for(&tc.name, &args) {
                     Some(risk)
                 } else if crate::local_files::is_local_files_tool(&tc.name) {

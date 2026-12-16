@@ -38,6 +38,11 @@ fn make_rule(
 #[test]
 fn default_risk_table_and_unknown_tool_fail_closed() {
     assert_eq!(default_risk_class_for_tool("web_read"), RiskClass::Read);
+    // The vault listing tool is a read; a "secret" in its name would have made it SecretUse.
+    assert_eq!(
+        default_risk_class_for_tool("list_vault_handles"),
+        RiskClass::Read
+    );
     assert_eq!(
         default_risk_class_for_tool("web_write"),
         RiskClass::ExternalWrite

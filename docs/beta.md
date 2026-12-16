@@ -87,6 +87,12 @@ The first time a bot uses its computer, Uggla downloads the release's guest imag
 digest, signed). For the system service, use Docker. Podman (`UGGLA_SANDBOX=podman`) works when you
 run `uggla-server` as your own user with `systemctl --user enable --now podman.socket`.
 
+**Saved logins.** A bot with a computer can ask which saved logins you have granted it
+(`list_vault_handles`). It sees each login's handle, kind and allowed origin, never the secret. To
+give a bot a login, add it on the **Vault** page (shown when **Settings → Interface → Advanced
+tools** is on) and grant that bot access. Saved logins are not used in the local browser or in
+terminal commands.
+
 ## Where things are
 
 | What | `.deb` | Tarball |

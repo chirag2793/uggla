@@ -317,6 +317,12 @@ pub trait SecretRepo: Send + Sync {
     -> Result<Option<SecretMetadataRecord>, StoreError>;
     async fn get(&self, id: Uuid) -> Result<Option<SecretMetadataRecord>, StoreError>;
     async fn list(&self) -> Result<Vec<SecretMetadataRecord>, StoreError>;
+    /// Metadata of the secrets `bot_id` holds an active (not revoked) grant for, by handle.
+    /// Never returns ciphertext: the record type has no value field.
+    async fn list_granted_to_bot(
+        &self,
+        bot_id: Uuid,
+    ) -> Result<Vec<SecretMetadataRecord>, StoreError>;
     async fn delete(&self, id: Uuid) -> Result<bool, StoreError>;
     async fn release_for_fill_ciphertext(
         &self,
