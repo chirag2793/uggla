@@ -7,8 +7,31 @@ All notable changes to Uggla are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0-beta.2] - 2026-12-15
+
+Second public beta, for Linux. Install the `.deb` (Debian 13+, Ubuntu 24.04+) or the signed
+`.tar.gz`, then open <http://127.0.0.1:8081>. It brings a new glass look, and routines and side
+chats that can be deleted. See [docs/beta.md](docs/beta.md) for what works, what does not yet, and
+how to report a problem.
+
+**Upgrading from 0.1.0-beta.1:** install the new `.deb` over the old one, or run
+`sudo ./install.sh upgrade` from the new tarball. There are no database changes: your data,
+settings and secrets are kept. See [Upgrade](docs/beta.md#upgrade).
+
 ### Added
 
+- **Glass look:** two new themes, Glass light and Glass dark, beside Light, Dark and High
+  contrast. Choose one from the theme button in the sidebar footer.
+- Icon-only buttons show a tooltip with their name on hover and on keyboard focus; Escape closes it.
+- Routines can be deleted, with a confirmation. The routine, its run history and its schedule go;
+  receipts and the audit log stay. A routine with a run under way is not deleted. API:
+  `DELETE /v1/routines/{id}`.
+- A bot's side chats can be deleted from the sidebar, with a confirmation. The chat leaves your list
+  and cannot be reopened; receipts and the audit log stay. A chat with a run under way, or a
+  group's chat, is not deleted. API: `DELETE /v1/sessions/{id}`.
+- Skills, Approvals and Routines show a loading state, and an error with a **Retry** button when
+  the server cannot be reached; Approvals no longer says "No pending approvals" before it has
+  loaded.
 - Add your own MCP server on the Connectors page, by its `https://` address. Tools the server
   marks read-only run without asking; every other call waits for your approval. A tool that
   changes later is refused until you press **Refresh tools**. Self-hosted only.
@@ -28,6 +51,10 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Fixed
 
+- The sidebar footer (theme, bell, Sign out) stays on screen on a short window; the page links and
+  the chats and groups lists scroll in their own areas, and a group's row is never cut off.
+- Files, Memory and Skills each have one main landmark, which screen readers rely on.
+- Copying a message that fails now says so.
 - Claude models failed on the second step of any run that used a tool: the request sent tool
   calls and results in a form the Anthropic API rejects. They now go as `tool_use` and
   `tool_result` blocks.

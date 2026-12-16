@@ -1030,3 +1030,432 @@ mod tests {
         accept_fut2.await.unwrap();
     }
 }
+
+/// Tests written to kill mutants that the nightly mutation run (cargo-mutants on `egress.rs`)
+/// reported as missed. They pin down what the network filter refuses and what it tells the person.
+#[cfg(test)]
+mod mutation_killer_tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    struct PublicResolver;
+
+    #[async_trait]
+    impl DnsResolver for PublicResolver {
+        async fn resolve(&self, _host: &str) -> Result<Vec<IpAddr>, EgressError> {
+            Ok(vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))])
+        }
+    }
+
+    struct RebindingResolver(std::sync::atomic::AtomicUsize);
+
+    #[async_trait]
+    impl DnsResolver for RebindingResolver {
+        async fn resolve(&self, _host: &str) -> Result<Vec<IpAddr>, EgressError> {
+            let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(vec![if n == 0 {
+                IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))
+            } else {
+                IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))
+            }])
+        }
+    }
+
+    // ---- what a person is told ---------------------------------------------------------
+
+    #[test]
+    fn denial_reason_tells_the_person_which_rule_applied() {
+        const SITE_LIST: &str =
+            "not allowed by this bot's site list: blocked, or not on the allowlist";
+        const NON_PUBLIC: &str =
+            "resolved to a non-public address; fake-IP DNS from some VPNs and proxies causes this";
+        const GENERIC: &str = "refused by the network policy";
+
+        let denied = |text: &str| EgressError::Denied(text.to_string());
+        assert_eq!(
+            denial_reason(&denied("domain evil.org denied by allow/block policy")),
+            SITE_LIST
+        );
+        // Each of the three texts that mean "resolved to a private address" is enough on its own.
+        for text in [
+            "resolved denied ip 10.0.0.1 for example.com",
+            "dns rebinding detected for example.com: 10.0.0.1",
+            "connected peer 10.0.0.1 is in denied range",
+        ] {
+            assert_eq!(denial_reason(&denied(text)), NON_PUBLIC, "{text}");
+        }
+        // Anything else is the generic refusal: a raw IP, a TLS problem, an unknown text.
+        for text in [
+            "10.0.0.1",
+            "raw IP destination blocked when domain allowlist is active",
+            "tls13 config: nope",
+        ] {
+            assert_eq!(denial_reason(&denied(text)), GENERIC, "{text}");
+        }
+        assert_eq!(
+            denial_reason(&EgressError::Dns {
+                host: "x".into(),
+                reason: "y".into()
+            }),
+            "the name could not be resolved"
+        );
+        assert_eq!(
+            denial_reason(&EgressError::RateLimited),
+            "too many requests; try again shortly"
+        );
+        assert_eq!(
+            denial_reason(&EgressError::Io(std::io::Error::other("boom"))),
+            GENERIC
+        );
+    }
+
+    // ---- target validation --------------------------------------------------------------
+
+    #[tokio::test]
+    async fn bracketed_ip_literals_are_checked_as_ips() {
+        let policy = EgressPolicyConfig::default();
+        let err = validate_target_ips("[::1]", &policy, &PublicResolver)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, EgressError::Denied(t) if t == "::1"),
+            "{err:?}"
+        );
+        let err = validate_target_ips("[fd00::1]", &policy, &PublicResolver)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, EgressError::Denied(t) if t == "fd00::1"),
+            "{err:?}"
+        );
+        let err = validate_target_ips("10.0.0.1", &policy, &PublicResolver)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, EgressError::Denied(t) if t == "10.0.0.1"),
+            "{err:?}"
+        );
+
+        let public: IpAddr = "2606:4700:4700::1111".parse().unwrap();
+        assert_eq!(
+            validate_target_ips("[2606:4700:4700::1111]", &policy, &PublicResolver)
+                .await
+                .unwrap(),
+            vec![public]
+        );
+
+        // With a domain allowlist, no raw IP gets through, public or not.
+        let strict = EgressPolicyConfig {
+            allowed_domain_suffixes: vec!["example.com".into()],
+            ..Default::default()
+        };
+        let err = validate_target_ips("[2606:4700:4700::1111]", &strict, &PublicResolver)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, EgressError::Denied(t) if t.contains("raw IP")),
+            "{err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_name_that_rebinds_to_a_private_address_is_refused() {
+        let policy = EgressPolicyConfig::default();
+        let resolver = RebindingResolver(std::sync::atomic::AtomicUsize::new(0));
+        let err = validate_target_ips("rebind.example.com", &policy, &resolver)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, EgressError::Denied(t) if t.contains("rebinding")),
+            "{err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn redirects_to_blocked_places_are_refused_and_others_pass() {
+        let policy = EgressPolicyConfig {
+            blocked_domain_suffixes: vec!["evil.com".into()],
+            ..Default::default()
+        };
+        for location in [
+            "http://10.0.0.1/admin",
+            "https://169.254.169.254/latest/meta-data",
+            "http://[::1]:8080/",
+            "http://127.0.0.1:9000/x?y=1",
+            "  http://192.168.1.1/  ",
+            "http://cdn.evil.com/payload",
+            "ftp://example.com/file",
+            "file:///etc/passwd",
+        ] {
+            assert!(
+                validate_redirect_url(location, &policy, &PublicResolver)
+                    .await
+                    .is_err(),
+                "{location} must be refused"
+            );
+        }
+        for location in [
+            "https://example.com/next",
+            "http://example.com:8080/next?a=b#frag",
+            "/relative/path",
+            "relative",
+            "",
+        ] {
+            assert!(
+                validate_redirect_url(location, &policy, &PublicResolver)
+                    .await
+                    .is_ok(),
+                "{location} must pass"
+            );
+        }
+    }
+
+    // ---- the destination log ------------------------------------------------------------
+
+    #[tokio::test]
+    async fn refused_destinations_are_written_to_the_destination_log() {
+        let sink = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let policy = EgressPolicyConfig {
+            destination_log: Some(Arc::clone(&sink)),
+            ..Default::default()
+        };
+        let sandbox = SandboxId::new();
+        let err = connect_validated(sandbox, "10.0.0.1", 8080, &policy, &PublicResolver)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, EgressError::Denied(_)));
+        let err = connect_validated(
+            sandbox,
+            "metadata.internal",
+            80,
+            &policy,
+            &RebindingResolver(Default::default()),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, EgressError::Denied(_)));
+
+        let log = sink.lock().unwrap().clone();
+        assert_eq!(
+            log,
+            vec![
+                EgressLogEntry {
+                    sandbox_id: sandbox,
+                    host: "10.0.0.1".into(),
+                    port: 8080,
+                    decision: EgressDecision::Denied,
+                },
+                EgressLogEntry {
+                    sandbox_id: sandbox,
+                    host: "metadata.internal".into(),
+                    port: 80,
+                    decision: EgressDecision::Denied,
+                },
+            ]
+        );
+    }
+
+    // ---- the proxy ----------------------------------------------------------------------
+
+    async fn ask(addr: SocketAddr, request: &[u8]) -> String {
+        let mut s = TcpStream::connect(addr).await.unwrap();
+        s.write_all(request).await.unwrap();
+        let mut buf = String::new();
+        tokio::time::timeout(Duration::from_secs(5), s.read_to_string(&mut buf))
+            .await
+            .expect("the proxy must answer")
+            .unwrap();
+        buf
+    }
+
+    #[tokio::test]
+    async fn a_request_line_without_a_version_is_still_a_request_and_gets_the_policy_answer() {
+        let proxy = EgressProxy::start(
+            "127.0.0.1:0".parse().unwrap(),
+            SandboxId::new(),
+            EgressPolicyConfig::default(),
+            Arc::new(PublicResolver),
+        )
+        .await
+        .unwrap();
+        let addr = proxy.local_addr();
+
+        // Two words are enough to name a target: refused by policy (403), not malformed (400).
+        let connect = ask(addr, b"CONNECT 127.0.0.1:443\r\n\r\n").await;
+        assert!(connect.starts_with("HTTP/1.1 403 Forbidden"), "{connect}");
+        assert!(
+            connect.contains("X-Uggla-Egress-Denied: refused by the network policy"),
+            "{connect}"
+        );
+        let get = ask(addr, b"GET http://10.0.0.1/\r\n\r\n").await;
+        assert!(get.starts_with("HTTP/1.1 403 Forbidden"), "{get}");
+
+        // One word is malformed.
+        let one = ask(addr, b"CONNECT\r\n\r\n").await;
+        assert!(one.starts_with("HTTP/1.1 400 Bad Request"), "{one}");
+        proxy.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn the_denial_names_the_rule_in_the_response_header() {
+        let policy = EgressPolicyConfig {
+            allowed_domain_suffixes: vec!["example.com".into()],
+            ..Default::default()
+        };
+        let proxy = EgressProxy::start(
+            "127.0.0.1:0".parse().unwrap(),
+            SandboxId::new(),
+            policy,
+            Arc::new(PublicResolver),
+        )
+        .await
+        .unwrap();
+        let resp = ask(proxy.local_addr(), b"CONNECT evil.org:443 HTTP/1.1\r\n\r\n").await;
+        assert!(
+            resp.contains("X-Uggla-Egress-Denied: not allowed by this bot's site list"),
+            "{resp}"
+        );
+        proxy.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_stops_the_proxy_listening() {
+        let proxy = EgressProxy::start(
+            "127.0.0.1:0".parse().unwrap(),
+            SandboxId::new(),
+            EgressPolicyConfig::default(),
+            Arc::new(PublicResolver),
+        )
+        .await
+        .unwrap();
+        let addr = proxy.local_addr();
+        assert!(TcpStream::connect(addr).await.is_ok());
+        proxy.shutdown().await;
+        assert!(
+            TcpStream::connect(addr).await.is_err(),
+            "nothing may accept connections after shutdown"
+        );
+    }
+
+    // ---- the system resolver ------------------------------------------------------------
+
+    #[tokio::test]
+    async fn the_system_resolver_returns_addresses_for_localhost() {
+        let ips = HickoryDnsResolver::system_or_default()
+            .resolve("localhost")
+            .await
+            .unwrap();
+        assert!(!ips.is_empty());
+        assert!(ips.iter().all(|ip| ip.is_loopback()), "{ips:?}");
+    }
+
+    // ---- redirects in upstream responses ------------------------------------------------
+
+    async fn tcp_pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (connected, accepted) = tokio::join!(TcpStream::connect(addr), listener.accept());
+        (connected.unwrap(), accepted.unwrap().0)
+    }
+
+    /// Feeds `response` to `forward_checked_http_response` as the upstream's answer and returns its
+    /// verdict and what the client was sent. The upstream stays open unless `close`.
+    async fn forward(response: &[u8], close: bool) -> (bool, Vec<u8>) {
+        let (mut upstream_peer, mut upstream) = tcp_pair().await;
+        let (mut client_peer, mut client) = tcp_pair().await;
+        upstream_peer.write_all(response).await.unwrap();
+        if close {
+            upstream_peer.shutdown().await.unwrap();
+        }
+        let policy = EgressPolicyConfig::default();
+        let verdict = tokio::time::timeout(
+            Duration::from_secs(3),
+            forward_checked_http_response(&mut client, &mut upstream, &policy, &PublicResolver),
+        )
+        .await
+        .expect(
+            "the response head ends at the blank line; it must not wait for the upstream to close",
+        );
+        drop(client);
+        let mut sent = Vec::new();
+        client_peer.read_to_end(&mut sent).await.unwrap();
+        drop(upstream_peer);
+        (verdict, sent)
+    }
+
+    const FORBIDDEN: &[u8] = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n";
+
+    #[tokio::test]
+    async fn a_redirect_to_a_private_address_is_replaced_by_a_403() {
+        for code in ["301", "302", "303", "307", "308"] {
+            // Short and long headers around the Location, in any letter case.
+            let response = format!(
+                "HTTP/1.1 {code} Moved\r\nX: y\r\nLOCATION: http://169.254.169.254/latest\r\nContent-Type: text/html\r\n\r\n"
+            );
+            let (ok, sent) = forward(response.as_bytes(), false).await;
+            assert!(!ok, "{code} to a private address must stop the response");
+            assert_eq!(sent, FORBIDDEN, "{code}");
+        }
+        let (ok, sent) = forward(
+            b"HTTP/1.1 302 Found\r\nlocation: http://10.0.0.1/\r\n\r\n",
+            false,
+        )
+        .await;
+        assert!(!ok);
+        assert_eq!(sent, FORBIDDEN);
+
+        // A Location after other headers, in a head that ends with a bare newline.
+        let (ok, sent) = forward(
+            b"HTTP/1.1 302 Found\nServer: a\nLocation: http://127.0.0.1:8080/\n\n",
+            false,
+        )
+        .await;
+        assert!(!ok);
+        assert_eq!(sent, FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn responses_that_are_not_blocked_redirects_are_forwarded_whole() {
+        // A public redirect.
+        let head = b"HTTP/1.1 302 Found\r\nServer: a\r\nLocation: https://example.com/next\r\nX-Last: z\r\n\r\n";
+        let (ok, sent) = forward(head, false).await;
+        assert!(ok);
+        assert_eq!(sent, head);
+
+        // A relative redirect.
+        let head = b"HTTP/1.1 301 Moved\r\nLocation: /next\r\n\r\n";
+        let (ok, sent) = forward(head, false).await;
+        assert!(ok);
+        assert_eq!(sent, head);
+
+        // A Location header only means something on a redirect.
+        for status in [
+            "200 OK",
+            "304 Not Modified",
+            "404 Not Found",
+            "300 Multiple",
+        ] {
+            let head = format!("HTTP/1.1 {status}\r\nLocation: http://10.0.0.1/\r\nA: b\r\n\r\n");
+            let (ok, sent) = forward(head.as_bytes(), false).await;
+            assert!(ok, "{status}");
+            assert_eq!(sent, head.as_bytes(), "{status}");
+        }
+
+        // Heads that end with a bare newline, or with the connection closing.
+        let head = b"HTTP/1.1 200 OK\nA: b\n\n";
+        let (ok, sent) = forward(head, false).await;
+        assert!(ok);
+        assert_eq!(sent, head);
+        let (ok, sent) = forward(b"HTTP/1.1 200 OK\r\nA: b\r\n", true).await;
+        assert!(ok);
+        assert_eq!(sent, b"HTTP/1.1 200 OK\r\nA: b\r\n");
+    }
+
+    #[tokio::test]
+    async fn an_upstream_that_sends_nothing_ends_the_exchange() {
+        let (ok, sent) = forward(b"", true).await;
+        assert!(!ok);
+        assert!(sent.is_empty());
+    }
+}
