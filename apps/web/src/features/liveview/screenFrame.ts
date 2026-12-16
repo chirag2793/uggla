@@ -73,6 +73,35 @@ export function toScreenPoint(
   return { x: clamp(fx * screenWidth, screenWidth), y: clamp(fy * screenHeight, screenHeight) };
 }
 
+/**
+ * Where the picture is drawn inside a box that shows it with `object-fit: contain`: as large as
+ * fits, its shape kept, centred, with bars on two sides when the shapes differ.
+ */
+export function fitContain(box: Box, imageWidth: number, imageHeight: number): Box {
+  if (box.width <= 0 || box.height <= 0 || imageWidth <= 0 || imageHeight <= 0) {
+    return box;
+  }
+  const scale = Math.min(box.width / imageWidth, box.height / imageHeight);
+  const width = imageWidth * scale;
+  const height = imageHeight * scale;
+  return {
+    left: box.left + (box.width - width) / 2,
+    top: box.top + (box.height - height) / 2,
+    width,
+    height,
+  };
+}
+
+/** Whether a point lies on the drawn picture (not on the bars beside it). */
+export function onPicture(clientX: number, clientY: number, drawn: Box): boolean {
+  return (
+    clientX >= drawn.left - 0.5 &&
+    clientX <= drawn.left + drawn.width + 0.5 &&
+    clientY >= drawn.top - 0.5 &&
+    clientY <= drawn.top + drawn.height + 0.5
+  );
+}
+
 /** Wheel movement in pixels, whatever unit the browser reported it in (lines in Firefox). */
 export function wheelPixels(
   deltaX: number,

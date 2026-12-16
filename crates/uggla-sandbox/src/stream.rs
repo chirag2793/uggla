@@ -35,10 +35,29 @@ pub enum StreamMode {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum StreamClientMessage {
     Ping,
-    Pointer { x: u32, y: u32, button: u8 },
-    Key { key: String, pressed: bool },
-    Scroll { dx: i32, dy: i32 },
-    TerminalInput { session_id: Uuid, data: Vec<u8> },
+    Pointer {
+        x: u32,
+        y: u32,
+        button: u8,
+    },
+    Key {
+        key: String,
+        pressed: bool,
+    },
+    Scroll {
+        dx: i32,
+        dy: i32,
+    },
+    TerminalInput {
+        session_id: Uuid,
+        data: Vec<u8>,
+    },
+    /// Which screen this viewer wants to watch: the desktop, the browser page, or (`null`)
+    /// whichever the server picks. Choosing what to look at is not input, so a view-only viewer
+    /// may send it.
+    ShowScreen {
+        source: Option<ScreenSource>,
+    },
     Close,
 }
 
@@ -379,6 +398,41 @@ mod tests {
         ) -> bool {
             self.active.load(Ordering::SeqCst)
         }
+    }
+
+    #[tokio::test]
+    async fn choosing_a_screen_is_not_input() {
+        let wire = r#"{"type":"show_screen","source":"browser"}"#;
+        let msg: StreamClientMessage = serde_json::from_str(wire).unwrap();
+        assert_eq!(
+            msg,
+            StreamClientMessage::ShowScreen {
+                source: Some(ScreenSource::Browser)
+            }
+        );
+        let auto: StreamClientMessage =
+            serde_json::from_str(r#"{"type":"show_screen","source":null}"#).unwrap();
+        assert_eq!(auto, StreamClientMessage::ShowScreen { source: None });
+
+        // A view-only viewer may choose what to watch, and still may not type.
+        let gw = StreamGateway::new(Arc::new(StubAuthorizer {
+            active: AtomicBool::new(false),
+        }));
+        let sbx = SandboxId::new();
+        assert!(
+            gw.authorize_input(sbx, &StreamMode::ViewOnly, &msg)
+                .await
+                .is_ok()
+        );
+        let key = StreamClientMessage::Key {
+            key: "a".into(),
+            pressed: true,
+        };
+        assert!(
+            gw.authorize_input(sbx, &StreamMode::ViewOnly, &key)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

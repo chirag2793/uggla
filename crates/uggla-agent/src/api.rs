@@ -4072,32 +4072,30 @@ async fn control_still_held(
 }
 
 /// Picks what one Live View socket shows: the whole desktop once the bot computer has one
-/// running, the browser page otherwise. Frames are only passed on, never kept beyond the last
-/// browser image (to skip resending an unchanged page).
+/// running, the browser page otherwise, unless the person chose one. Frames are only passed on,
+/// never kept beyond the last browser image (to skip resending an unchanged page).
 #[derive(Default)]
 struct ScreenPicker {
     shown: Option<ScreenSource>,
+    /// The screen the person chose, or `None` to let the server pick.
+    wanted: Option<ScreenSource>,
     last_png: Vec<u8>,
 }
 
 impl ScreenPicker {
+    /// Records the person's choice. The next frame is sent whole, even if nothing changed.
+    fn want(&mut self, source: Option<ScreenSource>) {
+        self.wanted = source;
+        self.shown = None;
+        self.last_png.clear();
+    }
+
     /// The next frame to send, or `None` when the screen has not changed.
     async fn next(&mut self, sources: &dyn ScreenSources) -> Option<ScreenFrame> {
-        // A viewer that has not seen the desktop yet gets a whole frame, not "unchanged".
-        let force = self.shown != Some(ScreenSource::Desktop);
-        match sources.desktop(force).await {
-            Ok(DesktopScreen::Frame(frame)) => {
-                self.shown = Some(ScreenSource::Desktop);
-                self.last_png.clear();
-                return Some(ScreenFrame::desktop_jpeg(
-                    frame.width,
-                    frame.height,
-                    frame.jpeg,
-                ));
-            }
-            Ok(DesktopScreen::Unchanged) => return None,
-            // No desktop (yet), or it could not be read: show the browser.
-            Ok(DesktopScreen::NotRunning) | Err(_) => {}
+        if self.wanted != Some(ScreenSource::Browser)
+            && let Some(frame) = self.next_desktop(sources).await
+        {
+            return frame;
         }
         match sources.browser_png().await {
             Ok(png)
@@ -4109,6 +4107,27 @@ impl ScreenPicker {
                 Some(ScreenFrame::browser_png(png))
             }
             _ => None,
+        }
+    }
+
+    /// `Some` when the desktop answered (a frame, or "unchanged"); `None` to fall back to the
+    /// browser page because no desktop is running or it could not be read.
+    async fn next_desktop(&mut self, sources: &dyn ScreenSources) -> Option<Option<ScreenFrame>> {
+        // A viewer that has not seen the desktop yet gets a whole frame, not "unchanged".
+        let force = self.shown != Some(ScreenSource::Desktop);
+        match sources.desktop(force).await {
+            Ok(DesktopScreen::Frame(frame)) => {
+                self.shown = Some(ScreenSource::Desktop);
+                self.last_png.clear();
+                Some(Some(ScreenFrame::desktop_jpeg(
+                    frame.width,
+                    frame.height,
+                    frame.jpeg,
+                )))
+            }
+            Ok(DesktopScreen::Unchanged) => Some(None),
+            // No desktop (yet), or it could not be read: show the browser.
+            Ok(DesktopScreen::NotRunning) | Err(_) => None,
         }
     }
 
@@ -4283,6 +4302,33 @@ async fn handle_sandbox_stream(
                 StreamOut::Json(match serde_json::from_str::<StreamClientMessage>(&txt) {
                     Ok(StreamClientMessage::Close) => break,
                     Ok(StreamClientMessage::Ping) => StreamServerMessage::Pong,
+                    // Choosing what to watch is not input: any viewer may, with or without
+                    // control. Keys still held on the desktop are let go of when the person
+                    // looks away from it, since their key-up would now go to the browser.
+                    Ok(StreamClientMessage::ShowScreen { source }) => {
+                        let Some(manager) = &sandbox_mgr else { continue };
+                        let screens = SandboxScreens { manager, sandbox_id };
+                        if desktop_input && source == Some(ScreenSource::Browser) {
+                            if let Err(e) = screens.release_desktop().await {
+                                tracing::warn!(err = %e, "cannot release held desktop keys");
+                            }
+                            desktop_input = false;
+                        }
+                        picker.want(source);
+                        match picker.next(&screens).await {
+                            Some(frame) => {
+                                if sender
+                                    .send(AxumWsMsg::Binary(frame.encode().into()))
+                                    .await
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                                continue;
+                            }
+                            None => continue,
+                        }
+                    }
                     Ok(client_msg) => {
                         let current = lease_mode(&state, &principal, sandbox_id).await;
                         let effective = current.as_ref().unwrap_or(&mode);
@@ -4689,6 +4735,45 @@ mod screen_picker_tests {
         let back = picker.next(&screens).await.unwrap();
         assert_eq!(back.source, ScreenSource::Browser);
         assert_eq!(back.image, b"page-1");
+    }
+
+    #[tokio::test]
+    async fn the_person_can_choose_the_browser_or_the_desktop() {
+        let screens = FakeScreens::default();
+        let mut picker = ScreenPicker::default();
+        screens.browser(b"page-1");
+        screens.start_desktop(1);
+        assert_eq!(
+            picker.next(&screens).await.unwrap().source,
+            ScreenSource::Desktop
+        );
+
+        // The browser page, although a desktop runs. The desktop is not even asked.
+        picker.want(Some(ScreenSource::Browser));
+        let asked = screens.forces.lock().unwrap().len();
+        let page = picker.next(&screens).await.unwrap();
+        assert_eq!(page.source, ScreenSource::Browser);
+        assert_eq!(screens.forces.lock().unwrap().len(), asked);
+        assert!(picker.next(&screens).await.is_none());
+
+        // Back to the desktop: a whole frame, not "unchanged".
+        picker.want(Some(ScreenSource::Desktop));
+        let desk = picker.next(&screens).await.unwrap();
+        assert_eq!(desk.source, ScreenSource::Desktop);
+        assert_eq!(screens.forces.lock().unwrap().last(), Some(&true));
+
+        // Asking for the desktop when none runs still shows something: the browser page.
+        screens.stop_desktop();
+        picker.want(Some(ScreenSource::Desktop));
+        assert_eq!(
+            picker.next(&screens).await.unwrap().source,
+            ScreenSource::Browser
+        );
+
+        // And input follows what is on view.
+        picker.want(Some(ScreenSource::Browser));
+        let _ = picker.next(&screens).await;
+        assert_eq!(picker.shown, Some(ScreenSource::Browser));
     }
 
     #[tokio::test]

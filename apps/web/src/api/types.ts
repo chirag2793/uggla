@@ -182,6 +182,8 @@ export type StreamClientMessage =
   | { type: "key"; key: string; pressed: boolean }
   | { type: "scroll"; dx: number; dy: number }
   | { type: "terminal_input"; session_id: string; data: number[] }
+  /** Which screen to watch; `null` lets the server pick. Not input: view-only may send it. */
+  | { type: "show_screen"; source: "browser" | "desktop" | null }
   | { type: "close" };
 
 /**

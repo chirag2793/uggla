@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { decodeScreenFrame, toScreenPoint, wheelPixels } from "./screenFrame";
+import {
+  decodeScreenFrame,
+  fitContain,
+  onPicture,
+  toScreenPoint,
+  wheelPixels,
+} from "./screenFrame";
 
 function frame(source: number, format: number, w: number, h: number, image: number[]): Uint8Array {
   return Uint8Array.from([
@@ -69,6 +75,38 @@ describe("toScreenPoint", () => {
   it("gives up when the picture has no size yet", () => {
     expect(toScreenPoint(10, 10, { ...shown, width: 0 }, 1280, 800)).toBeNull();
     expect(toScreenPoint(10, 10, shown, 0, 0)).toBeNull();
+  });
+});
+
+describe("fitContain", () => {
+  it("keeps the desktop's shape in a box of another shape, centred", () => {
+    // A tall phone-sized box: bars above and below.
+    expect(fitContain({ left: 0, top: 0, width: 320, height: 400 }, 1280, 800)).toEqual({
+      left: 0,
+      top: 100,
+      width: 320,
+      height: 200,
+    });
+    // A wide box capped in height: bars left and right.
+    expect(fitContain({ left: 10, top: 0, width: 1000, height: 400 }, 1280, 800)).toEqual({
+      left: 190,
+      top: 0,
+      width: 640,
+      height: 400,
+    });
+  });
+
+  it("lands a click on the drawn picture at the right desktop pixel", () => {
+    const drawn = fitContain({ left: 0, top: 0, width: 320, height: 400 }, 1280, 800);
+    expect(toScreenPoint(160, 200, drawn, 1280, 800)).toEqual({ x: 640, y: 400 });
+    expect(onPicture(160, 200, drawn)).toBe(true);
+    // On the bar above the picture: not on the screen at all.
+    expect(onPicture(160, 50, drawn)).toBe(false);
+  });
+
+  it("leaves a box alone when a size is unknown", () => {
+    const box = { left: 1, top: 2, width: 3, height: 4 };
+    expect(fitContain(box, 0, 0)).toBe(box);
   });
 });
 
