@@ -204,9 +204,18 @@ test.describe("The bot computer's desktop in Live View", () => {
       (box?.x ?? 0) + (box?.width ?? 0) / 2,
       (box?.y ?? 0) + (box?.height ?? 0) / 2,
     );
+    // Browsers round the pointer to whole CSS pixels, so the middle can land one desktop pixel short.
     await expect
-      .poll(async () => (await serverState(page)).recordedPointerEvents.at(-1))
-      .toMatchObject({ x: 64, y: 40, button: 0 });
+      .poll(async () => {
+        const last = (await serverState(page)).recordedPointerEvents.at(-1);
+        return (
+          last !== undefined &&
+          last.button === 0 &&
+          Math.abs(last.x - 64) <= 1 &&
+          Math.abs(last.y - 40) <= 1
+        );
+      })
+      .toBe(true);
 
     // Escape gives the keyboard back to the page and moves to "Done, hand back"; no Escape is sent.
     await surface.focus();
