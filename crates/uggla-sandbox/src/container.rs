@@ -642,6 +642,46 @@ impl ContainerDriver {
         guard.browser_act(element_ref, action).await
     }
 
+    pub async fn desktop_input_pointer(
+        &self,
+        sandbox_id: SandboxId,
+        x: u32,
+        y: u32,
+        button: u8,
+    ) -> Result<(), DriverError> {
+        let session = self.session_for(sandbox_id).await?;
+        let mut guard = session.lock().await;
+        guard.desktop_input_pointer(x, y, button).await
+    }
+
+    pub async fn desktop_input_key(
+        &self,
+        sandbox_id: SandboxId,
+        key: &str,
+        pressed: bool,
+    ) -> Result<(), DriverError> {
+        let session = self.session_for(sandbox_id).await?;
+        let mut guard = session.lock().await;
+        guard.desktop_input_key(key, pressed).await
+    }
+
+    pub async fn desktop_input_scroll(
+        &self,
+        sandbox_id: SandboxId,
+        dx: i32,
+        dy: i32,
+    ) -> Result<(), DriverError> {
+        let session = self.session_for(sandbox_id).await?;
+        let mut guard = session.lock().await;
+        guard.desktop_input_scroll(dx, dy).await
+    }
+
+    pub async fn desktop_input_release(&self, sandbox_id: SandboxId) -> Result<(), DriverError> {
+        let session = self.session_for(sandbox_id).await?;
+        let mut guard = session.lock().await;
+        guard.desktop_input_release().await
+    }
+
     pub async fn browser_input_pointer(
         &self,
         sandbox_id: SandboxId,

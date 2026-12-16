@@ -66,6 +66,38 @@ impl fmt::Debug for DesktopShot {
     }
 }
 
+/// The whole desktop as Live View sees it: its frames, and the person's mouse and keyboard on it
+/// during take control.
+pub struct Desktop {
+    pub frames: DesktopFrames,
+    pub input: crate::desktop_input::DesktopInput,
+}
+
+impl Desktop {
+    #[must_use]
+    pub fn new(frames: DesktopFrames, input: crate::desktop_input::DesktopInput) -> Self {
+        Self { frames, input }
+    }
+
+    /// The real desktop on [`DESKTOP_DISPLAY`].
+    #[must_use]
+    pub fn x11() -> Self {
+        Self::new(
+            DesktopFrames::x11(),
+            crate::desktop_input::DesktopInput::x11(),
+        )
+    }
+
+    /// No desktop: no frames, and input is refused.
+    #[must_use]
+    pub fn none() -> Self {
+        Self::new(
+            DesktopFrames::none(),
+            crate::desktop_input::DesktopInput::none(),
+        )
+    }
+}
+
 /// One desktop source plus the last screen sent, so an unchanged screen costs no encoding.
 pub struct DesktopFrames {
     capture: Box<dyn DesktopCapture>,
@@ -164,16 +196,22 @@ impl X11Capture {
         }
     }
 
-    /// `/tmp/.X11-unix/X99` for `:99`. Checked first so a missing desktop costs one `stat`.
     fn socket_path(&self) -> Option<std::path::PathBuf> {
-        let number = self.display.strip_prefix(':')?.split('.').next()?;
-        if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        Some(std::path::PathBuf::from(format!(
-            "/tmp/.X11-unix/X{number}"
-        )))
+        local_display_socket(&self.display)
     }
+}
+
+/// `/tmp/.X11-unix/X99` for `:99`, or `None` for anything but a local display name. Checked
+/// before connecting so a missing desktop costs one `stat`, and so a display name with a host
+/// part (which would mean TCP) is never used.
+pub(crate) fn local_display_socket(display: &str) -> Option<std::path::PathBuf> {
+    let number = display.strip_prefix(':')?.split('.').next()?;
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(std::path::PathBuf::from(format!(
+        "/tmp/.X11-unix/X{number}"
+    )))
 }
 
 impl DesktopCapture for X11Capture {

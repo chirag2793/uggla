@@ -246,8 +246,12 @@ apps it can also check from files or the shell. It cannot yet look at the screen
 
 Once the desktop is running, **Live View** shows the whole desktop instead of the browser page. The
 computer reads the screen straight from the X server into memory and sends it as JPEG; nothing is
-saved. Mouse and keyboard on the desktop are not available yet, so clicks are refused while it is
-shown. The bot computer image must be rebuilt (`./scripts/build-guest-image.sh`) after upgrading: an
+saved. During **Take control**, clicks, keys and the mouse wheel go to whichever screen Live View
+shows. On the desktop they are applied with XTest over the local X socket: clicks are scaled to the
+1280x800 screen, right-click and modifiers (Ctrl, Shift, Alt) work, and every key still held is let
+go of at hand back, when Live View closes or when the lease ends, so the bot never carries on with
+a key stuck down. The bot stays paused while you hold control. View-only stays view-only, and a
+lease only counts in its own organisation. The bot computer image must be rebuilt (`./scripts/build-guest-image.sh`) after upgrading: an
 older image is refused with an error that says so.
 
 Live View sends each screen frame as one binary WebSocket message: `USF1`, then a source byte

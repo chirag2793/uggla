@@ -314,6 +314,29 @@ pub enum Message {
         height: u16,
         jpeg: ScreenBytes,
     },
+    /// Take-control input for the whole desktop, applied with XTest on `DISPLAY=:99`. The host
+    /// sends these only while the person holds a control lease and sees the desktop. `x` and `y`
+    /// are screen pixels; the guest clamps them to the screen. `button`: 0 left, 1 middle, 2
+    /// right, the same as for the browser.
+    DesktopInputPointer {
+        x: u32,
+        y: u32,
+        button: u8,
+    },
+    /// A DOM `KeyboardEvent.key` value, pressed or released. The key is never logged.
+    DesktopInputKey {
+        key: String,
+        pressed: bool,
+    },
+    /// Wheel movement in DOM pixels, turned into wheel clicks.
+    DesktopInputScroll {
+        dx: i32,
+        dy: i32,
+    },
+    /// Releases every key and button the person still holds down, at hand back, when the
+    /// control socket closes or when the lease ends.
+    DesktopInputRelease,
+    DesktopInputAck,
     Telemetry {
         spans: Vec<TelemetrySpan>,
     },

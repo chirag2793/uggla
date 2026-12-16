@@ -644,6 +644,42 @@ impl HostChannelSession {
         }
     }
 
+    /// Mouse input on the whole desktop (take control). See [`Message::DesktopInputPointer`].
+    pub async fn desktop_input_pointer(
+        &mut self,
+        x: u32,
+        y: u32,
+        button: u8,
+    ) -> Result<(), DriverError> {
+        self.desktop_input(Message::DesktopInputPointer { x, y, button })
+            .await
+    }
+
+    pub async fn desktop_input_key(&mut self, key: &str, pressed: bool) -> Result<(), DriverError> {
+        self.desktop_input(Message::DesktopInputKey {
+            key: key.to_string(),
+            pressed,
+        })
+        .await
+    }
+
+    pub async fn desktop_input_scroll(&mut self, dx: i32, dy: i32) -> Result<(), DriverError> {
+        self.desktop_input(Message::DesktopInputScroll { dx, dy })
+            .await
+    }
+
+    /// Lets go of every key and button still held on the desktop.
+    pub async fn desktop_input_release(&mut self) -> Result<(), DriverError> {
+        self.desktop_input(Message::DesktopInputRelease).await
+    }
+
+    async fn desktop_input(&mut self, msg: Message) -> Result<(), DriverError> {
+        match self.round_trip(msg).await? {
+            Message::DesktopInputAck => Ok(()),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     pub async fn browser_input_pointer(
         &mut self,
         x: u32,

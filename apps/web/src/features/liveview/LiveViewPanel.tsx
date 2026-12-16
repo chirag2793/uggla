@@ -1,6 +1,12 @@
 import { ComputerCard } from "./ComputerCard";
 import { livePhase, type LivePhase } from "./liveState";
-import { decodeScreenFrame, type ScreenFrame, type ScreenSource } from "./screenFrame";
+import {
+  decodeScreenFrame,
+  toScreenPoint,
+  wheelPixels,
+  type ScreenFrame,
+  type ScreenSource,
+} from "./screenFrame";
 import { terminalSpans } from "./terminalText";
 import * as React from "react";
 import { Activity, Hand, LoaderCircle, MonitorOff, Moon } from "lucide-react";
@@ -353,6 +359,7 @@ export function LiveViewPanel({
   const [frameBlank, setFrameBlank] = React.useState(false);
   const previousObjectUrlRef = React.useRef<string | null>(null);
   const externalSurfaceRef = React.useRef<HTMLDivElement | null>(null);
+  const screenImageRef = React.useRef<HTMLImageElement | null>(null);
   const adapterRef = React.useRef<LiveViewAdapter | null>(null);
 
   const [terminalBuffer, setTerminalBuffer] = React.useState<string>("");
@@ -588,17 +595,42 @@ export function LiveViewPanel({
     if (!hasActiveLeaseRef.current) {
       return;
     }
+    // Scale the click from the picture as shown to the remote screen's own pixels, so it lands
+    // where the person pointed however small Live View draws the screen.
+    const img = screenImageRef.current;
+    const point =
+      img && img.naturalWidth > 1
+        ? toScreenPoint(
+            event.clientX,
+            event.clientY,
+            img.getBoundingClientRect(),
+            img.naturalWidth,
+            img.naturalHeight,
+          )
+        : null;
+    if (point) {
+      adapterRef.current?.sendPointer(point.x, point.y, event.button);
+      return;
+    }
     const rect = event.currentTarget.getBoundingClientRect();
     const x = Math.max(0, Math.round(event.clientX - rect.left));
     const y = Math.max(0, Math.round(event.clientY - rect.top));
     adapterRef.current?.sendPointer(x, y, event.button);
   };
 
+  const handleCanvasContextMenu = (event: React.MouseEvent<HTMLDivElement>): void => {
+    // A right-click is sent to the remote screen; the local menu would cover it.
+    if (hasActiveLeaseRef.current) {
+      event.preventDefault();
+    }
+  };
+
   const handleCanvasWheel = (event: React.WheelEvent<HTMLDivElement>): void => {
     if (!hasActiveLeaseRef.current) {
       return;
     }
-    adapterRef.current?.sendScroll?.(Math.round(event.deltaX), Math.round(event.deltaY));
+    const { dx, dy } = wheelPixels(event.deltaX, event.deltaY, event.deltaMode);
+    adapterRef.current?.sendScroll?.(dx, dy);
   };
 
   const handleResolveHelp = async (): Promise<void> => {
@@ -643,6 +675,8 @@ export function LiveViewPanel({
     if (!hasActiveLeaseRef.current) {
       return;
     }
+    // Keys go to the remote screen, not to this page (Tab, Backspace, Ctrl+A and so on).
+    event.preventDefault();
     adapterRef.current?.sendKey(event.key, true);
   };
 
@@ -650,6 +684,7 @@ export function LiveViewPanel({
     if (!hasActiveLeaseRef.current) {
       return;
     }
+    event.preventDefault();
     adapterRef.current?.sendKey(event.key, false);
   };
 
@@ -940,6 +975,7 @@ export function LiveViewPanel({
                 // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
                 tabIndex={hasActiveLease ? 0 : -1}
                 onMouseDown={handleCanvasMouseDown}
+                onContextMenu={handleCanvasContextMenu}
                 onWheel={handleCanvasWheel}
                 onKeyDown={handleCanvasKeyDown}
                 onKeyUp={handleCanvasKeyUp}
@@ -967,6 +1003,7 @@ export function LiveViewPanel({
                 ) : null}
                 {frameSrc ? (
                   <img
+                    ref={screenImageRef}
                     data-screen-source={screenSource ?? undefined}
                     src={frameSrc}
                     onLoad={(e) => {

@@ -43,3 +43,43 @@ export function decodeScreenFrame(data: ArrayBuffer | ArrayBufferView): ScreenFr
     image: bytes.subarray(HEADER_BYTES),
   };
 }
+
+export interface Box {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * Turns a click on the shown image into a point on the remote screen. The image is scaled to fit
+ * Live View, so a click at its right edge must land at the screen's right edge (1279 on the
+ * 1280x800 desktop), not at the edge of the smaller picture. Clicks just outside the picture are
+ * clamped to it. Returns null when the picture's real size is not known yet.
+ */
+export function toScreenPoint(
+  clientX: number,
+  clientY: number,
+  shown: Box,
+  screenWidth: number,
+  screenHeight: number,
+): { x: number; y: number } | null {
+  if (shown.width <= 0 || shown.height <= 0 || screenWidth <= 0 || screenHeight <= 0) {
+    return null;
+  }
+  const fx = (clientX - shown.left) / shown.width;
+  const fy = (clientY - shown.top) / shown.height;
+  const clamp = (v: number, max: number): number => Math.min(max - 1, Math.max(0, Math.floor(v)));
+  return { x: clamp(fx * screenWidth, screenWidth), y: clamp(fy * screenHeight, screenHeight) };
+}
+
+/** Wheel movement in pixels, whatever unit the browser reported it in (lines in Firefox). */
+export function wheelPixels(
+  deltaX: number,
+  deltaY: number,
+  deltaMode: number,
+): { dx: number; dy: number } {
+  // WheelEvent.DOM_DELTA_LINE is 1 and DOM_DELTA_PAGE is 2.
+  const scale = deltaMode === 1 ? 40 : deltaMode === 2 ? 800 : 1;
+  return { dx: Math.round(deltaX * scale), dy: Math.round(deltaY * scale) };
+}

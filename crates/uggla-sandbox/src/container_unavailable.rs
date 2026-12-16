@@ -140,6 +140,38 @@ impl ContainerDriver {
         match self.never {}
     }
 
+    pub async fn desktop_input_pointer(
+        &self,
+        _sandbox_id: SandboxId,
+        _x: u32,
+        _y: u32,
+        _button: u8,
+    ) -> Result<(), DriverError> {
+        match self.never {}
+    }
+
+    pub async fn desktop_input_key(
+        &self,
+        _sandbox_id: SandboxId,
+        _key: &str,
+        _pressed: bool,
+    ) -> Result<(), DriverError> {
+        match self.never {}
+    }
+
+    pub async fn desktop_input_scroll(
+        &self,
+        _sandbox_id: SandboxId,
+        _dx: i32,
+        _dy: i32,
+    ) -> Result<(), DriverError> {
+        match self.never {}
+    }
+
+    pub async fn desktop_input_release(&self, _sandbox_id: SandboxId) -> Result<(), DriverError> {
+        match self.never {}
+    }
+
     pub async fn browser_input_pointer(
         &self,
         _sandbox_id: SandboxId,

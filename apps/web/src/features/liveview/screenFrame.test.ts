@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeScreenFrame } from "./screenFrame";
+import { decodeScreenFrame, toScreenPoint, wheelPixels } from "./screenFrame";
 
 function frame(source: number, format: number, w: number, h: number, image: number[]): Uint8Array {
   return Uint8Array.from([
@@ -49,5 +49,33 @@ describe("decodeScreenFrame", () => {
     const wrongMagic = frame(0, 0, 1, 1, []);
     wrongMagic[0] = 0;
     expect(decodeScreenFrame(wrongMagic)).toBeNull();
+  });
+});
+
+describe("toScreenPoint", () => {
+  const shown = { left: 100, top: 50, width: 640, height: 400 };
+
+  it("scales a click on the shown picture to the 1280x800 desktop", () => {
+    expect(toScreenPoint(100, 50, shown, 1280, 800)).toEqual({ x: 0, y: 0 });
+    expect(toScreenPoint(420, 250, shown, 1280, 800)).toEqual({ x: 640, y: 400 });
+    expect(toScreenPoint(739, 449, shown, 1280, 800)).toEqual({ x: 1278, y: 798 });
+  });
+
+  it("clamps clicks just outside the picture to its edge", () => {
+    expect(toScreenPoint(2000, 2000, shown, 1280, 800)).toEqual({ x: 1279, y: 799 });
+    expect(toScreenPoint(0, 0, shown, 1280, 800)).toEqual({ x: 0, y: 0 });
+  });
+
+  it("gives up when the picture has no size yet", () => {
+    expect(toScreenPoint(10, 10, { ...shown, width: 0 }, 1280, 800)).toBeNull();
+    expect(toScreenPoint(10, 10, shown, 0, 0)).toBeNull();
+  });
+});
+
+describe("wheelPixels", () => {
+  it("passes pixels through and turns lines and pages into pixels", () => {
+    expect(wheelPixels(0, 100.4, 0)).toEqual({ dx: 0, dy: 100 });
+    expect(wheelPixels(0, 3, 1)).toEqual({ dx: 0, dy: 120 });
+    expect(wheelPixels(-1, 0, 2)).toEqual({ dx: -800, dy: 0 });
   });
 });
