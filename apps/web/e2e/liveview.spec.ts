@@ -183,6 +183,9 @@ test.describe("The bot computer's desktop in Live View", () => {
     await expect(page.getByTestId("liveview-capture")).toContainText(
       /you have control\. keys and clicks go to the bot's computer/i,
     );
+    // Let the banner's color change finish, as the theme tests below do, so axe reads the end state.
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(800);
     await runAxeAudit(page, "live view in control");
 
     // Keys go to the bot computer, Tab and Ctrl+K included, and not to this page.
