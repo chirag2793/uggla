@@ -73,6 +73,8 @@ test.describe("Glass themes", () => {
 
   for (const theme of ["glass-light", "light"]) {
     test(`${theme}: the Configure bot tabs do not run into each other`, async ({ page }) => {
+      // Without this, WebKit on a busy runner can audit a tab while its colour is still changing.
+      await page.emulateMedia({ reducedMotion: "reduce" });
       await page.addInitScript((name) => {
         window.localStorage.setItem("uggla.theme", name);
       }, theme);
