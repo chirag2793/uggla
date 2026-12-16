@@ -182,7 +182,13 @@ describe("LiveViewPanel", () => {
 
     // Deliver PNG frame and terminal output
     act(() => {
-      capturedCallbacks?.onPngFrame(new Uint8Array([137, 80, 78, 71]));
+      capturedCallbacks?.onScreenFrame({
+        source: "browser",
+        mimeType: "image/png",
+        width: 0,
+        height: 0,
+        image: new Uint8Array([137, 80, 78, 71]),
+      });
       capturedCallbacks?.onTerminalOutput("term-1", "uggla@sandbox:~$ ");
     });
 

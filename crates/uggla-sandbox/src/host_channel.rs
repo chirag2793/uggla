@@ -89,7 +89,11 @@ impl HostChannelListener {
                     .await;
                     return Err(DriverError::Protocol {
                         code: ProtocolErrorCode::ProtocolMismatch,
-                        message: format!("unsupported protocol version {proto_version}"),
+                        message: format!(
+                            "unsupported protocol version {proto_version}: the bot computer image \
+                             is older than this server (it needs version {PROTO_VERSION}). Rebuild \
+                             it with ./scripts/build-guest-image.sh"
+                        ),
                     });
                 }
 
@@ -484,6 +488,31 @@ impl HostChannelSession {
         }
     }
 
+    /// The whole virtual desktop as a JPEG. Frames stay in memory: they are never written to
+    /// disk. With `force` false an unchanged screen comes back as [`DesktopScreen::Unchanged`].
+    pub async fn desktop_screenshot(&mut self, force: bool) -> Result<DesktopScreen, DriverError> {
+        match self
+            .round_trip(Message::DesktopScreenshot { force })
+            .await?
+        {
+            Message::DesktopScreenshotResult { running: false, .. } => {
+                Ok(DesktopScreen::NotRunning)
+            }
+            Message::DesktopScreenshotResult { changed: false, .. } => Ok(DesktopScreen::Unchanged),
+            Message::DesktopScreenshotResult {
+                width,
+                height,
+                jpeg,
+                ..
+            } => Ok(DesktopScreen::Frame(DesktopFrame {
+                width,
+                height,
+                jpeg: jpeg.into_vec(),
+            })),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     pub async fn health(&mut self) -> Result<HealthResult, DriverError> {
         match self.round_trip(Message::Health).await? {
             Message::HealthResult(h) => Ok(h),
@@ -693,6 +722,34 @@ impl HostChannelSession {
 }
 
 pub use crate::browser_output::{BrowserOpenOutput, BrowserReadOutput};
+
+/// The guest's answer to a desktop screenshot request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DesktopScreen {
+    /// No desktop has been started on this computer (yet).
+    NotRunning,
+    /// The screen is the same as the last frame sent.
+    Unchanged,
+    Frame(DesktopFrame),
+}
+
+/// One frame of the bot computer's desktop, encoded as JPEG.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DesktopFrame {
+    pub width: u16,
+    pub height: u16,
+    pub jpeg: Vec<u8>,
+}
+
+impl std::fmt::Debug for DesktopFrame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DesktopFrame")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("jpeg_len", &self.jpeg.len())
+            .finish()
+    }
+}
 
 #[cfg(test)]
 mod tests {

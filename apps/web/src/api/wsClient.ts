@@ -14,6 +14,8 @@ export type WsConnectionState = "connecting" | "connected" | "reconnecting" | "d
 
 export interface WebSocketLike {
   readonly readyState: number;
+  /** Set to "arraybuffer" where binary messages are expected (browser WebSocket API). */
+  binaryType?: string;
   send(data: string): void;
   close(code?: number, reason?: string): void;
   onopen: ((event: unknown) => void) | null;

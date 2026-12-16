@@ -640,6 +640,8 @@
   "liveview.surfaceAriaLabel": "Sandbox live screen",
   "liveview.nothingOnScreen": "Nothing on screen yet. The screen shows a browser page once the bot opens one; commands and files it has used appear under Terminal and Files.",
   "liveview.screenFrameAlt": "Live sandbox display frame",
+  "liveview.sourceBrowser": "Showing the browser page",
+  "liveview.sourceDesktop": "Showing the whole desktop",
   "liveview.awaitingFrame": "Awaiting live display frames ({transport})...",
   "liveview.terminalOf": "{botName} Terminal",
   "liveview.terminalOutputLabel": "Terminal output",

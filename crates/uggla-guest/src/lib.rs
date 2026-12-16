@@ -5,6 +5,7 @@
 //! host commands without opening any listening network ports.
 
 pub mod browser;
+pub mod desktop;
 pub mod profile_archive;
 // The guest daemon reaches the host over a Unix socket. It only ever runs inside a Linux
 // guest; the host side (`uggla-agent`) uses just `browser`, which stays portable.
@@ -140,13 +141,32 @@ pub async fn serve_channel<S>(stream: S, cfg: GuestConfig) -> Result<(), GuestEr
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    serve_channel_with(stream, cfg, browser::BrowserEngine::TestDouble).await
+    serve_channel_with_desktop(
+        stream,
+        cfg,
+        browser::BrowserEngine::TestDouble,
+        desktop::DesktopFrames::none(),
+    )
+    .await
 }
 
+/// Serves the channel with the real desktop on `DISPLAY=:99` (see [`desktop`]).
 pub async fn serve_channel_with<S>(
+    stream: S,
+    cfg: GuestConfig,
+    engine: browser::BrowserEngine,
+) -> Result<(), GuestError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    serve_channel_with_desktop(stream, cfg, engine, desktop::DesktopFrames::x11()).await
+}
+
+pub async fn serve_channel_with_desktop<S>(
     mut stream: S,
     cfg: GuestConfig,
     engine: browser::BrowserEngine,
+    mut desktop: desktop::DesktopFrames,
 ) -> Result<(), GuestError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -199,8 +219,15 @@ where
         };
 
         let req_id = req.id;
-        let (response, maybe_span) =
-            handle_message(&cfg, started, &mut ptys, &mut browser, req.message).await;
+        let (response, maybe_span) = handle_message(
+            &cfg,
+            started,
+            &mut ptys,
+            &mut browser,
+            &mut desktop,
+            req.message,
+        )
+        .await;
 
         if let Some(span) = maybe_span {
             write_frame(
@@ -231,6 +258,7 @@ async fn handle_message(
     started: Instant,
     ptys: &mut PtyManager,
     browser: &mut browser::GuestBrowserRuntime,
+    desktop: &mut desktop::DesktopFrames,
     msg: Message,
 ) -> (Message, Option<TelemetrySpan>) {
     match msg {
@@ -298,6 +326,7 @@ async fn handle_message(
                 None,
             ),
         },
+        Message::DesktopScreenshot { force } => (desktop_reply(desktop.next(force)), None),
         Message::Health => (
             Message::HealthResult(HealthResult {
                 uptime_secs: started.elapsed().as_secs(),
@@ -575,6 +604,41 @@ async fn handle_message(
             },
             None,
         ),
+    }
+}
+
+fn desktop_reply(shot: Result<desktop::DesktopShot, String>) -> Message {
+    use uggla_sandbox::protocol::ScreenBytes;
+    match shot {
+        Ok(desktop::DesktopShot::NotRunning) => Message::DesktopScreenshotResult {
+            running: false,
+            changed: false,
+            width: 0,
+            height: 0,
+            jpeg: ScreenBytes::default(),
+        },
+        Ok(desktop::DesktopShot::Unchanged { width, height }) => Message::DesktopScreenshotResult {
+            running: true,
+            changed: false,
+            width,
+            height,
+            jpeg: ScreenBytes::default(),
+        },
+        Ok(desktop::DesktopShot::Frame {
+            width,
+            height,
+            jpeg,
+        }) => Message::DesktopScreenshotResult {
+            running: true,
+            changed: true,
+            width,
+            height,
+            jpeg: ScreenBytes::from_vec(jpeg),
+        },
+        Err(message) => Message::Error {
+            code: ProtocolErrorCode::Io,
+            message,
+        },
     }
 }
 
@@ -1129,6 +1193,107 @@ mod tests {
         .unwrap();
         assert!(matches!(t.await.unwrap(), Err(GuestError::Protocol(_))));
         let _ = std::fs::remove_dir_all(&dir_path);
+    }
+}
+
+#[cfg(test)]
+mod desktop_channel_tests {
+    use super::*;
+    use crate::desktop::fake::{FakeCapture, screen};
+
+    async fn handshake(host: &mut tokio::io::DuplexStream) {
+        let hello = read_frame(host).await.unwrap();
+        write_frame(
+            host,
+            &Frame {
+                id: hello.id,
+                message: Message::HelloAck {
+                    proto_version: PROTO_VERSION,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn ask(host: &mut tokio::io::DuplexStream, id: u64, force: bool) -> Message {
+        write_frame(
+            host,
+            &Frame {
+                id,
+                message: Message::DesktopScreenshot { force },
+            },
+        )
+        .await
+        .unwrap();
+        let reply = read_frame(host).await.unwrap();
+        assert_eq!(reply.id, id);
+        reply.message
+    }
+
+    #[tokio::test]
+    async fn the_guest_answers_desktop_screenshots_from_memory() {
+        let ws = tempfile::tempdir().unwrap();
+        let cfg = GuestConfig {
+            sandbox_id: SandboxId::new(),
+            start_token: [0x22; 32],
+            channel_socket: ws.path().join("unused.sock"),
+            workspace_root: ws.path().join("workspace"),
+        };
+        let workspace = cfg.workspace_root.clone();
+        std::fs::create_dir_all(&workspace).unwrap();
+        let (guest, mut host) = tokio::io::duplex(1 << 20);
+        let desktop = desktop::DesktopFrames::new(Box::new(FakeCapture(vec![
+            None,
+            Some(screen(5)),
+            Some(screen(5)),
+        ])));
+        let task = tokio::spawn(serve_channel_with_desktop(
+            guest,
+            cfg,
+            browser::BrowserEngine::TestDouble,
+            desktop,
+        ));
+        handshake(&mut host).await;
+
+        assert!(matches!(
+            ask(&mut host, 1, false).await,
+            Message::DesktopScreenshotResult {
+                running: false,
+                changed: false,
+                ..
+            }
+        ));
+        match ask(&mut host, 2, false).await {
+            Message::DesktopScreenshotResult {
+                running: true,
+                changed: true,
+                width: 64,
+                height: 40,
+                jpeg,
+            } => assert_eq!(&jpeg.as_slice()[..2], &[0xFF, 0xD8]),
+            other => panic!("expected a JPEG frame, got {other:?}"),
+        }
+        match ask(&mut host, 3, false).await {
+            Message::DesktopScreenshotResult {
+                running: true,
+                changed: false,
+                jpeg,
+                ..
+            } => assert!(jpeg.as_slice().is_empty()),
+            other => panic!("expected an unchanged screen, got {other:?}"),
+        }
+        assert!(matches!(
+            ask(&mut host, 4, true).await,
+            Message::DesktopScreenshotResult { changed: true, .. }
+        ));
+
+        // Frames are never written anywhere the bot or a later run could find them.
+        let left: Vec<_> = std::fs::read_dir(&workspace).unwrap().collect();
+        assert!(left.is_empty(), "frames reached the workspace: {left:?}");
+
+        drop(host);
+        task.await.unwrap().unwrap();
     }
 }
 

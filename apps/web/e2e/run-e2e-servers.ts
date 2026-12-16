@@ -2304,6 +2304,15 @@ async function handleApiRequest(
   return true;
 }
 
+/** A browser-page frame as Live View receives it: one binary message (see `screenFrame.ts`). */
+function sendBrowserFrame(ws: WebSocket): void {
+  if (ws.readyState !== 1) {
+    return;
+  }
+  const header = Buffer.from([0x55, 0x53, 0x46, 0x31, 0, 0, 0, 0, 0, 0]);
+  ws.send(Buffer.concat([header, Buffer.from(SAMPLE_PNG_BYTES)]));
+}
+
 function sendStreamMessage(ws: WebSocket, msg: StreamServerMessage): void {
   if (ws.readyState === 1) {
     ws.send(JSON.stringify(msg));
@@ -2424,7 +2433,7 @@ async function startServer(): Promise<void> {
         sandboxWsClients.add(client);
 
         if (kind === "stream") {
-          sendStreamMessage(ws, { type: "screen_png", png: [...SAMPLE_PNG_BYTES] });
+          sendBrowserFrame(ws);
         } else {
           const welcome = Array.from(Buffer.from("uggla-sandbox$ ready\r\n", "utf8"));
           sendStreamMessage(ws, {
@@ -2476,7 +2485,7 @@ async function startServer(): Promise<void> {
               y: msg.y,
               button: msg.button,
             });
-            sendStreamMessage(ws, { type: "screen_png", png: [...SAMPLE_PNG_BYTES] });
+            sendBrowserFrame(ws);
           } else if (msg.type === "terminal_input") {
             const decoded = Buffer.from(msg.data).toString("utf8");
             state.recordedTerminalInputs.push({

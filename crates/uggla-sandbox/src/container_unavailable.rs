@@ -168,6 +168,14 @@ impl ContainerDriver {
         match self.never {}
     }
 
+    pub async fn desktop_screenshot(
+        &self,
+        _sandbox_id: SandboxId,
+        _force: bool,
+    ) -> Result<crate::host_channel::DesktopScreen, DriverError> {
+        match self.never {}
+    }
+
     pub async fn profile_seal(&self, _sandbox_id: SandboxId) -> Result<Vec<u8>, DriverError> {
         match self.never {}
     }

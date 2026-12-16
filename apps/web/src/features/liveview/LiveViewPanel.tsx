@@ -1,5 +1,6 @@
 import { ComputerCard } from "./ComputerCard";
 import { livePhase, type LivePhase } from "./liveState";
+import { decodeScreenFrame, type ScreenFrame, type ScreenSource } from "./screenFrame";
 import { terminalSpans } from "./terminalText";
 import * as React from "react";
 import { Activity, Hand, LoaderCircle, MonitorOff, Moon } from "lucide-react";
@@ -25,7 +26,8 @@ import { useUgglaApp } from "../../state/sessionStore";
 export type LiveViewTransportKind = "ws-png" | "novnc" | "webrtc";
 
 export interface LiveViewAdapterCallbacks {
-  readonly onPngFrame: (pngBytes: Uint8Array) => void;
+  /** A screen frame, labelled with what it shows: the browser page or the whole desktop. */
+  readonly onScreenFrame: (frame: ScreenFrame) => void;
   readonly onStatusLine?: (text: string) => void;
   readonly onTerminalOutput: (sessionId: string, text: string) => void;
   readonly onConnectionChange: (state: "connecting" | "connected" | "disconnected") => void;
@@ -114,13 +116,6 @@ function parseStreamServerMessage(raw: unknown): StreamServerMessage | null {
   switch (parsed["type"]) {
     case "pong":
       return { type: "pong" };
-    case "screen_png": {
-      const png = parsed["png"];
-      if (!Array.isArray(png) || !png.every((n) => typeof n === "number")) {
-        return null;
-      }
-      return { type: "screen_png", png };
-    }
     case "status_line": {
       const text = parsed["text"];
       if (typeof text !== "string") {
@@ -152,17 +147,17 @@ function parseStreamServerMessage(raw: unknown): StreamServerMessage | null {
   }
 }
 
-function bytesToDataUrl(bytes: Uint8Array): string {
+function bytesToDataUrl(bytes: Uint8Array, mimeType: string): string {
   if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
-    return URL.createObjectURL(new Blob([copy], { type: "image/png" }));
+    return URL.createObjectURL(new Blob([copy], { type: mimeType }));
   }
   let binary = "";
   for (let i = 0; i < bytes.length; i += 1) {
     binary += String.fromCharCode(bytes[i] ?? 0);
   }
-  return `data:image/png;base64,${btoa(binary)}`;
+  return `data:${mimeType};base64,${btoa(binary)}`;
 }
 
 function extractContestedHolder(errorMessage: string): string {
@@ -203,6 +198,18 @@ export function createDefaultLiveViewAdapter({
   };
 
   const handleServerData = (raw: unknown): void => {
+    // Screen frames are binary; everything else is JSON text.
+    if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw)) {
+      const frame = decodeScreenFrame(raw);
+      if (frame) {
+        callbacks.onScreenFrame(frame);
+      }
+      return;
+    }
+    if (typeof Blob !== "undefined" && raw instanceof Blob) {
+      void raw.arrayBuffer().then(handleServerData);
+      return;
+    }
     const msg = parseStreamServerMessage(raw);
     if (!msg) {
       if (typeof raw === "string") {
@@ -211,9 +218,6 @@ export function createDefaultLiveViewAdapter({
       return;
     }
     switch (msg.type) {
-      case "screen_png":
-        callbacks.onPngFrame(Uint8Array.from(msg.png));
-        break;
       case "status_line":
         callbacks.onStatusLine?.(msg.text);
         break;
@@ -237,6 +241,7 @@ export function createDefaultLiveViewAdapter({
       const terminalUrl = resolveWsEndpoint(`/v1/sandboxes/${encodedId}/terminal`);
 
       const sSock = factory(streamUrl);
+      sSock.binaryType = "arraybuffer";
       streamSocket = sSock;
       sSock.onopen = () => {
         if (streamSocket === sSock) {
@@ -342,6 +347,7 @@ export function LiveViewPanel({
   const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
 
   const [frameSrc, setFrameSrc] = React.useState<string | null>(null);
+  const [screenSource, setScreenSource] = React.useState<ScreenSource | null>(null);
   // The computer sends a one-pixel placeholder until a browser page is open; that is not a
   // picture of anything.
   const [frameBlank, setFrameBlank] = React.useState(false);
@@ -456,8 +462,9 @@ export function LiveViewPanel({
   // Connect LiveView + Terminal adapter
   React.useEffect(() => {
     const callbacks: LiveViewAdapterCallbacks = {
-      onPngFrame(pngBytes: Uint8Array) {
-        const nextUrl = bytesToDataUrl(pngBytes);
+      onScreenFrame(frame: ScreenFrame) {
+        const nextUrl = bytesToDataUrl(frame.image, frame.mimeType);
+        setScreenSource(frame.source);
         if (
           previousObjectUrlRef.current &&
           previousObjectUrlRef.current.startsWith("blob:") &&
@@ -960,6 +967,7 @@ export function LiveViewPanel({
                 ) : null}
                 {frameSrc ? (
                   <img
+                    data-screen-source={screenSource ?? undefined}
                     src={frameSrc}
                     onLoad={(e) => {
                       setFrameBlank(e.currentTarget.naturalWidth <= 1);
@@ -982,6 +990,24 @@ export function LiveViewPanel({
                   />
                 )}
               </div>
+              {frameSrc && !frameBlank && screenSource ? (
+                <p
+                  data-testid="liveview-source"
+                  style={{ color: "var(--text-secondary)", margin: "var(--space-2) 0 0" }}
+                >
+                  {screenSource === "desktop" ? (
+                    <FormattedMessage
+                      id="liveview.sourceDesktop"
+                      defaultMessage="Showing the whole desktop"
+                    />
+                  ) : (
+                    <FormattedMessage
+                      id="liveview.sourceBrowser"
+                      defaultMessage="Showing the browser page"
+                    />
+                  )}
+                </p>
+              ) : null}
             </Card>
           </TabsContent>
 

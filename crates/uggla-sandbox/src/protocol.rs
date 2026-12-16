@@ -36,9 +36,67 @@ impl RedactedFillBytes {
     }
 }
 
+/// One encoded desktop frame (JPEG). Sent as a CBOR byte string, not an array of numbers, so a
+/// frame costs its own size on the channel. `Debug` never prints the pixels: a screen can show
+/// anything the bot or a person has open, and protocol errors format messages with `{:?}`.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct ScreenBytes(Vec<u8>);
+
+impl fmt::Debug for ScreenBytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ScreenBytes")
+            .field("len", &self.0.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl ScreenBytes {
+    #[must_use]
+    pub fn from_vec(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    #[must_use]
+    pub fn as_slice(&self) -> &[u8] {
+        &self.0
+    }
+
+    #[must_use]
+    pub fn into_vec(self) -> Vec<u8> {
+        self.0
+    }
+}
+
+impl Serialize for ScreenBytes {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bytes(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for ScreenBytes {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct BytesVisitor;
+        impl<'de> serde::de::Visitor<'de> for BytesVisitor {
+            type Value = ScreenBytes;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a byte string")
+            }
+            fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> Result<ScreenBytes, E> {
+                Ok(ScreenBytes(v.to_vec()))
+            }
+            fn visit_byte_buf<E: serde::de::Error>(self, v: Vec<u8>) -> Result<ScreenBytes, E> {
+                Ok(ScreenBytes(v))
+            }
+        }
+        deserializer.deserialize_byte_buf(BytesVisitor)
+    }
+}
+
 type HmacSha256 = Hmac<Sha256>;
 
-pub const PROTO_VERSION: u16 = 1;
+/// Version 2 added the desktop frame messages. An older guest image would drop the channel on a
+/// message it cannot decode, so it is refused at `Hello` with a clear error instead.
+pub const PROTO_VERSION: u16 = 2;
 pub const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_EXEC_OUTPUT_BYTES: usize = 1024 * 1024;
 pub const FILE_CHUNK_SIZE: usize = 256 * 1024;
@@ -243,6 +301,19 @@ pub enum Message {
         archive_bytes: Vec<u8>,
     },
     ProfileRestoreAck,
+    /// The whole virtual desktop (`DISPLAY=:99`) as a JPEG, read in memory, for Live View. With
+    /// `force` false the guest answers `changed: false` and no image when the screen is the same
+    /// as the last frame it sent. `running: false` means no desktop has been started yet.
+    DesktopScreenshot {
+        force: bool,
+    },
+    DesktopScreenshotResult {
+        running: bool,
+        changed: bool,
+        width: u16,
+        height: u16,
+        jpeg: ScreenBytes,
+    },
     Telemetry {
         spans: Vec<TelemetrySpan>,
     },
@@ -380,6 +451,39 @@ mod tests {
             decode_frame_bytes(&[0, 0, 0, 2, 0xff, 0xff]),
             Err(ProtocolError::InvalidCbor(_))
         ));
+    }
+
+    #[test]
+    fn desktop_frames_travel_as_byte_strings_and_never_print_their_pixels() {
+        let pixels: Vec<u8> = (0..=255u8).cycle().take(200_000).collect();
+        let frame = Frame {
+            id: 7,
+            message: Message::DesktopScreenshotResult {
+                running: true,
+                changed: true,
+                width: 1280,
+                height: 800,
+                jpeg: ScreenBytes::from_vec(pixels.clone()),
+            },
+        };
+        let encoded = encode_frame(&frame).unwrap();
+        // A byte string costs its own length plus a small header; an array of numbers would cost
+        // nearly twice as much and break the frame limit for large screens.
+        assert!(encoded.len() < pixels.len() + 128, "{}", encoded.len());
+        assert_eq!(decode_frame_bytes(&encoded).unwrap(), frame);
+
+        let shown = format!("{:?}", frame.message);
+        assert!(shown.contains("200000"), "{shown}");
+        assert!(!shown.contains("255"), "pixels leaked into Debug: {shown}");
+
+        let ask = Frame {
+            id: 8,
+            message: Message::DesktopScreenshot { force: true },
+        };
+        assert_eq!(
+            decode_frame_bytes(&encode_frame(&ask).unwrap()).unwrap(),
+            ask
+        );
     }
 
     #[tokio::test]

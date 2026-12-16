@@ -676,6 +676,17 @@ impl ContainerDriver {
         guard.browser_input_scroll(dx, dy).await
     }
 
+    /// The whole virtual desktop as a JPEG (see [`HostChannelSession::desktop_screenshot`]).
+    pub async fn desktop_screenshot(
+        &self,
+        sandbox_id: SandboxId,
+        force: bool,
+    ) -> Result<crate::host_channel::DesktopScreen, DriverError> {
+        let session = self.session_for(sandbox_id).await?;
+        let mut guard = session.lock().await;
+        guard.desktop_screenshot(force).await
+    }
+
     pub async fn profile_seal(&self, sandbox_id: SandboxId) -> Result<Vec<u8>, DriverError> {
         let session = self.session_for(sandbox_id).await?;
         let mut guard = session.lock().await;

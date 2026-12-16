@@ -184,10 +184,12 @@ export type StreamClientMessage =
   | { type: "terminal_input"; session_id: string; data: number[] }
   | { type: "close" };
 
-/** Mirrors `crates/uggla-sandbox/src/stream.rs::StreamServerMessage`. */
+/**
+ * Mirrors `crates/uggla-sandbox/src/stream.rs::StreamServerMessage`. Screen frames are not JSON:
+ * they arrive as binary messages (see `features/liveview/screenFrame.ts`).
+ */
 export type StreamServerMessage =
   | { type: "pong" }
-  | { type: "screen_png"; png: number[] }
   | { type: "status_line"; text: string }
   | { type: "terminal_output"; session_id: string; data: number[] }
   | { type: "error"; message: string };

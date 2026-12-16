@@ -37,8 +37,10 @@ use uggla_mcp::{
 };
 use uggla_mcp_first::all_builtin_manifests;
 use uggla_sandbox::driver::SandboxDriver;
+use uggla_sandbox::host_channel::DesktopScreen;
 use uggla_sandbox::stream::{
-    LeaseAuthorizer, StreamClientMessage, StreamGateway, StreamMode, StreamServerMessage,
+    LeaseAuthorizer, ScreenFrame, ScreenSource, StreamClientMessage, StreamGateway, StreamMode,
+    StreamServerMessage,
 };
 use uggla_store::{
     ApprovalRecord, BotRecord, BotState, BudgetRecord, ConnectorGrantRecord,
@@ -3929,14 +3931,107 @@ async fn lease_mode(
     })
 }
 
+/// Where Live View's screen comes from. Kept behind a trait so the choice of source can be
+/// tested without a bot computer.
+#[async_trait]
+trait ScreenSources: Send + Sync {
+    async fn desktop(
+        &self,
+        force: bool,
+    ) -> Result<DesktopScreen, uggla_sandbox::driver::DriverError>;
+    async fn browser_png(&self) -> Result<Vec<u8>, uggla_sandbox::driver::DriverError>;
+}
+
+struct SandboxScreens<'a> {
+    manager: &'a SandboxManager,
+    sandbox_id: SandboxId,
+}
+
+#[async_trait]
+impl ScreenSources for SandboxScreens<'_> {
+    async fn desktop(
+        &self,
+        force: bool,
+    ) -> Result<DesktopScreen, uggla_sandbox::driver::DriverError> {
+        self.manager
+            .driver()
+            .desktop_screenshot(self.sandbox_id, force)
+            .await
+    }
+
+    async fn browser_png(&self) -> Result<Vec<u8>, uggla_sandbox::driver::DriverError> {
+        self.manager.driver().screenshot(self.sandbox_id).await
+    }
+}
+
+/// Picks what one Live View socket shows: the whole desktop once the bot computer has one
+/// running, the browser page otherwise. Frames are only passed on, never kept beyond the last
+/// browser image (to skip resending an unchanged page).
+#[derive(Default)]
+struct ScreenPicker {
+    shown: Option<ScreenSource>,
+    last_png: Vec<u8>,
+}
+
+impl ScreenPicker {
+    /// The next frame to send, or `None` when the screen has not changed.
+    async fn next(&mut self, sources: &dyn ScreenSources) -> Option<ScreenFrame> {
+        // A viewer that has not seen the desktop yet gets a whole frame, not "unchanged".
+        let force = self.shown != Some(ScreenSource::Desktop);
+        match sources.desktop(force).await {
+            Ok(DesktopScreen::Frame(frame)) => {
+                self.shown = Some(ScreenSource::Desktop);
+                self.last_png.clear();
+                return Some(ScreenFrame::desktop_jpeg(
+                    frame.width,
+                    frame.height,
+                    frame.jpeg,
+                ));
+            }
+            Ok(DesktopScreen::Unchanged) => return None,
+            // No desktop (yet), or it could not be read: show the browser.
+            Ok(DesktopScreen::NotRunning) | Err(_) => {}
+        }
+        match sources.browser_png().await {
+            Ok(png)
+                if !png.is_empty()
+                    && (png != self.last_png || self.shown != Some(ScreenSource::Browser)) =>
+            {
+                self.shown = Some(ScreenSource::Browser);
+                self.last_png = png.clone();
+                Some(ScreenFrame::browser_png(png))
+            }
+            _ => None,
+        }
+    }
+
+    /// After input, the next browser frame is sent even if the page looks the same.
+    fn input_sent(&mut self) {
+        self.last_png.clear();
+    }
+}
+
+/// What one turn of the stream loop sends: a JSON message, or a binary screen frame.
+enum StreamOut {
+    Json(StreamServerMessage),
+    Frame(ScreenFrame),
+}
+
 async fn forward_display_input(
     state: &ApiState,
     principal: &AuthPrincipal,
     manager: &SandboxManager,
     sandbox_id: SandboxId,
     client_msg: StreamClientMessage,
-    last_png: &mut Vec<u8>,
-) -> StreamServerMessage {
+    picker: &mut ScreenPicker,
+) -> StreamOut {
+    // Mouse and keyboard reach the browser only. While the viewer sees the desktop, a click would
+    // land somewhere they cannot see, so it is refused until desktop input exists.
+    if picker.shown == Some(ScreenSource::Desktop) {
+        return StreamOut::Json(StreamServerMessage::Error {
+            message: "mouse and keyboard on the desktop are not available yet".into(),
+        });
+    }
     let forward_res = match client_msg {
         StreamClientMessage::Pointer { x, y, button } => {
             manager
@@ -3956,12 +4051,12 @@ async fn forward_display_input(
                 .browser_input_scroll(sandbox_id, dx, dy)
                 .await
         }
-        _ => return StreamServerMessage::Pong,
+        _ => return StreamOut::Json(StreamServerMessage::Pong),
     };
     if let Err(e) = forward_res {
-        return StreamServerMessage::Error {
+        return StreamOut::Json(StreamServerMessage::Error {
             message: e.to_string(),
-        };
+        });
     }
     if let Ok(scope) = state.store.scope(principal.org_id).await {
         let _ = append_audit(
@@ -3972,12 +4067,16 @@ async fn forward_display_input(
         )
         .await;
     }
-    match manager.driver().screenshot(sandbox_id).await {
-        Ok(png) if !png.is_empty() => {
-            *last_png = png.clone();
-            StreamServerMessage::ScreenPng { png }
-        }
-        _ => StreamServerMessage::Pong,
+    picker.input_sent();
+    match picker
+        .next(&SandboxScreens {
+            manager,
+            sandbox_id,
+        })
+        .await
+    {
+        Some(frame) => StreamOut::Frame(frame),
+        None => StreamOut::Json(StreamServerMessage::Pong),
     }
 }
 
@@ -4035,7 +4134,7 @@ async fn handle_sandbox_stream(
             let _ = sender.send(AxumWsMsg::Text(raw.into())).await;
         }
     }
-    let mut last_png: Vec<u8> = Vec::new();
+    let mut picker = ScreenPicker::default();
     // The bot's own commands, for the terminal socket: everything still kept, then what follows.
     let activity_mgr = sandbox_mgr
         .clone()
@@ -4063,16 +4162,14 @@ async fn handle_sandbox_stream(
                 if data.is_empty() {
                     continue;
                 }
-                StreamServerMessage::TerminalOutput { session_id: pty, data }
+                StreamOut::Json(StreamServerMessage::TerminalOutput { session_id: pty, data })
             }
             _ = screen_tick.tick(), if sandbox_mgr.is_some() && kind == SandboxSocket::Screen => {
                 let Some(manager) = &sandbox_mgr else { continue };
-                match manager.driver().screenshot(sandbox_id).await {
-                    Ok(png) if !png.is_empty() && png != last_png => {
-                        last_png = png.clone();
-                        StreamServerMessage::ScreenPng { png }
-                    }
-                    _ => continue,
+                let sources = SandboxScreens { manager, sandbox_id };
+                match picker.next(&sources).await {
+                    Some(frame) => StreamOut::Frame(frame),
+                    None => continue,
                 }
             }
             inbound = receiver.next() => {
@@ -4081,7 +4178,7 @@ async fn handle_sandbox_stream(
                     Some(Ok(AxumWsMsg::Close(_))) | Some(Err(_)) | None => break,
                     Some(Ok(_)) => continue,
                 };
-                match serde_json::from_str::<StreamClientMessage>(&txt) {
+                StreamOut::Json(match serde_json::from_str::<StreamClientMessage>(&txt) {
                     Ok(StreamClientMessage::Close) => break,
                     Ok(StreamClientMessage::Ping) => StreamServerMessage::Pong,
                     Ok(client_msg) => {
@@ -4114,15 +4211,28 @@ async fn handle_sandbox_stream(
                                     _,
                                     Some(manager),
                                 ) => {
-                                    forward_display_input(
+                                    match forward_display_input(
                                         &state,
                                         &principal,
                                         manager,
                                         sandbox_id,
                                         client_msg,
-                                        &mut last_png,
+                                        &mut picker,
                                     )
                                     .await
+                                    {
+                                        StreamOut::Json(msg) => msg,
+                                        StreamOut::Frame(frame) => {
+                                            if sender
+                                                .send(AxumWsMsg::Binary(frame.encode().into()))
+                                                .await
+                                                .is_err()
+                                            {
+                                                break;
+                                            }
+                                            continue;
+                                        }
+                                    }
                                 }
                                 _ => StreamServerMessage::Pong,
                             },
@@ -4131,12 +4241,18 @@ async fn handle_sandbox_stream(
                     Err(e) => StreamServerMessage::Error {
                         message: format!("invalid stream frame: {e}"),
                     },
-                }
+                })
             }
         };
-        if let Ok(raw) = serde_json::to_string(&reply)
-            && sender.send(AxumWsMsg::Text(raw.into())).await.is_err()
-        {
+        let sent = match reply {
+            StreamOut::Json(msg) => match serde_json::to_string(&msg) {
+                Ok(raw) => sender.send(AxumWsMsg::Text(raw.into())).await,
+                Err(_) => continue,
+            },
+            // Binary, so an image costs its own size; the header names the source.
+            StreamOut::Frame(frame) => sender.send(AxumWsMsg::Binary(frame.encode().into())).await,
+        };
+        if sent.is_err() {
             break;
         }
     }
@@ -4360,5 +4476,136 @@ async fn handle_ws_socket(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod screen_picker_tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use uggla_sandbox::driver::DriverError;
+    use uggla_sandbox::host_channel::DesktopFrame;
+    use uggla_sandbox::stream::ScreenFormat;
+
+    /// A bot computer whose desktop and browser are set by the test. Records each `force`.
+    #[derive(Default)]
+    struct FakeScreens {
+        desktop: Mutex<Option<DesktopFrame>>,
+        desktop_fails: Mutex<bool>,
+        png: Mutex<Vec<u8>>,
+        forces: Mutex<Vec<bool>>,
+        last_sent: Mutex<Option<DesktopFrame>>,
+    }
+
+    impl FakeScreens {
+        fn browser(&self, png: &[u8]) {
+            *self.png.lock().unwrap() = png.to_vec();
+        }
+        fn start_desktop(&self, fill: u8) {
+            *self.desktop.lock().unwrap() = Some(DesktopFrame {
+                width: 1280,
+                height: 800,
+                jpeg: vec![0xFF, 0xD8, fill],
+            });
+        }
+        fn stop_desktop(&self) {
+            *self.desktop.lock().unwrap() = None;
+            *self.last_sent.lock().unwrap() = None;
+        }
+    }
+
+    #[async_trait]
+    impl ScreenSources for FakeScreens {
+        async fn desktop(&self, force: bool) -> Result<DesktopScreen, DriverError> {
+            self.forces.lock().unwrap().push(force);
+            if *self.desktop_fails.lock().unwrap() {
+                return Err(DriverError::Runtime("guest busy".into()));
+            }
+            let current = self.desktop.lock().unwrap().clone();
+            let Some(frame) = current else {
+                return Ok(DesktopScreen::NotRunning);
+            };
+            let mut last = self.last_sent.lock().unwrap();
+            if !force && last.as_ref() == Some(&frame) {
+                return Ok(DesktopScreen::Unchanged);
+            }
+            *last = Some(frame.clone());
+            Ok(DesktopScreen::Frame(frame))
+        }
+        async fn browser_png(&self) -> Result<Vec<u8>, DriverError> {
+            Ok(self.png.lock().unwrap().clone())
+        }
+    }
+
+    #[tokio::test]
+    async fn shows_the_browser_until_a_desktop_runs_then_the_desktop() {
+        let screens = FakeScreens::default();
+        let mut picker = ScreenPicker::default();
+        screens.browser(b"page-1");
+
+        let first = picker.next(&screens).await.unwrap();
+        assert_eq!(first.source, ScreenSource::Browser);
+        assert_eq!(first.format, ScreenFormat::Png);
+        assert!(
+            picker.next(&screens).await.is_none(),
+            "unchanged page resent"
+        );
+
+        screens.start_desktop(1);
+        let desk = picker.next(&screens).await.unwrap();
+        assert_eq!(desk.source, ScreenSource::Desktop);
+        assert_eq!(desk.format, ScreenFormat::Jpeg);
+        assert_eq!((desk.width, desk.height), (1280, 800));
+        assert!(
+            picker.next(&screens).await.is_none(),
+            "unchanged desktop resent"
+        );
+
+        // Only the first desktop request of a viewer is forced.
+        let forces = screens.forces.lock().unwrap().clone();
+        assert_eq!(forces, [true, true, true, false]);
+
+        screens.start_desktop(2);
+        assert_eq!(
+            picker.next(&screens).await.unwrap().source,
+            ScreenSource::Desktop
+        );
+
+        // The desktop goes away: the same page is shown again, labelled as the browser.
+        screens.stop_desktop();
+        let back = picker.next(&screens).await.unwrap();
+        assert_eq!(back.source, ScreenSource::Browser);
+        assert_eq!(back.image, b"page-1");
+    }
+
+    #[tokio::test]
+    async fn a_desktop_that_cannot_be_read_falls_back_to_the_browser() {
+        let screens = FakeScreens::default();
+        screens.browser(b"page");
+        *screens.desktop_fails.lock().unwrap() = true;
+        let mut picker = ScreenPicker::default();
+        assert_eq!(
+            picker.next(&screens).await.unwrap().source,
+            ScreenSource::Browser
+        );
+    }
+
+    #[tokio::test]
+    async fn an_empty_browser_and_no_desktop_send_nothing() {
+        let screens = FakeScreens::default();
+        let mut picker = ScreenPicker::default();
+        assert!(picker.next(&screens).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn input_makes_the_next_browser_frame_go_out_even_if_unchanged() {
+        let screens = FakeScreens::default();
+        screens.browser(b"page");
+        let mut picker = ScreenPicker::default();
+        assert!(picker.next(&screens).await.is_some());
+        assert!(picker.next(&screens).await.is_none());
+        picker.input_sent();
+        assert!(picker.next(&screens).await.is_some());
     }
 }

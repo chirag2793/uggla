@@ -42,14 +42,153 @@ pub enum StreamClientMessage {
     Close,
 }
 
+/// Server messages sent as JSON text. Screen frames are not among them: they go as binary
+/// WebSocket messages (see [`ScreenFrame`]), so an image costs its own size on the wire.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum StreamServerMessage {
     Pong,
-    ScreenPng { png: Vec<u8> },
     StatusLine { text: String },
     TerminalOutput { session_id: Uuid, data: Vec<u8> },
     Error { message: String },
+}
+
+/// What a Live View screen frame shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenSource {
+    /// The bot's browser page.
+    Browser,
+    /// The bot computer's whole desktop.
+    Desktop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenFormat {
+    Png,
+    Jpeg,
+}
+
+/// One Live View screen frame, sent as a single binary WebSocket message:
+///
+/// | bytes | meaning |
+/// |---|---|
+/// | 0..4 | `USF1` |
+/// | 4 | source: 0 browser, 1 desktop |
+/// | 5 | format: 0 PNG, 1 JPEG |
+/// | 6..8 | width in pixels, big-endian (0 when unknown) |
+/// | 8..10 | height in pixels, big-endian (0 when unknown) |
+/// | 10.. | the encoded image |
+///
+/// Frames exist only in memory on their way to the viewer: they are never stored.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ScreenFrame {
+    pub source: ScreenSource,
+    pub format: ScreenFormat,
+    pub width: u16,
+    pub height: u16,
+    pub image: Vec<u8>,
+}
+
+impl std::fmt::Debug for ScreenFrame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScreenFrame")
+            .field("source", &self.source)
+            .field("format", &self.format)
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("image_len", &self.image.len())
+            .finish()
+    }
+}
+
+pub const SCREEN_FRAME_MAGIC: &[u8; 4] = b"USF1";
+const SCREEN_FRAME_HEADER: usize = 10;
+
+impl ScreenFrame {
+    /// A browser screenshot. Its size is read from the PNG header when present.
+    #[must_use]
+    pub fn browser_png(png: Vec<u8>) -> Self {
+        let (width, height) = png_size(&png).unwrap_or((0, 0));
+        Self {
+            source: ScreenSource::Browser,
+            format: ScreenFormat::Png,
+            width,
+            height,
+            image: png,
+        }
+    }
+
+    #[must_use]
+    pub fn desktop_jpeg(width: u16, height: u16, jpeg: Vec<u8>) -> Self {
+        Self {
+            source: ScreenSource::Desktop,
+            format: ScreenFormat::Jpeg,
+            width,
+            height,
+            image: jpeg,
+        }
+    }
+
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(SCREEN_FRAME_HEADER + self.image.len());
+        out.extend_from_slice(SCREEN_FRAME_MAGIC);
+        out.push(match self.source {
+            ScreenSource::Browser => 0,
+            ScreenSource::Desktop => 1,
+        });
+        out.push(match self.format {
+            ScreenFormat::Png => 0,
+            ScreenFormat::Jpeg => 1,
+        });
+        out.extend_from_slice(&self.width.to_be_bytes());
+        out.extend_from_slice(&self.height.to_be_bytes());
+        out.extend_from_slice(&self.image);
+        out
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, StreamError> {
+        if bytes.len() < SCREEN_FRAME_HEADER || &bytes[..4] != SCREEN_FRAME_MAGIC {
+            return Err(StreamError::Protocol("not a screen frame".into()));
+        }
+        let source = match bytes[4] {
+            0 => ScreenSource::Browser,
+            1 => ScreenSource::Desktop,
+            other => {
+                return Err(StreamError::Protocol(format!(
+                    "unknown screen source {other}"
+                )));
+            }
+        };
+        let format = match bytes[5] {
+            0 => ScreenFormat::Png,
+            1 => ScreenFormat::Jpeg,
+            other => {
+                return Err(StreamError::Protocol(format!(
+                    "unknown image format {other}"
+                )));
+            }
+        };
+        Ok(Self {
+            source,
+            format,
+            width: u16::from_be_bytes([bytes[6], bytes[7]]),
+            height: u16::from_be_bytes([bytes[8], bytes[9]]),
+            image: bytes[SCREEN_FRAME_HEADER..].to_vec(),
+        })
+    }
+}
+
+/// Width and height from a PNG's `IHDR` chunk.
+fn png_size(png: &[u8]) -> Option<(u16, u16)> {
+    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+    if png.len() < 24 || &png[..8] != SIGNATURE || &png[12..16] != b"IHDR" {
+        return None;
+    }
+    let w = u32::from_be_bytes(png[16..20].try_into().ok()?);
+    let h = u32::from_be_bytes(png[20..24].try_into().ok()?);
+    Some((u16::try_from(w).ok()?, u16::try_from(h).ok()?))
 }
 
 #[async_trait]
@@ -163,6 +302,38 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
+
+    #[test]
+    fn screen_frames_round_trip_and_name_their_source() {
+        let desktop = ScreenFrame::desktop_jpeg(1280, 800, vec![0xFF, 0xD8, 0xFF, 1, 2, 3]);
+        let wire = desktop.encode();
+        assert_eq!(wire.len(), 10 + 6);
+        assert_eq!(&wire[..4], b"USF1");
+        assert_eq!(ScreenFrame::decode(&wire).unwrap(), desktop);
+
+        // A browser PNG carries its own size; the frame header repeats it.
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        png.extend_from_slice(&1280u32.to_be_bytes());
+        png.extend_from_slice(&800u32.to_be_bytes());
+        png.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let browser = ScreenFrame::browser_png(png);
+        assert_eq!((browser.width, browser.height), (1280, 800));
+        let back = ScreenFrame::decode(&browser.encode()).unwrap();
+        assert_eq!(back.source, ScreenSource::Browser);
+        assert_eq!(back.format, ScreenFormat::Png);
+
+        assert!(ScreenFrame::decode(b"USF1").is_err());
+        assert!(ScreenFrame::decode(b"XXXX\0\0\0\0\0\0").is_err());
+        let mut bad_source = wire.clone();
+        bad_source[4] = 9;
+        assert!(ScreenFrame::decode(&bad_source).is_err());
+
+        let shown = format!("{desktop:?}");
+        assert!(
+            shown.contains("image_len: 6") && !shown.contains("255"),
+            "{shown}"
+        );
+    }
 
     struct StubAuthorizer {
         active: AtomicBool,
