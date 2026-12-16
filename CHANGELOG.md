@@ -7,11 +7,11 @@ All notable changes to Uggla are listed here. The format follows
 
 ## [Unreleased]
 
-## [0.1.0-beta.2] - 2026-12-15
+## [0.1.0-beta.2] - 2026-12-16
 
 Second public beta, for Linux. Install the `.deb` (Debian 13+, Ubuntu 24.04+) or the signed
-`.tar.gz`, then open <http://127.0.0.1:8081>. It brings a new glass look, and routines and side
-chats that can be deleted. See [docs/beta.md](docs/beta.md) for what works, what does not yet, and
+`.tar.gz`, then open <http://127.0.0.1:8081>. It brings a new glass look, motion while a bot
+replies, and routines and side chats that can be deleted. See [docs/beta.md](docs/beta.md) for what works, what does not yet, and
 how to report a problem.
 
 **Upgrading from 0.1.0-beta.1:** install the new `.deb` over the old one, or run
@@ -22,6 +22,8 @@ settings and secrets are kept. See [Upgrade](docs/beta.md#upgrade).
 
 - **Glass look:** two new themes, Glass light and Glass dark, beside Light, Dark and High
   contrast. Choose one from the theme button in the sidebar footer.
+- Motion while a reply is written: the reply's card glows, new text fades in, finished steps tick
+  and the bot's owl nods. It stays still if your system asks for reduced motion.
 - Icon-only buttons show a tooltip with their name on hover and on keyboard focus; Escape closes it.
 - Routines can be deleted, with a confirmation. The routine, its run history and its schedule go;
   receipts and the audit log stay. A routine with a run under way is not deleted. API:
