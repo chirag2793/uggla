@@ -336,7 +336,19 @@ async fn s3_tombstone_store_writes_object_lock_and_replayer_deletes_resurrected_
         .get(&expected_key)
         .expect("tombstone S3 object written");
     assert_eq!(mode.as_deref(), Some("COMPLIANCE"));
-    assert!(retain_until.is_some());
+    // The lock runs for ten years from the erasure time. A retention that is missing, or that
+    // ends before it starts, would let the tombstone be deleted.
+    let retain_until = retain_until.as_deref().expect("retain-until header");
+    let retain_until = chrono::DateTime::parse_from_rfc3339(retain_until)
+        .unwrap_or_else(|e| panic!("retain-until {retain_until:?}: {e}"));
+    let expected = now + chrono::Duration::days(3650);
+    assert!(
+        (retain_until.with_timezone(&Utc) - expected)
+            .num_seconds()
+            .abs()
+            <= 2,
+        "retain-until {retain_until} is not 3650 days after {now}"
+    );
     drop(hdrs);
 
     // Simulate DR backup restore resurrecting the active DEK row!

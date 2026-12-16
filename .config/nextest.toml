@@ -35,6 +35,15 @@ slow-timeout = { period = "300s", terminate-after = 2 }
 filter = "package(uggla-sandbox) & test(/^egress::/)"
 slow-timeout = { period = "5s", terminate-after = 1 }
 
+# A hung test must fail, not run on. cargo-mutants gives each mutant a short time limit and records
+# one that outruns it as a timeout, which fails the nightly mutation job even when the score is
+# fine. In the S3 tombstone tests, a mutant that breaks the pagination check in
+# S3TombstoneStore::list_tombstoned_key_ids makes it list forever. These tests take well under a
+# second, so ten seconds is generous. Other profiles are not changed.
+[[profile.default.overrides]]
+filter = "package(uggla-vault) & test(/s3_/)"
+slow-timeout = { period = "10s", terminate-after = 1 }
+
 [profile.quarantine]
 # Quarantined soak / flaky investigation profile only; never used for merge gates.
 retries = 2

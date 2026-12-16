@@ -507,3 +507,53 @@ impl SecretsBackend for AwsKmsBackend {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_hex_32_accepts_exactly_32_bytes_and_trims() {
+        let bytes: [u8; 32] = std::array::from_fn(|i| i as u8 + 1);
+        let hex_str = hex::encode(bytes);
+        assert_eq!(*decode_hex_32(&hex_str).unwrap(), bytes);
+        assert_eq!(*decode_hex_32(&format!("  {hex_str}\n")).unwrap(), bytes);
+
+        for bad in [
+            hex::encode(&bytes[..31]),
+            hex::encode([bytes.as_slice(), &[0]].concat()),
+            String::new(),
+            "not hex".to_string(),
+            format!("{hex_str}zz"),
+        ] {
+            assert!(
+                matches!(decode_hex_32(&bad), Err(VaultError::WrongKey)),
+                "{bad:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn salt_is_created_with_its_directories_then_reused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested/deeper/vault.salt");
+
+        // The parent directories do not exist yet: they have to be created.
+        let salt = load_or_create_salt(&path).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), salt.to_vec());
+        assert_ne!(salt, [0u8; 16]);
+        assert_ne!(salt, [1u8; 16]);
+        assert_eq!(load_or_create_salt(&path).unwrap(), salt);
+
+        // An existing salt is returned as it is on disk.
+        fs::write(&path, [9u8; 16]).unwrap();
+        assert_eq!(load_or_create_salt(&path).unwrap(), [9u8; 16]);
+
+        // A salt of the wrong size is an error, not something to pad or truncate.
+        fs::write(&path, [9u8; 15]).unwrap();
+        assert!(matches!(
+            load_or_create_salt(&path),
+            Err(VaultError::WrongKey)
+        ));
+    }
+}
