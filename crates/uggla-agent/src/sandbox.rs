@@ -296,6 +296,15 @@ fn setting(name: &str, default: u64) -> Result<u64, String> {
     }
 }
 
+/// `UGGLA_SANDBOX_BROWSER_ON_DESKTOP`: shows the computer's browser on its desktop. Off unless
+/// it is turned on with `1`, `true` or `on`; anything else keeps it headless.
+fn browser_on_desktop(raw: Option<&str>) -> bool {
+    matches!(
+        raw.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("1" | "true" | "on")
+    )
+}
+
 fn private_dir(path: &Path, mode: u32) -> Result<(), DriverError> {
     let fail = |e: std::io::Error| DriverError::Runtime(format!("{}: {e}", path.display()));
     std::fs::create_dir_all(path).map_err(fail)?;
@@ -389,7 +398,17 @@ impl SandboxManager {
             local_browser: crate::local_browser::LocalBrowserManager::from_env(
                 workspaces.join("local-browser"),
             ),
-            driver: driver.map_err(|e| e.to_string())?.with_browser(browser),
+            driver: driver
+                .map_err(|e| e.to_string())?
+                .with_browser(browser)
+                .with_browser_on_desktop(
+                    browser
+                        && browser_on_desktop(
+                            std::env::var("UGGLA_SANDBOX_BROWSER_ON_DESKTOP")
+                                .ok()
+                                .as_deref(),
+                        ),
+                ),
             image: std::env::var("UGGLA_SANDBOX_IMAGE").unwrap_or_else(|_| default_image.into()),
             undo: crate::undo_journal::UndoJournal::new(workspaces.join(".undo"), MAX_UNDO_PER_BOT),
             workspaces,
@@ -1604,6 +1623,28 @@ mod snapshot_render_tests {
         let out = render_snapshot(&snap(nodes));
         assert!(out.len() <= SNAPSHOT_BUDGET);
         assert!(out.contains("more interactive elements omitted"));
+    }
+}
+
+#[cfg(test)]
+mod browser_on_desktop_tests {
+    use super::browser_on_desktop;
+
+    #[test]
+    fn the_browser_stays_headless_unless_turned_on() {
+        for off in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("off"),
+            Some("false"),
+            Some("yes please"),
+        ] {
+            assert!(!browser_on_desktop(off), "{off:?}");
+        }
+        for on in ["1", "true", "on", " ON "] {
+            assert!(browser_on_desktop(Some(on)), "{on}");
+        }
     }
 }
 

@@ -201,6 +201,80 @@ impl X11Capture {
     }
 }
 
+/// The desktop's screen, the same size the bot's desktop tools start it with.
+pub const DESKTOP_SCREEN: &str = "1280x800x24";
+
+/// How long a new X server gets to start answering.
+const DESKTOP_START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Starts the desktop (Xvfb and openbox on [`DESKTOP_DISPLAY`]) if no X server answers there
+/// yet, the same way the bot's desktop tools do: local Unix socket only (`-nolisten tcp`), no
+/// log files. Used before the browser is shown on the desktop.
+pub async fn ensure_desktop_running() -> Result<(), String> {
+    ensure_display(DESKTOP_DISPLAY, "Xvfb", "openbox", DESKTOP_START_TIMEOUT).await
+}
+
+/// Starts `xvfb` on `display` and then `window_manager` on it, unless an X server already
+/// answers there. Fails if the server does not answer within `timeout`. A window manager that
+/// will not start is not an error: windows still show, just without frames.
+pub(crate) async fn ensure_display(
+    display: &str,
+    xvfb: &str,
+    window_manager: &str,
+    timeout: std::time::Duration,
+) -> Result<(), String> {
+    if local_display_socket(display).is_none() {
+        return Err("the desktop display must be a local display such as :99".into());
+    }
+    if display_answers(display) {
+        return Ok(());
+    }
+    spawn_and_reap(
+        xvfb,
+        &[display, "-screen", "0", DESKTOP_SCREEN, "-nolisten", "tcp"],
+        None,
+    )
+    .map_err(|e| format!("could not start the desktop: {e}"))?;
+    let deadline = tokio::time::Instant::now() + timeout;
+    while !display_answers(display) {
+        if tokio::time::Instant::now() >= deadline {
+            return Err("the desktop did not start in time".into());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    if let Err(e) = spawn_and_reap(window_manager, &[], Some(display)) {
+        tracing::warn!(error = %e, "desktop started without a window manager");
+    }
+    Ok(())
+}
+
+/// True when an X server accepts a connection on `display`'s local socket.
+fn display_answers(display: &str) -> bool {
+    match local_display_socket(display) {
+        Some(path) if path.exists() => x11rb::connect(Some(display)).is_ok(),
+        _ => false,
+    }
+}
+
+/// Starts a long-running desktop process with no input or output and reaps it when it exits,
+/// so a desktop that is closed or crashes leaves no zombie behind.
+fn spawn_and_reap(bin: &str, args: &[&str], display: Option<&str>) -> std::io::Result<()> {
+    let mut cmd = tokio::process::Command::new(bin);
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(false);
+    if let Some(display) = display {
+        cmd.env("DISPLAY", display);
+    }
+    let mut child = cmd.spawn()?;
+    tokio::spawn(async move {
+        let _ = child.wait().await;
+    });
+    Ok(())
+}
+
 /// `/tmp/.X11-unix/X99` for `:99`, or `None` for anything but a local display name. Checked
 /// before connecting so a missing desktop costs one `stat`, and so a display name with a host
 /// part (which would mean TCP) is never used.
@@ -404,5 +478,65 @@ mod tests {
             frames.next(false).unwrap(),
             DesktopShot::Unchanged { .. }
         ));
+    }
+
+    #[tokio::test]
+    async fn only_a_local_display_is_ever_started() {
+        for display in ["localhost:99", "10.0.0.1:0", "99", ":", ":9x"] {
+            let err = ensure_display(display, "Xvfb", "openbox", std::time::Duration::ZERO)
+                .await
+                .unwrap_err();
+            assert!(err.contains("local display"), "{display}: {err}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_desktop_that_cannot_start_is_a_plain_error() {
+        let missing = ensure_display(
+            ":187",
+            "/nonexistent/Xvfb",
+            "true",
+            std::time::Duration::from_millis(200),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            missing.starts_with("could not start the desktop"),
+            "{missing}"
+        );
+
+        // A server that exits without ever answering.
+        let silent = ensure_display(
+            ":188",
+            "true",
+            "true",
+            std::time::Duration::from_millis(300),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(silent, "the desktop did not start in time");
+    }
+
+    /// Starts a real desktop on `:96`, as the guest does before showing the browser there.
+    /// `cargo test -p uggla-guest -- --ignored starts_a_real_desktop`.
+    #[tokio::test]
+    #[ignore = "needs Xvfb and openbox installed"]
+    async fn starts_a_real_desktop_when_none_is_running() {
+        let timeout = std::time::Duration::from_secs(8);
+        ensure_display(":96", "Xvfb", "openbox", timeout)
+            .await
+            .unwrap();
+        assert!(display_answers(":96"));
+        // A second call finds it running and starts nothing.
+        ensure_display(":96", "/nonexistent/Xvfb", "openbox", timeout)
+            .await
+            .unwrap();
+        let mut capture = X11Capture::new(":96");
+        let shot = capture.capture().unwrap().expect("a frame");
+        assert_eq!((shot.width, shot.height), (1280, 800));
+        let _ = std::process::Command::new("pkill")
+            .args(["-f", "Xvfb :96"])
+            .status();
     }
 }

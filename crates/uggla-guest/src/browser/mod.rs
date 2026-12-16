@@ -37,6 +37,10 @@ pub struct ChromiumSettings {
     pub devtools_port: u16,
     /// `Some` runs the browser on the user's own machine instead of inside a computer.
     pub local: Option<LocalBrowserSettings>,
+    /// Shows the computer's browser on its desktop (`DISPLAY=:99`) instead of running it
+    /// headless. Off unless the server turns it on. If the desktop or a shown browser cannot
+    /// start, the browser runs headless as before, so the bot's tools keep working.
+    pub on_desktop: bool,
 }
 
 /// Where and how the local (visible) browser runs.
@@ -71,6 +75,10 @@ pub struct GuestBrowserRuntime {
     engine: BrowserEngine,
     chromium: Option<ChromiumSession>,
     page_seq: u64,
+    /// The running browser is shown on the desktop.
+    shown_on_desktop: bool,
+    /// A shown browser failed to start once; this guest runs it headless from then on.
+    desktop_failed: bool,
 }
 
 impl GuestBrowserRuntime {
@@ -90,6 +98,8 @@ impl GuestBrowserRuntime {
             engine,
             chromium: None,
             page_seq: 0,
+            shown_on_desktop: false,
+            desktop_failed: false,
             cdp: CdpBridge::new(),
             workspace_root,
             proxy_listen_addr: proxy_listen_addr.into(),
@@ -114,7 +124,7 @@ impl GuestBrowserRuntime {
             self.chromium = None;
         }
         if self.chromium.is_none() {
-            let (args, profile_dir) = if let Some(local) = &settings.local {
+            let session = if let Some(local) = &settings.local {
                 let profile_dir = local.profile_dir.display().to_string();
                 let args = launch::build_local_chromium_args(&launch::LocalLaunchConfig {
                     profile_dir: profile_dir.clone(),
@@ -122,32 +132,93 @@ impl GuestBrowserRuntime {
                     headless: local.headless,
                     window_name: local.window_name.clone(),
                 });
-                (args, profile_dir)
+                self.launch_chromium(&settings, args, &profile_dir, None)
+                    .await?
             } else {
-                let cfg = ChromiumLaunchConfig {
-                    proxy_url: format!("http://{}", settings.proxy_addr),
-                    profile_dir: self
-                        .workspace_root
-                        .join(".chrome-profile")
-                        .display()
-                        .to_string(),
-                    devtools_port: settings.devtools_port,
-                };
-                (launch::build_chromium_args(&cfg), cfg.profile_dir)
+                self.launch_guest_chromium(&settings).await?
             };
-            let session = ChromiumSession::launch(
-                &settings.bin,
-                args,
-                &profile_dir,
-                settings.devtools_port,
-                &downloads_dir(&self.workspace_root),
-            )
-            .await?;
             self.chromium = Some(session);
         }
         self.chromium
             .as_mut()
             .ok_or_else(|| "browser unavailable".to_string())
+    }
+
+    /// Starts the computer's browser: on the desktop when that is turned on and works,
+    /// otherwise headless. A shown browser that fails to start is not retried in this guest,
+    /// so one broken desktop costs one slow start, not one per page.
+    async fn launch_guest_chromium(
+        &mut self,
+        settings: &ChromiumSettings,
+    ) -> Result<ChromiumSession, String> {
+        let profile_dir = self
+            .workspace_root
+            .join(".chrome-profile")
+            .display()
+            .to_string();
+        let config = |on_desktop| ChromiumLaunchConfig {
+            proxy_url: format!("http://{}", settings.proxy_addr),
+            profile_dir: profile_dir.clone(),
+            devtools_port: settings.devtools_port,
+            on_desktop,
+        };
+        if settings.on_desktop && !self.desktop_failed {
+            let shown = match crate::desktop::ensure_desktop_running().await {
+                Ok(()) => {
+                    let args = launch::build_chromium_args(&config(true));
+                    self.launch_chromium(
+                        settings,
+                        args,
+                        &profile_dir,
+                        Some(crate::desktop::DESKTOP_DISPLAY),
+                    )
+                    .await
+                }
+                Err(e) => Err(e),
+            };
+            match shown {
+                Ok(session) => {
+                    self.shown_on_desktop = true;
+                    return Ok(session);
+                }
+                Err(_) => {
+                    // The reason can quote the browser's own log, which can name a page, so it
+                    // stays out of the log line.
+                    tracing::warn!(
+                        "the browser could not be shown on the desktop; running it headless"
+                    );
+                    self.desktop_failed = true;
+                }
+            }
+        }
+        self.shown_on_desktop = false;
+        let args = launch::build_chromium_args(&config(false));
+        self.launch_chromium(settings, args, &profile_dir, None)
+            .await
+    }
+
+    async fn launch_chromium(
+        &self,
+        settings: &ChromiumSettings,
+        args: Vec<String>,
+        profile_dir: &str,
+        display: Option<&str>,
+    ) -> Result<ChromiumSession, String> {
+        ChromiumSession::launch(
+            &settings.bin,
+            args,
+            profile_dir,
+            settings.devtools_port,
+            &downloads_dir(&self.workspace_root),
+            display,
+        )
+        .await
+    }
+
+    /// The running browser is shown on the computer's desktop rather than headless.
+    #[must_use]
+    pub fn shown_on_desktop(&self) -> bool {
+        self.chromium.is_some() && self.shown_on_desktop
     }
 
     /// Shuts the real browser down cleanly, if one is running. It is started again on demand by

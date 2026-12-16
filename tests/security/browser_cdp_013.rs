@@ -36,6 +36,7 @@ fn chromium_launch_args_never_disable_sandbox() {
         proxy_url: "http://127.0.0.1:8888".into(),
         profile_dir: "/workspace/.chrome-profile".into(),
         devtools_port: 9222,
+        on_desktop: false,
     });
     assert!(!args.iter().any(|a| a == "--no-sandbox"));
     assert!(args.iter().any(|a| a.starts_with("--proxy-server=")));

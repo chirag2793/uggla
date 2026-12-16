@@ -161,6 +161,7 @@ impl LocalBrowserManager {
                 bin,
                 proxy_addr: String::new(),
                 devtools_port: port,
+                on_desktop: false,
                 local: Some(LocalBrowserSettings {
                     profile_dir: work.join("profile"),
                     headless: self.headless,

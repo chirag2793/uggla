@@ -56,6 +56,11 @@ impl ContainerDriver {
         match self.never {}
     }
 
+    #[must_use]
+    pub fn with_browser_on_desktop(self, _enabled: bool) -> Self {
+        match self.never {}
+    }
+
     /// The same check the real driver runs before every `Exec`.
     pub fn validate_no_secret_env(env: &BTreeMap<String, String>) -> Result<(), DriverError> {
         crate::driver::validate_no_secret_env(env)

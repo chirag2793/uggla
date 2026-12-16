@@ -88,6 +88,7 @@ and calls to the connectors and websites your bots use, subject to the approvals
 | `UGGLA_SANDBOX` | off | `docker` or `podman` gives each bot its own computer (local edition only). `firecracker` is refused for now: the microVM driver is not wired into bot computers yet, and Uggla never falls back to containers when it is asked for. Podman is reached through its Docker-compatible socket: `DOCKER_HOST`, else `$XDG_RUNTIME_DIR/podman/podman.sock`, else `/run/podman/podman.sock`. |
 | `UGGLA_SANDBOX_IMAGE` | release builds: the published image, pinned by digest; development builds: `uggla/guest:013` (`s1` when browser mode is off) | Guest image. Only an image named by digest (`name@sha256:…`) is downloaded automatically; a missing tag must be built with `scripts/build-guest-image.sh`. |
 | `UGGLA_SANDBOX_BROWSER` | on | `0` runs terminal-only computers: the `s1` image and the plain container profile, with no browser. |
+| `UGGLA_SANDBOX_BROWSER_ON_DESKTOP` | off | `1` shows each computer's browser on its desktop, so it appears in Live View with the other windows. Off, the browser runs headless as before. See "The desktop". |
 | `UGGLA_TAVILY_API_KEY`, `UGGLA_BRAVE_API_KEY`, `UGGLA_EXA_API_KEY`, `UGGLA_YOUCOM_API_KEY`, `UGGLA_FIRECRAWL_API_KEY` | unset | Enables that provider for the `web_search` tool and makes it the default. Without any key, search uses DuckDuckGo's free instant-answer endpoint, which returns nothing for general queries. |
 | `UGGLA_SEARCH_PROVIDER` | first keyed provider | Picks the default provider (`tavily`, `brave`, `exa`, `youcom`, `firecrawl`, `duckduckgo`). Ignored if not configured. |
 | `UGGLA_SANDBOX_CPUS`, `UGGLA_SANDBOX_MEMORY_MB`, `UGGLA_SANDBOX_PIDS`, `UGGLA_SANDBOX_DISK_MB` | `2`, `2048`, `512`, `4096` | What one computer may use. Installing and building software needs more than browsing. |
@@ -253,6 +254,17 @@ go of at hand back, when Live View closes or when the lease ends, so the bot nev
 a key stuck down. The bot stays paused while you hold control. View-only stays view-only, and a
 lease only counts in its own organisation. The bot computer image must be rebuilt (`./scripts/build-guest-image.sh`) after upgrading: an
 older image is refused with an error that says so.
+
+With `UGGLA_SANDBOX_BROWSER_ON_DESKTOP=1`, the browser opens on the desktop too, full screen with no
+address bar or tabs, so you see it in Live View beside the other windows and Take control reaches it
+there. The computer starts the desktop itself when the browser first opens. The bot's browser tools
+work the same way, a password is still typed only on the site it belongs to, and the container keeps
+every limit it has with a headless browser: same user, no network interface, read-only root, dropped
+capabilities, Chromium's own sandbox on, and the X server on its local socket only. If the desktop
+or the windowed browser cannot start, the browser runs headless instead. This is off by default
+because it has not yet been tried against the published image, and because a windowed browser
+likely lets someone with Take control open its developer tools from the keyboard, which a headless
+one does not.
 
 Live View sends each screen frame as one binary WebSocket message: `USF1`, then a source byte
 (0 browser, 1 desktop), a format byte (0 PNG, 1 JPEG), width and height as big-endian 16-bit
