@@ -374,6 +374,26 @@ impl SecretRepo for PgOrgScope {
         Ok(rows.iter().map(parse_secret_meta).collect())
     }
 
+    async fn list_granted_to_bot(
+        &self,
+        bot_id: Uuid,
+    ) -> Result<Vec<SecretMetadataRecord>, StoreError> {
+        let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
+        let rows = sqlx::query(
+            "SELECT s.id, s.org_id, s.handle, s.kind, s.key_id, s.origin_pattern, s.created_at
+             FROM secrets s
+             WHERE EXISTS (SELECT 1 FROM secret_grants g
+                           WHERE g.secret_id = s.id AND g.bot_id = $1 AND g.revoked_at IS NULL)
+             ORDER BY s.handle ASC",
+        )
+        .bind(bot_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(rows.iter().map(parse_secret_meta).collect())
+    }
+
     async fn delete(&self, id: Uuid) -> Result<bool, StoreError> {
         let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
         let res = sqlx::query("DELETE FROM secrets WHERE id = $1")

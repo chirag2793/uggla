@@ -447,6 +447,27 @@ impl SecretRepo for SqliteOrgScope {
         rows.iter().map(parse_secret_meta).collect()
     }
 
+    async fn list_granted_to_bot(
+        &self,
+        bot_id: Uuid,
+    ) -> Result<Vec<SecretMetadataRecord>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT s.id, s.org_id, s.handle, s.kind, s.key_id, s.origin_pattern, s.created_at
+             FROM secrets s
+             WHERE s.org_id = ?1
+               AND EXISTS (SELECT 1 FROM secret_grants g
+                           WHERE g.secret_id = s.id AND g.org_id = ?1
+                             AND g.bot_id = ?2 AND g.revoked_at IS NULL)
+             ORDER BY s.handle ASC",
+        )
+        .bind(self.org_id.as_uuid().as_bytes().as_slice())
+        .bind(bot_id.as_bytes().as_slice())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        rows.iter().map(parse_secret_meta).collect()
+    }
+
     async fn delete(&self, id: Uuid) -> Result<bool, StoreError> {
         let _guard = self.append_lock.lock().await;
         let res = sqlx::query("DELETE FROM secrets WHERE org_id = ?1 AND id = ?2")

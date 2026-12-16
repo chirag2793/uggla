@@ -35,6 +35,7 @@ pub(crate) mod tasks;
 pub(crate) mod text_diff;
 pub(crate) mod undo_journal;
 pub mod update_check;
+pub(crate) mod vault_handles;
 pub mod web;
 pub(crate) mod workspace_tools;
 pub mod ws;
