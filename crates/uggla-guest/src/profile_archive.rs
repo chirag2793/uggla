@@ -32,8 +32,14 @@ const SKIPPED_NAMES: &[&str] = &[
     "GPUCache",
     "ShaderCache",
     "GrShaderCache",
+    "GraphiteDawnCache",
+    "DawnGraphiteCache",
+    "DawnWebGPUCache",
     "Crashpad",
     "component_crx_cache",
+    // Chromium's usage statistics, a 4 MiB file once the browser has run on the desktop.
+    "BrowserMetrics",
+    "BrowserMetrics-spare.pma",
 ];
 
 /// Packs the profile directory into a portable blob.
@@ -240,6 +246,38 @@ mod tests {
             assert!(!profile.join("ok").exists(), "partial write for {bad:?}");
         }
         assert!(!dst.path().join("evil").exists());
+    }
+
+    /// A browser shown on the desktop leaves a 4 MiB metrics file and GPU caches. None of it is
+    /// the bot's state, and saving it would push the profile over the limit.
+    #[test]
+    fn browser_metrics_and_gpu_caches_are_skipped() {
+        let src = tempfile::tempdir().unwrap();
+        let root = src.path();
+        std::fs::create_dir_all(root.join("BrowserMetrics")).unwrap();
+        std::fs::write(
+            root.join("BrowserMetrics/BrowserMetrics-6B23FBC9-E6.pma"),
+            vec![0u8; 4 * 1024 * 1024],
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("BrowserMetrics-spare.pma"),
+            vec![0u8; 4 * 1024 * 1024],
+        )
+        .unwrap();
+        for cache in [
+            "GraphiteDawnCache",
+            "Default/DawnGraphiteCache",
+            "Default/DawnWebGPUCache",
+        ] {
+            std::fs::create_dir_all(root.join(cache)).unwrap();
+            std::fs::write(root.join(cache).join("index"), vec![0u8; 266_240]).unwrap();
+        }
+        std::fs::create_dir_all(root.join("Default")).unwrap();
+        std::fs::write(root.join("Default/Cookies"), b"cookie-bytes").unwrap();
+
+        let blob = pack(root).unwrap();
+        assert_eq!(list(&blob).unwrap(), ["Default/Cookies"]);
     }
 
     #[test]
