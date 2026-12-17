@@ -968,5 +968,12 @@
   "liveview.captureHelp": "Jede Taste geht an den Computer des Bots, auch Tab. Drücken Sie Escape, um ihn zu verlassen.",
   "liveview.desktopFrameAlt": "Der ganze Desktop des Bot-Computers",
   "liveview.exitFullScreen": "Vollbild beenden",
-  "liveview.fullScreen": "Vollbild"
+  "liveview.fullScreen": "Vollbild",
+  "settings.wallpaper.lagoon": "Lagune",
+  "settings.wallpaper.daybreak": "Morgenröte",
+  "settings.wallpaper.meadow": "Wiese",
+  "settings.wallpaper.orchid": "Orchidee",
+  "settings.wallpaper.borealis": "Polarlicht",
+  "settings.wallpaper.soft": "Sanfter Verlauf",
+  "settings.wallpaperLabel": "Hintergrundbild"
 }

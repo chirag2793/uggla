@@ -1402,21 +1402,21 @@ body {
 
 /* ------------------------------------------------------------------------------------------
  * Glass themes. They take the light or dark token set above (see the selectors that name
- * glass-light and glass-dark) and add the glass layer: a soft gradient of the brand palette
- * behind everything, and translucent panes over it. src/styles/glass.css uses these.
+ * glass-light and glass-dark) and add the glass layer: a bright wallpaper behind everything
+ * (src/tokens/wallpapers.css), and translucent panes over it.
+ * src/styles/glass.css uses these.
  * The brand teal (#0e9aa7) is only decoration here: as text or a button fill on white it is
  * 3.3:1, under the 4.5:1 the app keeps. Primary actions in the glass themes use amber with navy
  * ink (about 9:1). Everything else keeps the deeper accent of each theme.
  * ------------------------------------------------------------------------------------------ */
 [data-theme="glass-light"] {
-  --glass-scene:
-    radial-gradient(60rem 42rem at 8% 0%, rgb(14 154 167 / 0.32), transparent 62%),
-    radial-gradient(48rem 36rem at 96% 12%, rgb(245 182 61 / 0.28), transparent 60%),
-    radial-gradient(64rem 48rem at 55% 115%, rgb(11 34 57 / 0.14), transparent 62%),
-    linear-gradient(160deg, #f4f1ea 0%, #f9f7f2 48%, #edf3f2 100%);
-  --glass-scene-solid: #f4f1ea;
-  --glass-pane: rgb(255 255 255 / 0.6);
-  --glass-pane-strong: rgb(255 255 255 / 0.82);
+  /* The wallpaper (--glass-scene, --glass-scene-solid) comes from src/tokens/wallpapers.css. */
+  --glass-tint: 255 255 255;
+  /* How opaque the panes are. Text on them keeps 4.5:1 over every colour of every wallpaper:
+     src/__tests__/redesign.test.tsx and src/tokens/wallpapers.test.ts check it. */
+  --glass-pane-alpha: 0.6;
+  --glass-pane: rgb(var(--glass-tint) / var(--glass-pane-alpha));
+  --glass-pane-strong: rgb(var(--glass-tint) / calc((1 + var(--glass-pane-alpha)) / 2));
   --glass-pane-solid: #ffffff;
   --glass-edge: rgb(255 255 255 / 0.75);
   --glass-line: rgb(11 34 57 / 0.1);
@@ -1425,7 +1425,7 @@ body {
   --glass-highlight: #f5b63d;
   --glass-prominent-shade: 11 34 57;
   --glass-prominent-glow: 214 236 239;
-  --nav-bg: rgb(255 255 255 / 0.5);
+  --nav-bg: var(--glass-pane);
   --nav-active-bg: rgb(255 255 255 / 0.85);
   --glass-amber-fill: var(--palette-amber);
   --glass-amber-ink: var(--palette-navy);
@@ -1433,14 +1433,12 @@ body {
 }
 
 [data-theme="glass-dark"] {
-  --glass-scene:
-    radial-gradient(60rem 42rem at 6% 0%, rgb(14 154 167 / 0.38), transparent 62%),
-    radial-gradient(44rem 34rem at 96% 10%, rgb(255 200 87 / 0.2), transparent 60%),
-    radial-gradient(64rem 48rem at 50% 115%, rgb(14 154 167 / 0.18), transparent 62%),
-    linear-gradient(160deg, #0b2239 0%, #08192b 52%, #0a1f2e 100%);
-  --glass-scene-solid: #0b2239;
-  --glass-pane: rgb(15 36 58 / 0.56);
-  --glass-pane-strong: rgb(15 36 58 / 0.8);
+  --glass-tint: 15 36 58;
+  /* Higher than glass light: light text on dark glass loses contrast over the brightest
+     part of a wallpaper, even under its dusk wash. */
+  --glass-pane-alpha: 0.66;
+  --glass-pane: rgb(var(--glass-tint) / var(--glass-pane-alpha));
+  --glass-pane-strong: rgb(var(--glass-tint) / calc((1 + var(--glass-pane-alpha)) / 2));
   --glass-pane-solid: #10263a;
   --glass-edge: rgb(244 241 234 / 0.12);
   --glass-line: rgb(244 241 234 / 0.1);
@@ -1449,7 +1447,7 @@ body {
   --glass-highlight: #ffc857;
   --glass-prominent-shade: 3 12 22;
   --glass-prominent-glow: 210 232 240;
-  --nav-bg: rgb(7 20 34 / 0.55);
+  --nav-bg: var(--glass-pane);
   --nav-active-bg: rgb(244 241 234 / 0.1);
   --glass-amber-fill: var(--palette-amber-bright);
   --glass-amber-ink: var(--palette-navy);

@@ -4,9 +4,11 @@
  * 1. Every theme: Glassy UI's --lg-* tokens point at the theme tokens, so its components use
  *    the Uggla palette, type and focus ring. In the legacy themes (light, dark, high contrast)
  *    the provider also turns on reduce-transparency, so the components draw as solid surfaces.
- * 2. The glass themes (glass-light, glass-dark): a soft brand gradient behind the app and
- *    translucent panes over it. Backdrop blur is kept to the few large, mostly still regions
- *    (sidebar, chat header, composer, dialogs); cards and lists are translucent without blur,
+ * 2. The glass themes (glass-light, glass-dark): a wallpaper behind the app
+ *    (src/tokens/wallpapers.css, chosen in Settings) and translucent panes over it. Text always
+ *    sits on a pane, never on the wallpaper itself. Backdrop blur is kept to the few large,
+ *    mostly still regions (sidebar, the page pane, composer, dialogs, the sign-in frame);
+ *    cards and lists are translucent without blur,
  *    and the bot's computer (the live desktop stream) is always solid with no blur on it or
  *    over it.
  * 3. Reduced transparency (the system setting or Glassy UI's own switch) makes every pane
@@ -143,15 +145,42 @@
   backdrop-filter: none;
 }
 
-/* Sign-in: the same gradient, with the card as one pane of frosted glass. */
+/* Sign-in: the wallpaper, with the page as one pane of frosted glass floating on it and the
+   card as a second, thicker layer. Every line of text sits on glass, never on the wallpaper
+   itself, so its contrast holds over any wallpaper. */
 [data-theme^="glass"] .signin {
   background: var(--glass-scene) fixed;
   background-color: var(--glass-scene-solid);
 }
 
 [data-theme^="glass"] .signin__frame {
+  box-sizing: border-box;
+  min-height: calc(100dvh - 1.5rem);
+  margin: 0.75rem auto;
+  border: 1px solid var(--glass-edge);
+  background: var(--glass-pane);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    var(--glass-shadow);
+}
+
+/* The card is already over the frame's frost, so it adds tint and an edge, not a second blur. */
+[data-theme^="glass"] .signin__card {
   border-color: var(--glass-edge);
   background: var(--glass-pane-strong);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    var(--glass-shadow);
+}
+
+/* Pages other than the chat: one pane under the whole page, so its headings, filters and empty
+   states sit on glass rather than on the wallpaper. The chat brings its own panes. */
+[data-theme^="glass"] .app-shell:not(.app-shell--signed-out) .app-content:not(.app-content--chat) {
+  border: 1px solid var(--glass-line);
+  border-radius: var(--lg-radius-lg);
+  background-color: var(--glass-pane);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
   backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
   box-shadow:

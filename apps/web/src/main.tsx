@@ -4,6 +4,10 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { applyGlassLook } from "./state/glassLook";
+
+// The wallpaper behind the glass themes, before the first paint.
+applyGlassLook();
 
 const rootElement = document.getElementById("root");
 if (rootElement === null) {

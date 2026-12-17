@@ -26,7 +26,8 @@
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
     "i18n:sync": "node scripts/i18n-sync.mjs",
-    "i18n:check": "node scripts/i18n-sync.mjs --check"
+    "i18n:check": "node scripts/i18n-sync.mjs --check",
+    "wallpapers:css": "tsx scripts/wallpapers-css.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.1",

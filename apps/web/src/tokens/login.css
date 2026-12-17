@@ -4,7 +4,7 @@
  * first and the decoration is dropped.
  */
 
-/* Palette. Contrast is checked by src/features/auth/loginContrast.test.ts. */
+/* Palette. Contrast over the glass wallpapers is checked by src/tokens/wallpapers.test.ts. */
 .signin {
   --login-bg: #f6f4ef;
   --login-surface: #ffffff;
@@ -69,6 +69,16 @@
   --login-danger-border: #6b2a30;
   --login-danger-ink: #ffb4b4;
   --login-glow: #123a3a;
+}
+
+/* Over a glass wallpaper the faintest text is a step stronger, so it stays at 4.5:1 where the
+   pane is clearest (checked by src/tokens/wallpapers.test.ts). */
+[data-theme="glass-light"] .signin {
+  --login-muted: #535d6c;
+}
+
+[data-theme="glass-dark"] .signin {
+  --login-muted: #a3aebb;
 }
 
 /* High contrast keeps the app's own tokens. */

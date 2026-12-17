@@ -9,6 +9,8 @@ import { App } from "../App";
 import { createApiClient, type FetchLike } from "../api/client";
 import type { ApprovalView, UiSession } from "../api/types";
 import { normalizeOrigin } from "../features/approvals/decision";
+import { through, worstContrast } from "../tokens/glassContrast";
+import { sceneFor, wallpaperCorners, WALLPAPERS, type Rgb } from "../tokens/wallpapers";
 
 const css = readFileSync(resolve(process.cwd(), "src/tokens/tokens.css"), "utf8");
 // The polish layer loads after tokens.css and overrides most colours, so the contrast check
@@ -84,7 +86,7 @@ describe("Uggla palette tokens (FR-011)", () => {
   it.each([
     ["glass-light", "light"],
     ["glass-dark", "dark"],
-  ] as const)("meets 4.5:1 in %s, over every colour of its gradient", (glass, tone) => {
+  ] as const)("meets 4.5:1 in %s, over every colour of every wallpaper", (glass, tone) => {
     const base = themeTokens(tone);
     // The glass block of tokens.css; the blocks it shares with its tone come first and are
     // already in `base`, so the last value of each name wins.
@@ -96,73 +98,48 @@ describe("Uggla palette tokens (FR-011)", () => {
       Array.from(blocks.matchAll(new RegExp(`${name}:\\s*([^;]+);`, "g")))
         .at(-1)?.[1]
         ?.trim() ?? "";
-    const rgba = (value: string): [number, number, number, number] => {
-      const hex = /^#([0-9a-fA-F]{6})$/.exec(value)?.[1];
-      if (hex) {
-        return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)).concat(1) as [
-          number,
-          number,
-          number,
-          number,
-        ];
-      }
-      const m = /rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/.exec(value);
-      if (!m) {
-        throw new Error(`unreadable colour ${value}`);
-      }
-      return [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
-    };
-    const over = (
-      top: [number, number, number, number],
-      under: [number, number, number, number],
-    ): [number, number, number, number] => [
-      top[0] * top[3] + under[0] * (1 - top[3]),
-      top[1] * top[3] + under[1] * (1 - top[3]),
-      top[2] * top[3] + under[2] * (1 - top[3]),
-      1,
-    ];
-    const toHex = (c: [number, number, number, number]): string =>
-      `#${c
-        .slice(0, 3)
-        .map((v) => Math.round(v).toString(16).padStart(2, "0"))
-        .join("")}`;
-    // The page behind the panes: the solid colour, and that colour under each glow.
-    const solid = rgba(raw("--glass-scene-solid"));
-    const backdrops = [
-      solid,
-      ...Array.from(raw("--glass-scene").matchAll(/rgb\([^)]*\)/g), (m) => over(rgba(m[0]), solid)),
-    ];
-    const panes = {
-      "--glass-pane": rgba(raw("--glass-pane")),
-      "--glass-pane-strong": rgba(raw("--glass-pane-strong")),
-      "--nav-bg": rgba(raw("--nav-bg")),
-    };
-    const ratio = (fg: string, bg: string): number => {
-      const [hi, lo] = [luminance(fg), luminance(bg)].sort((x, y) => y - x) as [number, number];
-      return (hi + 0.05) / (lo + 0.05);
-    };
-    const failures = backdrops.flatMap((backdrop) => {
-      const pane = (name: keyof typeof panes): string => toHex(over(panes[name], backdrop));
-      const navActive = toHex(
-        over(rgba(raw("--nav-active-bg")), over(panes["--nav-bg"], backdrop)),
-      );
-      const checks: Array<[string, string, string]> = [
+    const tint = `#${raw("--glass-tint")
+      .split(/\s+/)
+      .map((v) => Number(v).toString(16).padStart(2, "0"))
+      .join("")}`;
+    const alpha = Number(raw("--glass-pane-alpha"));
+    expect(tint).toMatch(/^#[0-9a-f]{6}$/);
+    expect(alpha).toBeGreaterThan(0);
+    // --glass-pane-strong is halfway from the pane to opaque.
+    const panes = { "--glass-pane": alpha, "--glass-pane-strong": (1 + alpha) / 2 };
+    const navActive = /rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/.exec(raw("--nav-active-bg"));
+    expect(navActive).not.toBeNull();
+    const navActiveColour = `#${[1, 2, 3].map((i) => Number(navActive?.[i]).toString(16).padStart(2, "0")).join("")}`;
+    const highlight = raw("--glass-highlight");
+
+    const failures = WALLPAPERS.flatMap((wallpaper) => {
+      const { scene, dusk } = sceneFor(wallpaper, tone);
+      const wall = wallpaperCorners(scene, dusk);
+      const onPane = (name: keyof typeof panes) => through(tint, panes[name], wall);
+      const nav = onPane("--glass-pane");
+      const checks: Array<[string, string, Rgb[]]> = [
         ...(["--glass-pane", "--glass-pane-strong"] as const).flatMap((p) =>
           ["--text-primary", "--text-secondary", "--text-muted", "--accent-primary"].map(
-            (fg) => [fg, p, pane(p)] as [string, string, string],
+            (fg) => [fg, p, onPane(p)] as [string, string, Rgb[]],
           ),
         ),
-        ["--nav-text", "--nav-bg", pane("--nav-bg")],
-        ["--nav-text-muted", "--nav-bg", pane("--nav-bg")],
-        ["--nav-active-text", "--nav-active-bg", navActive],
+        ["--nav-text", "--nav-bg", nav],
+        ["--nav-text-muted", "--nav-bg", nav],
+        [
+          "--nav-active-text",
+          "--nav-active-bg",
+          through(navActiveColour, Number(navActive?.[4]), nav),
+        ],
+        // The open chat and page in the sidebar: an amber wash over the pane.
+        ["--nav-text", "the current item", through(highlight, 0.22, nav)],
       ];
-      return checks.flatMap(([fg, name, bg]) => {
+      return checks.flatMap(([fg, name, backdrop]) => {
         const colour = base.get(fg);
         if (!colour) {
           return [`${fg}: missing`];
         }
-        const r = ratio(colour, bg);
-        return r >= 4.5 ? [] : [`${fg} on ${name} (${bg}): ${r.toFixed(2)}`];
+        const r = worstContrast(colour, backdrop);
+        return r >= 4.5 ? [] : [`${wallpaper.id}: ${fg} on ${name}: ${r.toFixed(2)}`];
       });
     });
     expect(failures).toEqual([]);

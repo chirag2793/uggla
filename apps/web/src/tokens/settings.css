@@ -130,3 +130,57 @@
     flex-wrap: wrap;
   }
 }
+
+/* The wallpaper behind the glass themes. Each swatch is drawn by src/tokens/wallpapers.css. */
+.wallpaper-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.wallpaper-picker__label {
+  font-weight: 600;
+}
+
+.wallpaper-picker__swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+  gap: var(--space-3);
+}
+
+.wallpaper-picker__option {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 2px solid transparent;
+  border-radius: var(--radius-md, 0.5rem);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  /* The swatch sizes its glows against this width. */
+  container-type: inline-size;
+}
+
+.wallpaper-picker__option[aria-checked="true"] {
+  border-color: var(--accent-primary);
+}
+
+.wallpaper-picker__option:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.wallpaper-swatch {
+  display: block;
+  aspect-ratio: 16 / 10;
+  border-radius: calc(var(--radius-md, 0.5rem) - 2px);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  background-size: cover;
+}
+
+.wallpaper-picker__name {
+  font-size: var(--text-sm, 0.875rem);
+}
