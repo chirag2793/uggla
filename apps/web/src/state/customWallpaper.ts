@@ -36,22 +36,25 @@ function looksLikeSvg(file: Blob, name: string, head: Uint8Array): boolean {
   return text.startsWith("<svg") || (text.startsWith("<?xml") && text.includes("<svg"));
 }
 
-async function readHead(file: Blob): Promise<Uint8Array> {
-  const slice = file.slice(0, 512);
+function readBytes(blob: Blob): Promise<ArrayBuffer> {
   // Blob.arrayBuffer is missing in some older engines; FileReader always works.
-  if (typeof slice.arrayBuffer === "function") {
-    return new Uint8Array(await slice.arrayBuffer());
+  if (typeof blob.arrayBuffer === "function") {
+    return blob.arrayBuffer();
   }
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
-      resolve(new Uint8Array(reader.result as ArrayBuffer));
+      resolve(reader.result as ArrayBuffer);
     };
     reader.onerror = () => {
       reject(reader.error ?? new Error("could not read the picture"));
     };
-    reader.readAsArrayBuffer(slice);
+    reader.readAsArrayBuffer(blob);
   });
+}
+
+async function readHead(file: Blob): Promise<Uint8Array> {
+  return new Uint8Array(await readBytes(file.slice(0, 512)));
 }
 
 /**
@@ -80,6 +83,35 @@ export interface PictureStore {
   get(): Promise<Blob | null>;
   put(picture: Blob): Promise<void>;
   remove(): Promise<void>;
+}
+
+/**
+ * What is kept in IndexedDB: the picture's bytes and its type. Not the Blob itself, because
+ * WebKit refuses to keep a Blob in IndexedDB in a private window ("Error preparing Blob/File data
+ * to be stored in object store"), and an ArrayBuffer is kept everywhere.
+ */
+export interface PictureRecord {
+  readonly type: string;
+  readonly bytes: ArrayBuffer;
+}
+
+export async function pictureRecord(picture: Blob): Promise<PictureRecord> {
+  return { type: picture.type, bytes: await readBytes(picture) };
+}
+
+/** The picture in a kept record, or null when the record is missing or not one of ours. */
+export function pictureFromRecord(value: unknown): Blob | null {
+  if (value instanceof Blob) {
+    return value;
+  }
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  const { type, bytes } = value as Partial<Record<keyof PictureRecord, unknown>>;
+  if (typeof type !== "string" || !(bytes instanceof ArrayBuffer) || bytes.byteLength === 0) {
+    return null;
+  }
+  return new Blob([bytes], { type });
 }
 
 const DB_NAME = "uggla-wallpaper";
@@ -137,10 +169,11 @@ async function withStore<T>(
 export const indexedDbPictureStore: PictureStore = {
   async get() {
     const value: unknown = await withStore("readonly", (store) => store.get(KEY));
-    return value instanceof Blob ? value : null;
+    return pictureFromRecord(value);
   },
   async put(picture) {
-    await withStore("readwrite", (store) => store.put(picture, KEY));
+    const record = await pictureRecord(picture);
+    await withStore("readwrite", (store) => store.put(record, KEY));
   },
   async remove() {
     await withStore("readwrite", (store) => store.delete(KEY));

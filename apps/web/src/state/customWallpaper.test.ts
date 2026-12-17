@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { checkPicture, MAX_WALLPAPER_BYTES, type PictureStore } from "./customWallpaper";
+import {
+  checkPicture,
+  MAX_WALLPAPER_BYTES,
+  pictureFromRecord,
+  pictureRecord,
+  type PictureStore,
+} from "./customWallpaper";
 import {
   loadCustomWallpaper,
   readWallpaper,
@@ -38,6 +44,38 @@ function memoryStore(): PictureStore & { picture: Blob | null } {
     },
   };
 }
+
+describe("what is kept in IndexedDB", () => {
+  it("keeps the bytes and the type, not the Blob, and gives the same picture back", async () => {
+    const record = await pictureRecord(new Blob([new Uint8Array(PNG)], { type: "image/png" }));
+    expect(record.bytes).toBeInstanceOf(ArrayBuffer);
+    expect(record).not.toBeInstanceOf(Blob);
+    expect(record.type).toBe("image/png");
+
+    const back = pictureFromRecord(record);
+    expect(back).toBeInstanceOf(Blob);
+    expect(back?.type).toBe("image/png");
+    // jsdom's Blob has no arrayBuffer(), so the bytes are read the way the store reads them.
+    const again = await pictureRecord(back as Blob);
+    expect(Array.from(new Uint8Array(again.bytes))).toEqual(PNG);
+  });
+
+  it("still reads a picture kept as a Blob", () => {
+    const blob = new Blob([new Uint8Array(PNG)], { type: "image/png" });
+    expect(pictureFromRecord(blob)).toBe(blob);
+  });
+
+  it.each([
+    ["nothing", undefined],
+    ["null", null],
+    ["a string", "image/png"],
+    ["a record with no bytes", { type: "image/png" }],
+    ["a record with empty bytes", { type: "image/png", bytes: new ArrayBuffer(0) }],
+    ["a record with no type", { bytes: new Uint8Array(PNG).buffer }],
+  ])("finds no picture in %s", (_name, value) => {
+    expect(pictureFromRecord(value)).toBeNull();
+  });
+});
 
 describe("checkPicture", () => {
   it.each([

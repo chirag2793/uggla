@@ -172,6 +172,11 @@ test.describe("Glass themes", () => {
     await page
       .getByTestId("settings-wallpaper-file")
       .setInputFiles({ name: "me.png", mimeType: "image/png", buffer: png });
+    // The SVG's problem goes once the picture is checked; a new problem here says why the
+    // picture wasn't kept, so a failure shows the reason.
+    const problem = page.getByTestId("settings-wallpaper-problem");
+    await expect(problem).not.toContainText("SVG");
+    await expect(problem).toHaveCount(0);
     await expect(page.getByRole("radio", { name: "Your picture" })).toHaveAttribute(
       "aria-checked",
       "true",
