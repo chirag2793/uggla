@@ -11,7 +11,7 @@ import type { ApprovalView, UiSession } from "../api/types";
 import { normalizeOrigin } from "../features/approvals/decision";
 import { ANY_PICTURE, through, worstContrast } from "../tokens/glassContrast";
 import {
-  CUSTOM_PANE_ALPHA,
+  CUSTOM_CLEAREST,
   DUSK,
   hexToRgb,
   mixRgb,
@@ -95,10 +95,94 @@ describe("Uggla palette tokens (FR-011)", () => {
   it.each([
     ["glass-light", "light"],
     ["glass-dark", "dark"],
-  ] as const)("meets 4.5:1 in %s, over every colour of every wallpaper", (glass, tone) => {
+  ] as const)(
+    "meets 4.5:1 in %s at the clearest glass, over every colour of every wallpaper",
+    (glass, tone) => {
+      const base = themeTokens(tone);
+      // The glass block of tokens.css; the blocks it shares with its tone come first and are
+      // already in `base`, so the last value of each name wins.
+      const blocks = Array.from(
+        css.matchAll(new RegExp(`\\[data-theme="${glass}"\\]\\s*\\{([^}]*)\\}`, "g")),
+        (m) => m[1] ?? "",
+      ).join("\n");
+      const raw = (name: string): string =>
+        Array.from(blocks.matchAll(new RegExp(`${name}:\\s*([^;]+);`, "g")))
+          .at(-1)?.[1]
+          ?.trim() ?? "";
+      const tint = `#${raw("--glass-tint")
+        .split(/\s+/)
+        .map((v) => Number(v).toString(16).padStart(2, "0"))
+        .join("")}`;
+      // The panes at their clearest: Glass strength all the way up.
+      const alpha = Number(raw("--glass-clearest"));
+      expect(Number(raw("--glass-frosted"))).toBeGreaterThanOrEqual(alpha);
+      expect(raw("--glass-pane-alpha")).toContain("var(--glass-clearest)");
+      expect(tint).toMatch(/^#[0-9a-f]{6}$/);
+      expect(alpha).toBeGreaterThan(0);
+      // --glass-pane-strong is halfway from the pane to opaque.
+      const panes = { "--glass-pane": alpha, "--glass-pane-strong": (1 + alpha) / 2 };
+      const navActive = /rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/.exec(raw("--nav-active-bg"));
+      expect(navActive).not.toBeNull();
+      const navActiveColour = `#${[1, 2, 3].map((i) => Number(navActive?.[i]).toString(16).padStart(2, "0")).join("")}`;
+      const highlight = raw("--glass-highlight");
+
+      // Every built-in wallpaper at the theme's panes, and a picture of the person's own, which may
+      // hold any colour at all, at the panes the stylesheet gives it.
+      const walls = [
+        ...WALLPAPERS.map((wallpaper) => {
+          const { scene, dusk } = sceneFor(wallpaper, tone);
+          return { id: wallpaper.id, corners: wallpaperCorners(scene, dusk), panes };
+        }),
+        {
+          id: "your own picture",
+          corners:
+            tone === "dark"
+              ? ANY_PICTURE.map((c) => mixRgb(hexToRgb(DUSK.color), DUSK.alpha, c))
+              : [...ANY_PICTURE],
+          panes: {
+            "--glass-pane": CUSTOM_CLEAREST[tone],
+            "--glass-pane-strong": (1 + CUSTOM_CLEAREST[tone]) / 2,
+          },
+        },
+      ];
+      const failures = walls.flatMap((wallpaper) => {
+        const wall = wallpaper.corners;
+        const onPane = (name: keyof typeof panes) => through(tint, wallpaper.panes[name], wall);
+        const nav = onPane("--glass-pane");
+        const checks: Array<[string, string, Rgb[]]> = [
+          ...(["--glass-pane", "--glass-pane-strong"] as const).flatMap((p) =>
+            ["--text-primary", "--text-secondary", "--text-muted", "--accent-primary"].map(
+              (fg) => [fg, p, onPane(p)] as [string, string, Rgb[]],
+            ),
+          ),
+          ["--nav-text", "--nav-bg", nav],
+          ["--nav-text-muted", "--nav-bg", nav],
+          [
+            "--nav-active-text",
+            "--nav-active-bg",
+            through(navActiveColour, Number(navActive?.[4]), nav),
+          ],
+          // The open chat and page in the sidebar: an amber wash over the pane.
+          ["--nav-text", "the current item", through(highlight, 0.22, nav)],
+        ];
+        return checks.flatMap(([fg, name, backdrop]) => {
+          const colour = base.get(fg);
+          if (!colour) {
+            return [`${fg}: missing`];
+          }
+          const r = worstContrast(colour, backdrop);
+          return r >= 4.5 ? [] : [`${wallpaper.id}: ${fg} on ${name}: ${r.toFixed(2)}`];
+        });
+      });
+      expect(failures).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["glass-light", "light"],
+    ["glass-dark", "dark"],
+  ] as const)("keeps glass menus in %s at 4.5:1 over anything behind them", (glass, tone) => {
     const base = themeTokens(tone);
-    // The glass block of tokens.css; the blocks it shares with its tone come first and are
-    // already in `base`, so the last value of each name wins.
     const blocks = Array.from(
       css.matchAll(new RegExp(`\\[data-theme="${glass}"\\]\\s*\\{([^}]*)\\}`, "g")),
       (m) => m[1] ?? "",
@@ -111,63 +195,20 @@ describe("Uggla palette tokens (FR-011)", () => {
       .split(/\s+/)
       .map((v) => Number(v).toString(16).padStart(2, "0"))
       .join("")}`;
-    const alpha = Number(raw("--glass-pane-alpha"));
-    expect(tint).toMatch(/^#[0-9a-f]{6}$/);
-    expect(alpha).toBeGreaterThan(0);
-    // --glass-pane-strong is halfway from the pane to opaque.
-    const panes = { "--glass-pane": alpha, "--glass-pane-strong": (1 + alpha) / 2 };
-    const navActive = /rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/.exec(raw("--nav-active-bg"));
-    expect(navActive).not.toBeNull();
-    const navActiveColour = `#${[1, 2, 3].map((i) => Number(navActive?.[i]).toString(16).padStart(2, "0")).join("")}`;
-    const highlight = raw("--glass-highlight");
-
-    // Every built-in wallpaper at the theme's panes, and a picture of the person's own, which may
-    // hold any colour at all, at the panes the stylesheet gives it.
-    const walls = [
-      ...WALLPAPERS.map((wallpaper) => {
-        const { scene, dusk } = sceneFor(wallpaper, tone);
-        return { id: wallpaper.id, corners: wallpaperCorners(scene, dusk), panes };
-      }),
-      {
-        id: "your own picture",
-        corners:
-          tone === "dark"
-            ? ANY_PICTURE.map((c) => mixRgb(hexToRgb(DUSK.color), DUSK.alpha, c))
-            : [...ANY_PICTURE],
-        panes: {
-          "--glass-pane": CUSTOM_PANE_ALPHA[tone],
-          "--glass-pane-strong": (1 + CUSTOM_PANE_ALPHA[tone]) / 2,
-        },
-      },
-    ];
-    const failures = walls.flatMap((wallpaper) => {
-      const wall = wallpaper.corners;
-      const onPane = (name: keyof typeof panes) => through(tint, wallpaper.panes[name], wall);
-      const nav = onPane("--glass-pane");
-      const checks: Array<[string, string, Rgb[]]> = [
-        ...(["--glass-pane", "--glass-pane-strong"] as const).flatMap((p) =>
-          ["--text-primary", "--text-secondary", "--text-muted", "--accent-primary"].map(
-            (fg) => [fg, p, onPane(p)] as [string, string, Rgb[]],
-          ),
-        ),
-        ["--nav-text", "--nav-bg", nav],
-        ["--nav-text-muted", "--nav-bg", nav],
-        [
-          "--nav-active-text",
-          "--nav-active-bg",
-          through(navActiveColour, Number(navActive?.[4]), nav),
-        ],
-        // The open chat and page in the sidebar: an amber wash over the pane.
-        ["--nav-text", "the current item", through(highlight, 0.22, nav)],
-      ];
-      return checks.flatMap(([fg, name, backdrop]) => {
-        const colour = base.get(fg);
-        if (!colour) {
-          return [`${fg}: missing`];
-        }
-        const r = worstContrast(colour, backdrop);
-        return r >= 4.5 ? [] : [`${wallpaper.id}: ${fg} on ${name}: ${r.toFixed(2)}`];
-      });
+    const menu = through(tint, Number(raw("--glass-menu-alpha")), ANY_PICTURE);
+    const failures = [
+      "--text-primary",
+      "--text-secondary",
+      "--text-muted",
+      "--nav-text",
+      "--nav-text-muted",
+    ].flatMap((fg) => {
+      const colour = base.get(fg);
+      if (!colour) {
+        return [`${fg}: missing`];
+      }
+      const r = worstContrast(colour, menu);
+      return r >= 4.5 ? [] : [`${fg}: ${r.toFixed(2)}`];
     });
     expect(failures).toEqual([]);
   });

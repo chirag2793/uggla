@@ -194,4 +194,46 @@ test.describe("Glass themes", () => {
     const marker = png.subarray(0, 8);
     expect(bodies.filter((body) => body.includes(marker))).toEqual([]);
   });
+
+  test("Glass strength changes the panes, and Glass menus frosts the menus", async ({
+    page,
+    isMobile,
+  }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem("uggla.theme", "glass-light");
+    });
+    await openApp(page);
+    await page.goto("/settings");
+    const pane = page.locator(".app-content");
+    const alpha = () =>
+      pane.evaluate((el) => {
+        const match = /rgba?\([^)]*[,/]\s*([\d.]+)\)/.exec(getComputedStyle(el).backgroundColor);
+        return match ? Number(match[1]) : 1;
+      });
+
+    const slider = page.getByRole("slider", { name: "Glass strength" });
+    await slider.fill("100");
+    const clearest = await alpha();
+    await slider.fill("0");
+    const frosted = await alpha();
+    // 0.56 at the clearest is the floor that keeps text at 4.5:1 (tokens.css).
+    expect(clearest).toBeCloseTo(0.56, 2);
+    expect(frosted).toBeCloseTo(0.92, 2);
+    await page.reload();
+    await expect(page.getByRole("slider", { name: "Glass strength" })).toHaveValue("0");
+
+    test.skip(isMobile, "The theme menu sits in the side panel, folded away on a phone.");
+    const menuFilter = async () => {
+      await page.getByTestId("theme-menu").click();
+      const menu = page.getByRole("menu");
+      await expect(menu).toBeVisible();
+      const filter = await menu.evaluate((el) => getComputedStyle(el).backdropFilter);
+      await page.keyboard.press("Escape");
+      return filter;
+    };
+    expect(await menuFilter()).toContain("blur");
+    await page.getByRole("switch", { name: "Glass menus" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-glass-menus", "off");
+    expect(await menuFilter()).toBe("none");
+  });
 });

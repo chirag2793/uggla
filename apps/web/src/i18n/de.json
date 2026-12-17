@@ -985,5 +985,12 @@
   "settings.wallpaperUpload": "Eigenes Bild verwenden",
   "settings.wallpaperReplace": "Ihr Bild ersetzen",
   "settings.wallpaperRemove": "Entfernen",
-  "settings.wallpaperPrivacy": "PNG, JPEG oder WebP, bis 8 MB. Ihr Bild bleibt in diesem Browser und wird nie an den Server von Uggla gesendet."
+  "settings.wallpaperPrivacy": "PNG, JPEG oder WebP, bis 8 MB. Ihr Bild bleibt in diesem Browser und wird nie an den Server von Uggla gesendet.",
+  "settings.glassStrengthLabel": "Glasstärke",
+  "settings.glassStrengthFrosted": "Mattiert",
+  "settings.glassStrengthClear": "Klar",
+  "settings.glassStrengthValue": "{percent} % klar",
+  "settings.glassStrengthHint": "Klareres Glas zeigt mehr vom Hintergrundbild und zeichnet es stärker weich. Der Text bleibt bei jeder Einstellung gut lesbar.",
+  "settings.glassMenusLabel": "Glasmenüs",
+  "settings.glassMenusDescription": "Menüs, Auswahllisten und Auswahlfelder als mattiertes Glas zeichnen. Aus lässt sie deckend."
 }

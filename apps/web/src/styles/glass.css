@@ -188,6 +188,36 @@
     var(--glass-shadow);
 }
 
+/* Menus, dropdowns and pickers (Glass menus in Settings). On, they are frosted slabs opaque
+   enough that their text keeps 4.5:1 over anything behind them; off, they are solid. Glassy UI's
+   own dropdowns read the same values through its slab tokens. */
+[data-theme^="glass"] {
+  --glass-menu: var(--glass-pane-solid);
+  --glass-menu-filter: none;
+  --lg-slab-tint: var(--glass-menu);
+  --lg-overlay-surface: var(--glass-menu);
+  --lg-slab-blur: 0;
+  --lg-slab-brightness: 1;
+}
+
+[data-theme^="glass"][data-glass-menus="on"] {
+  --glass-menu: var(--glass-menu-frosted);
+  --glass-menu-filter: blur(calc(var(--glass-blur) + 8px)) saturate(1.4);
+  --lg-slab-blur: calc(16 + 16 * var(--glass-strength));
+}
+
+[data-theme^="glass"]
+  :is(
+    .theme-toggle__menu,
+    .mention-menu,
+    .app-shell[data-nav="collapsed"] .app-nav__manage .app-nav__list
+  ) {
+  border-color: var(--glass-edge);
+  background: var(--glass-menu);
+  -webkit-backdrop-filter: var(--glass-menu-filter);
+  backdrop-filter: var(--glass-menu-filter);
+}
+
 /* ------------------------------------------------------------------------------------------ */
 /* Reduced transparency: every pane is solid.                                                 */
 /* ------------------------------------------------------------------------------------------ */
@@ -197,6 +227,8 @@
   --glass-pane: var(--glass-pane-solid);
   --glass-pane-strong: var(--glass-pane-solid);
   --nav-bg: var(--glass-pane-solid);
+  --glass-menu: var(--glass-pane-solid);
+  --glass-menu-filter: none;
 }
 
 :root[data-theme^="glass"][data-lg-reduce-transparency="1"] :is(body, .signin) {
@@ -214,6 +246,8 @@
     --glass-pane: var(--glass-pane-solid);
     --glass-pane-strong: var(--glass-pane-solid);
     --nav-bg: var(--glass-pane-solid);
+    --glass-menu: var(--glass-pane-solid);
+    --glass-menu-filter: none;
   }
 
   :root[data-theme^="glass"] :is(body, .signin) {

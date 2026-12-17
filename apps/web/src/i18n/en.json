@@ -985,5 +985,12 @@
   "settings.wallpaperUpload": "Use your own picture",
   "settings.wallpaperReplace": "Replace your picture",
   "settings.wallpaperRemove": "Remove",
-  "settings.wallpaperPrivacy": "PNG, JPEG or WebP, up to 8 MB. Your picture stays in this browser and is never sent to Uggla's server."
+  "settings.wallpaperPrivacy": "PNG, JPEG or WebP, up to 8 MB. Your picture stays in this browser and is never sent to Uggla's server.",
+  "settings.glassStrengthLabel": "Glass strength",
+  "settings.glassStrengthFrosted": "Frosted",
+  "settings.glassStrengthValue": "{percent}% clear",
+  "settings.glassStrengthClear": "Clear",
+  "settings.glassStrengthHint": "Clearer glass shows more of the wallpaper and blurs it more. Text stays readable at every setting.",
+  "settings.glassMenusLabel": "Glass menus",
+  "settings.glassMenusDescription": "Draw menus, dropdowns and pickers as frosted glass. Off keeps them solid."
 }

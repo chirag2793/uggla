@@ -305,11 +305,12 @@ export function sceneSolid(scene: WallpaperScene, dusk: boolean): string {
 }
 
 /**
- * How opaque the panes are over the person's own picture. A photo can hold any colour, pure
- * white included, so light glass has to be nearly solid for text to keep 4.5:1 over it; dark
- * glass sees the picture under DUSK first. src/__tests__/redesign.test.tsx checks both.
+ * The clearest the panes go over the person's own picture, whatever Glass strength says. A photo
+ * can hold any colour, pure white included, so light glass has to stay nearly solid for text to
+ * keep 4.5:1 over it; dark glass sees the picture under DUSK first.
+ * src/__tests__/redesign.test.tsx checks both.
  */
-export const CUSTOM_PANE_ALPHA: Readonly<Record<GlassTone, number>> = { light: 0.87, dark: 0.66 };
+export const CUSTOM_CLEAREST: Readonly<Record<GlassTone, number>> = { light: 0.87, dark: 0.64 };
 
 /** The page's own variable that holds the person's picture, as `url("blob:...")`. */
 export const CUSTOM_PICTURE_VARIABLE = "--glass-custom-picture";
@@ -323,7 +324,7 @@ function customBlock(tone: GlassTone): string {
     // Until the picture has loaded from this browser's storage, the plain colour shows.
     `var(${CUSTOM_PICTURE_VARIABLE}, none) center / cover no-repeat`,
   ];
-  return `:root[data-theme="glass-${tone}"][${WALLPAPER_ATTRIBUTE}="${CUSTOM_WALLPAPER}"] {\n  --glass-scene:${layers.length > 1 ? "\n    " : " "}${layers.join(",\n    ")};\n  --glass-scene-solid: ${sceneSolid(soft.scene, soft.dusk)};\n  --glass-pane-alpha: ${String(CUSTOM_PANE_ALPHA[tone])};\n}\n`;
+  return `:root[data-theme="glass-${tone}"][${WALLPAPER_ATTRIBUTE}="${CUSTOM_WALLPAPER}"] {\n  --glass-scene:${layers.length > 1 ? "\n    " : " "}${layers.join(",\n    ")};\n  --glass-scene-solid: ${sceneSolid(soft.scene, soft.dusk)};\n  --glass-clearest: ${String(CUSTOM_CLEAREST[tone])};\n}\n`;
 }
 
 /** The whole of src/tokens/wallpapers.css. */

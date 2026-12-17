@@ -24,6 +24,7 @@ import { AboutCard } from "./AboutCard";
 import { ComputersSection } from "./ComputersSection";
 import { ModelKeyCard } from "./ModelKeyCard";
 import { ModelsSection } from "./ModelsSection";
+import { GlassControls } from "./GlassControls";
 import { WallpaperPicker } from "./WallpaperPicker";
 import {
   jobNotificationsEnabled,
@@ -380,7 +381,12 @@ export function SettingsView(): React.ReactElement {
                   }}
                 />
 
-                {theme === "glass-light" || theme === "glass-dark" ? <WallpaperPicker /> : null}
+                {theme === "glass-light" || theme === "glass-dark" ? (
+                  <>
+                    <WallpaperPicker />
+                    <GlassControls />
+                  </>
+                ) : null}
 
                 <Select
                   id="settings-density-select"

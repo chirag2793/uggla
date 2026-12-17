@@ -44,6 +44,8 @@ const ALLOWED_EXACT_STORAGE_KEYS = new Set<string>([
   "uggla.locale",
   "uggla.density",
   "uggla.wallpaper",
+  "uggla.glass-strength",
+  "uggla.glass-menus",
   "uggla.timezone",
   // Display choices the person makes; none holds anything from a session.
   "uggla.interface-mode",

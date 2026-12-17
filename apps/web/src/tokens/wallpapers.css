@@ -233,7 +233,7 @@
 :root[data-theme="glass-light"][data-wallpaper="custom"] {
   --glass-scene: var(--glass-custom-picture, none) center / cover no-repeat;
   --glass-scene-solid: #f4f1ea;
-  --glass-pane-alpha: 0.87;
+  --glass-clearest: 0.87;
 }
 
 :root[data-theme="glass-dark"][data-wallpaper="custom"] {
@@ -241,5 +241,5 @@
     linear-gradient(rgb(8 24 42 / 0.66), rgb(8 24 42 / 0.66)),
     var(--glass-custom-picture, none) center / cover no-repeat;
   --glass-scene-solid: #0b2239;
-  --glass-pane-alpha: 0.66;
+  --glass-clearest: 0.64;
 }

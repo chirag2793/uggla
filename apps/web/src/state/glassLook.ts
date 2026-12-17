@@ -21,9 +21,21 @@ import {
  */
 
 export const WALLPAPER_KEY = "uggla.wallpaper";
+export const GLASS_STRENGTH_KEY = "uggla.glass-strength";
+export const GLASS_MENUS_KEY = "uggla.glass-menus";
+
+/**
+ * Glass strength, 0 to 1: how see-through and how blurred the panes are. 0 is frosted, 1 the
+ * clearest glass that still keeps text at 4.5:1 (the floor is --glass-clearest in tokens.css).
+ */
+export const DEFAULT_GLASS_STRENGTH = 0.75;
+export const GLASS_STRENGTH_VARIABLE = "--glass-strength";
+export const GLASS_MENUS_ATTRIBUTE = "data-glass-menus";
 
 const listeners = new Set<() => void>();
 let memoryWallpaper: WallpaperChoice | null = null;
+let memoryStrength: number | null = null;
+let memoryMenus: boolean | null = null;
 /** A blob: URL for the person's own picture, once it has been read from this browser. */
 let pictureUrl: string | null = null;
 
@@ -65,6 +77,24 @@ export function readWallpaper(): WallpaperChoice {
   return memoryWallpaper ?? DEFAULT_WALLPAPER;
 }
 
+export function readGlassStrength(): number {
+  const stored = readStored(GLASS_STRENGTH_KEY);
+  const value = stored === null ? Number.NaN : Number(stored);
+  if (Number.isFinite(value)) {
+    return Math.min(Math.max(value, 0), 1);
+  }
+  return memoryStrength ?? DEFAULT_GLASS_STRENGTH;
+}
+
+/** Whether menus, dropdowns and pickers are glass too. On unless the person turns it off. */
+export function readGlassMenus(): boolean {
+  const stored = readStored(GLASS_MENUS_KEY);
+  if (stored === "on" || stored === "off") {
+    return stored === "on";
+  }
+  return memoryMenus ?? true;
+}
+
 function root(): HTMLElement | null {
   return typeof document === "undefined" ? null : document.documentElement;
 }
@@ -75,6 +105,8 @@ export function applyGlassLook(element: HTMLElement | null = root()): void {
     return;
   }
   element.setAttribute(WALLPAPER_ATTRIBUTE, readWallpaper());
+  element.setAttribute(GLASS_MENUS_ATTRIBUTE, readGlassMenus() ? "on" : "off");
+  element.style.setProperty(GLASS_STRENGTH_VARIABLE, String(readGlassStrength()));
   if (pictureUrl === null) {
     element.style.removeProperty(CUSTOM_PICTURE_VARIABLE);
   } else {
@@ -85,6 +117,21 @@ export function applyGlassLook(element: HTMLElement | null = root()): void {
 export function setWallpaper(choice: WallpaperChoice): void {
   memoryWallpaper = choice;
   writeStored(WALLPAPER_KEY, choice);
+  applyGlassLook();
+  notify();
+}
+
+export function setGlassStrength(strength: number): void {
+  const value = Math.min(Math.max(strength, 0), 1);
+  memoryStrength = value;
+  writeStored(GLASS_STRENGTH_KEY, String(value));
+  applyGlassLook();
+  notify();
+}
+
+export function setGlassMenus(on: boolean): void {
+  memoryMenus = on;
+  writeStored(GLASS_MENUS_KEY, on ? "on" : "off");
   applyGlassLook();
   notify();
 }
@@ -165,4 +212,12 @@ export function useCustomPicture(): string | null {
     () => pictureUrl,
     () => null,
   );
+}
+
+export function useGlassStrength(): number {
+  return React.useSyncExternalStore(subscribe, readGlassStrength, () => DEFAULT_GLASS_STRENGTH);
+}
+
+export function useGlassMenus(): boolean {
+  return React.useSyncExternalStore(subscribe, readGlassMenus, () => true);
 }

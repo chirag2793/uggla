@@ -1,8 +1,13 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { darkestMix, luminance, through, worstContrast } from "./glassContrast";
+import { ANY_PICTURE, darkestMix, luminance, through, worstContrast } from "./glassContrast";
 import {
+  CUSTOM_CLEAREST,
+  CUSTOM_WALLPAPER,
   DEFAULT_WALLPAPER,
+  DUSK,
+  hexToRgb,
+  mixRgb,
   isWallpaperChoice,
   sceneFor,
   WALLPAPER_IDS,
@@ -12,7 +17,10 @@ import {
   WALLPAPERS,
   type GlassTone,
   type Rgb,
+  type WallpaperChoice,
 } from "./wallpapers";
+
+type WallpaperCase = readonly [GlassTone, WallpaperChoice];
 
 /**
  * The value of `name` in the blocks whose selector list ends with `selector`. With `alone`, only
@@ -84,12 +92,12 @@ describe("wallpapers", () => {
     "--login-text-3",
     "--login-muted",
   ];
-  const cases = (["light", "dark"] as GlassTone[]).flatMap((tone) =>
-    WALLPAPERS.map((wallpaper) => [tone, wallpaper.id] as const),
-  );
+  const cases = (["light", "dark"] as GlassTone[]).flatMap((tone) => [
+    ...WALLPAPERS.map((wallpaper) => [tone, wallpaper.id] as WallpaperCase),
+    [tone, CUSTOM_WALLPAPER] as WallpaperCase,
+  ]);
 
   it.each(cases)("keeps the sign-in text at 4.5:1 in glass %s over %s", (tone, id) => {
-    const wallpaper = wallpaperById(id);
     const theme = `[data-theme="glass-${tone}"]`;
     const tint =
       "#" +
@@ -97,9 +105,21 @@ describe("wallpapers", () => {
         .split(" ")
         .map((part) => Number(part).toString(16).padStart(2, "0"))
         .join("");
-    const alpha = Number(tokenIn(tokens, theme, "--glass-pane-alpha"));
-    const { scene, dusk } = sceneFor(wallpaper, tone);
-    const wall = wallpaperCorners(scene, dusk);
+    // At the clearest glass: Glass strength all the way up. A picture of the person's own may
+    // hold any colour, under the dusk wash in glass dark, and has its own floor.
+    let alpha: number;
+    let wall: Rgb[];
+    if (id === CUSTOM_WALLPAPER) {
+      alpha = CUSTOM_CLEAREST[tone];
+      wall =
+        tone === "dark"
+          ? ANY_PICTURE.map((c) => mixRgb(hexToRgb(DUSK.color), DUSK.alpha, c))
+          : [...ANY_PICTURE];
+    } else {
+      alpha = Number(tokenIn(tokens, theme, "--glass-clearest"));
+      const { scene, dusk } = sceneFor(wallpaperById(id), tone);
+      wall = wallpaperCorners(scene, dusk);
+    }
     const panes = {
       frame: through(tint, alpha, wall),
       card: through(tint, (1 + alpha) / 2, wall),
