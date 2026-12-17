@@ -3,6 +3,8 @@ allowBuilds:
 # `vitest` still asks for a tinypool with two critical advisories.
 overrides:
   tinypool: ^2.1.2
-  # Patched releases for the Dependabot alerts on glob and minimatch (development tools only).
+  # Patched releases for the Dependabot alerts on glob, minimatch and qs (development tools only).
   "glob@<14.0.6": ^14.0.6
   "minimatch@>=7.0.0 <11.0.8": ^11.0.10
+  # qs comes in through Stryker (typed-rest-client); 6.16.1 fixes GHSA-q8mj-m7cp-5q26 and GHSA-6pq8-jhm2-2vcw.
+  "qs@<6.16.1": ^6.16.1
