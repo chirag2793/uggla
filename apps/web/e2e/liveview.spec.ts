@@ -123,6 +123,14 @@ async function serverState(page: Page): Promise<LiveServerState> {
   return (await (await page.request.get("/test/state")).json()) as LiveServerState;
 }
 
+/** Axe over the Live View screen crashes Firefox's page (a Firefox bug, also seen with an open
+ *  tooltip), so it runs in Chromium and WebKit only. */
+async function auditLiveView(page: Page, browserName: string, label: string): Promise<void> {
+  if (browserName !== "firefox") {
+    await runAxeAudit(page, label);
+  }
+}
+
 async function openLiveView(page: Page): Promise<void> {
   await openApp(page);
   await navigateViaNav(page, /live view/i);
@@ -136,6 +144,7 @@ test.describe("The bot computer's desktop in Live View", () => {
 
   test("shows the desktop scaled to fit and switches between Desktop and Browser", async ({
     page,
+    browserName,
   }) => {
     await openLiveView(page);
     const switchGroup = page.getByRole("group", { name: "Show" });
@@ -169,11 +178,12 @@ test.describe("The bot computer's desktop in Live View", () => {
     await page.request.post("/test/desktop", { data: { running: false } });
     await desktop.click();
     await expect(page.getByText(/no desktop is running yet/i)).toBeVisible();
-    await runAxeAudit(page, "live view with the Desktop/Browser switch");
+    await auditLiveView(page, browserName, "live view with the Desktop/Browser switch");
   });
 
   test("take control captures keys and clicks, and Escape then Done hands back", async ({
     page,
+    browserName,
   }) => {
     await openLiveView(page);
     const surface = page.getByTestId("liveview-surface");
@@ -186,7 +196,7 @@ test.describe("The bot computer's desktop in Live View", () => {
     // Let the banner's color change finish, as the theme tests below do, so axe reads the end state.
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(800);
-    await runAxeAudit(page, "live view in control");
+    await auditLiveView(page, browserName, "live view in control");
 
     // Keys go to the bot computer, Tab and Ctrl+K included, and not to this page.
     await page.keyboard.type("hi");
@@ -202,6 +212,8 @@ test.describe("The bot computer's desktop in Live View", () => {
 
     // A click in the middle of the picture lands in the middle of the desktop.
     const shot = surface.locator("img");
+    // A mouse click does not scroll, and on a short window the picture's middle can be below it.
+    await shot.scrollIntoViewIfNeeded();
     const box = await shot.boundingBox();
     await page.mouse.click(
       (box?.x ?? 0) + (box?.width ?? 0) / 2,
@@ -249,7 +261,10 @@ test.describe("The bot computer's desktop in Live View", () => {
   });
 
   for (const theme of ["light", "dark", "high-contrast", "glass-light", "glass-dark"] as const) {
-    test(`${theme}: in control, passes axe and shows where focus is`, async ({ page }) => {
+    test(`${theme}: in control, passes axe and shows where focus is`, async ({
+      page,
+      browserName,
+    }) => {
       await page.addInitScript((name) => {
         window.localStorage.setItem("uggla.theme", name);
       }, theme);
@@ -260,7 +275,7 @@ test.describe("The bot computer's desktop in Live View", () => {
       await expect(surface).toBeFocused();
       await page.evaluate(() => document.fonts.ready);
       await page.waitForTimeout(800);
-      await runAxeAudit(page, `${theme} live view in control`);
+      await auditLiveView(page, browserName, `${theme} live view in control`);
       // Keyboard focus is drawn on the screen itself.
       await page.keyboard.press("Escape");
       for (let step = 0; step < 15; step += 1) {
