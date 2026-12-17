@@ -993,5 +993,8 @@
   "settings.glassStrengthHint": "Klareres Glas zeigt mehr vom Hintergrundbild und zeichnet es stärker weich. Der Text bleibt bei jeder Einstellung gut lesbar.",
   "settings.glassMenusLabel": "Glasmenüs",
   "settings.glassMenusDescription": "Menüs, Auswahllisten und Auswahlfelder als mattiertes Glas zeichnen. Aus lässt sie deckend.",
-  "shell.themeGlassSystem": "Glas, wie das System"
+  "shell.themeGlassSystem": "Glas, wie das System",
+  "settings.glassLensLabel": "Glaslinse",
+  "settings.glassLensHeldOff": "Aus, solange Ihr System weniger Bewegung oder weniger Transparenz wünscht.",
+  "settings.glassLensDescription": "Das Hintergrundbild an den Kanten der Seitenleiste und der Dialoge brechen, wie dickes Glas. Braucht mehr Grafikleistung."
 }

@@ -23,6 +23,7 @@ import {
 export const WALLPAPER_KEY = "uggla.wallpaper";
 export const GLASS_STRENGTH_KEY = "uggla.glass-strength";
 export const GLASS_MENUS_KEY = "uggla.glass-menus";
+export const GLASS_LENS_KEY = "uggla.glass-lens";
 
 /**
  * Glass strength, 0 to 1: how see-through and how blurred the panes are. 0 is frosted, 1 the
@@ -36,6 +37,7 @@ const listeners = new Set<() => void>();
 let memoryWallpaper: WallpaperChoice | null = null;
 let memoryStrength: number | null = null;
 let memoryMenus: boolean | null = null;
+let memoryLens: boolean | null = null;
 /** A blob: URL for the person's own picture, once it has been read from this browser. */
 let pictureUrl: string | null = null;
 
@@ -95,6 +97,27 @@ export function readGlassMenus(): boolean {
   return memoryMenus ?? true;
 }
 
+/** Whether the person turned the glass lens on. Off unless they do. */
+export function readGlassLens(): boolean {
+  const stored = readStored(GLASS_LENS_KEY);
+  if (stored === "on" || stored === "off") {
+    return stored === "on";
+  }
+  return memoryLens ?? false;
+}
+
+/**
+ * Whether this browser can draw the glass lens. The lens is an SVG filter inside backdrop-filter,
+ * which only Chromium draws: WebKit and Gecko drop the whole declaration, and CSS.supports() says
+ * yes in all three, so the engine is told apart by userAgentData, which only Chromium has (the
+ * same test as Glassy UI's lens, src/components/glassyui/lib/use-refraction-filter.tsx).
+ */
+export function lensSupported(
+  nav: object | null = typeof navigator === "undefined" ? null : navigator,
+): boolean {
+  return nav !== null && "userAgentData" in nav && typeof ResizeObserver !== "undefined";
+}
+
 function root(): HTMLElement | null {
   return typeof document === "undefined" ? null : document.documentElement;
 }
@@ -133,6 +156,12 @@ export function setGlassMenus(on: boolean): void {
   memoryMenus = on;
   writeStored(GLASS_MENUS_KEY, on ? "on" : "off");
   applyGlassLook();
+  notify();
+}
+
+export function setGlassLens(on: boolean): void {
+  memoryLens = on;
+  writeStored(GLASS_LENS_KEY, on ? "on" : "off");
   notify();
 }
 
@@ -220,4 +249,8 @@ export function useGlassStrength(): number {
 
 export function useGlassMenus(): boolean {
   return React.useSyncExternalStore(subscribe, readGlassMenus, () => true);
+}
+
+export function useGlassLens(): boolean {
+  return React.useSyncExternalStore(subscribe, readGlassLens, () => false);
 }

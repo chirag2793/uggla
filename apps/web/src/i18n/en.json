@@ -993,5 +993,8 @@
   "settings.glassStrengthHint": "Clearer glass shows more of the wallpaper and blurs it more. Text stays readable at every setting.",
   "settings.glassMenusLabel": "Glass menus",
   "settings.glassMenusDescription": "Draw menus, dropdowns and pickers as frosted glass. Off keeps them solid.",
-  "shell.themeGlassSystem": "Glass, follows system"
+  "shell.themeGlassSystem": "Glass, follows system",
+  "settings.glassLensLabel": "Glass lens",
+  "settings.glassLensHeldOff": "Off while your system asks for less motion or less transparency.",
+  "settings.glassLensDescription": "Bend the wallpaper along the edges of the side panel and dialogs, like thick glass. Uses more graphics power."
 }

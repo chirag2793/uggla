@@ -90,6 +90,24 @@
   border-inline-end-color: var(--glass-line);
 }
 
+/* Glass lens (Settings, Chromium only, off by default): the side panel and dialogs read the
+   wallpaper through Glassy UI's lens, which bends it along their rounded edge. The lens frosts as
+   much as the pane would (src/components/GlassLens.tsx). Its colour split is left out: it could
+   mix colours the wallpaper does not have, which the contrast checks do not cover, and it costs
+   six more filter passes a frame. */
+[data-theme^="glass"] :is(.app-nav, .lg-dialog-content) {
+  --lg-lens-dispersion: 0;
+}
+
+[data-theme^="glass"] .app-nav {
+  --lg-lens-saturation: 1.4;
+}
+
+[data-theme^="glass"] .app-nav[data-glass-lens="active"] {
+  -webkit-backdrop-filter: var(--lg-lens-filter);
+  backdrop-filter: var(--lg-lens-filter);
+}
+
 [data-theme^="glass"] .chat-main > .chat-head {
   background-color: transparent;
   border: 0;

@@ -1,9 +1,13 @@
 import * as React from "react";
 import { useIntl } from "react-intl";
+import { useOptionalPreferences } from "@/components/glassyui/glass-provider";
 import { Switch } from "../../components/ui";
 import {
+  lensSupported,
+  setGlassLens,
   setGlassMenus,
   setGlassStrength,
+  useGlassLens,
   useGlassMenus,
   useGlassStrength,
 } from "../../state/glassLook";
@@ -12,11 +16,16 @@ import {
  * Glass strength and Glass menus, shown in the glass themes. The strength runs from frosted to
  * the clearest glass that keeps text at 4.5:1 (--glass-clearest in tokens.css), so no setting
  * makes text unreadable. With reduced transparency on in the system, every pane stays solid.
+ * Glass lens shows only where the browser can draw it (Chromium), and stays off while the system
+ * asks for less motion or less transparency.
  */
 export function GlassControls(): React.ReactElement {
   const intl = useIntl();
   const strength = useGlassStrength();
   const menus = useGlassMenus();
+  const lens = useGlassLens();
+  const { preferences } = useOptionalPreferences();
+  const lensHeldOff = preferences.reduceMotion || preferences.reduceTransparency;
   const sliderId = React.useId();
   const hintId = React.useId();
   const percent = Math.round(strength * 100);
@@ -77,6 +86,30 @@ export function GlassControls(): React.ReactElement {
         checked={menus}
         onCheckedChange={setGlassMenus}
       />
+      {lensSupported() ? (
+        <Switch
+          label={intl.formatMessage({
+            id: "settings.glassLensLabel",
+            defaultMessage: "Glass lens",
+          })}
+          description={
+            lensHeldOff
+              ? intl.formatMessage({
+                  id: "settings.glassLensHeldOff",
+                  defaultMessage:
+                    "Off while your system asks for less motion or less transparency.",
+                })
+              : intl.formatMessage({
+                  id: "settings.glassLensDescription",
+                  defaultMessage:
+                    "Bend the wallpaper along the edges of the side panel and dialogs, like thick glass. Uses more graphics power.",
+                })
+          }
+          checked={lens && !lensHeldOff}
+          disabled={lensHeldOff}
+          onCheckedChange={setGlassLens}
+        />
+      ) : null}
     </>
   );
 }

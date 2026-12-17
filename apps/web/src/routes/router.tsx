@@ -1,5 +1,6 @@
 import * as React from "react";
 import DOMPurify from "dompurify";
+import { useSurfaceLens } from "../components/GlassLens";
 import {
   Link,
   Outlet,
@@ -239,6 +240,8 @@ export interface AppShellProps {
 
 export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
   const intl = useIntl();
+  const navRef = React.useRef<HTMLElement | null>(null);
+  const navLens = useSurfaceLens(navRef);
   const location = useLocation();
   const {
     loginEnabled,
@@ -425,7 +428,8 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
           {signedIn ? <CommandPalette /> : null}
 
           {signedIn ? (
-            <aside className="app-nav" data-testid="app-nav">
+            <aside className="app-nav" data-testid="app-nav" ref={navRef} {...navLens.surfaceProps}>
+              {navLens.filterElement}
               <div className="app-nav__brand">
                 <Link to="/" className="app-nav__logo" onClick={closeMenu}>
                   <BrandMark />
