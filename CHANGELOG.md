@@ -34,6 +34,13 @@ All notable changes to Uggla are listed here. The format follows
 - The bot computer image and the server must be the same version: an older guest image is refused
   with an error that says to rebuild it (`./scripts/build-guest-image.sh`).
 
+### Fixed
+
+- A model provider chosen in **Settings → Models** (a local OpenAI-compatible server, for one)
+  now shows its models in **Create bot** and the chat straight away. Before, the old provider's
+  list stayed for up to five minutes on the server and until a page reload in the app, and a
+  model set by `UGGLA_LLM_MODEL` for the old provider stayed the default.
+
 ## [0.1.0-beta.2] - 2026-12-16
 
 Second public beta, for Linux. Install the `.deb` (Debian 13+, Ubuntu 24.04+) or the signed

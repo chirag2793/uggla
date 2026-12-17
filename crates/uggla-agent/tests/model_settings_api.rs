@@ -225,3 +225,71 @@ async fn an_owner_can_accept_and_withdraw_unverified_retention_for_an_eu_server(
     assert_eq!(status, 200, "{:?}", withdrawn.text().await);
     assert!(s2.get().await["residency_waiver_at"].is_null());
 }
+
+/// A local OpenAI-compatible server (llama.cpp, LM Studio, ...) that lists these models.
+async fn fake_local_server(models: &'static [&'static str]) -> String {
+    let app = axum::Router::new().route(
+        "/v1/models",
+        axum::routing::get(move || async move {
+            axum::Json(json!({
+                "object": "list",
+                "data": models.iter().map(|id| json!({"id": id, "object": "model"})).collect::<Vec<_>>()
+            }))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    format!("http://{addr}/v1")
+}
+
+impl Signed {
+    async fn models(&self) -> Value {
+        self.http
+            .get(format!("{}/v1/models", self.base))
+            .header("cookie", &self.cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    }
+}
+
+fn ids(view: &Value) -> Vec<String> {
+    view["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_model_list_follows_the_provider_chosen_in_the_app_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = start(dir.path()).await;
+    let first = fake_local_server(&["qwen3-coder"]).await;
+    let second = fake_local_server(&["llama-3.1", "mistral-small"]).await;
+
+    let saved = s
+        .put(json!({"provider": "openai-compat", "base_url": first}))
+        .await;
+    assert_eq!(saved.status(), 200);
+    let view = s.models().await;
+    assert_eq!(view["detected"], true);
+    assert_eq!(ids(&view), ["qwen3-coder"]);
+    assert_eq!(view["default_model"], "qwen3-coder");
+
+    // Another server: the list changes straight away, without asking to detect again.
+    let saved = s
+        .put(json!({"provider": "openai-compat", "base_url": second}))
+        .await;
+    assert_eq!(saved.status(), 200);
+    let view = s.models().await;
+    assert_eq!(ids(&view), ["llama-3.1", "mistral-small"]);
+    assert_eq!(view["default_model"], "llama-3.1");
+}

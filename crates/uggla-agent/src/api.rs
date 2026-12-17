@@ -3539,7 +3539,8 @@ const MODEL_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(300)
 pub struct ModelsView {
     pub provider: ProviderKind,
     pub models: Vec<uggla_llm::ModelInfo>,
-    /// What a new bot should use: `UGGLA_LLM_MODEL` when set, else the provider's first model.
+    /// What a new bot should use: `UGGLA_LLM_MODEL` when set and the provider comes from the
+    /// environment, else the provider's first model.
     pub default_model: Option<String>,
     /// The provider answered with a list. False when it cannot list models or could not be
     /// reached, in which case the person types a model id.
@@ -3573,9 +3574,24 @@ fn with_default_model(
     models
 }
 
+/// The model a new bot starts with. `UGGLA_LLM_MODEL` names a model of the environment's
+/// provider; once a provider is chosen in the app that model may not exist there, so the new
+/// provider's own first model is used instead.
+fn default_model_for(
+    env_model: Option<&str>,
+    chosen_in_app: bool,
+    models: &[uggla_llm::ModelInfo],
+) -> Option<String> {
+    env_model
+        .map(str::trim)
+        .filter(|m| !m.is_empty() && !chosen_in_app)
+        .map(str::to_string)
+        .or_else(|| models.first().map(|m| m.id.clone()))
+}
+
 #[cfg(test)]
 mod with_default_model_tests {
-    use super::with_default_model;
+    use super::{default_model_for, with_default_model};
     use uggla_llm::ModelInfo;
 
     fn info(id: &str) -> ModelInfo {
@@ -3600,6 +3616,27 @@ mod with_default_model_tests {
         );
         // An empty list means listing failed; the picker then asks for a typed id.
         assert!(with_default_model(Vec::new(), Some("x")).is_empty());
+    }
+
+    #[test]
+    fn the_environment_model_counts_only_for_the_environment_provider() {
+        let local = [info("qwen3-coder"), info("llama-3.1")];
+        // Provider from the environment: its configured model is the default.
+        assert_eq!(
+            default_model_for(Some("deepseek-flash"), false, &local).as_deref(),
+            Some("deepseek-flash")
+        );
+        // A provider chosen in the app: the environment's model is ignored.
+        assert_eq!(
+            default_model_for(Some("deepseek-flash"), true, &local).as_deref(),
+            Some("qwen3-coder")
+        );
+        // Unset or blank: the provider's first model.
+        assert_eq!(
+            default_model_for(Some("  "), false, &local).as_deref(),
+            Some("qwen3-coder")
+        );
+        assert_eq!(default_model_for(None, false, &[]), None);
     }
 }
 
@@ -3628,11 +3665,12 @@ async fn list_models_handler(
             Err(_) => Vec::new(),
         },
     };
-    let configured = std::env::var("UGGLA_LLM_MODEL")
-        .ok()
-        .map(|m| m.trim().to_string())
-        .filter(|m| !m.is_empty());
-    let default_model = configured.or_else(|| models.first().map(|m| m.id.clone()));
+    let chosen_in_app = match &gov.model_settings {
+        Some(settings) => settings.is_saved().await,
+        None => false,
+    };
+    let env_model = std::env::var("UGGLA_LLM_MODEL").ok();
+    let default_model = default_model_for(env_model.as_deref(), chosen_in_app, &models);
     let models = with_default_model(models, default_model.as_deref());
     Ok(Json(ModelsView {
         provider: state.provider.kind(),
