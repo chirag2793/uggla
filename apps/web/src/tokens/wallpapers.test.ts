@@ -41,10 +41,10 @@ function tokenIn(css: string, selector: string, name: string, alone = false): st
 }
 
 describe("wallpapers", () => {
-  it("has a picture for every id, and the soft gradient is the default", () => {
+  it("has a picture for every id, and Lagoon is the default", () => {
     expect(WALLPAPERS.map((w) => w.id)).toEqual([...WALLPAPER_IDS]);
     expect(WALLPAPER_IDS.length).toBeGreaterThanOrEqual(5);
-    expect(DEFAULT_WALLPAPER).toBe("soft");
+    expect(DEFAULT_WALLPAPER).toBe("lagoon");
     expect(isWallpaperChoice("custom")).toBe(true);
     expect(isWallpaperChoice("nope")).toBe(false);
   });

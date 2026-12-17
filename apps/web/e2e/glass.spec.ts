@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { openApp, resetE2eServer, runAxeAudit } from "./helpers.ts";
 
 /**
@@ -235,5 +235,72 @@ test.describe("Glass themes", () => {
     await page.getByRole("switch", { name: "Glass menus" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-glass-menus", "off");
     expect(await menuFilter()).toBe("none");
+  });
+
+  test.describe("glass by default", () => {
+    /** Every value <html> data-theme takes while the page loads, and whether <body> existed yet. */
+    async function recordThemes(page: Page): Promise<void> {
+      await page.addInitScript(() => {
+        const seen: { theme: string | null; body: boolean }[] = [];
+        (window as unknown as { __themes: typeof seen }).__themes = seen;
+        new MutationObserver((records) => {
+          for (const record of records) {
+            if (record.target === document.documentElement) {
+              seen.push({
+                theme: document.documentElement.getAttribute("data-theme"),
+                body: document.querySelector("body") !== null,
+              });
+            }
+          }
+        }).observe(document, { subtree: true, attributes: true, attributeFilter: ["data-theme"] });
+      });
+    }
+
+    async function themesSeen(page: Page): Promise<{ theme: string | null; body: boolean }[]> {
+      return page.evaluate(
+        () =>
+          (window as unknown as { __themes: { theme: string | null; body: boolean }[] }).__themes,
+      );
+    }
+
+    for (const scheme of ["light", "dark"] as const) {
+      test(`someone new gets glass ${scheme}, set before the page is drawn`, async ({ page }) => {
+        await page.emulateMedia({ colorScheme: scheme });
+        await recordThemes(page);
+        await openApp(page);
+        const expected = `glass-${scheme}`;
+        await expect(page.locator("html")).toHaveAttribute("data-theme", expected);
+        await expect(page.locator("html")).toHaveAttribute("data-wallpaper", "lagoon");
+        const seen = await themesSeen(page);
+        // Set once, before <body> was parsed, and never anything else: no flash of the old theme.
+        expect(seen.length).toBeGreaterThan(0);
+        expect(seen[0]).toEqual({ theme: expected, body: false });
+        expect(seen.filter((entry) => entry.theme !== expected)).toEqual([]);
+        expect(await page.evaluate(() => window.localStorage.getItem("uggla.theme"))).toBeNull();
+      });
+    }
+
+    test("a theme someone already picked is kept, from the first paint", async ({ page }) => {
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.addInitScript(() => {
+        window.localStorage.setItem("uggla.theme", "light");
+      });
+      await recordThemes(page);
+      await openApp(page);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+      const seen = await themesSeen(page);
+      expect(seen[0]).toEqual({ theme: "light", body: false });
+      expect(seen.filter((entry) => entry.theme !== "light")).toEqual([]);
+    });
+
+    test("high contrast from the system still wins over glass", async ({ page }) => {
+      await page.emulateMedia({ colorScheme: "dark", contrast: "more" });
+      await recordThemes(page);
+      await openApp(page);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "high-contrast");
+      const seen = await themesSeen(page);
+      expect(seen[0]).toEqual({ theme: "high-contrast", body: false });
+      expect(seen.filter((entry) => entry.theme !== "high-contrast")).toEqual([]);
+    });
   });
 });

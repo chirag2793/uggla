@@ -1,8 +1,8 @@
 export type ThemeName = "light" | "dark" | "high-contrast" | "glass-light" | "glass-dark";
 
 /**
- * The legacy themes stay until the glass themes reach parity; the switch in Settings offers all
- * five. In the legacy themes Glassy UI's components render as solid surfaces.
+ * Glass is the default look (see DEFAULT_THEME_CHOICE). The classic themes stay, and Settings
+ * offers all five. In the classic themes Glassy UI's components render as solid surfaces.
  */
 export const THEMES: readonly ThemeName[] = [
   "light",
@@ -12,7 +12,8 @@ export const THEMES: readonly ThemeName[] = [
   "glass-dark",
 ];
 
-export const DEFAULT_THEME: ThemeName = "light";
+/** The theme to fall back on when nothing else says which theme is showing. */
+export const DEFAULT_THEME: ThemeName = "glass-light";
 
 export const THEME_ATTRIBUTE = "data-theme";
 
@@ -75,13 +76,33 @@ export function isThemeName(value: unknown): value is ThemeName {
   );
 }
 
-/** Stored when the app should follow the operating system instead of a fixed theme. */
+/**
+ * Stored when someone picked the classic themes that follow the operating system: light or dark,
+ * or high contrast. Kept as it was, so a choice made before glass became the default stays.
+ */
 export const SYSTEM_THEME = "system";
 
-export type ThemeChoice = ThemeName | typeof SYSTEM_THEME;
+/**
+ * Glass that follows the operating system: glass dark when it prefers dark, otherwise glass
+ * light, and high contrast when it asks for more contrast. This is what someone gets until they
+ * pick a theme. public/theme-boot.js mirrors it so the first paint already has the right theme.
+ */
+export const GLASS_SYSTEM_THEME = "auto";
+
+export type ThemeChoice = ThemeName | typeof SYSTEM_THEME | typeof GLASS_SYSTEM_THEME;
+
+/** The choice when none is stored. */
+export const DEFAULT_THEME_CHOICE: ThemeChoice = GLASS_SYSTEM_THEME;
 
 export function isThemeChoice(value: unknown): value is ThemeChoice {
-  return value === SYSTEM_THEME || isThemeName(value);
+  return value === SYSTEM_THEME || value === GLASS_SYSTEM_THEME || isThemeName(value);
+}
+
+/** True for the two choices that follow the operating system. */
+export function followsSystem(
+  choice: ThemeChoice,
+): choice is typeof SYSTEM_THEME | typeof GLASS_SYSTEM_THEME {
+  return choice === SYSTEM_THEME || choice === GLASS_SYSTEM_THEME;
 }
 
 /**
@@ -152,9 +173,10 @@ export function getAppliedTheme(target?: HTMLElement): ThemeName {
   return isThemeName(attr) ? attr : DEFAULT_THEME;
 }
 
+/** The classic theme the operating system asks for: high contrast, dark or light. */
 export function getSystemPreferredTheme(): ThemeName {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return DEFAULT_THEME;
+    return "light";
   }
   if (window.matchMedia("(prefers-contrast: more)").matches) {
     return "high-contrast";
@@ -163,6 +185,34 @@ export function getSystemPreferredTheme(): ThemeName {
     return "dark";
   }
   return "light";
+}
+
+/**
+ * The glass theme the operating system asks for. High contrast still wins: someone who asked
+ * their system for more contrast gets the solid high-contrast theme, not glass.
+ */
+export function getSystemGlassTheme(): ThemeName {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return DEFAULT_THEME;
+  }
+  if (window.matchMedia("(prefers-contrast: more)").matches) {
+    return "high-contrast";
+  }
+  if (window.matchMedia("(prefers-color-scheme: dark)").matches) {
+    return "glass-dark";
+  }
+  return "glass-light";
+}
+
+/** The theme a choice shows right now. */
+export function resolveThemeChoice(choice: ThemeChoice): ThemeName {
+  if (choice === GLASS_SYSTEM_THEME) {
+    return getSystemGlassTheme();
+  }
+  if (choice === SYSTEM_THEME) {
+    return getSystemPreferredTheme();
+  }
+  return choice;
 }
 
 export function prefersReducedMotion(): boolean {

@@ -1,6 +1,7 @@
 /* Generated from src/tokens/wallpapers.ts by `pnpm wallpapers:css`. Do not edit by hand. */
 
-:root[data-theme="glass-light"][data-wallpaper="lagoon"] {
+:root[data-theme="glass-light"][data-wallpaper="lagoon"],
+:root[data-theme="glass-light"]:not([data-wallpaper]) {
   --glass-scene:
     radial-gradient(30rem 22rem at 38% 52%, rgb(255 255 255 / 0.5), transparent 70%),
     radial-gradient(56rem 40rem at 8% 4%, rgb(63 210 201 / 0.55), transparent 64%),
@@ -19,7 +20,8 @@
     linear-gradient(160deg, #e6fbf6 0%, #f2f8ff 55%, #fff4e0 100%);
 }
 
-:root[data-theme="glass-dark"][data-wallpaper="lagoon"] {
+:root[data-theme="glass-dark"][data-wallpaper="lagoon"],
+:root[data-theme="glass-dark"]:not([data-wallpaper]) {
   --glass-scene:
     linear-gradient(rgb(8 24 42 / 0.66), rgb(8 24 42 / 0.66)),
     radial-gradient(30rem 22rem at 38% 52%, rgb(255 255 255 / 0.5), transparent 70%),
@@ -192,8 +194,7 @@
     linear-gradient(165deg, #ecf6ff 0%, #edfcf6 50%, #f4efff 100%);
 }
 
-:root[data-theme="glass-light"][data-wallpaper="soft"],
-:root[data-theme="glass-light"]:not([data-wallpaper]) {
+:root[data-theme="glass-light"][data-wallpaper="soft"] {
   --glass-scene:
     radial-gradient(60rem 42rem at 8% 0%, rgb(14 154 167 / 0.32), transparent 62%),
     radial-gradient(48rem 36rem at 96% 12%, rgb(245 182 61 / 0.28), transparent 60%),
@@ -210,8 +211,7 @@
     linear-gradient(160deg, #f4f1ea 0%, #f9f7f2 48%, #edf3f2 100%);
 }
 
-:root[data-theme="glass-dark"][data-wallpaper="soft"],
-:root[data-theme="glass-dark"]:not([data-wallpaper]) {
+:root[data-theme="glass-dark"][data-wallpaper="soft"] {
   --glass-scene:
     radial-gradient(60rem 42rem at 6% 0%, rgb(14 154 167 / 0.38), transparent 62%),
     radial-gradient(44rem 34rem at 96% 10%, rgb(255 200 87 / 0.2), transparent 60%),

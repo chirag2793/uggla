@@ -65,4 +65,15 @@ export default tseslint.config(
       "security/detect-non-literal-fs-filename": "off",
     },
   },
+  {
+    // A plain browser script that runs before the app (see the file). No TypeScript project
+    // covers it, so it gets the JavaScript rules; src/__tests__/themeBoot.test.ts runs it.
+    files: ["public/**/*.js"],
+    ...tseslint.configs.disableTypeChecked,
+    languageOptions: {
+      sourceType: "script",
+      parserOptions: { projectService: false },
+      globals: { window: "readonly", document: "readonly" },
+    },
+  },
 );

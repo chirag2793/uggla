@@ -61,7 +61,7 @@ export const WALLPAPER_IDS = [
 export type WallpaperId = (typeof WALLPAPER_IDS)[number];
 
 /** The wallpaper someone gets until they pick one. */
-export const DEFAULT_WALLPAPER: WallpaperId = "soft";
+export const DEFAULT_WALLPAPER: WallpaperId = "lagoon";
 
 /** A wallpaper the person added themselves; it lives in this browser only (IndexedDB). */
 export const CUSTOM_WALLPAPER = "custom";

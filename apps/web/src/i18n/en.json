@@ -823,7 +823,7 @@
   "shell.themeToLight": "Switch to light",
   "shell.themeHighContrastLocked": "High contrast stays on until you choose another theme",
   "shell.themeMenu": "Choose a theme",
-  "shell.themeSystem": "System",
+  "shell.themeSystem": "Classic, follows system",
   "shell.notificationsButton": "Notifications ({count})",
   "shell.notificationsPanelLabel": "Notifications",
   "shell.notificationsTitle": "In-app notifications",
@@ -992,5 +992,6 @@
   "settings.glassStrengthClear": "Clear",
   "settings.glassStrengthHint": "Clearer glass shows more of the wallpaper and blurs it more. Text stays readable at every setting.",
   "settings.glassMenusLabel": "Glass menus",
-  "settings.glassMenusDescription": "Draw menus, dropdowns and pickers as frosted glass. Off keeps them solid."
+  "settings.glassMenusDescription": "Draw menus, dropdowns and pickers as frosted glass. Off keeps them solid.",
+  "shell.themeGlassSystem": "Glass, follows system"
 }

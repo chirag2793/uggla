@@ -3,9 +3,16 @@ import { ChevronUp, Moon, Sun } from "lucide-react";
 import { useIntl } from "react-intl";
 import { useUgglaApp } from "../state/sessionStore";
 import { Tooltip, TooltipProvider } from "./ui";
-import { flippedTheme, SYSTEM_THEME, type ThemeChoice, type ThemeName } from "../tokens/themes";
+import {
+  flippedTheme,
+  GLASS_SYSTEM_THEME,
+  SYSTEM_THEME,
+  type ThemeChoice,
+  type ThemeName,
+} from "../tokens/themes";
 
 const MENU_CHOICES: readonly ThemeChoice[] = [
+  GLASS_SYSTEM_THEME,
   SYSTEM_THEME,
   "light",
   "dark",
@@ -102,8 +109,16 @@ export function ThemeToggle({ theme, choice, onChoice }: ThemeToggleProps): Reac
 
   const labelOf = (item: ThemeChoice): string => {
     switch (item) {
+      case "auto":
+        return intl.formatMessage({
+          id: "shell.themeGlassSystem",
+          defaultMessage: "Glass, follows system",
+        });
       case "system":
-        return intl.formatMessage({ id: "shell.themeSystem", defaultMessage: "System" });
+        return intl.formatMessage({
+          id: "shell.themeSystem",
+          defaultMessage: "Classic, follows system",
+        });
       case "light":
         return intl.formatMessage({ id: "common.themeLight", defaultMessage: "Light theme" });
       case "dark":

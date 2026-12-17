@@ -9,6 +9,8 @@
     <link rel="manifest" href="/site.webmanifest" />
     <meta name="theme-color" content="#0B2239" />
     <title>Uggla</title>
+    <!-- Puts the stored theme on <html> before the first paint (see the file). -->
+    <script src="/theme-boot.js"></script>
     <style>
       body {
         margin: 0;
@@ -40,6 +42,23 @@
         .boot-shell__hint {
           color: #d1d5db;
         }
+      }
+      /* theme-boot.js has set the theme: paint the loading screen in it, so nothing flashes. */
+      html[data-theme] .boot-shell {
+        color: var(--text-primary, #1f2937);
+        background: var(--bg-canvas, #ffffff);
+      }
+      html[data-theme] .boot-shell__hint {
+        color: var(--text-secondary, #4b5563);
+      }
+      /* Glass: the page draws the wallpaper; the words sit on a solid pane over it. */
+      html[data-theme^="glass"] .boot-shell {
+        background: transparent;
+      }
+      html[data-theme^="glass"] .boot-shell > span {
+        padding: 2px 12px;
+        border-radius: 8px;
+        background: var(--glass-pane-solid, #ffffff);
       }
     </style>
   </head>

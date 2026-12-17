@@ -26,25 +26,35 @@ test.describe("Quality Gates: Accessibility, Responsive, Canary, Chaos & Onboard
     await resetE2eServer(request);
   });
 
-  test("T019: passes axe WCAG 2.2 AA on sign-in and every authenticated route, supports keyboard navigation and reduced motion", async ({
-    page,
-  }) => {
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await openApp(page);
+  // Light was the default look when T019 was written, so it keeps checking light by name. Glass is
+  // the default now, and gets the same check with nothing stored.
+  for (const theme of ["light", null] as const) {
+    test(`T019${theme === null ? " (glass, the default look)" : ""}: passes axe WCAG 2.2 AA on sign-in and every authenticated route, supports keyboard navigation and reduced motion`, async ({
+      page,
+    }) => {
+      if (theme !== null) {
+        await page.addInitScript((name) => {
+          window.localStorage.setItem("uggla.theme", name);
+        }, theme);
+      }
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await openApp(page);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme ?? "glass-light");
 
-    // Keyboard-only skip link check.
-    await page.keyboard.press("Tab");
-    const skipLink = page.getByRole("link", { name: /skip to main content/i });
-    if (await skipLink.isVisible().catch(() => false)) {
-      await expect(skipLink).toBeFocused();
-    }
+      // Keyboard-only skip link check.
+      await page.keyboard.press("Tab");
+      const skipLink = page.getByRole("link", { name: /skip to main content/i });
+      if (await skipLink.isVisible().catch(() => false)) {
+        await expect(skipLink).toBeFocused();
+      }
 
-    for (const route of ROUTE_LINK_PATTERNS) {
-      await navigateViaNav(page, route.pattern);
-      await expect(page.locator("#main-content")).toBeVisible();
-      await runAxeAudit(page, route.name);
-    }
-  });
+      for (const route of ROUTE_LINK_PATTERNS) {
+        await navigateViaNav(page, route.pattern);
+        await expect(page.locator("#main-content")).toBeVisible();
+        await runAxeAudit(page, route.name);
+      }
+    });
+  }
 
   test("T020: maintains zero horizontal overflow from 360px mobile to 1440px desktop across routes", async ({
     page,
