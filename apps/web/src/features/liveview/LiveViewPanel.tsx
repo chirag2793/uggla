@@ -11,7 +11,7 @@ import {
 } from "./screenFrame";
 import { terminalSpans } from "./terminalText";
 import * as React from "react";
-import { Activity, Hand, LoaderCircle, MonitorOff, Moon } from "lucide-react";
+import { Activity, Hand, LoaderCircle, Maximize2, Minimize2, MonitorOff, Moon } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { ApiError } from "../../api/client";
 import type { BotFileRecord, StreamClientMessage, StreamServerMessage } from "../../api/types";
@@ -381,6 +381,10 @@ export function LiveViewPanel({
     setSurfaceEl(el);
   }, []);
   const [surfaceFocused, setSurfaceFocused] = React.useState(false);
+  // The screen with its switch and control bar, which full screen enlarges to fill the monitor.
+  const stageRef = React.useRef<HTMLDivElement | null>(null);
+  const [fullScreen, setFullScreen] = React.useState(false);
+  const fullScreenSupported = typeof document !== "undefined" && document.fullscreenEnabled;
   // Keys pressed on the remote screen and not yet let go, so leaving it never leaves one held.
   const heldKeysRef = React.useRef<Set<string>>(new Set());
   const handBackRef = React.useRef<HTMLButtonElement | null>(null);
@@ -731,6 +735,17 @@ export function LiveViewPanel({
       }
       event.preventDefault();
       if (event.key === "Escape") {
+        // "Done, hand back" is outside the full-screen area, so leave full screen to reach it,
+        // and move there once the browser has left (it moves focus itself while leaving).
+        if (document.fullscreenElement) {
+          void document
+            .exitFullscreen()
+            .catch(() => undefined)
+            .then(() => {
+              handBackRef.current?.focus();
+            });
+          return;
+        }
         handBackRef.current?.focus();
         return;
       }
@@ -753,6 +768,27 @@ export function LiveViewPanel({
       surfaceEl.removeEventListener("keyup", onKeyUp);
     };
   }, [surfaceEl, hasActiveLease]);
+
+  // Follows the browser, which also leaves full screen on its own Escape or F11.
+  React.useEffect(() => {
+    const onChange = (): void => {
+      setFullScreen(
+        document.fullscreenElement !== null && document.fullscreenElement === stageRef.current,
+      );
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+    };
+  }, []);
+
+  const handleToggleFullScreen = (): void => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => undefined);
+    } else {
+      void stageRef.current?.requestFullscreen().catch(() => undefined);
+    }
+  };
 
   // Taking control puts the keyboard on the remote screen straight away.
   React.useEffect(() => {
@@ -1060,148 +1096,172 @@ export function LiveViewPanel({
                     )
               }
             >
-              <div className="liveview__screen-tools">
-                <div
-                  className="liveview__switch"
-                  role="group"
-                  aria-labelledby="liveview-switch-label"
-                >
-                  <span id="liveview-switch-label" className="liveview__switch-label">
-                    <FormattedMessage id="liveview.showLabel" defaultMessage="Show" />
-                  </span>
-                  <button
-                    type="button"
-                    className="chip"
-                    aria-pressed={choice.selected === "desktop"}
-                    onClick={() => {
-                      handleChooseScreen("desktop");
-                    }}
+              <div ref={stageRef} className="liveview__stage" data-testid="liveview-stage">
+                <div className="liveview__screen-tools">
+                  <div
+                    className="liveview__switch"
+                    role="group"
+                    aria-labelledby="liveview-switch-label"
                   >
-                    <FormattedMessage id="liveview.showDesktop" defaultMessage="Desktop" />
-                  </button>
-                  <button
-                    type="button"
-                    className="chip"
-                    aria-pressed={choice.selected === "browser"}
-                    onClick={() => {
-                      handleChooseScreen("browser");
-                    }}
+                    <span id="liveview-switch-label" className="liveview__switch-label">
+                      <FormattedMessage id="liveview.showLabel" defaultMessage="Show" />
+                    </span>
+                    <button
+                      type="button"
+                      className="chip"
+                      aria-pressed={choice.selected === "desktop"}
+                      onClick={() => {
+                        handleChooseScreen("desktop");
+                      }}
+                    >
+                      <FormattedMessage id="liveview.showDesktop" defaultMessage="Desktop" />
+                    </button>
+                    <button
+                      type="button"
+                      className="chip"
+                      aria-pressed={choice.selected === "browser"}
+                      onClick={() => {
+                        handleChooseScreen("browser");
+                      }}
+                    >
+                      <FormattedMessage id="liveview.showBrowser" defaultMessage="Browser" />
+                    </button>
+                  </div>
+                  {choice.desktopMissing ? (
+                    <p className="liveview__switch-note" data-testid="liveview-source">
+                      <FormattedMessage
+                        id="liveview.desktopNotRunning"
+                        defaultMessage="No desktop is running yet, so this shows the browser page."
+                      />
+                    </p>
+                  ) : null}
+                  {fullScreenSupported ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="liveview__fullscreen"
+                      onClick={handleToggleFullScreen}
+                    >
+                      {fullScreen ? (
+                        <Minimize2 size={15} aria-hidden="true" />
+                      ) : (
+                        <Maximize2 size={15} aria-hidden="true" />
+                      )}
+                      {fullScreen ? (
+                        <FormattedMessage
+                          id="liveview.exitFullScreen"
+                          defaultMessage="Exit full screen"
+                        />
+                      ) : (
+                        <FormattedMessage id="liveview.fullScreen" defaultMessage="Full screen" />
+                      )}
+                    </Button>
+                  ) : null}
+                </div>
+
+                {keyboardState !== "view-only" ? (
+                  <div
+                    className="liveview__capture"
+                    data-state={keyboardState}
+                    data-testid="liveview-capture"
+                    aria-live="polite"
                   >
-                    <FormattedMessage id="liveview.showBrowser" defaultMessage="Browser" />
-                  </button>
-                </div>
-                {choice.desktopMissing ? (
-                  <p className="liveview__switch-note" data-testid="liveview-source">
-                    <FormattedMessage
-                      id="liveview.desktopNotRunning"
-                      defaultMessage="No desktop is running yet, so this shows the browser page."
-                    />
-                  </p>
+                    <span className="liveview__capture-text">
+                      <Hand size={15} aria-hidden="true" />
+                      {keyboardState === "in-control" ? (
+                        <FormattedMessage
+                          id="liveview.captureOn"
+                          defaultMessage="You have control. Keys and clicks go to the bot's computer. Press Escape to release the keyboard."
+                        />
+                      ) : (
+                        <FormattedMessage
+                          id="liveview.captureOff"
+                          defaultMessage="You have control. Click the screen to type into it again."
+                        />
+                      )}
+                    </span>
+                    <Button variant="secondary" size="sm" onClick={handleSendEscape}>
+                      <FormattedMessage id="liveview.sendEscape" defaultMessage="Send Escape" />
+                    </Button>
+                  </div>
                 ) : null}
-              </div>
 
-              {keyboardState !== "view-only" ? (
+                {/* The lint rule does not count "application" as interactive; a remote screen is. */}
+                {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
                 <div
-                  className="liveview__capture"
-                  data-state={keyboardState}
-                  data-testid="liveview-capture"
-                  aria-live="polite"
+                  ref={setSurface}
+                  className="liveview__surface"
+                  data-testid="liveview-surface"
+                  data-control={hasActiveLease ? "on" : "off"}
+                  // A remote screen takes keys and clicks itself; it is not a button.
+                  role="application"
+                  aria-label={intl.formatMessage({
+                    id: "liveview.surfaceAriaLabel",
+                    defaultMessage: "Sandbox live screen",
+                  })}
+                  aria-describedby={hasActiveLease ? "liveview-capture-help" : undefined}
+                  aria-disabled={!hasActiveLease}
+                  // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+                  tabIndex={hasActiveLease ? 0 : -1}
+                  onMouseDown={handleCanvasMouseDown}
+                  onContextMenu={handleCanvasContextMenu}
+                  onWheel={handleCanvasWheel}
+                  onFocus={() => {
+                    setSurfaceFocused(true);
+                  }}
+                  onBlur={() => {
+                    setSurfaceFocused(false);
+                    releaseHeldKeys();
+                  }}
+                  style={{ minHeight: embedded ? "11rem" : "20rem" }}
                 >
-                  <span className="liveview__capture-text">
-                    <Hand size={15} aria-hidden="true" />
-                    {keyboardState === "in-control" ? (
+                  {hasActiveLease ? (
+                    <span id="liveview-capture-help" className="sr-only">
                       <FormattedMessage
-                        id="liveview.captureOn"
-                        defaultMessage="You have control. Keys and clicks go to the bot's computer. Press Escape to release the keyboard."
+                        id="liveview.captureHelp"
+                        defaultMessage="Every key goes to the bot's computer, Tab included. Press Escape to leave."
                       />
-                    ) : (
+                    </span>
+                  ) : null}
+                  {frameSrc && frameBlank ? (
+                    <p style={{ color: "var(--text-secondary)", margin: "var(--space-4)" }}>
                       <FormattedMessage
-                        id="liveview.captureOff"
-                        defaultMessage="You have control. Click the screen to type into it again."
+                        id="liveview.nothingOnScreen"
+                        defaultMessage="Nothing on screen yet. The screen shows a browser page once the bot opens one; commands and files it has used appear under Terminal and Files."
                       />
-                    )}
-                  </span>
-                  <Button variant="secondary" size="sm" onClick={handleSendEscape}>
-                    <FormattedMessage id="liveview.sendEscape" defaultMessage="Send Escape" />
-                  </Button>
+                    </p>
+                  ) : null}
+                  {frameSrc ? (
+                    <img
+                      ref={screenImageRef}
+                      className="liveview__screen-img"
+                      data-screen-source={screenSource ?? undefined}
+                      src={frameSrc}
+                      draggable={false}
+                      onLoad={(e) => {
+                        setFrameBlank(e.currentTarget.naturalWidth <= 1);
+                      }}
+                      alt={
+                        screenSource === "desktop"
+                          ? intl.formatMessage({
+                              id: "liveview.desktopFrameAlt",
+                              defaultMessage: "The bot computer's whole desktop",
+                            })
+                          : intl.formatMessage({
+                              id: "liveview.screenFrameAlt",
+                              defaultMessage: "Live sandbox display frame",
+                            })
+                      }
+                      style={{ display: frameBlank ? "none" : "block" }}
+                    />
+                  ) : (
+                    <LiveEmptyState
+                      phase={livePhase({ computerState, connectionState, hasContent: false })}
+                      pane="screen"
+                      botName={botName}
+                    />
+                  )}
                 </div>
-              ) : null}
-
-              {/* The lint rule does not count "application" as interactive; a remote screen is. */}
-              {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
-              <div
-                ref={setSurface}
-                className="liveview__surface"
-                data-testid="liveview-surface"
-                data-control={hasActiveLease ? "on" : "off"}
-                // A remote screen takes keys and clicks itself; it is not a button.
-                role="application"
-                aria-label={intl.formatMessage({
-                  id: "liveview.surfaceAriaLabel",
-                  defaultMessage: "Sandbox live screen",
-                })}
-                aria-describedby={hasActiveLease ? "liveview-capture-help" : undefined}
-                aria-disabled={!hasActiveLease}
-                // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-                tabIndex={hasActiveLease ? 0 : -1}
-                onMouseDown={handleCanvasMouseDown}
-                onContextMenu={handleCanvasContextMenu}
-                onWheel={handleCanvasWheel}
-                onFocus={() => {
-                  setSurfaceFocused(true);
-                }}
-                onBlur={() => {
-                  setSurfaceFocused(false);
-                  releaseHeldKeys();
-                }}
-                style={{ minHeight: embedded ? "11rem" : "20rem" }}
-              >
-                {hasActiveLease ? (
-                  <span id="liveview-capture-help" className="sr-only">
-                    <FormattedMessage
-                      id="liveview.captureHelp"
-                      defaultMessage="Every key goes to the bot's computer, Tab included. Press Escape to leave."
-                    />
-                  </span>
-                ) : null}
-                {frameSrc && frameBlank ? (
-                  <p style={{ color: "var(--text-secondary)", margin: "var(--space-4)" }}>
-                    <FormattedMessage
-                      id="liveview.nothingOnScreen"
-                      defaultMessage="Nothing on screen yet. The screen shows a browser page once the bot opens one; commands and files it has used appear under Terminal and Files."
-                    />
-                  </p>
-                ) : null}
-                {frameSrc ? (
-                  <img
-                    ref={screenImageRef}
-                    className="liveview__screen-img"
-                    data-screen-source={screenSource ?? undefined}
-                    src={frameSrc}
-                    draggable={false}
-                    onLoad={(e) => {
-                      setFrameBlank(e.currentTarget.naturalWidth <= 1);
-                    }}
-                    alt={
-                      screenSource === "desktop"
-                        ? intl.formatMessage({
-                            id: "liveview.desktopFrameAlt",
-                            defaultMessage: "The bot computer's whole desktop",
-                          })
-                        : intl.formatMessage({
-                            id: "liveview.screenFrameAlt",
-                            defaultMessage: "Live sandbox display frame",
-                          })
-                    }
-                    style={{ display: frameBlank ? "none" : "block" }}
-                  />
-                ) : (
-                  <LiveEmptyState
-                    phase={livePhase({ computerState, connectionState, hasContent: false })}
-                    pane="screen"
-                    botName={botName}
-                  />
-                )}
               </div>
             </Card>
           </TabsContent>

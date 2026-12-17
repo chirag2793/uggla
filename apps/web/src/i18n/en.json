@@ -966,5 +966,7 @@
   "liveview.captureOff": "You have control. Click the screen to type into it again.",
   "liveview.sendEscape": "Send Escape",
   "liveview.captureHelp": "Every key goes to the bot's computer, Tab included. Press Escape to leave.",
-  "liveview.desktopFrameAlt": "The bot computer's whole desktop"
+  "liveview.desktopFrameAlt": "The bot computer's whole desktop",
+  "liveview.exitFullScreen": "Exit full screen",
+  "liveview.fullScreen": "Full screen"
 }

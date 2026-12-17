@@ -85,7 +85,8 @@ To check it worked, open a bot and ask it to run `uname -a`: the command and its
 
 **Watching and taking over the desktop.** Once a bot opens a window, **Live View → Screen** shows
 the computer's whole desktop, scaled to fit; the **Desktop / Browser** switch above it shows the
-bot's browser page instead. **Take control** sends your clicks and keys to that screen and pauses
+bot's browser page instead, and **Full screen** fills your monitor with it (Escape leaves).
+**Take control** sends your clicks and keys to that screen and pauses
 the bot. Press **Escape** to get your keyboard back, then **Done, hand back** to let the bot carry
 on. After upgrading, the guest image must match the server: Uggla downloads the new one, and a
 self-built image needs `./scripts/build-guest-image.sh` again.

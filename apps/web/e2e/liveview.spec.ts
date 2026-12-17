@@ -248,6 +248,77 @@ test.describe("The bot computer's desktop in Live View", () => {
     await expect(page.getByTestId("liveview-capture")).toHaveCount(0);
   });
 
+  test("full screen fills the window, clicks still land, and Escape leaves it", async ({
+    page,
+    browserName,
+  }) => {
+    await openLiveView(page);
+    const surface = page.getByTestId("liveview-surface");
+    const shot = surface.locator("img");
+    await expect(shot).toHaveAttribute("data-screen-source", "desktop");
+    const drawnHeight = (): Promise<number> =>
+      shot.evaluate((img: HTMLImageElement) => {
+        const r = img.getBoundingClientRect();
+        return (
+          img.naturalHeight * Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight)
+        );
+      });
+    const before = await drawnHeight();
+
+    await page.getByRole("button", { name: /take control/i }).click();
+    await expect(surface).toBeFocused();
+    await page.getByRole("button", { name: "Full screen" }).click();
+    await expect
+      .poll(() => page.evaluate(() => document.fullscreenElement?.getAttribute("data-testid")))
+      .toBe("liveview-stage");
+    const exit = page.getByRole("button", { name: "Exit full screen" });
+    await expect(exit).toBeVisible();
+    // The switch and the control bar stay on screen above the picture.
+    await expect(page.getByRole("group", { name: "Show" })).toBeVisible();
+    await expect(page.getByTestId("liveview-capture")).toBeVisible();
+    await expect.poll(drawnHeight).toBeGreaterThan(before);
+    await page.waitForTimeout(800);
+    await auditLiveView(page, browserName, "live view in full screen");
+
+    // A click in the middle of the bigger picture still lands in the middle of the desktop.
+    const box = await shot.boundingBox();
+    await page.mouse.click(
+      (box?.x ?? 0) + (box?.width ?? 0) / 2,
+      (box?.y ?? 0) + (box?.height ?? 0) / 2,
+    );
+    await expect
+      .poll(async () => {
+        const last = (await serverState(page)).recordedPointerEvents.at(-1);
+        return (
+          last !== undefined &&
+          last.button === 0 &&
+          Math.abs(last.x - 64) <= 1 &&
+          Math.abs(last.y - 40) <= 1
+        );
+      })
+      .toBe(true);
+
+    // Escape on the screen leaves full screen, so "Done, hand back" can be reached. Chromium
+    // passes that Escape to the page, which also moves to "Done, hand back". Firefox keeps it to
+    // leave full screen, so the keyboard stays with the bot computer and a second Escape hands
+    // it back. Neither sends Escape to the bot.
+    await surface.focus();
+    await page.keyboard.press("Escape");
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+    const done = page.getByRole("button", { name: "Done, hand back" });
+    const movedAtOnce = await expect(done)
+      .toBeFocused({ timeout: 1500 })
+      .then(() => true)
+      .catch(() => false);
+    if (!movedAtOnce) {
+      await expect(surface).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(done).toBeFocused();
+    }
+    expect((await serverState(page)).recordedKeyEvents.some((k) => k.key === "Escape")).toBe(false);
+    await expect(page.getByRole("button", { name: "Full screen" })).toBeVisible();
+  });
+
   test("fits a phone-sized screen", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 780 });
     await openLiveView(page);
