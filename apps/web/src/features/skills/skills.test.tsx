@@ -163,13 +163,12 @@ describe("skills", () => {
   it("shows that it is loading, then an error with a way to try again", async () => {
     const api = createApiClient();
     let fail: (reason: Error) => void = () => {};
-    vi.spyOn(api, "listSkills")
-      .mockReturnValueOnce(
-        new Promise((_, reject) => {
-          fail = reject;
-        }),
-      )
-      .mockResolvedValue([SKILL]);
+    const firstLoad = new Promise<never>((_, reject) => {
+      fail = reject;
+    });
+    // The view handles the failure; this only stops Vitest from also reporting it as unhandled.
+    firstLoad.catch(() => {});
+    vi.spyOn(api, "listSkills").mockReturnValueOnce(firstLoad).mockResolvedValue([SKILL]);
     vi.spyOn(api, "listBotSkills").mockResolvedValue([]);
     vi.spyOn(api, "listSkillProposals").mockResolvedValue([]);
     mount(api);
