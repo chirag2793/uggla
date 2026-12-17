@@ -145,18 +145,16 @@
   backdrop-filter: none;
 }
 
-/* Sign-in: the wallpaper, with the page as one pane of frosted glass floating on it and the
-   card as a second, thicker layer. Every line of text sits on glass, never on the wallpaper
-   itself, so its contrast holds over any wallpaper. */
+/* Sign-in: the same wallpaper as the app. The brand, the intro beside the card, the card and the
+   footer are each a pane of frosted glass on it; the card is the thicker one. Every line of text
+   sits on glass, never on the wallpaper itself, so its contrast holds over any wallpaper
+   (src/tokens/loginContrast.test.ts). */
 [data-theme^="glass"] .signin {
   background: var(--glass-scene) fixed;
   background-color: var(--glass-scene-solid);
 }
 
-[data-theme^="glass"] .signin__frame {
-  box-sizing: border-box;
-  min-height: calc(100dvh - 1.5rem);
-  margin: 0.75rem auto;
+[data-theme^="glass"] :is(.signin__brand, .signin__intro, .signin__footer, .signin__card) {
   border: 1px solid var(--glass-edge);
   background: var(--glass-pane);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
@@ -166,13 +164,48 @@
     var(--glass-shadow);
 }
 
-/* The card is already over the frame's frost, so it adds tint and an edge, not a second blur. */
+[data-theme^="glass"] .signin__brand {
+  justify-self: start;
+  padding: 0.375rem 1rem 0.375rem 0.5rem;
+  border-radius: 999px;
+}
+
+[data-theme^="glass"] :is(.signin__intro, .signin__footer) {
+  box-sizing: border-box;
+  border-radius: var(--lg-radius-lg);
+}
+
+[data-theme^="glass"] .signin__intro {
+  padding: clamp(1.25rem, 3vw, 2.5rem);
+}
+
+[data-theme^="glass"] .signin__footer {
+  padding: 0.75rem 1.25rem;
+}
+
 [data-theme^="glass"] .signin__card {
-  border-color: var(--glass-edge);
   background: var(--glass-pane-strong);
-  box-shadow:
-    inset 0 1px 0 var(--glass-edge),
-    var(--glass-shadow);
+}
+
+/* The approval example and the point tiles are solid chips inside the intro pane. */
+[data-theme^="glass"] :is(.signin__queue, .signin__point-icon) {
+  background: var(--login-field);
+}
+
+@media (min-width: 64rem) {
+  /* The intro and the brand line up with the page edge, as in the solid themes. */
+  [data-theme^="glass"] .signin__brand,
+  [data-theme^="glass"] .signin__intro {
+    margin-inline: var(--login-edge) 3rem;
+  }
+
+  [data-theme^="glass"] .signin__intro {
+    padding-inline: clamp(1.5rem, 3vw, 2.5rem);
+  }
+
+  [data-theme^="glass"] .signin__footer {
+    margin: 1.5rem var(--login-edge) 0;
+  }
 }
 
 /* Pages other than the chat: one pane under the whole page, so its headings, filters and empty
@@ -650,10 +683,6 @@
 
 [data-theme^="glass"] .tasks__item:hover {
   background-color: color-mix(in srgb, var(--glass-highlight) 12%, transparent);
-}
-
-[data-theme^="glass"] .signin__frame {
-  border-radius: var(--lg-radius-lg);
 }
 
 /* The live desktop stays solid. Repeated here so a later pane rule cannot frost it. */
