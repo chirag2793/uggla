@@ -9,8 +9,17 @@ import { App } from "../App";
 import { createApiClient, type FetchLike } from "../api/client";
 import type { ApprovalView, UiSession } from "../api/types";
 import { normalizeOrigin } from "../features/approvals/decision";
-import { through, worstContrast } from "../tokens/glassContrast";
-import { sceneFor, wallpaperCorners, WALLPAPERS, type Rgb } from "../tokens/wallpapers";
+import { ANY_PICTURE, through, worstContrast } from "../tokens/glassContrast";
+import {
+  CUSTOM_PANE_ALPHA,
+  DUSK,
+  hexToRgb,
+  mixRgb,
+  sceneFor,
+  wallpaperCorners,
+  WALLPAPERS,
+  type Rgb,
+} from "../tokens/wallpapers";
 
 const css = readFileSync(resolve(process.cwd(), "src/tokens/tokens.css"), "utf8");
 // The polish layer loads after tokens.css and overrides most colours, so the contrast check
@@ -112,10 +121,28 @@ describe("Uggla palette tokens (FR-011)", () => {
     const navActiveColour = `#${[1, 2, 3].map((i) => Number(navActive?.[i]).toString(16).padStart(2, "0")).join("")}`;
     const highlight = raw("--glass-highlight");
 
-    const failures = WALLPAPERS.flatMap((wallpaper) => {
-      const { scene, dusk } = sceneFor(wallpaper, tone);
-      const wall = wallpaperCorners(scene, dusk);
-      const onPane = (name: keyof typeof panes) => through(tint, panes[name], wall);
+    // Every built-in wallpaper at the theme's panes, and a picture of the person's own, which may
+    // hold any colour at all, at the panes the stylesheet gives it.
+    const walls = [
+      ...WALLPAPERS.map((wallpaper) => {
+        const { scene, dusk } = sceneFor(wallpaper, tone);
+        return { id: wallpaper.id, corners: wallpaperCorners(scene, dusk), panes };
+      }),
+      {
+        id: "your own picture",
+        corners:
+          tone === "dark"
+            ? ANY_PICTURE.map((c) => mixRgb(hexToRgb(DUSK.color), DUSK.alpha, c))
+            : [...ANY_PICTURE],
+        panes: {
+          "--glass-pane": CUSTOM_PANE_ALPHA[tone],
+          "--glass-pane-strong": (1 + CUSTOM_PANE_ALPHA[tone]) / 2,
+        },
+      },
+    ];
+    const failures = walls.flatMap((wallpaper) => {
+      const wall = wallpaper.corners;
+      const onPane = (name: keyof typeof panes) => through(tint, wallpaper.panes[name], wall);
       const nav = onPane("--glass-pane");
       const checks: Array<[string, string, Rgb[]]> = [
         ...(["--glass-pane", "--glass-pane-strong"] as const).flatMap((p) =>

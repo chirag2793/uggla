@@ -137,4 +137,61 @@ test.describe("Glass themes", () => {
       expect(onTop).toBe(true);
     });
   }
+
+  test("your own wallpaper stays in the browser, comes back after a reload, and goes on Remove", async ({
+    page,
+  }) => {
+    // A 1 by 1 PNG.
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    // Every request the page sends from here on: none may carry the picture.
+    const bodies: Buffer[] = [];
+    page.on("request", (request) => {
+      const body = request.postDataBuffer();
+      if (body !== null) {
+        bodies.push(body);
+      }
+    });
+    await page.addInitScript(() => {
+      window.localStorage.setItem("uggla.theme", "glass-light");
+    });
+    await openApp(page);
+    await page.goto("/settings");
+    const html = page.locator("html");
+
+    await page.getByTestId("settings-wallpaper-file").setInputFiles({
+      name: "logo.svg",
+      mimeType: "image/svg+xml",
+      buffer: Buffer.from("<svg/>"),
+    });
+    await expect(page.getByTestId("settings-wallpaper-problem")).toContainText("SVG");
+
+    await page
+      .getByTestId("settings-wallpaper-file")
+      .setInputFiles({ name: "me.png", mimeType: "image/png", buffer: png });
+    await expect(page.getByRole("radio", { name: "Your picture" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await expect(html).toHaveAttribute("data-wallpaper", "custom");
+
+    await page.reload();
+    await expect(html).toHaveAttribute("data-wallpaper", "custom");
+    await expect
+      .poll(() => html.evaluate((el) => el.style.getPropertyValue("--glass-custom-picture")))
+      .toMatch(/^url\("blob:/);
+    const scene = await page.locator("body").evaluate((el) => getComputedStyle(el).backgroundImage);
+    expect(scene).toContain("blob:");
+
+    await page.getByRole("button", { name: "Remove" }).click();
+    await expect(page.getByRole("radio", { name: "Your picture" })).toHaveCount(0);
+    await expect(html).not.toHaveAttribute("data-wallpaper", "custom");
+    await page.reload();
+    await expect(html).not.toHaveAttribute("data-wallpaper", "custom");
+
+    const marker = png.subarray(0, 8);
+    expect(bodies.filter((body) => body.includes(marker))).toEqual([]);
+  });
 });
