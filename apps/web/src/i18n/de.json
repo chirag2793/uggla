@@ -966,5 +966,7 @@
   "liveview.captureOff": "Sie haben die Steuerung. Klicken Sie auf den Bildschirm, um wieder darauf zu tippen.",
   "liveview.sendEscape": "Escape senden",
   "liveview.captureHelp": "Jede Taste geht an den Computer des Bots, auch Tab. Drücken Sie Escape, um ihn zu verlassen.",
-  "liveview.desktopFrameAlt": "Der ganze Desktop des Bot-Computers"
+  "liveview.desktopFrameAlt": "Der ganze Desktop des Bot-Computers",
+  "liveview.exitFullScreen": "Vollbild beenden",
+  "liveview.fullScreen": "Vollbild"
 }

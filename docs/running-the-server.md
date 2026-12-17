@@ -248,7 +248,9 @@ apps it can also check from files or the shell. It cannot yet look at the screen
 Once the desktop is running, **Live View** shows the whole desktop instead of the browser page. The
 **Desktop / Browser** switch above the screen chooses which one you watch; anyone watching may use it,
 with or without control. If you choose the desktop and none is running yet, Live View keeps showing
-the browser page and says so. The computer reads the screen straight from the X server into memory
+the browser page and says so. **Full screen**, beside the switch, fills your monitor with the screen,
+the switch and the control bar; Escape on the screen leaves it. Firefox keeps that Escape for itself,
+so there a second Escape gives the keyboard back. The computer reads the screen straight from the X server into memory
 and sends it as JPEG; nothing is saved. During **Take control**, clicks, keys and the mouse wheel go
 to whichever screen Live View shows. On the desktop they are applied with XTest over the local X socket: clicks are scaled to the
 1280x800 screen, right-click and modifiers (Ctrl, Shift, Alt) work, and every key still held is let

@@ -22,6 +22,10 @@ All notable changes to Uggla are listed here. The format follows
   computer and none to Uggla's own shortcuts; Escape gives the keyboard back and moves to
   **Done, hand back**, and **Send Escape** sends Escape itself. Keys still held are let go of at
   hand back, when Live View closes, when you switch views and when the lease ends.
+- **Full screen in Live View:** a **Full screen** button above the screen fills your monitor with
+  the bot's screen, with the Desktop / Browser switch and the control bar above it. Clicks still
+  land where you point. Escape on the screen leaves full screen; in Firefox a second Escape then
+  gives the keyboard back.
 - `UGGLA_SANDBOX_BROWSER_ON_DESKTOP=1` opens the bot's browser on the desktop so it shows in Live
   View beside other windows. Off by default; the browser stays headless unless you set it.
 

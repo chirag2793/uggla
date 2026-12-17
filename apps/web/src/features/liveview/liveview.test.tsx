@@ -738,6 +738,140 @@ describe("the desktop, the Desktop/Browser switch and taking control", () => {
   });
 });
 
+describe("full screen", () => {
+  // jsdom has no Fullscreen API: this stands in for the browser's.
+  let fullscreenElement: Element | null = null;
+  const requestFullscreen = vi.fn((element: Element) => {
+    fullscreenElement = element;
+    document.dispatchEvent(new Event("fullscreenchange"));
+    return Promise.resolve();
+  });
+  const exitFullscreen = vi.fn(() => {
+    fullscreenElement = null;
+    document.dispatchEvent(new Event("fullscreenchange"));
+    return Promise.resolve();
+  });
+
+  function supportFullScreen(): void {
+    Object.defineProperty(document, "fullscreenEnabled", { configurable: true, value: true });
+    Object.defineProperty(document, "fullscreenElement", {
+      configurable: true,
+      get: () => fullscreenElement,
+    });
+    Object.defineProperty(document, "exitFullscreen", {
+      configurable: true,
+      value: exitFullscreen,
+    });
+    Object.defineProperty(HTMLElement.prototype, "requestFullscreen", {
+      configurable: true,
+      value: function (this: Element) {
+        return requestFullscreen(this);
+      },
+    });
+  }
+
+  afterEach(() => {
+    fullscreenElement = null;
+    requestFullscreen.mockClear();
+    exitFullscreen.mockClear();
+    for (const name of ["fullscreenEnabled", "fullscreenElement", "exitFullscreen"]) {
+      Reflect.deleteProperty(document, name);
+    }
+    Reflect.deleteProperty(HTMLElement.prototype, "requestFullscreen");
+  });
+
+  function renderPanel(): ReturnType<typeof createHarness> {
+    const harness = createHarness();
+    render(
+      <UgglaAppProvider
+        apiClient={harness.api}
+        wsClient={harness.ws}
+        initialSession={TEST_SESSION}
+        initialPolicyLock={null}
+      >
+        <main id="main-content">
+          <LiveViewPanel
+            sandboxId="sbx-full"
+            streamAdapterFactory={({ callbacks }): LiveViewAdapter => ({
+              transport: "ws-png",
+              connect: () => {
+                callbacks.onConnectionChange("connected");
+              },
+              disconnect: () => {
+                callbacks.onConnectionChange("disconnected");
+              },
+              sendPointer: () => true,
+              sendKey: () => true,
+              sendShowScreen: () => true,
+              sendTerminalInput: () => true,
+            })}
+          />
+        </main>
+      </UgglaAppProvider>,
+    );
+    return harness;
+  }
+
+  it("offers no full-screen button where the browser cannot do it", () => {
+    renderPanel();
+    expect(screen.queryByRole("button", { name: "Full screen" })).not.toBeInTheDocument();
+  });
+
+  it("fills the monitor with the screen, its switch and control bar, and leaves again", async () => {
+    supportFullScreen();
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(screen.getByRole("button", { name: "Full screen" }));
+    const stage = screen.getByTestId("liveview-stage");
+    expect(requestFullscreen).toHaveBeenCalledTimes(1);
+    expect(requestFullscreen).toHaveBeenCalledWith(stage);
+    expect(stage).toContainElement(screen.getByTestId("liveview-surface"));
+    expect(stage).toContainElement(screen.getByRole("group", { name: "Show" }));
+
+    await user.click(screen.getByRole("button", { name: "Exit full screen" }));
+    expect(exitFullscreen).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Full screen" })).toBeInTheDocument();
+
+    // The browser can also leave full screen by itself (its own Escape or F11).
+    await user.click(screen.getByRole("button", { name: "Full screen" }));
+    act(() => {
+      fullscreenElement = null;
+      document.dispatchEvent(new Event("fullscreenchange"));
+    });
+    expect(screen.getByRole("button", { name: "Full screen" })).toBeInTheDocument();
+  });
+
+  it("in control, Escape leaves full screen so Done, hand back can be reached", async () => {
+    supportFullScreen();
+    const user = userEvent.setup();
+    const harness = renderPanel();
+    vi.spyOn(harness.api, "acquireLease").mockResolvedValue({
+      id: "lease-full",
+      org_id: "org-1",
+      sandbox_id: "sbx-full",
+      holder_subject: "user-owner-1",
+      acquired_at: "2026-01-10T10:00:00Z",
+      heartbeat_at: "2026-01-10T10:00:00Z",
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      released_at: null,
+      release_reason: null,
+    });
+
+    await user.click(screen.getByRole("button", { name: /take control/i }));
+    const surface = screen.getByTestId("liveview-surface");
+    await waitFor(() => {
+      expect(surface).toHaveFocus();
+    });
+    await user.click(screen.getByRole("button", { name: "Full screen" }));
+    surface.focus();
+    await user.keyboard("{Escape}");
+    expect(exitFullscreen).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Done, hand back" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Full screen" })).toBeInTheDocument();
+  });
+});
+
 describe("the default stream adapter", () => {
   it("asks for the chosen screen when it opens, and again on each choice", () => {
     const sockets: MockWebSocket[] = [];
