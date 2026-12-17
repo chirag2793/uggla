@@ -117,7 +117,8 @@ test.describe("Review screenshots", () => {
       }
       const url = new URL(route.request().url());
       const after = Number(url.searchParams.get("after_seq") ?? 0);
-      const limit = Number(url.searchParams.get("limit") ?? 200);
+      // The chat asks without a limit and gets the whole history, as the server sends it.
+      const limit = Number(url.searchParams.get("limit") ?? total);
       const messages = Array.from({ length: total }, (_, index) => ({
         id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
         seq: index + 1,
