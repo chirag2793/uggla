@@ -13,7 +13,8 @@ import { DEFAULT_WALLPAPER } from "../tokens/wallpapers";
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
 const JPEG = [0xff, 0xd8, 0xff, 0xe0, 0, 16];
 const WEBP = [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50];
-const SVG = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
+// The picture's content is what gives it away, so this is plain SVG with no script in it.
+const SVG = '<svg xmlns="http://www.w3.org/2000/svg"><circle cx="4" cy="4" r="4" /></svg>';
 
 function file(bytes: number[] | string, name: string, type: string): File {
   const body = typeof bytes === "string" ? bytes : new Uint8Array(bytes);
