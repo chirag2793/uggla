@@ -1,13 +1,5 @@
-/*
- * Runs before the first paint (a plain script in <head>, so it blocks until it has run), and puts
- * the stored theme and glass look on <html>. Without it the page would paint once with no theme,
- * then switch when the app starts. It is a file, not inline, because the CSP allows no inline
- * script.
- *
- * It mirrors resolveThemeChoice (src/tokens/themes.ts) and applyGlassLook
- * (src/state/glassLook.ts). src/__tests__/themeBoot.test.ts runs this file next to them and
- * checks they agree, so change them together.
- */
+// Sets the stored theme on <html> before the first paint. Served as is (not minified), so keep it
+// short; why it exists and what it must match: src/__tests__/themeBoot.test.ts.
 (function () {
   var root = document.documentElement;
   var THEMES = ["light", "dark", "high-contrast", "glass-light", "glass-dark"];
@@ -46,7 +38,6 @@
   } else if (choice === "system") {
     theme = systemTheme(false);
   } else {
-    // Nothing stored (or "auto"): glass that follows the system.
     theme = systemTheme(true);
   }
   root.setAttribute("data-theme", theme);

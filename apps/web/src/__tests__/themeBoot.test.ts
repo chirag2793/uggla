@@ -10,8 +10,12 @@ import {
 import { WALLPAPER_IDS } from "../tokens/wallpapers";
 
 /**
- * public/theme-boot.js puts the theme on <html> before the first paint. It cannot import the app's
- * modules, so it repeats their rules; these tests run it next to them and check they agree.
+ * public/theme-boot.js puts the stored theme and glass look on <html> before the first paint, so
+ * the page never paints once without a theme and then switches. It is a file loaded by a blocking
+ * <script> in <head>, not inline, because the CSP allows no inline script. Nothing stored (or
+ * "auto") means glass that follows the system. It cannot import the app's modules, so it repeats
+ * resolveThemeChoice (src/tokens/themes.ts) and applyGlassLook (src/state/glassLook.ts); these
+ * tests run it next to them and check they agree, so change them together.
  */
 const BOOT = readFileSync("public/theme-boot.js", "utf8");
 const INDEX = readFileSync("index.html", "utf8");
