@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openApp, resetE2eServer, runAxeAudit } from "./helpers.ts";
+import { openApp, openSidebar, resetE2eServer, runAxeAudit } from "./helpers.ts";
 
 /**
  * The glass themes have to meet the same axe bar as the rest of the app, and a keyboard user
@@ -68,6 +68,43 @@ test.describe("Glass themes", () => {
       await expect(dialog).toBeVisible();
       // Glassy's own width cap is lifted for Uggla's dialogs, so without one it fills the screen.
       await expect.poll(async () => (await dialog.boundingBox())?.width).toBeLessThanOrEqual(520);
+    });
+  }
+
+  for (const theme of ["glass-light", "glass-dark", "light"]) {
+    test(`${theme}: a dropdown inside a dialog opens above it and can be used`, async ({
+      page,
+    }) => {
+      await page.route("**/v1/models*", (route) =>
+        route.fulfill({
+          json: {
+            provider: "deepseek",
+            detected: true,
+            default_model: "deepseek-flash",
+            models: [{ id: "deepseek-flash" }, { id: "deepseek-pro" }],
+          },
+        }),
+      );
+      await page.addInitScript((name) => {
+        window.localStorage.setItem("uggla.theme", name);
+      }, theme);
+      await openApp(page);
+      await openSidebar(page);
+      await page.getByRole("button", { name: /create bot/i }).click();
+      const model = page.getByRole("dialog").getByRole("combobox", { name: /primary model/i });
+      await model.scrollIntoViewIfNeeded();
+      await model.click();
+      const option = page.getByRole("option", { name: "deepseek-pro" });
+      await expect(option).toBeVisible();
+      // The list is on top: the point under the option belongs to the list, not the overlay.
+      const onTop = await option.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return hit !== null && el.contains(hit);
+      });
+      expect(onTop).toBe(true);
+      await option.click();
+      await expect(model).toHaveText(/deepseek-pro/);
     });
   }
 

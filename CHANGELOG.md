@@ -36,6 +36,8 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Fixed
 
+- In the glass themes, a dropdown, menu or tooltip opened inside a window (such as **Primary
+  model** in **Create bot**) showed behind the window's dimmed backdrop and could not be used.
 - A model provider chosen in **Settings → Models** (a local OpenAI-compatible server, for one)
   now shows its models in **Create bot** and the chat straight away. Before, the old provider's
   list stayed for up to five minutes on the server and until a page reload in the app, and a
