@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { WALLPAPER_IDS } from "../src/tokens/wallpapers.ts";
 import { openApp, resetE2eServer, runAxeAudit } from "./helpers.ts";
 
 /**
@@ -302,5 +303,80 @@ test.describe("Glass themes", () => {
       expect(seen[0]).toEqual({ theme: "high-contrast", body: false });
       expect(seen.filter((entry) => entry.theme !== "high-contrast")).toEqual([]);
     });
+  });
+
+  /*
+   * The worst case for contrast: every wallpaper, in both glass themes, with Glass strength at its
+   * clearest end (the least glass between text and wallpaper, 1 in storage). Motion is reduced so
+   * axe reads resting colours, not an entrance fade.
+   */
+  for (const theme of THEMES) {
+    for (const wallpaper of WALLPAPER_IDS) {
+      test(`${theme} over ${wallpaper} at the clearest glass: chat and Settings pass axe`, async ({
+        page,
+      }) => {
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.addInitScript(
+          ([name, picture]) => {
+            window.localStorage.setItem("uggla.theme", name);
+            window.localStorage.setItem("uggla.wallpaper", picture);
+            window.localStorage.setItem("uggla.glass-strength", "1");
+          },
+          [theme, wallpaper] as const,
+        );
+        await openApp(page);
+        const html = page.locator("html");
+        await expect(page.getByRole("textbox", { name: /message input/i })).toBeVisible();
+        await expect(html).toHaveAttribute("data-theme", theme);
+        await expect(html).toHaveAttribute("data-wallpaper", wallpaper);
+        expect(await html.evaluate((el) => el.style.getPropertyValue("--glass-strength"))).toBe(
+          "1",
+        );
+        await page.evaluate(() => document.fonts.ready);
+        await runAxeAudit(page, `${theme} chat over ${wallpaper}`);
+
+        await page.goto("/settings");
+        await expect(page.getByRole("slider", { name: "Glass strength" })).toHaveValue("100");
+        await page.evaluate(() => document.fonts.ready);
+        await runAxeAudit(page, `${theme} settings over ${wallpaper}`);
+      });
+    }
+  }
+
+  test("Glass lens shows only where the browser can draw it, and reduced motion turns it off", async ({
+    page,
+    browserName,
+    isMobile,
+  }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem("uggla.theme", "glass-light");
+    });
+    await openApp(page);
+    await page.goto("/settings");
+    await expect(page.getByRole("switch", { name: "Glass menus" })).toBeVisible();
+    const toggle = page.getByRole("switch", { name: "Glass lens" });
+    if (browserName !== "chromium") {
+      // WebKit and Gecko drop an SVG filter in backdrop-filter, so the setting is not offered.
+      await expect(toggle).toHaveCount(0);
+      return;
+    }
+    await expect(toggle).not.toBeChecked();
+    const nav = page.getByTestId("app-nav");
+    await expect(nav).not.toHaveAttribute("data-glass-lens");
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    await expect
+      .poll(() => page.evaluate(() => window.localStorage.getItem("uggla.glass-lens")))
+      .toBe("on");
+    if (!isMobile) {
+      await expect(nav).toHaveAttribute("data-glass-lens", "active");
+      expect(await nav.evaluate((el) => getComputedStyle(el).backdropFilter)).toContain("url(");
+      await runAxeAudit(page, "settings with the glass lens");
+    }
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(toggle).toBeDisabled();
+    await expect(toggle).not.toBeChecked();
+    await expect(nav).not.toHaveAttribute("data-glass-lens");
   });
 });
