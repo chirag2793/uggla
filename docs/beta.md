@@ -117,9 +117,27 @@ install and never replaced. **Without that file the data cannot be read.**
 
 ## Looks and themes
 
-The theme button in the sidebar footer switches between **Light**, **Dark**, **High contrast**,
-**Glass light** and **Glass dark**; the choice is remembered in your browser. The glass themes blur
-the page behind panels.
+Uggla opens in glass: frosted panes over a bright wallpaper, **Glass dark** if your system is set
+to dark and **Glass light** otherwise, following the system as it changes. If your system asks for
+more contrast, **High contrast** is used instead. A theme you picked yourself is always kept, also
+from before glass became the default.
+
+The theme button in the sidebar footer switches between **Glass, follows system**, **Classic,
+follows system**, **Light**, **Dark**, **High contrast**, **Glass light** and **Glass dark**; the
+choice is remembered in your browser. In a glass theme, **Settings → Display & localization
+preferences** also has:
+
+- **Wallpaper:** five bright pictures and the soft gradient, or **Your picture** (PNG, JPEG or
+  WebP, up to 8 MB; SVG is refused). Your picture stays in this browser and is never sent to the
+  server; **Remove** goes back to a built-in wallpaper.
+- **Glass strength:** from frosted to clear. Text stays at 4.5:1 contrast or more at every setting,
+  over every wallpaper.
+- **Glass menus:** menus, dropdowns and pickers as glass, or solid.
+- **Glass lens** (Chrome, Edge and other Chromium browsers only; off by default): bends the
+  wallpaper along the edges of the side panel and dialogs. It uses more graphics power.
+
+The sign-in page uses the same wallpaper and glass. With **Reduce transparency** on in your system,
+every pane is solid; with **Reduce motion** or **Reduce transparency** on, the lens stays off.
 
 Buttons that show only an icon have a tooltip with their name; hover or focus one, and press
 Escape to close it.

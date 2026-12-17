@@ -28,8 +28,24 @@ All notable changes to Uggla are listed here. The format follows
   gives the keyboard back.
 - `UGGLA_SANDBOX_BROWSER_ON_DESKTOP=1` opens the bot's browser on the desktop so it shows in Live
   View beside other windows. Off by default; the browser stays headless unless you set it.
+- **Wallpapers for the glass themes:** five bright built-in wallpapers and the soft gradient, chosen
+  in **Settings → Display & localization preferences**. Text stays at 4.5:1 or more over every one.
+- **Your own wallpaper:** a PNG, JPEG or WebP picture up to 8 MB (SVG is refused). It is kept in
+  your browser only and never sent to the server; **Remove** goes back to a built-in wallpaper.
+- **Glass strength**, from frosted to clear, with a clearest setting that still keeps text at
+  4.5:1 over the brightest wallpaper, and a **Glass menus** switch for menus, dropdowns and
+  pickers. With reduced transparency on in your system, everything stays solid.
+- **Glass lens**, off by default: bends the wallpaper along the edges of the side panel and
+  dialogs. Chromium browsers only; off with reduced motion or reduced transparency.
+- **Glass sign-in page:** the sign-in page uses the same wallpaper, with its card and panels as
+  glass panes.
 
 ### Changed
+
+- **Glass is now the default look.** If you never picked a theme, Uggla opens in Glass light, or
+  Glass dark when your system is set to dark, after you upgrade. High contrast in your system still
+  wins, and a theme you picked yourself is kept. The old "System" theme is now called **Classic,
+  follows system**.
 
 - The bot computer image and the server must be the same version: an older guest image is refused
   with an error that says to rebuild it (`./scripts/build-guest-image.sh`).
