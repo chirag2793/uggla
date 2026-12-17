@@ -1,5 +1,14 @@
 import { ComputerCard } from "./ComputerCard";
-import { livePhase, type LivePhase } from "./liveState";
+import { controlState, livePhase, screenChoice, type LivePhase } from "./liveState";
+import {
+  decodeScreenFrame,
+  fitContain,
+  onPicture,
+  toScreenPoint,
+  wheelPixels,
+  type ScreenFrame,
+  type ScreenSource,
+} from "./screenFrame";
 import { terminalSpans } from "./terminalText";
 import * as React from "react";
 import { Activity, Hand, LoaderCircle, MonitorOff, Moon } from "lucide-react";
@@ -25,7 +34,8 @@ import { useUgglaApp } from "../../state/sessionStore";
 export type LiveViewTransportKind = "ws-png" | "novnc" | "webrtc";
 
 export interface LiveViewAdapterCallbacks {
-  readonly onPngFrame: (pngBytes: Uint8Array) => void;
+  /** A screen frame, labelled with what it shows: the browser page or the whole desktop. */
+  readonly onScreenFrame: (frame: ScreenFrame) => void;
   readonly onStatusLine?: (text: string) => void;
   readonly onTerminalOutput: (sessionId: string, text: string) => void;
   readonly onConnectionChange: (state: "connecting" | "connected" | "disconnected") => void;
@@ -39,6 +49,8 @@ export interface LiveViewAdapter {
   sendPointer(x: number, y: number, button: number): boolean;
   sendKey(key: string, pressed: boolean): boolean;
   sendScroll?(dx: number, dy: number): boolean;
+  /** Which screen to watch: the desktop, the browser page, or `null` for the server's pick. */
+  sendShowScreen?(source: ScreenSource | null): boolean;
   sendTerminalInput(sessionId: string, data: number[]): boolean;
   attachExternalSurface?(container: HTMLElement): () => void;
 }
@@ -50,6 +62,8 @@ export interface LiveViewStreamAdapterOptions {
   readonly webSocketFactory?: WebSocketFactory;
   /** Rendered beside the chat: use a subordinate heading. */
   readonly embedded?: boolean;
+  /** The screen the person chose earlier, asked for again when the socket opens. */
+  readonly screen?: ScreenSource | null;
 }
 
 export type LiveViewStreamAdapterFactory = (
@@ -114,13 +128,6 @@ function parseStreamServerMessage(raw: unknown): StreamServerMessage | null {
   switch (parsed["type"]) {
     case "pong":
       return { type: "pong" };
-    case "screen_png": {
-      const png = parsed["png"];
-      if (!Array.isArray(png) || !png.every((n) => typeof n === "number")) {
-        return null;
-      }
-      return { type: "screen_png", png };
-    }
     case "status_line": {
       const text = parsed["text"];
       if (typeof text !== "string") {
@@ -152,17 +159,17 @@ function parseStreamServerMessage(raw: unknown): StreamServerMessage | null {
   }
 }
 
-function bytesToDataUrl(bytes: Uint8Array): string {
+function bytesToDataUrl(bytes: Uint8Array, mimeType: string): string {
   if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
-    return URL.createObjectURL(new Blob([copy], { type: "image/png" }));
+    return URL.createObjectURL(new Blob([copy], { type: mimeType }));
   }
   let binary = "";
   for (let i = 0; i < bytes.length; i += 1) {
     binary += String.fromCharCode(bytes[i] ?? 0);
   }
-  return `data:image/png;base64,${btoa(binary)}`;
+  return `data:${mimeType};base64,${btoa(binary)}`;
 }
 
 function extractContestedHolder(errorMessage: string): string {
@@ -182,6 +189,7 @@ export function createDefaultLiveViewAdapter({
   transport,
   callbacks,
   webSocketFactory,
+  screen = null,
 }: LiveViewStreamAdapterOptions): LiveViewAdapter {
   const factory: WebSocketFactory =
     webSocketFactory ?? ((url: string) => new WebSocket(url) as unknown as WebSocketLike);
@@ -189,6 +197,7 @@ export function createDefaultLiveViewAdapter({
 
   let streamSocket: WebSocketLike | null = null;
   let terminalSocket: WebSocketLike | null = null;
+  let wantedScreen: ScreenSource | null = screen;
 
   const sendOnSocket = (sock: WebSocketLike | null, msg: StreamClientMessage): boolean => {
     if (!sock || sock.readyState !== WS_READY_STATE_OPEN) {
@@ -203,6 +212,18 @@ export function createDefaultLiveViewAdapter({
   };
 
   const handleServerData = (raw: unknown): void => {
+    // Screen frames are binary; everything else is JSON text.
+    if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw)) {
+      const frame = decodeScreenFrame(raw);
+      if (frame) {
+        callbacks.onScreenFrame(frame);
+      }
+      return;
+    }
+    if (typeof Blob !== "undefined" && raw instanceof Blob) {
+      void raw.arrayBuffer().then(handleServerData);
+      return;
+    }
     const msg = parseStreamServerMessage(raw);
     if (!msg) {
       if (typeof raw === "string") {
@@ -211,9 +232,6 @@ export function createDefaultLiveViewAdapter({
       return;
     }
     switch (msg.type) {
-      case "screen_png":
-        callbacks.onPngFrame(Uint8Array.from(msg.png));
-        break;
       case "status_line":
         callbacks.onStatusLine?.(msg.text);
         break;
@@ -237,9 +255,13 @@ export function createDefaultLiveViewAdapter({
       const terminalUrl = resolveWsEndpoint(`/v1/sandboxes/${encodedId}/terminal`);
 
       const sSock = factory(streamUrl);
+      sSock.binaryType = "arraybuffer";
       streamSocket = sSock;
       sSock.onopen = () => {
         if (streamSocket === sSock) {
+          if (wantedScreen !== null) {
+            sendOnSocket(sSock, { type: "show_screen", source: wantedScreen });
+          }
           callbacks.onConnectionChange("connected");
         }
       };
@@ -300,6 +322,10 @@ export function createDefaultLiveViewAdapter({
     sendScroll(dx: number, dy: number): boolean {
       return sendOnSocket(streamSocket, { type: "scroll", dx, dy });
     },
+    sendShowScreen(source: ScreenSource | null): boolean {
+      wantedScreen = source;
+      return sendOnSocket(streamSocket, { type: "show_screen", source });
+    },
     sendTerminalInput(sessionId: string, data: number[]): boolean {
       if (sendOnSocket(terminalSocket, { type: "terminal_input", session_id: sessionId, data })) {
         return true;
@@ -342,11 +368,27 @@ export function LiveViewPanel({
   const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
 
   const [frameSrc, setFrameSrc] = React.useState<string | null>(null);
+  const [screenSource, setScreenSource] = React.useState<ScreenSource | null>(null);
   // The computer sends a one-pixel placeholder until a browser page is open; that is not a
   // picture of anything.
   const [frameBlank, setFrameBlank] = React.useState(false);
   const previousObjectUrlRef = React.useRef<string | null>(null);
   const externalSurfaceRef = React.useRef<HTMLDivElement | null>(null);
+  // The remote screen element, kept in state so key capture attaches when the Screen tab mounts.
+  const [surfaceEl, setSurfaceEl] = React.useState<HTMLDivElement | null>(null);
+  const setSurface = React.useCallback((el: HTMLDivElement | null) => {
+    externalSurfaceRef.current = el;
+    setSurfaceEl(el);
+  }, []);
+  const [surfaceFocused, setSurfaceFocused] = React.useState(false);
+  // Keys pressed on the remote screen and not yet let go, so leaving it never leaves one held.
+  const heldKeysRef = React.useRef<Set<string>>(new Set());
+  const handBackRef = React.useRef<HTMLButtonElement | null>(null);
+  // The screen the person chose with the Desktop/Browser switch; null until they choose.
+  const [wantedScreen, setWantedScreen] = React.useState<ScreenSource | null>(null);
+  const wantedScreenRef = React.useRef<ScreenSource | null>(null);
+  wantedScreenRef.current = wantedScreen;
+  const screenImageRef = React.useRef<HTMLImageElement | null>(null);
   const adapterRef = React.useRef<LiveViewAdapter | null>(null);
 
   const [terminalBuffer, setTerminalBuffer] = React.useState<string>("");
@@ -456,8 +498,9 @@ export function LiveViewPanel({
   // Connect LiveView + Terminal adapter
   React.useEffect(() => {
     const callbacks: LiveViewAdapterCallbacks = {
-      onPngFrame(pngBytes: Uint8Array) {
-        const nextUrl = bytesToDataUrl(pngBytes);
+      onScreenFrame(frame: ScreenFrame) {
+        const nextUrl = bytesToDataUrl(frame.image, frame.mimeType);
+        setScreenSource(frame.source);
         if (
           previousObjectUrlRef.current &&
           previousObjectUrlRef.current.startsWith("blob:") &&
@@ -493,12 +536,14 @@ export function LiveViewPanel({
           sandboxId,
           transport,
           callbacks,
+          screen: wantedScreenRef.current,
           ...(webSocketFactory ? { webSocketFactory } : {}),
         })
       : createDefaultLiveViewAdapter({
           sandboxId,
           transport,
           callbacks,
+          screen: wantedScreenRef.current,
           ...(webSocketFactory ? { webSocketFactory } : {}),
         });
 
@@ -581,17 +626,47 @@ export function LiveViewPanel({
     if (!hasActiveLeaseRef.current) {
       return;
     }
+    // Scale the click from the picture as shown to the remote screen's own pixels, so it lands
+    // where the person pointed however small Live View draws the screen.
+    const img = screenImageRef.current;
+    if (img && img.naturalWidth > 1) {
+      // The picture keeps its shape inside its box, so bars may sit beside it: clicks there are
+      // not on the remote screen.
+      const drawn = fitContain(img.getBoundingClientRect(), img.naturalWidth, img.naturalHeight);
+      if (!onPicture(event.clientX, event.clientY, drawn)) {
+        return;
+      }
+      const point = toScreenPoint(
+        event.clientX,
+        event.clientY,
+        drawn,
+        img.naturalWidth,
+        img.naturalHeight,
+      );
+      if (point) {
+        adapterRef.current?.sendPointer(point.x, point.y, event.button);
+        return;
+      }
+    }
     const rect = event.currentTarget.getBoundingClientRect();
     const x = Math.max(0, Math.round(event.clientX - rect.left));
     const y = Math.max(0, Math.round(event.clientY - rect.top));
     adapterRef.current?.sendPointer(x, y, event.button);
   };
 
+  const handleCanvasContextMenu = (event: React.MouseEvent<HTMLDivElement>): void => {
+    // A right-click is sent to the remote screen; the local menu would cover it.
+    if (hasActiveLeaseRef.current) {
+      event.preventDefault();
+    }
+  };
+
   const handleCanvasWheel = (event: React.WheelEvent<HTMLDivElement>): void => {
     if (!hasActiveLeaseRef.current) {
       return;
     }
-    adapterRef.current?.sendScroll?.(Math.round(event.deltaX), Math.round(event.deltaY));
+    const { dx, dy } = wheelPixels(event.deltaX, event.deltaY, event.deltaMode);
+    adapterRef.current?.sendScroll?.(dx, dy);
   };
 
   const handleResolveHelp = async (): Promise<void> => {
@@ -632,18 +707,83 @@ export function LiveViewPanel({
     }
   };
 
-  const handleCanvasKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
-    if (!hasActiveLeaseRef.current) {
+  const releaseHeldKeys = React.useCallback((): void => {
+    const held = heldKeysRef.current;
+    for (const key of Array.from(held).reverse()) {
+      adapterRef.current?.sendKey(key, false);
+    }
+    held.clear();
+  }, []);
+
+  // While in control, keys typed on the remote screen go to the bot computer and nowhere else:
+  // not to this page's shortcuts (the command palette, tab lists), and not to the browser's own
+  // Tab or Backspace. Listening on the element itself and stopping the event there keeps it from
+  // ever reaching React's root or the window. Escape is the one key kept: it hands the keyboard
+  // back to the page and moves focus to "Done, hand back".
+  React.useEffect(() => {
+    if (!surfaceEl || !hasActiveLease) {
       return;
     }
-    adapterRef.current?.sendKey(event.key, true);
+    const onKeyDown = (event: KeyboardEvent): void => {
+      event.stopPropagation();
+      if (!hasActiveLeaseRef.current) {
+        return;
+      }
+      event.preventDefault();
+      if (event.key === "Escape") {
+        handBackRef.current?.focus();
+        return;
+      }
+      heldKeysRef.current.add(event.key);
+      adapterRef.current?.sendKey(event.key, true);
+    };
+    const onKeyUp = (event: KeyboardEvent): void => {
+      event.stopPropagation();
+      if (!hasActiveLeaseRef.current || event.key === "Escape") {
+        return;
+      }
+      event.preventDefault();
+      heldKeysRef.current.delete(event.key);
+      adapterRef.current?.sendKey(event.key, false);
+    };
+    surfaceEl.addEventListener("keydown", onKeyDown);
+    surfaceEl.addEventListener("keyup", onKeyUp);
+    return () => {
+      surfaceEl.removeEventListener("keydown", onKeyDown);
+      surfaceEl.removeEventListener("keyup", onKeyUp);
+    };
+  }, [surfaceEl, hasActiveLease]);
+
+  // Taking control puts the keyboard on the remote screen straight away.
+  React.useEffect(() => {
+    if (hasActiveLease) {
+      surfaceEl?.focus();
+    } else {
+      heldKeysRef.current.clear();
+    }
+    // Only when control starts, or the screen appears while in control.
+  }, [hasActiveLease, surfaceEl]);
+
+  const keyboardState = controlState({ hasLease: hasActiveLease, screenFocused: surfaceFocused });
+  const choice = screenChoice(wantedScreen, screenSource);
+
+  const handleChooseScreen = (source: ScreenSource): void => {
+    if (source === choice.selected && wantedScreen !== null) {
+      return;
+    }
+    releaseHeldKeys();
+    setWantedScreen(source);
+    // Until the next frame says otherwise, nothing is known to be on view.
+    setScreenSource(null);
+    adapterRef.current?.sendShowScreen?.(source);
   };
 
-  const handleCanvasKeyUp = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+  const handleSendEscape = (): void => {
     if (!hasActiveLeaseRef.current) {
       return;
     }
-    adapterRef.current?.sendKey(event.key, false);
+    adapterRef.current?.sendKey("Escape", true);
+    adapterRef.current?.sendKey("Escape", false);
   };
 
   const terminalShown = React.useMemo(() => terminalSpans(terminalBuffer), [terminalBuffer]);
@@ -773,12 +913,13 @@ export function LiveViewPanel({
           </span>
           {hasActiveLease ? (
             <Button
+              ref={handBackRef}
               variant="secondary"
               size="sm"
               disabled={isLeasePending}
               onClick={() => void handleHandBack()}
             >
-              <FormattedMessage id="liveview.handBackShort" defaultMessage="Hand back" />
+              <FormattedMessage id="liveview.doneHandBack" defaultMessage="Done, hand back" />
             </Button>
           ) : (
             <Button
@@ -801,12 +942,13 @@ export function LiveViewPanel({
           actions={
             hasActiveLease ? (
               <Button
+                ref={handBackRef}
                 variant="secondary"
                 size="sm"
                 disabled={isLeasePending}
                 onClick={() => void handleHandBack()}
               >
-                <FormattedMessage id="liveview.handBackShort" defaultMessage="Hand back" />
+                <FormattedMessage id="liveview.doneHandBack" defaultMessage="Done, hand back" />
               </Button>
             ) : (
               <Button
@@ -918,38 +1060,110 @@ export function LiveViewPanel({
                     )
               }
             >
+              <div className="liveview__screen-tools">
+                <div
+                  className="liveview__switch"
+                  role="group"
+                  aria-labelledby="liveview-switch-label"
+                >
+                  <span id="liveview-switch-label" className="liveview__switch-label">
+                    <FormattedMessage id="liveview.showLabel" defaultMessage="Show" />
+                  </span>
+                  <button
+                    type="button"
+                    className="chip"
+                    aria-pressed={choice.selected === "desktop"}
+                    onClick={() => {
+                      handleChooseScreen("desktop");
+                    }}
+                  >
+                    <FormattedMessage id="liveview.showDesktop" defaultMessage="Desktop" />
+                  </button>
+                  <button
+                    type="button"
+                    className="chip"
+                    aria-pressed={choice.selected === "browser"}
+                    onClick={() => {
+                      handleChooseScreen("browser");
+                    }}
+                  >
+                    <FormattedMessage id="liveview.showBrowser" defaultMessage="Browser" />
+                  </button>
+                </div>
+                {choice.desktopMissing ? (
+                  <p className="liveview__switch-note" data-testid="liveview-source">
+                    <FormattedMessage
+                      id="liveview.desktopNotRunning"
+                      defaultMessage="No desktop is running yet, so this shows the browser page."
+                    />
+                  </p>
+                ) : null}
+              </div>
+
+              {keyboardState !== "view-only" ? (
+                <div
+                  className="liveview__capture"
+                  data-state={keyboardState}
+                  data-testid="liveview-capture"
+                  aria-live="polite"
+                >
+                  <span className="liveview__capture-text">
+                    <Hand size={15} aria-hidden="true" />
+                    {keyboardState === "in-control" ? (
+                      <FormattedMessage
+                        id="liveview.captureOn"
+                        defaultMessage="You have control. Keys and clicks go to the bot's computer. Press Escape to release the keyboard."
+                      />
+                    ) : (
+                      <FormattedMessage
+                        id="liveview.captureOff"
+                        defaultMessage="You have control. Click the screen to type into it again."
+                      />
+                    )}
+                  </span>
+                  <Button variant="secondary" size="sm" onClick={handleSendEscape}>
+                    <FormattedMessage id="liveview.sendEscape" defaultMessage="Send Escape" />
+                  </Button>
+                </div>
+              ) : null}
+
               {/* The lint rule does not count "application" as interactive; a remote screen is. */}
               {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
               <div
-                ref={externalSurfaceRef}
+                ref={setSurface}
+                className="liveview__surface"
                 data-testid="liveview-surface"
+                data-control={hasActiveLease ? "on" : "off"}
                 // A remote screen takes keys and clicks itself; it is not a button.
                 role="application"
                 aria-label={intl.formatMessage({
                   id: "liveview.surfaceAriaLabel",
                   defaultMessage: "Sandbox live screen",
                 })}
+                aria-describedby={hasActiveLease ? "liveview-capture-help" : undefined}
                 aria-disabled={!hasActiveLease}
                 // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
                 tabIndex={hasActiveLease ? 0 : -1}
                 onMouseDown={handleCanvasMouseDown}
+                onContextMenu={handleCanvasContextMenu}
                 onWheel={handleCanvasWheel}
-                onKeyDown={handleCanvasKeyDown}
-                onKeyUp={handleCanvasKeyUp}
-                style={{
-                  minHeight: embedded ? "11rem" : "20rem",
-                  borderRadius: "var(--radius-md)",
-                  border: hasActiveLease
-                    ? "2px solid var(--status-control-border)"
-                    : "1px solid var(--border-subtle)",
-                  backgroundColor: "var(--bg-canvas)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  overflow: "hidden",
-                  cursor: hasActiveLease ? "crosshair" : "not-allowed",
+                onFocus={() => {
+                  setSurfaceFocused(true);
                 }}
+                onBlur={() => {
+                  setSurfaceFocused(false);
+                  releaseHeldKeys();
+                }}
+                style={{ minHeight: embedded ? "11rem" : "20rem" }}
               >
+                {hasActiveLease ? (
+                  <span id="liveview-capture-help" className="sr-only">
+                    <FormattedMessage
+                      id="liveview.captureHelp"
+                      defaultMessage="Every key goes to the bot's computer, Tab included. Press Escape to leave."
+                    />
+                  </span>
+                ) : null}
                 {frameSrc && frameBlank ? (
                   <p style={{ color: "var(--text-secondary)", margin: "var(--space-4)" }}>
                     <FormattedMessage
@@ -960,19 +1174,26 @@ export function LiveViewPanel({
                 ) : null}
                 {frameSrc ? (
                   <img
+                    ref={screenImageRef}
+                    className="liveview__screen-img"
+                    data-screen-source={screenSource ?? undefined}
                     src={frameSrc}
+                    draggable={false}
                     onLoad={(e) => {
                       setFrameBlank(e.currentTarget.naturalWidth <= 1);
                     }}
-                    alt={intl.formatMessage({
-                      id: "liveview.screenFrameAlt",
-                      defaultMessage: "Live sandbox display frame",
-                    })}
-                    style={{
-                      maxWidth: "100%",
-                      height: "auto",
-                      display: frameBlank ? "none" : "block",
-                    }}
+                    alt={
+                      screenSource === "desktop"
+                        ? intl.formatMessage({
+                            id: "liveview.desktopFrameAlt",
+                            defaultMessage: "The bot computer's whole desktop",
+                          })
+                        : intl.formatMessage({
+                            id: "liveview.screenFrameAlt",
+                            defaultMessage: "Live sandbox display frame",
+                          })
+                    }
+                    style={{ display: frameBlank ? "none" : "block" }}
                   />
                 ) : (
                   <LiveEmptyState

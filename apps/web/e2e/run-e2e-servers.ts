@@ -4,6 +4,7 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Duplex } from "node:stream";
+import { crc32, deflateSync } from "node:zlib";
 import { WebSocketServer, type WebSocket } from "ws";
 import type {
   AcquireLeaseReq,
@@ -80,13 +81,6 @@ const DEFAULT_SECRET_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const DEFAULT_CONNECTOR_VERIFIED_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const DEFAULT_CONNECTOR_UNVERIFIED_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 
-// Valid 1x1 PNG image bytes for sandbox live-view stream frames.
-const SAMPLE_PNG_BYTES: readonly number[] = [
-  137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0,
-  0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 96, 160, 29, 0, 0, 0, 132, 0, 1,
-  11, 210, 65, 22, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
-];
-
 interface CspConfigFile {
   readonly profiles: {
     readonly web: Readonly<Record<string, readonly string[]>>;
@@ -146,6 +140,8 @@ interface SandboxWsClient {
   readonly sandboxId: string;
   readonly subjectId: string;
   readonly kind: "stream" | "terminal";
+  /** The screen this viewer chose, or null to let the server pick (the desktop when running). */
+  wanted: "desktop" | "browser" | null;
 }
 
 interface ServerState {
@@ -179,6 +175,10 @@ interface ServerState {
   policyLock: PolicyLockState;
   recordedTerminalInputs: Array<{ sandboxId: string; subjectId: string; text: string }>;
   recordedPointerEvents: Array<{ sandboxId: string; x: number; y: number; button: number }>;
+  recordedKeyEvents: Array<{ sandboxId: string; key: string; pressed: boolean }>;
+  recordedScreenChoices: Array<{ sandboxId: string; source: "desktop" | "browser" | null }>;
+  /** Whether the bot computer has a desktop running; when not, it shows only the browser page. */
+  desktopRunning: boolean;
 }
 
 function nowIso(offsetMs = 0): string {
@@ -441,6 +441,9 @@ function createInitialState(overrides?: {
     },
     recordedTerminalInputs: [],
     recordedPointerEvents: [],
+    recordedKeyEvents: [],
+    recordedScreenChoices: [],
+    desktopRunning: true,
   };
 }
 
@@ -1306,6 +1309,18 @@ async function handleApiRequest(
       return true;
     }
 
+    if (method === "POST" && pathname === "/test/desktop") {
+      const body = await readJsonBody<{ running?: boolean }>(req);
+      state.desktopRunning = body?.running !== false;
+      for (const client of sandboxWsClients) {
+        if (client.kind === "stream") {
+          sendCurrentScreen(client);
+        }
+      }
+      sendJson(res, 200, { ok: true, running: state.desktopRunning });
+      return true;
+    }
+
     if (method === "POST" && pathname === "/test/set-policy-lock") {
       const body = await readJsonBody<Partial<PolicyLockState>>(req);
       state.policyLock = {
@@ -1322,6 +1337,8 @@ async function handleApiRequest(
         activeSessionCount: state.sessions.size,
         recordedTerminalInputs: state.recordedTerminalInputs,
         recordedPointerEvents: state.recordedPointerEvents,
+        recordedKeyEvents: state.recordedKeyEvents,
+        recordedScreenChoices: state.recordedScreenChoices,
         leases: Array.from(state.leases.values()),
         runs: Array.from(state.runs.values()),
         policyLock: state.policyLock,
@@ -2304,6 +2321,63 @@ async function handleApiRequest(
   return true;
 }
 
+/** A plain one-colour PNG, so Live View has a real picture of a known size to fit and click on. */
+function solidPng(width: number, height: number, rgb: readonly [number, number, number]): Buffer {
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // truecolour
+  const row = Buffer.alloc(1 + width * 3);
+  for (let x = 0; x < width; x += 1) {
+    row[1 + x * 3] = rgb[0];
+    row[2 + x * 3] = rgb[1];
+    row[3 + x * 3] = rgb[2];
+  }
+  const raw = Buffer.concat(Array.from({ length: height }, () => row));
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+// The desktop at the guest's own shape (1280x800 scaled down 10x), and a browser page.
+const DESKTOP_PNG = solidPng(128, 80, [32, 74, 135]);
+const BROWSER_PAGE_PNG = solidPng(120, 90, [240, 240, 240]);
+
+/** One binary Live View frame: "USF1", source, format (0 PNG), width, height, image. */
+function sendScreenFrame(ws: WebSocket, source: "desktop" | "browser", png: Buffer): void {
+  if (ws.readyState !== 1) {
+    return;
+  }
+  const header = Buffer.alloc(10);
+  header.write("USF1", 0, "ascii");
+  header[4] = source === "desktop" ? 1 : 0;
+  header[5] = 0;
+  header.writeUInt16BE(png.readUInt32BE(16), 6);
+  header.writeUInt16BE(png.readUInt32BE(20), 8);
+  ws.send(Buffer.concat([header, png]));
+}
+
+/** What this viewer sees: like the real server, the desktop when one runs unless they chose. */
+function sendCurrentScreen(client: SandboxWsClient): void {
+  if (client.wanted !== "browser" && state.desktopRunning) {
+    sendScreenFrame(client.ws, "desktop", DESKTOP_PNG);
+  } else {
+    sendScreenFrame(client.ws, "browser", BROWSER_PAGE_PNG);
+  }
+}
+
 function sendStreamMessage(ws: WebSocket, msg: StreamServerMessage): void {
   if (ws.readyState === 1) {
     ws.send(JSON.stringify(msg));
@@ -2420,11 +2494,11 @@ async function startServer(): Promise<void> {
       const sandboxId = decodeURIComponent(sandboxMatch[1] ?? "");
       const kind = sandboxMatch[2] as "stream" | "terminal";
       wss.handleUpgrade(req, socket, head, (ws) => {
-        const client: SandboxWsClient = { ws, sandboxId, subjectId, kind };
+        const client: SandboxWsClient = { ws, sandboxId, subjectId, kind, wanted: null };
         sandboxWsClients.add(client);
 
         if (kind === "stream") {
-          sendStreamMessage(ws, { type: "screen_png", png: [...SAMPLE_PNG_BYTES] });
+          sendCurrentScreen(client);
         } else {
           const welcome = Array.from(Buffer.from("uggla-sandbox$ ready\r\n", "utf8"));
           sendStreamMessage(ws, {
@@ -2458,6 +2532,13 @@ async function startServer(): Promise<void> {
             ws.close(1000, "client_close");
             return;
           }
+          // Choosing what to watch is not input: allowed without control.
+          if (msg.type === "show_screen") {
+            client.wanted = msg.source;
+            state.recordedScreenChoices.push({ sandboxId, source: msg.source });
+            sendCurrentScreen(client);
+            return;
+          }
 
           // Lease-gated input check: pointer, key, terminal_input require active lease held by this subject.
           const activeLease = getActiveLease(sandboxId);
@@ -2476,7 +2557,9 @@ async function startServer(): Promise<void> {
               y: msg.y,
               button: msg.button,
             });
-            sendStreamMessage(ws, { type: "screen_png", png: [...SAMPLE_PNG_BYTES] });
+            sendCurrentScreen(client);
+          } else if (msg.type === "key") {
+            state.recordedKeyEvents.push({ sandboxId, key: msg.key, pressed: msg.pressed });
           } else if (msg.type === "terminal_input") {
             const decoded = Buffer.from(msg.data).toString("utf8");
             state.recordedTerminalInputs.push({

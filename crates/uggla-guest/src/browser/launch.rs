@@ -3,14 +3,37 @@ pub struct ChromiumLaunchConfig {
     pub proxy_url: String,
     pub profile_dir: String,
     pub devtools_port: u16,
+    /// `true` shows the browser on the computer's desktop (`DISPLAY=:99`) instead of running it
+    /// headless. Everything else, the process sandbox and the proxy included, is the same.
+    pub on_desktop: bool,
 }
+
+/// Flags that differ when the browser is shown on the desktop. It fills the screen with no
+/// address bar or tabs (kiosk), so the page is the same 1280x800 the headless browser renders,
+/// and it keeps rendering when another window covers it, so the bot's tools never stall on a
+/// page Chromium decided nobody can see.
+const ON_DESKTOP_ARGS: &[&str] = &[
+    "--ozone-platform=x11",
+    "--kiosk",
+    "--window-position=0,0",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+    "--disable-background-timer-throttling",
+    // There is no keyring on the desktop. Saying so keeps Chromium from waiting on one and
+    // keeps the profile readable in both modes.
+    "--password-store=basic",
+];
 
 /// Builds Chromium CLI flags with the Chromium process sandbox strictly ENABLED
 /// (FR-001: `--no-sandbox` is forbidden).
 #[must_use]
 pub fn build_chromium_args(cfg: &ChromiumLaunchConfig) -> Vec<String> {
-    vec![
-        "--headless=new".into(),
+    let mut args: Vec<String> = if cfg.on_desktop {
+        ON_DESKTOP_ARGS.iter().map(|a| (*a).to_string()).collect()
+    } else {
+        vec!["--headless=new".into()]
+    };
+    args.extend([
         "--disable-gpu".into(),
         "--disable-dev-shm-usage".into(),
         "--no-first-run".into(),
@@ -36,7 +59,8 @@ pub fn build_chromium_args(cfg: &ChromiumLaunchConfig) -> Vec<String> {
         format!("--user-data-dir={}", cfg.profile_dir),
         format!("--remote-debugging-port={}", cfg.devtools_port),
         "about:blank".into(),
-    ]
+    ]);
+    args
 }
 
 /// A browser the user can see, on their own machine: a dedicated profile, no proxy.
@@ -91,6 +115,64 @@ fn window_label(name: &str) -> String {
         .collect::<String>()
         .trim()
         .to_string()
+}
+
+#[cfg(test)]
+mod guest_tests {
+    use super::*;
+
+    fn cfg(on_desktop: bool) -> ChromiumLaunchConfig {
+        ChromiumLaunchConfig {
+            proxy_url: "http://127.0.0.1:8888".into(),
+            profile_dir: "/workspace/.chrome-profile".into(),
+            devtools_port: 9222,
+            on_desktop,
+        }
+    }
+
+    #[test]
+    fn headless_is_the_default_and_unchanged() {
+        let args = build_chromium_args(&cfg(false));
+        assert_eq!(args[0], "--headless=new");
+        for flag in ON_DESKTOP_ARGS {
+            assert!(!args.iter().any(|a| a == flag), "{flag} in headless args");
+        }
+    }
+
+    #[test]
+    fn on_the_desktop_the_browser_is_shown_full_screen() {
+        let args = build_chromium_args(&cfg(true));
+        assert!(
+            !args.iter().any(|a| a.starts_with("--headless")),
+            "{args:?}"
+        );
+        for flag in ["--kiosk", "--ozone-platform=x11", "--window-size=1280,800"] {
+            assert!(args.iter().any(|a| a == flag), "missing {flag}: {args:?}");
+        }
+        assert_eq!(args.last().map(String::as_str), Some("about:blank"));
+    }
+
+    #[test]
+    fn both_modes_keep_the_sandbox_proxy_and_loopback_devtools() {
+        for on_desktop in [false, true] {
+            let args = build_chromium_args(&cfg(on_desktop));
+            let joined = args.join(" ");
+            assert!(!joined.contains("no-sandbox"), "{joined}");
+            assert!(!joined.contains("remote-allow-origins"), "{joined}");
+            for flag in [
+                "--proxy-server=http://127.0.0.1:8888",
+                "--proxy-bypass-list=<-loopback>",
+                "--remote-debugging-address=127.0.0.1",
+                "--remote-debugging-port=9222",
+                "--block-new-web-contents",
+                "--disable-extensions",
+                "--crash-dumps-dir=/tmp/crashpad",
+                "--user-data-dir=/workspace/.chrome-profile",
+            ] {
+                assert!(args.iter().any(|a| a == flag), "missing {flag}: {joined}");
+            }
+        }
+    }
 }
 
 #[cfg(test)]

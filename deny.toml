@@ -40,7 +40,9 @@ allow = [
     "BSL-1.0",
     "CDLA-Permissive-2.0",
 ]
-exceptions = []
+# jpeg-encoder (desktop frames in Live View) is a port of libjpeg's encoder, so it
+# carries the IJG license too. IJG is permissive; its credit is in NOTICE.
+exceptions = [{ crate = "jpeg-encoder", allow = ["IJG"] }]
 
 [bans]
 multiple-versions = "warn"

@@ -7,7 +7,7 @@ import { ApiError, createApiClient, type UgglaApiClient } from "../../api/client
 import type { ControlLeaseRecord, UiSession } from "../../api/types";
 import { UgglaWsClient, type WebSocketLike } from "../../api/wsClient";
 import { UgglaAppProvider } from "../../state/sessionStore";
-import { LiveViewPanel, type LiveViewAdapter } from "./LiveViewPanel";
+import { createDefaultLiveViewAdapter, LiveViewPanel, type LiveViewAdapter } from "./LiveViewPanel";
 
 class MockWebSocket implements WebSocketLike {
   readyState = 0;
@@ -182,7 +182,13 @@ describe("LiveViewPanel", () => {
 
     // Deliver PNG frame and terminal output
     act(() => {
-      capturedCallbacks?.onPngFrame(new Uint8Array([137, 80, 78, 71]));
+      capturedCallbacks?.onScreenFrame({
+        source: "browser",
+        mimeType: "image/png",
+        width: 0,
+        height: 0,
+        image: new Uint8Array([137, 80, 78, 71]),
+      });
       capturedCallbacks?.onTerminalOutput("term-1", "uggla@sandbox:~$ ");
     });
 
@@ -540,5 +546,224 @@ describe("the computer beside the chat (embedded)", () => {
     expect(screen.getByRole("tab", { name: "Screen" })).toBeInTheDocument();
     expect(screen.queryByText(/view-only; take control/)).not.toBeInTheDocument();
     expect(screen.queryByText(/read-only view/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("the desktop, the Desktop/Browser switch and taking control", () => {
+  type Callbacks = Parameters<
+    NonNullable<React.ComponentProps<typeof LiveViewPanel>["streamAdapterFactory"]>
+  >[0]["callbacks"];
+
+  function lease(): ControlLeaseRecord {
+    return {
+      id: "lease-desk",
+      org_id: "org-1",
+      sandbox_id: "sbx-desk",
+      holder_subject: "user-owner-1",
+      acquired_at: "2026-01-10T10:00:00Z",
+      heartbeat_at: "2026-01-10T10:00:00Z",
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      released_at: null,
+      release_reason: null,
+    };
+  }
+
+  function showDesktop(): {
+    harness: ReturnType<typeof createHarness>;
+    sentKeys: Array<{ key: string; pressed: boolean }>;
+    shown: Array<string | null>;
+    frame: (source: "desktop" | "browser") => void;
+    container: HTMLElement;
+  } {
+    const harness = createHarness();
+    const sentKeys: Array<{ key: string; pressed: boolean }> = [];
+    const shown: Array<string | null> = [];
+    let callbacks: Callbacks | null = null;
+    const { container } = render(
+      <UgglaAppProvider
+        apiClient={harness.api}
+        wsClient={harness.ws}
+        initialSession={TEST_SESSION}
+        initialPolicyLock={null}
+      >
+        <main id="main-content">
+          <LiveViewPanel
+            sandboxId="sbx-desk"
+            streamAdapterFactory={({ callbacks: cb }): LiveViewAdapter => {
+              callbacks = cb;
+              return {
+                transport: "ws-png",
+                connect: () => {
+                  cb.onConnectionChange("connected");
+                },
+                disconnect: () => {
+                  cb.onConnectionChange("disconnected");
+                },
+                sendPointer: () => true,
+                sendKey: (key, pressed) => {
+                  sentKeys.push({ key, pressed });
+                  return true;
+                },
+                sendShowScreen: (source) => {
+                  shown.push(source);
+                  return true;
+                },
+                sendTerminalInput: () => true,
+              };
+            }}
+          />
+        </main>
+      </UgglaAppProvider>,
+    );
+    const frame = (source: "desktop" | "browser"): void => {
+      act(() => {
+        callbacks?.onScreenFrame({
+          source,
+          mimeType: source === "desktop" ? "image/jpeg" : "image/png",
+          width: 1280,
+          height: 800,
+          image: new Uint8Array([1, 2, 3]),
+        });
+      });
+    };
+    return { harness, sentKeys, shown, frame, container };
+  }
+
+  it("shows the desktop, and the switch asks for the browser page or the desktop", async () => {
+    const user = userEvent.setup();
+    const { shown, frame } = showDesktop();
+    frame("desktop");
+
+    const desktop = screen.getByRole("button", { name: "Desktop" });
+    const browser = screen.getByRole("button", { name: "Browser" });
+    expect(screen.getByRole("group", { name: "Show" })).toBeInTheDocument();
+    expect(desktop).toHaveAttribute("aria-pressed", "true");
+    expect(browser).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByAltText(/whole desktop/i)).toHaveClass("liveview__screen-img");
+
+    await user.click(browser);
+    expect(shown).toEqual(["browser"]);
+    expect(browser).toHaveAttribute("aria-pressed", "true");
+    frame("browser");
+
+    // Back to the desktop, but none runs: the server keeps sending the browser page, and the
+    // panel says why instead of looking stuck.
+    await user.click(desktop);
+    expect(shown).toEqual(["browser", "desktop"]);
+    expect(screen.queryByText(/no desktop is running yet/i)).not.toBeInTheDocument();
+    frame("browser");
+    expect(screen.getByText(/no desktop is running yet/i)).toBeInTheDocument();
+    frame("desktop");
+    expect(screen.queryByText(/no desktop is running yet/i)).not.toBeInTheDocument();
+  });
+
+  it("view-only viewers can switch screens but never send keys", async () => {
+    const user = userEvent.setup();
+    const { shown, sentKeys, frame } = showDesktop();
+    frame("desktop");
+    await user.click(screen.getByRole("button", { name: "Browser" }));
+    expect(shown).toEqual(["browser"]);
+    const surface = screen.getByTestId("liveview-surface");
+    expect(surface).toHaveAttribute("tabindex", "-1");
+    fireEvent.keyDown(surface, { key: "a" });
+    expect(sentKeys).toEqual([]);
+    expect(screen.queryByTestId("liveview-capture")).not.toBeInTheDocument();
+  });
+
+  it("captures the keyboard in control, keeps keys from the rest of the app, and Escape hands it back", async () => {
+    const user = userEvent.setup();
+    const { harness, sentKeys, frame, container } = showDesktop();
+    vi.spyOn(harness.api, "acquireLease").mockResolvedValue(lease());
+    const release = vi.spyOn(harness.api, "releaseLease").mockResolvedValue();
+    frame("desktop");
+
+    // A shortcut elsewhere in the app, like the command palette's.
+    const appShortcut = vi.fn();
+    window.addEventListener("keydown", appShortcut);
+
+    await user.click(screen.getByRole("button", { name: /take control/i }));
+    const surface = screen.getByTestId("liveview-surface");
+    await waitFor(() => {
+      expect(surface).toHaveFocus();
+    });
+    expect(screen.getByTestId("liveview-capture")).toHaveTextContent(
+      /you have control\. keys and clicks go to the bot's computer/i,
+    );
+    expect(surface).toHaveAttribute("data-control", "on");
+
+    // Tab, Ctrl+K and letters all go to the bot computer, and none reach the app.
+    await user.keyboard("{Tab}{Control>}k{/Control}x");
+    expect(surface).toHaveFocus();
+    expect(sentKeys.filter((k) => k.pressed).map((k) => k.key)).toEqual([
+      "Tab",
+      "Control",
+      "k",
+      "x",
+    ]);
+    expect(appShortcut).not.toHaveBeenCalled();
+
+    // Accessible while in control too.
+    const inControl = await axe.run(container);
+    expect(inControl.violations).toEqual([]);
+
+    // A key still held when the keyboard leaves is let go of on the bot computer.
+    await user.keyboard("{Shift>}");
+    sentKeys.length = 0;
+    await user.keyboard("{Escape}");
+    const handBack = screen.getByRole("button", { name: "Done, hand back" });
+    expect(handBack).toHaveFocus();
+    expect(sentKeys).toEqual([{ key: "Shift", pressed: false }]);
+    expect(sentKeys.some((k) => k.key === "Escape")).toBe(false);
+    expect(screen.getByTestId("liveview-capture")).toHaveTextContent(
+      /click the screen to type into it again/i,
+    );
+    await user.keyboard("{/Shift}");
+
+    // Escape can still reach the bot computer, on purpose.
+    sentKeys.length = 0;
+    await user.click(screen.getByRole("button", { name: "Send Escape" }));
+    expect(sentKeys).toEqual([
+      { key: "Escape", pressed: true },
+      { key: "Escape", pressed: false },
+    ]);
+
+    // Escape, then the button.
+    handBack.focus();
+    await user.keyboard("{Enter}");
+    expect(release).toHaveBeenCalledWith("sbx-desk", "lease-desk");
+    await waitFor(() => {
+      expect(screen.queryByTestId("liveview-capture")).not.toBeInTheDocument();
+    });
+    window.removeEventListener("keydown", appShortcut);
+  });
+});
+
+describe("the default stream adapter", () => {
+  it("asks for the chosen screen when it opens, and again on each choice", () => {
+    const sockets: MockWebSocket[] = [];
+    const adapter = createDefaultLiveViewAdapter({
+      sandboxId: "sbx-1",
+      transport: "ws-png",
+      screen: "browser",
+      callbacks: {
+        onScreenFrame: () => {},
+        onTerminalOutput: () => {},
+        onConnectionChange: () => {},
+        onError: () => {},
+      },
+      webSocketFactory: (url) => {
+        const sock = new MockWebSocket(url);
+        sockets.push(sock);
+        return sock;
+      },
+    });
+    adapter.connect();
+    const stream = sockets.find((s) => s.url.endsWith("/stream"));
+    expect(stream).toBeDefined();
+    stream?.simulateOpen();
+    expect(stream?.sent).toEqual([JSON.stringify({ type: "show_screen", source: "browser" })]);
+    expect(adapter.sendShowScreen?.("desktop")).toBe(true);
+    expect(stream?.sent.at(-1)).toBe(JSON.stringify({ type: "show_screen", source: "desktop" }));
+    adapter.disconnect();
   });
 });

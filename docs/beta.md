@@ -83,6 +83,13 @@ sudo systemctl restart uggla
 To check it worked, open a bot and ask it to run `uname -a`: the command and its output appear in
 **Live View → Terminal**.
 
+**Watching and taking over the desktop.** Once a bot opens a window, **Live View → Screen** shows
+the computer's whole desktop, scaled to fit; the **Desktop / Browser** switch above it shows the
+bot's browser page instead. **Take control** sends your clicks and keys to that screen and pauses
+the bot. Press **Escape** to get your keyboard back, then **Done, hand back** to let the bot carry
+on. After upgrading, the guest image must match the server: Uggla downloads the new one, and a
+self-built image needs `./scripts/build-guest-image.sh` again.
+
 The first time a bot uses its computer, Uggla downloads the release's guest image (pinned by
 digest, signed). For the system service, use Docker. Podman (`UGGLA_SANDBOX=podman`) works when you
 run `uggla-server` as your own user with `systemctl --user enable --now podman.socket`.
@@ -216,6 +223,9 @@ address in [SECURITY.md](../SECURITY.md), not a public issue.
 - **Web search** without a search-provider key uses DuckDuckGo's instant answers, which return
   little for general questions. Set e.g. `UGGLA_TAVILY_API_KEY`.
 - **The Chromium version** in bot computers is fixed per Uggla release, not updated in between.
+- **Take control** sends clicks, not drags, and cannot catch your own browser's shortcuts such as
+  Ctrl+W or Ctrl+T. The bot's browser shows on the desktop only with
+  `UGGLA_SANDBOX_BROWSER_ON_DESKTOP=1`, which is off by default; otherwise use the Browser view.
 ## Your own MCP server
 
 On the **Connectors** page choose **Add your own server**, give it a name and its `https://`

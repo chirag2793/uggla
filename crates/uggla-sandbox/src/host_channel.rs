@@ -89,7 +89,11 @@ impl HostChannelListener {
                     .await;
                     return Err(DriverError::Protocol {
                         code: ProtocolErrorCode::ProtocolMismatch,
-                        message: format!("unsupported protocol version {proto_version}"),
+                        message: format!(
+                            "unsupported protocol version {proto_version}: the bot computer image \
+                             is older than this server (it needs version {PROTO_VERSION}). Rebuild \
+                             it with ./scripts/build-guest-image.sh"
+                        ),
                     });
                 }
 
@@ -484,6 +488,31 @@ impl HostChannelSession {
         }
     }
 
+    /// The whole virtual desktop as a JPEG. Frames stay in memory: they are never written to
+    /// disk. With `force` false an unchanged screen comes back as [`DesktopScreen::Unchanged`].
+    pub async fn desktop_screenshot(&mut self, force: bool) -> Result<DesktopScreen, DriverError> {
+        match self
+            .round_trip(Message::DesktopScreenshot { force })
+            .await?
+        {
+            Message::DesktopScreenshotResult { running: false, .. } => {
+                Ok(DesktopScreen::NotRunning)
+            }
+            Message::DesktopScreenshotResult { changed: false, .. } => Ok(DesktopScreen::Unchanged),
+            Message::DesktopScreenshotResult {
+                width,
+                height,
+                jpeg,
+                ..
+            } => Ok(DesktopScreen::Frame(DesktopFrame {
+                width,
+                height,
+                jpeg: jpeg.into_vec(),
+            })),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     pub async fn health(&mut self) -> Result<HealthResult, DriverError> {
         match self.round_trip(Message::Health).await? {
             Message::HealthResult(h) => Ok(h),
@@ -615,6 +644,42 @@ impl HostChannelSession {
         }
     }
 
+    /// Mouse input on the whole desktop (take control). See [`Message::DesktopInputPointer`].
+    pub async fn desktop_input_pointer(
+        &mut self,
+        x: u32,
+        y: u32,
+        button: u8,
+    ) -> Result<(), DriverError> {
+        self.desktop_input(Message::DesktopInputPointer { x, y, button })
+            .await
+    }
+
+    pub async fn desktop_input_key(&mut self, key: &str, pressed: bool) -> Result<(), DriverError> {
+        self.desktop_input(Message::DesktopInputKey {
+            key: key.to_string(),
+            pressed,
+        })
+        .await
+    }
+
+    pub async fn desktop_input_scroll(&mut self, dx: i32, dy: i32) -> Result<(), DriverError> {
+        self.desktop_input(Message::DesktopInputScroll { dx, dy })
+            .await
+    }
+
+    /// Lets go of every key and button still held on the desktop.
+    pub async fn desktop_input_release(&mut self) -> Result<(), DriverError> {
+        self.desktop_input(Message::DesktopInputRelease).await
+    }
+
+    async fn desktop_input(&mut self, msg: Message) -> Result<(), DriverError> {
+        match self.round_trip(msg).await? {
+            Message::DesktopInputAck => Ok(()),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     pub async fn browser_input_pointer(
         &mut self,
         x: u32,
@@ -693,6 +758,8 @@ impl HostChannelSession {
 }
 
 pub use crate::browser_output::{BrowserOpenOutput, BrowserReadOutput};
+
+pub use crate::stream::{DesktopFrame, DesktopScreen};
 
 #[cfg(test)]
 mod tests {

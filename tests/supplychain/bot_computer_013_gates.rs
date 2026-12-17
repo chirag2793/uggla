@@ -54,12 +54,20 @@ fn bot_computer_013_supplychain_guest_sandbox_fuzz_and_no_unsafe_gates() {
     assert!(licenses.contains("Chromium"));
 
     // 2. Chromium launch args never pass --no-sandbox and bind loopback proxy + profile dir.
-    let args = build_chromium_args(&ChromiumLaunchConfig {
-        proxy_url: "http://127.0.0.1:8888".into(),
-        profile_dir: "/workspace/.chrome-profile".into(),
-        devtools_port: 9222,
-    });
-    assert!(!args.iter().any(|a| a.contains("no-sandbox")));
+    // The same holds when the browser is shown on the desktop.
+    for on_desktop in [false, true] {
+        let args = build_chromium_args(&ChromiumLaunchConfig {
+            proxy_url: "http://127.0.0.1:8888".into(),
+            profile_dir: "/workspace/.chrome-profile".into(),
+            devtools_port: 9222,
+            on_desktop,
+        });
+        assert!(!args.iter().any(|a| a.contains("no-sandbox")));
+        assert!(
+            args.iter()
+                .any(|a| a == "--proxy-server=http://127.0.0.1:8888")
+        );
+    }
 
     // 3. Browser container config preserves cap_drop ALL, no-new-privileges, network_mode none, seccomp profile.
     let spec = SandboxSpec {

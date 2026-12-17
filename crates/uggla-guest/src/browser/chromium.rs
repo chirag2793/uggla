@@ -63,6 +63,7 @@ impl ChromiumSession {
         profile_dir: &str,
         devtools_port: u16,
         downloads_dir: &Path,
+        display: Option<&str>,
     ) -> Result<Self, String> {
         // A crash can leave profile locks behind, which would make the next start refuse the
         // profile. They are per-process files, never user data.
@@ -72,14 +73,19 @@ impl ChromiumSession {
         let _ = std::fs::create_dir_all(profile_dir);
         let _ = std::fs::create_dir_all(downloads_dir);
 
-        let mut child = Command::new(bin)
+        let mut command = Command::new(bin);
+        command
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| format!("spawn browser: {e}"))?;
+            .kill_on_drop(true);
+        // The computer's desktop, for a browser shown there. Otherwise the environment is
+        // left as it is: the local browser on the user's own machine uses their display.
+        if let Some(display) = display {
+            command.env("DISPLAY", display);
+        }
+        let mut child = command.spawn().map_err(|e| format!("spawn browser: {e}"))?;
 
         // Keep only the tail of the browser's own log. It is shown when the browser fails to
         // start (the usual causes are sandbox or filesystem problems) and never otherwise.

@@ -22,8 +22,11 @@ use uggla_agent::{ApiState, AuthPrincipal, StaticTokenVerifier, WsHub, build_gov
 use uggla_core::{
     OrgId, OrgResidency, ProviderZdrMetadata, Region, SandboxId, SubjectId, ZdrStatus,
 };
+use uggla_guest::browser::BrowserEngine;
 use uggla_guest::browser::files::{MAX_BOT_FILE_BYTES, sanitize_file_name, validate_file_size};
-use uggla_guest::{GuestConfig, serve_channel};
+use uggla_guest::desktop::{Desktop, DesktopCapture, DesktopFrames, RawScreen};
+use uggla_guest::desktop_input::{DesktopInput, InputSink};
+use uggla_guest::{GuestConfig, serve_channel_with_desktop};
 use uggla_llm::{
     Delta, FakeProvider, FakeResponse, FinishReason, PriceTable, ProviderKind, TokenUsage,
 };
@@ -32,7 +35,9 @@ use uggla_sandbox::container::ContainerDriver;
 use uggla_sandbox::driver::{SandboxQuota, SandboxSpec};
 use uggla_sandbox::egress::EgressPolicyConfig;
 use uggla_sandbox::host_channel::HostChannelListener;
-use uggla_sandbox::stream::{StreamClientMessage, StreamServerMessage};
+use uggla_sandbox::stream::{
+    ScreenFormat, ScreenFrame, ScreenSource, StreamClientMessage, StreamServerMessage,
+};
 use uggla_store::{
     BotEgressRuleRecord, BotFileDirection, BotRecord, BotState, ControlLeaseRecord,
     EgressRuleEffect, HelpRequestRecord, HelpRequestState, PolicyRuleRecord, RunRecord, RunState,
@@ -121,9 +126,79 @@ async fn setup_store(dir: &tempfile::TempDir, name: &str) -> (Arc<SqliteStore>, 
     (store, org_id, bot.id)
 }
 
+/// A desktop the test switches on and off. Its pixels change on every capture so each frame is
+/// new, the way a busy desktop looks to the viewer.
+struct SwitchableDesktop {
+    running: Arc<std::sync::atomic::AtomicBool>,
+    tick: u8,
+}
+
+impl DesktopCapture for SwitchableDesktop {
+    fn capture(&mut self) -> Result<Option<RawScreen>, String> {
+        if !self.running.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(None);
+        }
+        self.tick = self.tick.wrapping_add(1);
+        Ok(Some(RawScreen {
+            width: 160,
+            height: 100,
+            bgrx: vec![self.tick; 160 * 100 * 4],
+        }))
+    }
+}
+
+/// A desktop's mouse and keyboard that only write down what they were asked to do, on a
+/// 160x100 screen like [`SwitchableDesktop`]'s. Control is keycode 37, Shift 50, "a" 38.
+struct RecordingInput(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl InputSink for RecordingInput {
+    fn screen_size(&mut self) -> Result<(u16, u16), String> {
+        Ok((160, 100))
+    }
+    fn motion(&mut self, x: u16, y: u16) -> Result<(), String> {
+        self.0.lock().unwrap().push(format!("move {x},{y}"));
+        Ok(())
+    }
+    fn button(&mut self, button: u8, pressed: bool) -> Result<(), String> {
+        let what = if pressed { "down" } else { "up" };
+        self.0
+            .lock()
+            .unwrap()
+            .push(format!("button {button} {what}"));
+        Ok(())
+    }
+    fn keycode_for(&mut self, keysym: u32) -> Result<Option<(u8, bool)>, String> {
+        Ok(match keysym {
+            0xffe3 => Some((37, false)),
+            0xffe1 => Some((50, false)),
+            0x61 => Some((38, false)),
+            _ => None,
+        })
+    }
+    fn bind_spare(&mut self, _keysym: u32) -> Result<u8, String> {
+        Ok(200)
+    }
+    fn key(&mut self, keycode: u8, pressed: bool) -> Result<(), String> {
+        let what = if pressed { "down" } else { "up" };
+        self.0.lock().unwrap().push(format!("key {keycode} {what}"));
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 async fn attach_guest_to_manager(
     dir: &tempfile::TempDir,
     bot_id: Uuid,
+) -> (Arc<SandboxManager>, tokio::task::JoinHandle<()>) {
+    attach_guest_with_desktop(dir, bot_id, Desktop::none()).await
+}
+
+async fn attach_guest_with_desktop(
+    dir: &tempfile::TempDir,
+    bot_id: Uuid,
+    desktop: Desktop,
 ) -> (Arc<SandboxManager>, tokio::task::JoinHandle<()>) {
     let ws = dir.path().join("ws").join(bot_id.to_string());
     let ch = dir.path().join("ch").join(bot_id.simple().to_string());
@@ -146,7 +221,7 @@ async fn attach_guest_to_manager(
         let stream = tokio::net::UnixStream::connect(&cfg.channel_socket)
             .await
             .unwrap();
-        let _ = serve_channel(stream, cfg).await;
+        let _ = serve_channel_with_desktop(stream, cfg, BrowserEngine::TestDouble, desktop).await;
     });
     let session = listener.accept_authenticated().await.unwrap();
     let driver = ContainerDriver::connect_local_defaults().unwrap();
@@ -176,12 +251,81 @@ async fn attach_guest_to_manager(
     (manager, guest_task)
 }
 
+type LiveSocket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// The next binary screen frame on a Live View socket, skipping JSON messages.
+async fn next_screen_frame(ws: &mut LiveSocket) -> ScreenFrame {
+    loop {
+        match tokio::time::timeout(StdDuration::from_secs(3), ws.next())
+            .await
+            .expect("no screen frame in time")
+        {
+            Some(Ok(WsMsg::Binary(raw))) => return ScreenFrame::decode(&raw).unwrap(),
+            Some(Ok(_)) => continue,
+            other => panic!("socket ended: {other:?}"),
+        }
+    }
+}
+
+async fn send_json(ws: &mut LiveSocket, msg: &StreamClientMessage) {
+    ws.send(WsMsg::Text(serde_json::to_string(msg).unwrap().into()))
+        .await
+        .unwrap();
+}
+
+/// The reply to one piece of input: a frame or a Pong, never an error.
+async fn assert_no_error_reply(ws: &mut LiveSocket) {
+    match tokio::time::timeout(StdDuration::from_secs(3), ws.next())
+        .await
+        .expect("no reply in time")
+    {
+        Some(Ok(WsMsg::Binary(_))) => {}
+        Some(Ok(WsMsg::Text(raw))) => {
+            let parsed: StreamServerMessage = serde_json::from_str(&raw).unwrap();
+            assert!(
+                !matches!(parsed, StreamServerMessage::Error { .. }),
+                "{parsed:?}"
+            );
+        }
+        other => panic!("unexpected reply: {other:?}"),
+    }
+}
+
+/// The next JSON message on a Live View socket, skipping screen frames.
+async fn next_json(ws: &mut LiveSocket) -> StreamServerMessage {
+    loop {
+        match tokio::time::timeout(StdDuration::from_secs(3), ws.next())
+            .await
+            .expect("no message in time")
+        {
+            Some(Ok(WsMsg::Text(raw))) => return serde_json::from_str(&raw).unwrap(),
+            Some(Ok(_)) => continue,
+            other => panic!("socket ended: {other:?}"),
+        }
+    }
+}
+
 #[tokio::test]
 async fn live_stream_gateway_and_zero_frame_persistence_013() {
     init_crypto();
     let dir = tempdir().unwrap();
     let (store, org_id, bot_id) = setup_store(&dir, "stream").await;
-    let (manager, guest_task) = attach_guest_to_manager(&dir, bot_id).await;
+    let desktop_running = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let desktop_events = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let (manager, guest_task) = attach_guest_with_desktop(
+        &dir,
+        bot_id,
+        Desktop::new(
+            DesktopFrames::new(Box::new(SwitchableDesktop {
+                running: Arc::clone(&desktop_running),
+                tick: 0,
+            })),
+            DesktopInput::new(Box::new(RecordingInput(Arc::clone(&desktop_events)))),
+        ),
+    )
+    .await;
+    let take_events = || std::mem::take(&mut *desktop_events.lock().unwrap());
     let sbx_id = SandboxId::from_uuid(bot_id);
 
     let scope = store.scope(org_id).await.unwrap();
@@ -206,6 +350,16 @@ async fn live_stream_gateway_and_zero_frame_persistence_013() {
         token.clone(),
         AuthPrincipal {
             org_id,
+            subject_id: subject,
+            residency: OrgResidency::Eu,
+        },
+    );
+    // The same person's id in another organisation: a lease from this one must not let them in.
+    let other_org_token = "stream-token-013-other-org".to_string();
+    verifier.insert(
+        other_org_token.clone(),
+        AuthPrincipal {
+            org_id: OrgId::new(),
             subject_id: subject,
             residency: OrgResidency::Eu,
         },
@@ -244,31 +398,22 @@ async fn live_stream_gateway_and_zero_frame_persistence_013() {
         .insert("Origin", "http://127.0.0.1".parse().unwrap());
     let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
 
-    // Expect StatusLine + ScreenPng frames in View-only mode.
-    let mut saw_status = false;
-    let mut saw_png = false;
-    for _ in 0..8 {
-        if let Some(Ok(WsMsg::Text(raw))) =
-            tokio::time::timeout(StdDuration::from_secs(2), ws.next())
-                .await
-                .unwrap()
-        {
-            match serde_json::from_str::<StreamServerMessage>(&raw).unwrap() {
-                StreamServerMessage::StatusLine { .. } => saw_status = true,
-                StreamServerMessage::ScreenPng { png } => {
-                    assert!(png.starts_with(b"\x89PNG"));
-                    saw_png = true;
-                }
-                _ => {}
-            }
-            if saw_status && saw_png {
-                break;
-            }
-        }
-    }
-    assert!(
-        saw_status && saw_png,
-        "expected live status and ScreenPng frames"
+    // A status line, then browser frames (no desktop yet), as binary messages labelled browser.
+    let audits_before = scope.audit().list_from(1).await.unwrap().len();
+    assert!(matches!(
+        next_json(&mut ws).await,
+        StreamServerMessage::StatusLine { .. }
+    ));
+    let first = next_screen_frame(&mut ws).await;
+    assert_eq!(first.source, ScreenSource::Browser);
+    assert_eq!(first.format, ScreenFormat::Png);
+    assert!(first.image.starts_with(b"\x89PNG"));
+    // Watching writes nothing: a few more capture ticks add no audit record.
+    tokio::time::sleep(StdDuration::from_millis(800)).await;
+    assert_eq!(
+        scope.audit().list_from(1).await.unwrap().len(),
+        audits_before,
+        "viewing frames must not write audit records"
     );
 
     // Pointer / Key / Scroll blocked in view-only mode without ControlLease.
@@ -329,22 +474,232 @@ async fn live_stream_gateway_and_zero_frame_persistence_013() {
         ws.send(WsMsg::Text(serde_json::to_string(&msg).unwrap().into()))
             .await
             .unwrap();
-        let reply = loop {
-            if let Some(Ok(WsMsg::Text(raw))) =
-                tokio::time::timeout(StdDuration::from_secs(2), ws.next())
-                    .await
-                    .unwrap()
-            {
-                let parsed: StreamServerMessage = serde_json::from_str(&raw).unwrap();
-                if matches!(
-                    parsed,
-                    StreamServerMessage::ScreenPng { .. } | StreamServerMessage::Pong
-                ) {
-                    break parsed;
-                }
+        // Input reaches the browser and answers with a fresh browser frame (or a Pong).
+        let reply = tokio::time::timeout(StdDuration::from_secs(2), ws.next())
+            .await
+            .unwrap();
+        match reply {
+            Some(Ok(WsMsg::Binary(raw))) => {
+                assert_eq!(
+                    ScreenFrame::decode(&raw).unwrap().source,
+                    ScreenSource::Browser
+                );
             }
-        };
-        assert!(!matches!(reply, StreamServerMessage::Error { .. }));
+            Some(Ok(WsMsg::Text(raw))) => {
+                let parsed: StreamServerMessage = serde_json::from_str(&raw).unwrap();
+                assert!(
+                    !matches!(parsed, StreamServerMessage::Error { .. }),
+                    "{parsed:?}"
+                );
+            }
+            other => panic!("unexpected reply: {other:?}"),
+        }
+    }
+
+    // The bot starts its desktop: the same socket now shows it, labelled desktop, as JPEG.
+    desktop_running.store(true, std::sync::atomic::Ordering::SeqCst);
+    let desk = loop {
+        let frame = next_screen_frame(&mut ws).await;
+        if frame.source == ScreenSource::Desktop {
+            break frame;
+        }
+    };
+    assert_eq!(desk.format, ScreenFormat::Jpeg);
+    assert_eq!((desk.width, desk.height), (160, 100));
+    assert!(desk.image.starts_with(&[0xFF, 0xD8]));
+
+    // Under the lease, input now reaches the desktop the person sees: a right-click (clamped
+    // to the screen), Control held down, and a wheel click.
+    take_events();
+    for msg in [
+        StreamClientMessage::Pointer {
+            x: 5000,
+            y: 30,
+            button: 2,
+        },
+        StreamClientMessage::Key {
+            key: "Control".into(),
+            pressed: true,
+        },
+        StreamClientMessage::Scroll { dx: 0, dy: 100 },
+    ] {
+        send_json(&mut ws, &msg).await;
+        assert_no_error_reply(&mut ws).await;
+    }
+    assert_eq!(
+        take_events(),
+        [
+            "move 159,30",
+            "button 3 down",
+            "button 3 up",
+            "key 37 down",
+            "button 5 down",
+            "button 5 up",
+        ]
+    );
+
+    // Another organisation cannot use this lease, even with the same person's id and the
+    // lease id in hand: the lease is looked up in the caller's own organisation.
+    let mut other_req = format!(
+        "ws://{addr}/v1/sandboxes/{}/stream?mode=control&lease_id={}",
+        sbx_id.0, lease.id
+    )
+    .into_client_request()
+    .unwrap();
+    other_req.headers_mut().insert(
+        "Authorization",
+        format!("Bearer {other_org_token}").parse().unwrap(),
+    );
+    other_req
+        .headers_mut()
+        .insert("Origin", "http://127.0.0.1".parse().unwrap());
+    if let Ok((mut other_ws, _)) = tokio_tungstenite::connect_async(other_req).await {
+        send_json(
+            &mut other_ws,
+            &StreamClientMessage::Key {
+                key: "a".into(),
+                pressed: true,
+            },
+        )
+        .await;
+        assert!(matches!(
+            next_json(&mut other_ws).await,
+            StreamServerMessage::Error { .. }
+        ));
+        let _ = other_ws.close(None).await;
+    }
+    assert!(
+        take_events().is_empty(),
+        "another org's input reached the desktop"
+    );
+
+    // Hand back while Control is still down: the held key is let go of, so the bot does not
+    // carry on with Control pressed.
+    let rel = http
+        .delete(format!(
+            "http://{addr}/v1/sandboxes/{}/lease?lease_id={}",
+            sbx_id.0, lease.id
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert!(rel.status().is_success());
+    let released = tokio::time::timeout(StdDuration::from_secs(4), async {
+        loop {
+            if desktop_events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| e == "key 37 up")
+            {
+                break;
+            }
+            tokio::time::sleep(StdDuration::from_millis(100)).await;
+        }
+    })
+    .await;
+    assert!(
+        released.is_ok(),
+        "held Control was not released at hand back"
+    );
+    take_events();
+
+    // After hand back, view-only stays view-only on the desktop too.
+    send_json(
+        &mut ws,
+        &StreamClientMessage::Pointer {
+            x: 1,
+            y: 1,
+            button: 0,
+        },
+    )
+    .await;
+    assert!(matches!(
+        next_json(&mut ws).await,
+        StreamServerMessage::Error { .. }
+    ));
+    assert!(
+        take_events().is_empty(),
+        "view-only input reached the desktop"
+    );
+
+    // Take control again and hold Shift, then close the socket: Shift is let go of too.
+    let lease: ControlLeaseRecord = http
+        .post(format!("http://{addr}/v1/sandboxes/{}/lease", sbx_id.0))
+        .bearer_auth(&token)
+        .json(&json!({"ttl_secs": 120}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    send_json(
+        &mut ws,
+        &StreamClientMessage::Key {
+            key: "Shift".into(),
+            pressed: true,
+        },
+    )
+    .await;
+    assert_no_error_reply(&mut ws).await;
+    let mut ctl_req = format!(
+        "ws://{addr}/v1/sandboxes/{}/stream?mode=control&lease_id={}",
+        sbx_id.0, lease.id
+    )
+    .into_client_request()
+    .unwrap();
+    ctl_req
+        .headers_mut()
+        .insert("Authorization", format!("Bearer {token}").parse().unwrap());
+    ctl_req
+        .headers_mut()
+        .insert("Origin", "http://127.0.0.1".parse().unwrap());
+    let (mut ctl_ws, _) = tokio_tungstenite::connect_async(ctl_req).await.unwrap();
+    // Wait for the desktop frame, so input on this socket goes to the desktop.
+    loop {
+        if next_screen_frame(&mut ctl_ws).await.source == ScreenSource::Desktop {
+            break;
+        }
+    }
+    send_json(
+        &mut ctl_ws,
+        &StreamClientMessage::Key {
+            key: "a".into(),
+            pressed: true,
+        },
+    )
+    .await;
+    assert_no_error_reply(&mut ctl_ws).await;
+    let _ = ctl_ws.close(None).await;
+    drop(ctl_ws);
+    let released = tokio::time::timeout(StdDuration::from_secs(4), async {
+        loop {
+            if desktop_events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| e == "key 38 up")
+            {
+                break;
+            }
+            tokio::time::sleep(StdDuration::from_millis(100)).await;
+        }
+    })
+    .await;
+    assert!(
+        released.is_ok(),
+        "keys were not released when the socket closed"
+    );
+    take_events();
+
+    // The desktop stops: back to the browser.
+    desktop_running.store(false, std::sync::atomic::Ordering::SeqCst);
+    loop {
+        if next_screen_frame(&mut ws).await.source == ScreenSource::Browser {
+            break;
+        }
     }
 
     // Release lease -> next Scroll rejected immediately.
@@ -390,6 +745,7 @@ async fn live_stream_gateway_and_zero_frame_persistence_013() {
     let audit_dbg = format!("{audits:?}");
     assert!(!audit_dbg.contains("TypedCanary987"));
     assert!(!audit_dbg.contains("89PNG"));
+    assert!(!audit_dbg.contains("USF1"));
 
     guest_task.abort();
 }

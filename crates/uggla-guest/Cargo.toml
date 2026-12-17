@@ -17,6 +17,10 @@ base64.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 hex.workspace = true
+# Live View reads the desktop straight from the X server and encodes it in memory (pure Rust,
+# about 0.5 MB in the static binary).
+jpeg-encoder = "0.6"
+x11rb = { version = "0.13", features = ["xtest"] }
 uggla-core.workspace = true
 uggla-sandbox = { workspace = true, default-features = false }
 rand.workspace = true

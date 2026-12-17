@@ -634,7 +634,6 @@
   "liveview.transportLabel": "Stream transport",
   "liveview.idleHint": "Wake the computer to watch its screen, terminal and files. It wakes by itself when the bot needs it.",
   "liveview.viewOnlyShort": "View only",
-  "liveview.handBackShort": "Hand back",
   "liveview.botScreen": "{botName} Desktop",
   "liveview.sandboxLabel": "Sandbox {sandboxId}",
   "liveview.surfaceAriaLabel": "Sandbox live screen",
@@ -957,5 +956,15 @@
   "chat.deleteNamed": "Delete chat {name}",
   "chat.deleteTitle": "Delete chat",
   "chat.deleteDescription": "Delete {name}? It leaves your list and cannot be opened again. Receipts and the audit log are kept.",
-  "chat.deleteConfirm": "Delete chat"
+  "chat.deleteConfirm": "Delete chat",
+  "liveview.doneHandBack": "Done, hand back",
+  "liveview.showLabel": "Show",
+  "liveview.showDesktop": "Desktop",
+  "liveview.showBrowser": "Browser",
+  "liveview.desktopNotRunning": "No desktop is running yet, so this shows the browser page.",
+  "liveview.captureOn": "You have control. Keys and clicks go to the bot's computer. Press Escape to release the keyboard.",
+  "liveview.captureOff": "You have control. Click the screen to type into it again.",
+  "liveview.sendEscape": "Send Escape",
+  "liveview.captureHelp": "Every key goes to the bot's computer, Tab included. Press Escape to leave.",
+  "liveview.desktopFrameAlt": "The bot computer's whole desktop"
 }

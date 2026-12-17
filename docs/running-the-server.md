@@ -88,6 +88,7 @@ and calls to the connectors and websites your bots use, subject to the approvals
 | `UGGLA_SANDBOX` | off | `docker` or `podman` gives each bot its own computer (local edition only). `firecracker` is refused for now: the microVM driver is not wired into bot computers yet, and Uggla never falls back to containers when it is asked for. Podman is reached through its Docker-compatible socket: `DOCKER_HOST`, else `$XDG_RUNTIME_DIR/podman/podman.sock`, else `/run/podman/podman.sock`. |
 | `UGGLA_SANDBOX_IMAGE` | release builds: the published image, pinned by digest; development builds: `uggla/guest:013` (`s1` when browser mode is off) | Guest image. Only an image named by digest (`name@sha256:…`) is downloaded automatically; a missing tag must be built with `scripts/build-guest-image.sh`. |
 | `UGGLA_SANDBOX_BROWSER` | on | `0` runs terminal-only computers: the `s1` image and the plain container profile, with no browser. |
+| `UGGLA_SANDBOX_BROWSER_ON_DESKTOP` | off | `1` shows each computer's browser on its desktop, so it appears in Live View with the other windows. Off, the browser runs headless as before. See "The desktop". |
 | `UGGLA_TAVILY_API_KEY`, `UGGLA_BRAVE_API_KEY`, `UGGLA_EXA_API_KEY`, `UGGLA_YOUCOM_API_KEY`, `UGGLA_FIRECRAWL_API_KEY` | unset | Enables that provider for the `web_search` tool and makes it the default. Without any key, search uses DuckDuckGo's free instant-answer endpoint, which returns nothing for general queries. |
 | `UGGLA_SEARCH_PROVIDER` | first keyed provider | Picks the default provider (`tavily`, `brave`, `exa`, `youcom`, `firecrawl`, `duckduckgo`). Ignored if not configured. |
 | `UGGLA_SANDBOX_CPUS`, `UGGLA_SANDBOX_MEMORY_MB`, `UGGLA_SANDBOX_PIDS`, `UGGLA_SANDBOX_DISK_MB` | `2`, `2048`, `512`, `4096` | What one computer may use. Installing and building software needs more than browsing. |
@@ -220,7 +221,7 @@ With `UGGLA_SANDBOX=docker`, each bot gets its own computer with a real Chromium
 
 1. Build the guest image: `./scripts/build-guest-image.sh`. It builds a static `sandboxd`, then an Alpine image with Chromium (the Chromium version is whatever Alpine ships; it is not pinned yet).
 2. Start `server-local` with `UGGLA_SANDBOX=docker`. Browser mode and the `uggla/guest:013` image are the defaults; set `UGGLA_SANDBOX_BROWSER=0` for terminal-only computers.
-3. Open **Live View** for the running sandbox (`/v1/sandboxes/{id}/stream`, defaulting to **View-only**): you watch live PNG screen updates, which are never written to disk or the database.
+3. Open **Live View** for the running sandbox (`/v1/sandboxes/{id}/stream`, defaulting to **View-only**). It shows the whole desktop once the bot has started one (see below), and the bot's browser page until then; the **Desktop / Browser** switch above the screen picks one. The picture is scaled to fit the panel and keeps its shape. Frames are sent only when the screen changes, are held in memory only and are never written to disk or the database.
 4. When the bot pauses at a sign-in, OTP, or CAPTCHA (`ask_human` -> `NeedsAttention`), click **Take control** (`POST /v1/sandboxes/{id}/lease`), use the pointer, keyboard and scroll, then **Done — Hand back** (`POST /v1/runs/{id}/help/resolve` + lease release). The run resumes from its saved step.
 5. Manage per-bot files (`/v1/bots/{id}/files`, 10 MiB cap), clear the encrypted profile (`DELETE /v1/bots/{id}/profile`), or set per-bot egress rules (`PUT /v1/bots/{id}/egress`).
 
@@ -243,6 +244,45 @@ through `desktop_run`, `desktop_windows`, `desktop_screenshot`, `desktop_click`,
 the same unprivileged user as the shell, inside the same container limits. Screenshots are saved under
 `screenshots/` in the workspace. The bot reads the window list, not the pixels, so it works best with
 apps it can also check from files or the shell. It cannot yet look at the screen the way a person does.
+
+Once the desktop is running, **Live View** shows the whole desktop instead of the browser page. The
+**Desktop / Browser** switch above the screen chooses which one you watch; anyone watching may use it,
+with or without control. If you choose the desktop and none is running yet, Live View keeps showing
+the browser page and says so. The computer reads the screen straight from the X server into memory
+and sends it as JPEG; nothing is saved. During **Take control**, clicks, keys and the mouse wheel go
+to whichever screen Live View shows. On the desktop they are applied with XTest over the local X socket: clicks are scaled to the
+1280x800 screen, right-click and modifiers (Ctrl, Shift, Alt) work, and every key still held is let
+go of at hand back, when Live View closes or when the lease ends, so the bot never carries on with
+a key stuck down. Switching to the browser view lets go of held desktop keys too. The bot stays
+paused while you hold control.
+
+**Taking control in the web app.** Take control puts your keyboard on the remote screen, which gets
+a thick border and a bar above it that says you have control. Every key typed there goes to the bot
+computer, Tab and Ctrl+K included, and none reaches Uggla's own shortcuts. Press **Escape** to give
+the keyboard back to the page: focus moves to **Done, hand back**, so Escape then Enter ends control.
+To send Escape itself to the computer, use **Send Escape**. Click the screen, or Tab to it, to type
+into it again. Clicks are a press and release; dragging is not supported yet. A few shortcuts belong
+to your own browser and cannot be caught by any web page (in Chromium, Ctrl+W, Ctrl+T and Ctrl+N):
+they act on your browser, not the bot's computer. View-only stays view-only, and a
+lease only counts in its own organisation. The bot computer image must be rebuilt (`./scripts/build-guest-image.sh`) after upgrading: an
+older image is refused with an error that says so.
+
+With `UGGLA_SANDBOX_BROWSER_ON_DESKTOP=1`, the browser opens on the desktop too, full screen with no
+address bar or tabs, so you see it in Live View beside the other windows and Take control reaches it
+there. The computer starts the desktop itself when the browser first opens. The bot's browser tools
+work the same way, a password is still typed only on the site it belongs to, and the container keeps
+every limit it has with a headless browser: same user, no network interface, read-only root, dropped
+capabilities, Chromium's own sandbox on, and the X server on its local socket only. If the desktop
+or the windowed browser cannot start, the browser runs headless instead. This is off by default
+because it has not yet been tried against the published image, and because a windowed browser
+likely lets someone with Take control open its developer tools from the keyboard, which a headless
+one does not.
+
+Live View sends each screen frame as one binary WebSocket message: `USF1`, then a source byte
+(0 browser, 1 desktop), a format byte (0 PNG, 1 JPEG), width and height as big-endian 16-bit
+numbers, then the image. Status lines, terminal output and errors stay JSON text. To choose a
+screen, the client sends `{"type":"show_screen","source":"desktop"}` (or `"browser"`, or `null` to
+let the server pick); it is not input, so it needs no lease.
 
 ## Talking to a bot while it works
 

@@ -590,6 +590,105 @@
   font-weight: var(--font-medium);
 }
 
+/* Desktop/Browser switch above the remote screen. Wraps under the title on a phone. */
+.liveview__screen-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.liveview__switch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.liveview__switch-label {
+  margin-inline-end: var(--space-1);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+}
+
+.liveview__switch-note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+/* While a person has control: says so in the control colours, above the screen it applies to. */
+.liveview__capture {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border: 2px solid var(--status-control-border);
+  border-radius: var(--radius-md);
+  background-color: var(--status-control-bg);
+  color: var(--status-control-text);
+}
+
+.liveview__capture[data-state="keyboard-released"] {
+  border-style: dashed;
+}
+
+.liveview__capture-text {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  flex: 1 1 16rem;
+  font-weight: var(--font-medium);
+  line-height: 1.4;
+}
+
+.liveview__capture-text > svg {
+  flex: none;
+  margin-top: 0.15em;
+}
+
+/* The remote screen: the picture keeps its shape and fits the space, never wider than the panel
+   and never taller than most of the window. */
+.liveview__surface {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-canvas);
+  cursor: not-allowed;
+}
+
+.liveview__surface[data-control="on"] {
+  border: 2px solid var(--status-control-border);
+  cursor: crosshair;
+}
+
+.liveview__surface:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.liveview__screen-img {
+  width: 100%;
+  height: auto;
+  max-height: min(75vh, 56rem);
+  object-fit: contain;
+  user-select: none;
+}
+
+.liveview--embedded .liveview__screen-img {
+  max-height: 60vh;
+}
+
 .chat-computer__settings {
   display: inline-flex;
   align-items: center;

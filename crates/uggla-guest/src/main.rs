@@ -73,6 +73,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .ok()
                 .and_then(|p| p.parse().ok())
                 .unwrap_or(9222),
+            on_desktop: matches!(
+                std::env::var("UGGLA_BROWSER_ON_DESKTOP").as_deref(),
+                Ok("1" | "true" | "on")
+            ),
         }),
         _ if std::env::var("UGGLA_BROWSER_TEST_DOUBLE").as_deref() == Ok("1") => {
             BrowserEngine::TestDouble

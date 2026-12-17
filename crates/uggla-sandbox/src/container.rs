@@ -63,6 +63,9 @@ pub struct ContainerDriver {
     sandboxes: Mutex<HashMap<SandboxId, ManagedSandbox>>,
     /// When set, guests are created with the Chromium profile ([`Self::build_browser_container_config`]).
     browser_enabled: bool,
+    /// When set (with the browser), the guest shows Chromium on its desktop instead of running
+    /// it headless ([`Self::show_browser_on_desktop`]).
+    browser_on_desktop: bool,
 }
 
 /// Where Podman's Docker-compatible socket usually is: this user's (rootless) first, then the
@@ -94,6 +97,7 @@ impl ContainerDriver {
             engine: ContainerEngine::Docker,
             sandboxes: Mutex::new(HashMap::new()),
             browser_enabled: false,
+            browser_on_desktop: false,
         })
     }
 
@@ -123,6 +127,7 @@ impl ContainerDriver {
             engine: ContainerEngine::Podman,
             sandboxes: Mutex::new(HashMap::new()),
             browser_enabled: false,
+            browser_on_desktop: false,
         })
     }
 
@@ -218,6 +223,24 @@ impl ContainerDriver {
     pub fn with_browser(mut self, enabled: bool) -> Self {
         self.browser_enabled = enabled;
         self
+    }
+
+    /// Shows each guest's Chromium on its desktop (`DISPLAY=:99`) so it appears in Live View,
+    /// instead of running it headless. Only meaningful with [`Self::with_browser`]. The
+    /// container is created exactly as before; the guest is only told to start the browser
+    /// with a window. Off by default.
+    #[must_use]
+    pub fn with_browser_on_desktop(mut self, enabled: bool) -> Self {
+        self.browser_on_desktop = enabled;
+        self
+    }
+
+    /// Adds the one setting that tells the guest to show the browser on its desktop.
+    pub fn show_browser_on_desktop(config: &mut ContainerCreateBody) {
+        config
+            .env
+            .get_or_insert_with(Vec::new)
+            .push("UGGLA_BROWSER_ON_DESKTOP=1".to_string());
     }
 
     /// Validates that no LLM keys or connector tokens are passed into sandbox `Exec` env.
@@ -333,6 +356,9 @@ impl SandboxDriver for ContainerDriver {
         } else {
             Self::build_container_config(&spec)
         };
+        if self.browser_enabled && self.browser_on_desktop {
+            Self::show_browser_on_desktop(&mut config);
+        }
         if self.engine == ContainerEngine::Podman {
             // The channel folder's parent is private to this user and not mounted in a guest.
             let dir = spec
@@ -642,6 +668,46 @@ impl ContainerDriver {
         guard.browser_act(element_ref, action).await
     }
 
+    pub async fn desktop_input_pointer(
+        &self,
+        sandbox_id: SandboxId,
+        x: u32,
+        y: u32,
+        button: u8,
+    ) -> Result<(), DriverError> {
+        let session = self.session_for(sandbox_id).await?;
+        let mut guard = session.lock().await;
+        guard.desktop_input_pointer(x, y, button).await
+    }
+
+    pub async fn desktop_input_key(
+        &self,
+        sandbox_id: SandboxId,
+        key: &str,
+        pressed: bool,
+    ) -> Result<(), DriverError> {
+        let session = self.session_for(sandbox_id).await?;
+        let mut guard = session.lock().await;
+        guard.desktop_input_key(key, pressed).await
+    }
+
+    pub async fn desktop_input_scroll(
+        &self,
+        sandbox_id: SandboxId,
+        dx: i32,
+        dy: i32,
+    ) -> Result<(), DriverError> {
+        let session = self.session_for(sandbox_id).await?;
+        let mut guard = session.lock().await;
+        guard.desktop_input_scroll(dx, dy).await
+    }
+
+    pub async fn desktop_input_release(&self, sandbox_id: SandboxId) -> Result<(), DriverError> {
+        let session = self.session_for(sandbox_id).await?;
+        let mut guard = session.lock().await;
+        guard.desktop_input_release().await
+    }
+
     pub async fn browser_input_pointer(
         &self,
         sandbox_id: SandboxId,
@@ -674,6 +740,17 @@ impl ContainerDriver {
         let session = self.session_for(sandbox_id).await?;
         let mut guard = session.lock().await;
         guard.browser_input_scroll(dx, dy).await
+    }
+
+    /// The whole virtual desktop as a JPEG (see [`HostChannelSession::desktop_screenshot`]).
+    pub async fn desktop_screenshot(
+        &self,
+        sandbox_id: SandboxId,
+        force: bool,
+    ) -> Result<crate::stream::DesktopScreen, DriverError> {
+        let session = self.session_for(sandbox_id).await?;
+        let mut guard = session.lock().await;
+        guard.desktop_screenshot(force).await
     }
 
     pub async fn profile_seal(&self, sandbox_id: SandboxId) -> Result<Vec<u8>, DriverError> {
@@ -807,6 +884,39 @@ mod tests {
             "no direct network"
         );
         assert_eq!(hc.cap_drop.as_deref(), Some(&["ALL".to_string()][..]));
+    }
+
+    /// Showing the browser on the desktop changes one environment variable and nothing about
+    /// the container: same user, capabilities, seccomp, read-only root, no network, no ports.
+    #[test]
+    fn the_browser_on_the_desktop_changes_nothing_but_one_setting() {
+        let plain = ContainerDriver::build_browser_container_config(&browser_spec());
+        let mut shown = plain.clone();
+        ContainerDriver::show_browser_on_desktop(&mut shown);
+
+        let mut plain_env = plain.env.clone().unwrap();
+        let shown_env = shown.env.clone().unwrap();
+        plain_env.push("UGGLA_BROWSER_ON_DESKTOP=1".to_string());
+        assert_eq!(shown_env, plain_env);
+        assert!(
+            !plain
+                .env
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .any(|e| e.starts_with("UGGLA_BROWSER_ON_DESKTOP")),
+            "the desktop browser must be off unless asked for"
+        );
+        assert!(!shown_env.iter().any(|e| e.starts_with("DISPLAY")));
+
+        let host = |b: &ContainerCreateBody| serde_json::to_value(&b.host_config).unwrap();
+        assert_eq!(host(&plain), host(&shown));
+        assert_eq!(shown.user.as_deref(), Some("65534:65534"));
+        assert_eq!(shown.exposed_ports, None);
+        let hc = shown.host_config.unwrap();
+        assert_eq!(hc.network_mode.as_deref(), Some("none"));
+        assert_eq!(hc.readonly_rootfs, Some(true));
+        assert_eq!(hc.port_bindings, None);
     }
 
     /// Podman's Docker-compatible API reads `seccomp=` as a file path. The profile is written once

@@ -5,6 +5,8 @@
 //! host commands without opening any listening network ports.
 
 pub mod browser;
+pub mod desktop;
+pub mod desktop_input;
 pub mod profile_archive;
 // The guest daemon reaches the host over a Unix socket. It only ever runs inside a Linux
 // guest; the host side (`uggla-agent`) uses just `browser`, which stays portable.
@@ -140,13 +142,32 @@ pub async fn serve_channel<S>(stream: S, cfg: GuestConfig) -> Result<(), GuestEr
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    serve_channel_with(stream, cfg, browser::BrowserEngine::TestDouble).await
+    serve_channel_with_desktop(
+        stream,
+        cfg,
+        browser::BrowserEngine::TestDouble,
+        desktop::Desktop::none(),
+    )
+    .await
 }
 
+/// Serves the channel with the real desktop on `DISPLAY=:99` (see [`desktop`]).
 pub async fn serve_channel_with<S>(
+    stream: S,
+    cfg: GuestConfig,
+    engine: browser::BrowserEngine,
+) -> Result<(), GuestError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    serve_channel_with_desktop(stream, cfg, engine, desktop::Desktop::x11()).await
+}
+
+pub async fn serve_channel_with_desktop<S>(
     mut stream: S,
     cfg: GuestConfig,
     engine: browser::BrowserEngine,
+    mut desktop: desktop::Desktop,
 ) -> Result<(), GuestError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -199,8 +220,15 @@ where
         };
 
         let req_id = req.id;
-        let (response, maybe_span) =
-            handle_message(&cfg, started, &mut ptys, &mut browser, req.message).await;
+        let (response, maybe_span) = handle_message(
+            &cfg,
+            started,
+            &mut ptys,
+            &mut browser,
+            &mut desktop,
+            req.message,
+        )
+        .await;
 
         if let Some(span) = maybe_span {
             write_frame(
@@ -231,6 +259,7 @@ async fn handle_message(
     started: Instant,
     ptys: &mut PtyManager,
     browser: &mut browser::GuestBrowserRuntime,
+    desktop: &mut desktop::Desktop,
     msg: Message,
 ) -> (Message, Option<TelemetrySpan>) {
     match msg {
@@ -298,6 +327,7 @@ async fn handle_message(
                 None,
             ),
         },
+        Message::DesktopScreenshot { force } => (desktop_reply(desktop.frames.next(force)), None),
         Message::Health => (
             Message::HealthResult(HealthResult {
                 uptime_secs: started.elapsed().as_secs(),
@@ -535,6 +565,14 @@ async fn handle_message(
             input_ack(browser.input_key(&key, pressed).await)
         }
         Message::BrowserInputScroll { dx, dy } => input_ack(browser.input_scroll(dx, dy).await),
+        Message::DesktopInputPointer { x, y, button } => {
+            desktop_input_ack(desktop.input.pointer(x, y, button))
+        }
+        Message::DesktopInputKey { key, pressed } => {
+            desktop_input_ack(desktop.input.key(&key, pressed))
+        }
+        Message::DesktopInputScroll { dx, dy } => desktop_input_ack(desktop.input.scroll(dx, dy)),
+        Message::DesktopInputRelease => desktop_input_ack(desktop.input.release_all()),
         Message::ProfileSeal => {
             browser.close_browser().await;
             let prof_dir = cfg.workspace_root.join(".chrome-profile");
@@ -572,6 +610,55 @@ async fn handle_message(
             Message::Error {
                 code: ProtocolErrorCode::ProtocolMismatch,
                 message: format!("unexpected guest request: {other:?}"),
+            },
+            None,
+        ),
+    }
+}
+
+fn desktop_reply(shot: Result<desktop::DesktopShot, String>) -> Message {
+    use uggla_sandbox::protocol::ScreenBytes;
+    match shot {
+        Ok(desktop::DesktopShot::NotRunning) => Message::DesktopScreenshotResult {
+            running: false,
+            changed: false,
+            width: 0,
+            height: 0,
+            jpeg: ScreenBytes::default(),
+        },
+        Ok(desktop::DesktopShot::Unchanged { width, height }) => Message::DesktopScreenshotResult {
+            running: true,
+            changed: false,
+            width,
+            height,
+            jpeg: ScreenBytes::default(),
+        },
+        Ok(desktop::DesktopShot::Frame {
+            width,
+            height,
+            jpeg,
+        }) => Message::DesktopScreenshotResult {
+            running: true,
+            changed: true,
+            width,
+            height,
+            jpeg: ScreenBytes::from_vec(jpeg),
+        },
+        Err(message) => Message::Error {
+            code: ProtocolErrorCode::Io,
+            message,
+        },
+    }
+}
+
+fn desktop_input_ack(res: Result<(), String>) -> (Message, Option<TelemetrySpan>) {
+    match res {
+        Ok(()) => (Message::DesktopInputAck, None),
+        // Never what was typed: the errors name the problem only.
+        Err(message) => (
+            Message::Error {
+                code: ProtocolErrorCode::Io,
+                message,
             },
             None,
         ),
@@ -1129,6 +1216,224 @@ mod tests {
         .unwrap();
         assert!(matches!(t.await.unwrap(), Err(GuestError::Protocol(_))));
         let _ = std::fs::remove_dir_all(&dir_path);
+    }
+}
+
+#[cfg(test)]
+mod desktop_channel_tests {
+    use super::*;
+    use crate::desktop::fake::{FakeCapture, screen};
+
+    async fn handshake(host: &mut tokio::io::DuplexStream) {
+        let hello = read_frame(host).await.unwrap();
+        write_frame(
+            host,
+            &Frame {
+                id: hello.id,
+                message: Message::HelloAck {
+                    proto_version: PROTO_VERSION,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn ask(host: &mut tokio::io::DuplexStream, id: u64, force: bool) -> Message {
+        write_frame(
+            host,
+            &Frame {
+                id,
+                message: Message::DesktopScreenshot { force },
+            },
+        )
+        .await
+        .unwrap();
+        let reply = read_frame(host).await.unwrap();
+        assert_eq!(reply.id, id);
+        reply.message
+    }
+
+    #[tokio::test]
+    async fn the_guest_answers_desktop_screenshots_from_memory() {
+        let ws = tempfile::tempdir().unwrap();
+        let cfg = GuestConfig {
+            sandbox_id: SandboxId::new(),
+            start_token: [0x22; 32],
+            channel_socket: ws.path().join("unused.sock"),
+            workspace_root: ws.path().join("workspace"),
+        };
+        let workspace = cfg.workspace_root.clone();
+        std::fs::create_dir_all(&workspace).unwrap();
+        let (guest, mut host) = tokio::io::duplex(1 << 20);
+        let desktop = desktop::Desktop::new(
+            desktop::DesktopFrames::new(Box::new(FakeCapture(vec![
+                None,
+                Some(screen(5)),
+                Some(screen(5)),
+            ]))),
+            crate::desktop_input::DesktopInput::none(),
+        );
+        let task = tokio::spawn(serve_channel_with_desktop(
+            guest,
+            cfg,
+            browser::BrowserEngine::TestDouble,
+            desktop,
+        ));
+        handshake(&mut host).await;
+
+        assert!(matches!(
+            ask(&mut host, 1, false).await,
+            Message::DesktopScreenshotResult {
+                running: false,
+                changed: false,
+                ..
+            }
+        ));
+        match ask(&mut host, 2, false).await {
+            Message::DesktopScreenshotResult {
+                running: true,
+                changed: true,
+                width: 64,
+                height: 40,
+                jpeg,
+            } => assert_eq!(&jpeg.as_slice()[..2], &[0xFF, 0xD8]),
+            other => panic!("expected a JPEG frame, got {other:?}"),
+        }
+        match ask(&mut host, 3, false).await {
+            Message::DesktopScreenshotResult {
+                running: true,
+                changed: false,
+                jpeg,
+                ..
+            } => assert!(jpeg.as_slice().is_empty()),
+            other => panic!("expected an unchanged screen, got {other:?}"),
+        }
+        assert!(matches!(
+            ask(&mut host, 4, true).await,
+            Message::DesktopScreenshotResult { changed: true, .. }
+        ));
+
+        // Frames are never written anywhere the bot or a later run could find them.
+        let left: Vec<_> = std::fs::read_dir(&workspace).unwrap().collect();
+        assert!(left.is_empty(), "frames reached the workspace: {left:?}");
+
+        drop(host);
+        task.await.unwrap().unwrap();
+    }
+
+    async fn send(host: &mut tokio::io::DuplexStream, id: u64, message: Message) -> Message {
+        write_frame(host, &Frame { id, message }).await.unwrap();
+        let reply = read_frame(host).await.unwrap();
+        assert_eq!(reply.id, id);
+        reply.message
+    }
+
+    #[tokio::test]
+    async fn the_guest_applies_desktop_input_and_releases_held_keys() {
+        use crate::desktop_input::fake::{Event, FakeInput};
+        let ws = tempfile::tempdir().unwrap();
+        let cfg = GuestConfig {
+            sandbox_id: SandboxId::new(),
+            start_token: [0x23; 32],
+            channel_socket: ws.path().join("unused.sock"),
+            workspace_root: ws.path().join("workspace"),
+        };
+        let (guest, mut host) = tokio::io::duplex(1 << 20);
+        let (sink, events) = FakeInput::new();
+        let desktop = desktop::Desktop::new(
+            desktop::DesktopFrames::none(),
+            crate::desktop_input::DesktopInput::new(Box::new(sink)),
+        );
+        let task = tokio::spawn(serve_channel_with_desktop(
+            guest,
+            cfg,
+            browser::BrowserEngine::TestDouble,
+            desktop,
+        ));
+        handshake(&mut host).await;
+
+        let steps = [
+            Message::DesktopInputPointer {
+                x: 4000,
+                y: 300,
+                button: 2,
+            },
+            Message::DesktopInputKey {
+                key: "Control".into(),
+                pressed: true,
+            },
+            Message::DesktopInputScroll { dx: 0, dy: -100 },
+            Message::DesktopInputRelease,
+        ];
+        for (i, step) in steps.into_iter().enumerate() {
+            let reply = send(&mut host, 10 + i as u64, step).await;
+            assert_eq!(reply, Message::DesktopInputAck);
+        }
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![
+                Event::Motion(1279, 300),
+                Event::Button(3, true),
+                Event::Button(3, false),
+                Event::Key(37, true),
+                Event::Button(4, true),
+                Event::Button(4, false),
+                Event::Key(37, false),
+            ]
+        );
+
+        // An unknown key is an error that does not repeat the key.
+        match send(
+            &mut host,
+            20,
+            Message::DesktopInputKey {
+                key: "Unidentified".into(),
+                pressed: true,
+            },
+        )
+        .await
+        {
+            Message::Error { message, .. } => assert!(!message.contains("Unidentified")),
+            other => panic!("expected an error, got {other:?}"),
+        }
+
+        drop(host);
+        task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_guest_without_a_desktop_refuses_desktop_input() {
+        let ws = tempfile::tempdir().unwrap();
+        let cfg = GuestConfig {
+            sandbox_id: SandboxId::new(),
+            start_token: [0x24; 32],
+            channel_socket: ws.path().join("unused.sock"),
+            workspace_root: ws.path().join("workspace"),
+        };
+        let (guest, mut host) = tokio::io::duplex(1 << 20);
+        let task = tokio::spawn(serve_channel(guest, cfg));
+        handshake(&mut host).await;
+        assert!(matches!(
+            send(
+                &mut host,
+                1,
+                Message::DesktopInputPointer {
+                    x: 1,
+                    y: 1,
+                    button: 0
+                }
+            )
+            .await,
+            Message::Error { .. }
+        ));
+        // Releasing with nothing held is fine, so hand back never fails on a guest like this.
+        assert_eq!(
+            send(&mut host, 2, Message::DesktopInputRelease).await,
+            Message::DesktopInputAck
+        );
+        drop(host);
+        task.await.unwrap().unwrap();
     }
 }
 

@@ -14,6 +14,21 @@ All notable changes to Uggla are listed here. The format follows
   origin, never the value. It needs no approval. Such bots are also told how to use a saved login
   with `browser_type`, to ask you to add one on the Vault page when none fits, and that saved logins
   do not work in the local browser or in terminal commands.
+- **Live View shows the bot computer's whole desktop**, not just its browser page, once a bot opens
+  a window. The picture is scaled to fit and keeps its shape, and a **Desktop / Browser** switch
+  chooses which screen to watch. Frames are read into memory and sent as JPEG; none is saved.
+- **Take control works on the desktop:** clicks (right-click too), keys with Ctrl, Shift and Alt,
+  and the mouse wheel. While you have control, every key typed on the screen goes to the bot's
+  computer and none to Uggla's own shortcuts; Escape gives the keyboard back and moves to
+  **Done, hand back**, and **Send Escape** sends Escape itself. Keys still held are let go of at
+  hand back, when Live View closes, when you switch views and when the lease ends.
+- `UGGLA_SANDBOX_BROWSER_ON_DESKTOP=1` opens the bot's browser on the desktop so it shows in Live
+  View beside other windows. Off by default; the browser stays headless unless you set it.
+
+### Changed
+
+- The bot computer image and the server must be the same version: an older guest image is refused
+  with an error that says to rebuild it (`./scripts/build-guest-image.sh`).
 
 ## [0.1.0-beta.2] - 2026-12-16
 

@@ -634,7 +634,6 @@
   "liveview.transportLabel": "Stream-Transport",
   "liveview.idleHint": "Wecken Sie den Computer auf, um seinen Bildschirm, sein Terminal und seine Dateien zu sehen. Er wacht von selbst auf, wenn der Bot ihn braucht.",
   "liveview.viewOnlyShort": "Nur Ansicht",
-  "liveview.handBackShort": "Zurückgeben",
   "liveview.botScreen": "Desktop von {botName}",
   "liveview.sandboxLabel": "Sandbox {sandboxId}",
   "liveview.surfaceAriaLabel": "Live-Bildschirm der Sandbox",
@@ -957,5 +956,15 @@
   "chat.deleteDescription": "{name} löschen? Der Chat verschwindet aus deiner Liste und lässt sich nicht mehr öffnen. Belege und das Audit-Protokoll bleiben erhalten.",
   "chat.deleteConfirm": "Chat löschen",
   "chat.autoApproved": "Automatisch freigegeben: läuft nur auf dem Computer des Bots",
-  "tasks.history": "Aufgabenverlauf"
+  "tasks.history": "Aufgabenverlauf",
+  "liveview.doneHandBack": "Fertig, zurückgeben",
+  "liveview.showLabel": "Anzeigen",
+  "liveview.showDesktop": "Desktop",
+  "liveview.showBrowser": "Browser",
+  "liveview.desktopNotRunning": "Es läuft noch kein Desktop, deshalb wird die Browserseite angezeigt.",
+  "liveview.captureOn": "Sie haben die Steuerung. Tasten und Klicks gehen an den Computer des Bots. Drücken Sie Escape, um die Tastatur freizugeben.",
+  "liveview.captureOff": "Sie haben die Steuerung. Klicken Sie auf den Bildschirm, um wieder darauf zu tippen.",
+  "liveview.sendEscape": "Escape senden",
+  "liveview.captureHelp": "Jede Taste geht an den Computer des Bots, auch Tab. Drücken Sie Escape, um ihn zu verlassen.",
+  "liveview.desktopFrameAlt": "Der ganze Desktop des Bot-Computers"
 }

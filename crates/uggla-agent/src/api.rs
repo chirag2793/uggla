@@ -37,8 +37,10 @@ use uggla_mcp::{
 };
 use uggla_mcp_first::all_builtin_manifests;
 use uggla_sandbox::driver::SandboxDriver;
+use uggla_sandbox::stream::DesktopScreen;
 use uggla_sandbox::stream::{
-    LeaseAuthorizer, StreamClientMessage, StreamGateway, StreamMode, StreamServerMessage,
+    LeaseAuthorizer, ScreenFrame, ScreenSource, StreamClientMessage, StreamGateway, StreamMode,
+    StreamServerMessage,
 };
 use uggla_store::{
     ApprovalRecord, BotRecord, BotState, BudgetRecord, ConnectorGrantRecord,
@@ -3929,40 +3931,241 @@ async fn lease_mode(
     })
 }
 
+/// Where Live View's screen comes from. Kept behind a trait so the choice of source can be
+/// tested without a bot computer.
+#[async_trait]
+trait ScreenSources: Send + Sync {
+    async fn desktop(
+        &self,
+        force: bool,
+    ) -> Result<DesktopScreen, uggla_sandbox::driver::DriverError>;
+    async fn browser_png(&self) -> Result<Vec<u8>, uggla_sandbox::driver::DriverError>;
+}
+
+struct SandboxScreens<'a> {
+    manager: &'a SandboxManager,
+    sandbox_id: SandboxId,
+}
+
+#[async_trait]
+impl ScreenSources for SandboxScreens<'_> {
+    async fn desktop(
+        &self,
+        force: bool,
+    ) -> Result<DesktopScreen, uggla_sandbox::driver::DriverError> {
+        self.manager
+            .driver()
+            .desktop_screenshot(self.sandbox_id, force)
+            .await
+    }
+
+    async fn browser_png(&self) -> Result<Vec<u8>, uggla_sandbox::driver::DriverError> {
+        self.manager.driver().screenshot(self.sandbox_id).await
+    }
+}
+
+/// Where a person's take-control input can go. Kept behind a trait so routing can be tested
+/// without a bot computer.
+#[async_trait]
+trait DisplayInput: Send + Sync {
+    async fn browser(
+        &self,
+        msg: &StreamClientMessage,
+    ) -> Result<(), uggla_sandbox::driver::DriverError>;
+    async fn desktop(
+        &self,
+        msg: &StreamClientMessage,
+    ) -> Result<(), uggla_sandbox::driver::DriverError>;
+    /// Lets go of every key and button still held on the desktop.
+    async fn release_desktop(&self) -> Result<(), uggla_sandbox::driver::DriverError>;
+}
+
+#[async_trait]
+impl DisplayInput for SandboxScreens<'_> {
+    async fn browser(
+        &self,
+        msg: &StreamClientMessage,
+    ) -> Result<(), uggla_sandbox::driver::DriverError> {
+        let driver = self.manager.driver();
+        match msg {
+            StreamClientMessage::Pointer { x, y, button } => {
+                driver
+                    .browser_input_pointer(self.sandbox_id, *x, *y, *button)
+                    .await
+            }
+            StreamClientMessage::Key { key, pressed } => {
+                driver
+                    .browser_input_key(self.sandbox_id, key, *pressed)
+                    .await
+            }
+            StreamClientMessage::Scroll { dx, dy } => {
+                driver.browser_input_scroll(self.sandbox_id, *dx, *dy).await
+            }
+            _ => Ok(()),
+        }
+    }
+
+    async fn desktop(
+        &self,
+        msg: &StreamClientMessage,
+    ) -> Result<(), uggla_sandbox::driver::DriverError> {
+        let driver = self.manager.driver();
+        match msg {
+            StreamClientMessage::Pointer { x, y, button } => {
+                driver
+                    .desktop_input_pointer(self.sandbox_id, *x, *y, *button)
+                    .await
+            }
+            StreamClientMessage::Key { key, pressed } => {
+                driver
+                    .desktop_input_key(self.sandbox_id, key, *pressed)
+                    .await
+            }
+            StreamClientMessage::Scroll { dx, dy } => {
+                driver.desktop_input_scroll(self.sandbox_id, *dx, *dy).await
+            }
+            _ => Ok(()),
+        }
+    }
+
+    async fn release_desktop(&self) -> Result<(), uggla_sandbox::driver::DriverError> {
+        self.manager
+            .driver()
+            .desktop_input_release(self.sandbox_id)
+            .await
+    }
+}
+
+/// Sends input to the screen the person is looking at, and says which one got it. Before the
+/// first frame nothing is on view yet, so input goes to the browser as it always has.
+async fn route_input(
+    shown: Option<ScreenSource>,
+    msg: &StreamClientMessage,
+    target: &dyn DisplayInput,
+) -> Result<ScreenSource, uggla_sandbox::driver::DriverError> {
+    if shown == Some(ScreenSource::Desktop) {
+        target.desktop(msg).await?;
+        Ok(ScreenSource::Desktop)
+    } else {
+        target.browser(msg).await?;
+        Ok(ScreenSource::Browser)
+    }
+}
+
+/// Whether this socket's person still holds control: the same check input goes through.
+async fn control_still_held(
+    gw: &StreamGateway,
+    state: &ApiState,
+    principal: &AuthPrincipal,
+    sandbox_id: SandboxId,
+    mode: &StreamMode,
+) -> bool {
+    let current = lease_mode(state, principal, sandbox_id).await;
+    let effective = current.as_ref().unwrap_or(mode);
+    gw.authorize_input(
+        sandbox_id,
+        effective,
+        &StreamClientMessage::Scroll { dx: 0, dy: 0 },
+    )
+    .await
+    .is_ok()
+}
+
+/// Picks what one Live View socket shows: the whole desktop once the bot computer has one
+/// running, the browser page otherwise, unless the person chose one. Frames are only passed on,
+/// never kept beyond the last browser image (to skip resending an unchanged page).
+#[derive(Default)]
+struct ScreenPicker {
+    shown: Option<ScreenSource>,
+    /// The screen the person chose, or `None` to let the server pick.
+    wanted: Option<ScreenSource>,
+    last_png: Vec<u8>,
+}
+
+impl ScreenPicker {
+    /// Records the person's choice. The next frame is sent whole, even if nothing changed.
+    fn want(&mut self, source: Option<ScreenSource>) {
+        self.wanted = source;
+        self.shown = None;
+        self.last_png.clear();
+    }
+
+    /// The next frame to send, or `None` when the screen has not changed.
+    async fn next(&mut self, sources: &dyn ScreenSources) -> Option<ScreenFrame> {
+        if self.wanted != Some(ScreenSource::Browser)
+            && let Some(frame) = self.next_desktop(sources).await
+        {
+            return frame;
+        }
+        match sources.browser_png().await {
+            Ok(png)
+                if !png.is_empty()
+                    && (png != self.last_png || self.shown != Some(ScreenSource::Browser)) =>
+            {
+                self.shown = Some(ScreenSource::Browser);
+                self.last_png = png.clone();
+                Some(ScreenFrame::browser_png(png))
+            }
+            _ => None,
+        }
+    }
+
+    /// `Some` when the desktop answered (a frame, or "unchanged"); `None` to fall back to the
+    /// browser page because no desktop is running or it could not be read.
+    async fn next_desktop(&mut self, sources: &dyn ScreenSources) -> Option<Option<ScreenFrame>> {
+        // A viewer that has not seen the desktop yet gets a whole frame, not "unchanged".
+        let force = self.shown != Some(ScreenSource::Desktop);
+        match sources.desktop(force).await {
+            Ok(DesktopScreen::Frame(frame)) => {
+                self.shown = Some(ScreenSource::Desktop);
+                self.last_png.clear();
+                Some(Some(ScreenFrame::desktop_jpeg(
+                    frame.width,
+                    frame.height,
+                    frame.jpeg,
+                )))
+            }
+            Ok(DesktopScreen::Unchanged) => Some(None),
+            // No desktop (yet), or it could not be read: show the browser.
+            Ok(DesktopScreen::NotRunning) | Err(_) => None,
+        }
+    }
+
+    /// After input, the next browser frame is sent even if the page looks the same.
+    fn input_sent(&mut self) {
+        self.last_png.clear();
+    }
+}
+
+/// What one turn of the stream loop sends: a JSON message, or a binary screen frame.
+enum StreamOut {
+    Json(StreamServerMessage),
+    Frame(ScreenFrame),
+}
+
 async fn forward_display_input(
     state: &ApiState,
     principal: &AuthPrincipal,
     manager: &SandboxManager,
     sandbox_id: SandboxId,
     client_msg: StreamClientMessage,
-    last_png: &mut Vec<u8>,
-) -> StreamServerMessage {
-    let forward_res = match client_msg {
-        StreamClientMessage::Pointer { x, y, button } => {
-            manager
-                .driver()
-                .browser_input_pointer(sandbox_id, x, y, button)
-                .await
-        }
-        StreamClientMessage::Key { key, pressed } => {
-            manager
-                .driver()
-                .browser_input_key(sandbox_id, &key, pressed)
-                .await
-        }
-        StreamClientMessage::Scroll { dx, dy } => {
-            manager
-                .driver()
-                .browser_input_scroll(sandbox_id, dx, dy)
-                .await
-        }
-        _ => return StreamServerMessage::Pong,
+    picker: &mut ScreenPicker,
+    desktop_input: &mut bool,
+) -> StreamOut {
+    let screens = SandboxScreens {
+        manager,
+        sandbox_id,
     };
-    if let Err(e) = forward_res {
-        return StreamServerMessage::Error {
-            message: e.to_string(),
-        };
+    match route_input(picker.shown, &client_msg, &screens).await {
+        Ok(ScreenSource::Desktop) => *desktop_input = true,
+        Ok(ScreenSource::Browser) => {}
+        Err(e) => {
+            return StreamOut::Json(StreamServerMessage::Error {
+                message: e.to_string(),
+            });
+        }
     }
+    // Which key or where is never recorded, only that the person sent input.
     if let Ok(scope) = state.store.scope(principal.org_id).await {
         let _ = append_audit(
             &*scope,
@@ -3972,12 +4175,10 @@ async fn forward_display_input(
         )
         .await;
     }
-    match manager.driver().screenshot(sandbox_id).await {
-        Ok(png) if !png.is_empty() => {
-            *last_png = png.clone();
-            StreamServerMessage::ScreenPng { png }
-        }
-        _ => StreamServerMessage::Pong,
+    picker.input_sent();
+    match picker.next(&screens).await {
+        Some(frame) => StreamOut::Frame(frame),
+        None => StreamOut::Json(StreamServerMessage::Pong),
     }
 }
 
@@ -4035,7 +4236,11 @@ async fn handle_sandbox_stream(
             let _ = sender.send(AxumWsMsg::Text(raw.into())).await;
         }
     }
-    let mut last_png: Vec<u8> = Vec::new();
+    let mut picker = ScreenPicker::default();
+    // Set once this socket has sent desktop input: keys it pressed may still be down, so they
+    // are let go of when control ends or the socket closes.
+    let mut desktop_input = false;
+    let mut lease_check = 0u32;
     // The bot's own commands, for the terminal socket: everything still kept, then what follows.
     let activity_mgr = sandbox_mgr
         .clone()
@@ -4063,16 +4268,29 @@ async fn handle_sandbox_stream(
                 if data.is_empty() {
                     continue;
                 }
-                StreamServerMessage::TerminalOutput { session_id: pty, data }
+                StreamOut::Json(StreamServerMessage::TerminalOutput { session_id: pty, data })
             }
             _ = screen_tick.tick(), if sandbox_mgr.is_some() && kind == SandboxSocket::Screen => {
                 let Some(manager) = &sandbox_mgr else { continue };
-                match manager.driver().screenshot(sandbox_id).await {
-                    Ok(png) if !png.is_empty() && png != last_png => {
-                        last_png = png.clone();
-                        StreamServerMessage::ScreenPng { png }
+                // About once a second, while keys may be held: when the lease has ended (hand
+                // back, release or expiry), let go of them so the bot does not inherit a held
+                // Ctrl or Shift.
+                if desktop_input {
+                    lease_check = lease_check.wrapping_add(1);
+                    if lease_check.is_multiple_of(4)
+                        && !control_still_held(&gw, &state, &principal, sandbox_id, &mode).await
+                    {
+                        let screens = SandboxScreens { manager, sandbox_id };
+                        if let Err(e) = screens.release_desktop().await {
+                            tracing::warn!(err = %e, "cannot release held desktop keys");
+                        }
+                        desktop_input = false;
                     }
-                    _ => continue,
+                }
+                let sources = SandboxScreens { manager, sandbox_id };
+                match picker.next(&sources).await {
+                    Some(frame) => StreamOut::Frame(frame),
+                    None => continue,
                 }
             }
             inbound = receiver.next() => {
@@ -4081,9 +4299,36 @@ async fn handle_sandbox_stream(
                     Some(Ok(AxumWsMsg::Close(_))) | Some(Err(_)) | None => break,
                     Some(Ok(_)) => continue,
                 };
-                match serde_json::from_str::<StreamClientMessage>(&txt) {
+                StreamOut::Json(match serde_json::from_str::<StreamClientMessage>(&txt) {
                     Ok(StreamClientMessage::Close) => break,
                     Ok(StreamClientMessage::Ping) => StreamServerMessage::Pong,
+                    // Choosing what to watch is not input: any viewer may, with or without
+                    // control. Keys still held on the desktop are let go of when the person
+                    // looks away from it, since their key-up would now go to the browser.
+                    Ok(StreamClientMessage::ShowScreen { source }) => {
+                        let Some(manager) = &sandbox_mgr else { continue };
+                        let screens = SandboxScreens { manager, sandbox_id };
+                        if desktop_input && source == Some(ScreenSource::Browser) {
+                            if let Err(e) = screens.release_desktop().await {
+                                tracing::warn!(err = %e, "cannot release held desktop keys");
+                            }
+                            desktop_input = false;
+                        }
+                        picker.want(source);
+                        match picker.next(&screens).await {
+                            Some(frame) => {
+                                if sender
+                                    .send(AxumWsMsg::Binary(frame.encode().into()))
+                                    .await
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                                continue;
+                            }
+                            None => continue,
+                        }
+                    }
                     Ok(client_msg) => {
                         let current = lease_mode(&state, &principal, sandbox_id).await;
                         let effective = current.as_ref().unwrap_or(&mode);
@@ -4114,15 +4359,29 @@ async fn handle_sandbox_stream(
                                     _,
                                     Some(manager),
                                 ) => {
-                                    forward_display_input(
+                                    match forward_display_input(
                                         &state,
                                         &principal,
                                         manager,
                                         sandbox_id,
                                         client_msg,
-                                        &mut last_png,
+                                        &mut picker,
+                                        &mut desktop_input,
                                     )
                                     .await
+                                    {
+                                        StreamOut::Json(msg) => msg,
+                                        StreamOut::Frame(frame) => {
+                                            if sender
+                                                .send(AxumWsMsg::Binary(frame.encode().into()))
+                                                .await
+                                                .is_err()
+                                            {
+                                                break;
+                                            }
+                                            continue;
+                                        }
+                                    }
                                 }
                                 _ => StreamServerMessage::Pong,
                             },
@@ -4131,13 +4390,28 @@ async fn handle_sandbox_stream(
                     Err(e) => StreamServerMessage::Error {
                         message: format!("invalid stream frame: {e}"),
                     },
-                }
+                })
             }
         };
-        if let Ok(raw) = serde_json::to_string(&reply)
-            && sender.send(AxumWsMsg::Text(raw.into())).await.is_err()
-        {
+        let sent = match reply {
+            StreamOut::Json(msg) => match serde_json::to_string(&msg) {
+                Ok(raw) => sender.send(AxumWsMsg::Text(raw.into())).await,
+                Err(_) => continue,
+            },
+            // Binary, so an image costs its own size; the header names the source.
+            StreamOut::Frame(frame) => sender.send(AxumWsMsg::Binary(frame.encode().into())).await,
+        };
+        if sent.is_err() {
             break;
+        }
+    }
+    if let Some(manager) = sandbox_mgr.as_ref().filter(|_| desktop_input) {
+        let screens = SandboxScreens {
+            manager,
+            sandbox_id,
+        };
+        if let Err(e) = screens.release_desktop().await {
+            tracing::warn!(err = %e, "cannot release held desktop keys");
         }
     }
     if let Some(manager) = pty_mgr {
@@ -4360,5 +4634,240 @@ async fn handle_ws_socket(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod screen_picker_tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use uggla_sandbox::driver::DriverError;
+    use uggla_sandbox::stream::DesktopFrame;
+    use uggla_sandbox::stream::ScreenFormat;
+
+    /// A bot computer whose desktop and browser are set by the test. Records each `force`.
+    #[derive(Default)]
+    struct FakeScreens {
+        desktop: Mutex<Option<DesktopFrame>>,
+        desktop_fails: Mutex<bool>,
+        png: Mutex<Vec<u8>>,
+        forces: Mutex<Vec<bool>>,
+        last_sent: Mutex<Option<DesktopFrame>>,
+    }
+
+    impl FakeScreens {
+        fn browser(&self, png: &[u8]) {
+            *self.png.lock().unwrap() = png.to_vec();
+        }
+        fn start_desktop(&self, fill: u8) {
+            *self.desktop.lock().unwrap() = Some(DesktopFrame {
+                width: 1280,
+                height: 800,
+                jpeg: vec![0xFF, 0xD8, fill],
+            });
+        }
+        fn stop_desktop(&self) {
+            *self.desktop.lock().unwrap() = None;
+            *self.last_sent.lock().unwrap() = None;
+        }
+    }
+
+    #[async_trait]
+    impl ScreenSources for FakeScreens {
+        async fn desktop(&self, force: bool) -> Result<DesktopScreen, DriverError> {
+            self.forces.lock().unwrap().push(force);
+            if *self.desktop_fails.lock().unwrap() {
+                return Err(DriverError::Runtime("guest busy".into()));
+            }
+            let current = self.desktop.lock().unwrap().clone();
+            let Some(frame) = current else {
+                return Ok(DesktopScreen::NotRunning);
+            };
+            let mut last = self.last_sent.lock().unwrap();
+            if !force && last.as_ref() == Some(&frame) {
+                return Ok(DesktopScreen::Unchanged);
+            }
+            *last = Some(frame.clone());
+            Ok(DesktopScreen::Frame(frame))
+        }
+        async fn browser_png(&self) -> Result<Vec<u8>, DriverError> {
+            Ok(self.png.lock().unwrap().clone())
+        }
+    }
+
+    #[tokio::test]
+    async fn shows_the_browser_until_a_desktop_runs_then_the_desktop() {
+        let screens = FakeScreens::default();
+        let mut picker = ScreenPicker::default();
+        screens.browser(b"page-1");
+
+        let first = picker.next(&screens).await.unwrap();
+        assert_eq!(first.source, ScreenSource::Browser);
+        assert_eq!(first.format, ScreenFormat::Png);
+        assert!(
+            picker.next(&screens).await.is_none(),
+            "unchanged page resent"
+        );
+
+        screens.start_desktop(1);
+        let desk = picker.next(&screens).await.unwrap();
+        assert_eq!(desk.source, ScreenSource::Desktop);
+        assert_eq!(desk.format, ScreenFormat::Jpeg);
+        assert_eq!((desk.width, desk.height), (1280, 800));
+        assert!(
+            picker.next(&screens).await.is_none(),
+            "unchanged desktop resent"
+        );
+
+        // Only the first desktop request of a viewer is forced.
+        let forces = screens.forces.lock().unwrap().clone();
+        assert_eq!(forces, [true, true, true, false]);
+
+        screens.start_desktop(2);
+        assert_eq!(
+            picker.next(&screens).await.unwrap().source,
+            ScreenSource::Desktop
+        );
+
+        // The desktop goes away: the same page is shown again, labelled as the browser.
+        screens.stop_desktop();
+        let back = picker.next(&screens).await.unwrap();
+        assert_eq!(back.source, ScreenSource::Browser);
+        assert_eq!(back.image, b"page-1");
+    }
+
+    #[tokio::test]
+    async fn the_person_can_choose_the_browser_or_the_desktop() {
+        let screens = FakeScreens::default();
+        let mut picker = ScreenPicker::default();
+        screens.browser(b"page-1");
+        screens.start_desktop(1);
+        assert_eq!(
+            picker.next(&screens).await.unwrap().source,
+            ScreenSource::Desktop
+        );
+
+        // The browser page, although a desktop runs. The desktop is not even asked.
+        picker.want(Some(ScreenSource::Browser));
+        let asked = screens.forces.lock().unwrap().len();
+        let page = picker.next(&screens).await.unwrap();
+        assert_eq!(page.source, ScreenSource::Browser);
+        assert_eq!(screens.forces.lock().unwrap().len(), asked);
+        assert!(picker.next(&screens).await.is_none());
+
+        // Back to the desktop: a whole frame, not "unchanged".
+        picker.want(Some(ScreenSource::Desktop));
+        let desk = picker.next(&screens).await.unwrap();
+        assert_eq!(desk.source, ScreenSource::Desktop);
+        assert_eq!(screens.forces.lock().unwrap().last(), Some(&true));
+
+        // Asking for the desktop when none runs still shows something: the browser page.
+        screens.stop_desktop();
+        picker.want(Some(ScreenSource::Desktop));
+        assert_eq!(
+            picker.next(&screens).await.unwrap().source,
+            ScreenSource::Browser
+        );
+
+        // And input follows what is on view.
+        picker.want(Some(ScreenSource::Browser));
+        let _ = picker.next(&screens).await;
+        assert_eq!(picker.shown, Some(ScreenSource::Browser));
+    }
+
+    #[tokio::test]
+    async fn a_desktop_that_cannot_be_read_falls_back_to_the_browser() {
+        let screens = FakeScreens::default();
+        screens.browser(b"page");
+        *screens.desktop_fails.lock().unwrap() = true;
+        let mut picker = ScreenPicker::default();
+        assert_eq!(
+            picker.next(&screens).await.unwrap().source,
+            ScreenSource::Browser
+        );
+    }
+
+    #[tokio::test]
+    async fn an_empty_browser_and_no_desktop_send_nothing() {
+        let screens = FakeScreens::default();
+        let mut picker = ScreenPicker::default();
+        assert!(picker.next(&screens).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn input_makes_the_next_browser_frame_go_out_even_if_unchanged() {
+        let screens = FakeScreens::default();
+        screens.browser(b"page");
+        let mut picker = ScreenPicker::default();
+        assert!(picker.next(&screens).await.is_some());
+        assert!(picker.next(&screens).await.is_none());
+        picker.input_sent();
+        assert!(picker.next(&screens).await.is_some());
+    }
+
+    /// Records where each piece of input went.
+    #[derive(Default)]
+    struct FakeInput {
+        sent: Mutex<Vec<(&'static str, StreamClientMessage)>>,
+        releases: Mutex<u32>,
+    }
+
+    #[async_trait]
+    impl DisplayInput for FakeInput {
+        async fn browser(&self, msg: &StreamClientMessage) -> Result<(), DriverError> {
+            self.sent.lock().unwrap().push(("browser", msg.clone()));
+            Ok(())
+        }
+        async fn desktop(&self, msg: &StreamClientMessage) -> Result<(), DriverError> {
+            self.sent.lock().unwrap().push(("desktop", msg.clone()));
+            Ok(())
+        }
+        async fn release_desktop(&self) -> Result<(), DriverError> {
+            *self.releases.lock().unwrap() += 1;
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn input_goes_to_the_screen_on_view() {
+        let input = FakeInput::default();
+        let click = StreamClientMessage::Pointer {
+            x: 10,
+            y: 20,
+            button: 2,
+        };
+        let key = StreamClientMessage::Key {
+            key: "Control".into(),
+            pressed: true,
+        };
+        assert_eq!(
+            route_input(Some(ScreenSource::Desktop), &click, &input)
+                .await
+                .unwrap(),
+            ScreenSource::Desktop
+        );
+        assert_eq!(
+            route_input(Some(ScreenSource::Desktop), &key, &input)
+                .await
+                .unwrap(),
+            ScreenSource::Desktop
+        );
+        assert_eq!(
+            route_input(Some(ScreenSource::Browser), &click, &input)
+                .await
+                .unwrap(),
+            ScreenSource::Browser
+        );
+        // Before the first frame, input goes to the browser as it always has.
+        assert_eq!(
+            route_input(None, &click, &input).await.unwrap(),
+            ScreenSource::Browser
+        );
+        let sent = input.sent.lock().unwrap();
+        let places: Vec<_> = sent.iter().map(|(p, _)| *p).collect();
+        assert_eq!(places, ["desktop", "desktop", "browser", "browser"]);
+        assert_eq!(sent[0].1, click);
+        assert_eq!(sent[1].1, key);
     }
 }

@@ -11,6 +11,10 @@
 //! UGGLA_GUEST_IMAGE=uggla/guest:013 \
 //!   cargo test -p uggla-tests --test integration browser_live_013 -- --ignored --nocapture
 //! ```
+//!
+//! `UGGLA_TEST_BROWSER_ON_DESKTOP=1` runs every test here with the browser shown on the
+//! computer's desktop instead of headless (`UGGLA_SANDBOX_BROWSER_ON_DESKTOP`). The test
+//! `real_chromium_on_the_desktop_013` always does.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -39,6 +43,15 @@ struct Booted {
 
 /// Creates and starts a real browser computer whose egress is limited to `allowed`.
 async fn boot(allowed: &[&str]) -> Booted {
+    let on_desktop = matches!(
+        std::env::var("UGGLA_TEST_BROWSER_ON_DESKTOP").as_deref(),
+        Ok("1")
+    );
+    boot_with(allowed, on_desktop).await
+}
+
+/// [`boot`], with the browser shown on the computer's desktop when `on_desktop` is set.
+async fn boot_with(allowed: &[&str], on_desktop: bool) -> Booted {
     let image = std::env::var("UGGLA_GUEST_IMAGE").unwrap_or_else(|_| "uggla/guest:013".into());
     let dir = tempfile::tempdir().unwrap();
     let ws = dir.path().join("ws");
@@ -77,7 +90,8 @@ async fn boot(allowed: &[&str]) -> Booted {
     };
     let driver = ContainerDriver::connect_local_defaults()
         .unwrap()
-        .with_browser(true);
+        .with_browser(true)
+        .with_browser_on_desktop(on_desktop);
     driver.remove_stale(sbx).await;
     driver.create(spec).await.unwrap();
     driver.start(sbx).await.unwrap();
@@ -631,4 +645,139 @@ async fn the_desktop_opens_a_window_takes_input_and_screenshots_it() {
     assert_eq!(png_dimensions(&png), (1280, 800));
 
     b.driver.destroy(b.sbx).await.unwrap();
+}
+
+/// The browser shown on the computer's desktop (phase 3): it appears in the desktop frames,
+/// the bot's browser tools all still work through it, a secret is still typed only on its
+/// bound origin, and the container and Chromium keep every limit they have headless.
+#[tokio::test]
+#[ignore = "needs docker, the 013 guest image built from this tree and outbound internet; run with --ignored"]
+async fn real_chromium_on_the_desktop_013() {
+    use uggla_sandbox::stream::DesktopScreen;
+
+    let b = boot_with(&["httpbin.org"], true).await;
+    let (driver, sbx) = (&b.driver, b.sbx);
+
+    // Before the browser starts there may be no desktop at all.
+    let page = driver
+        .browser_open(sbx, "https://httpbin.org/forms/post", 4)
+        .await
+        .unwrap();
+    assert!(page.ok, "open failed: {}", page.message);
+
+    // The desktop now runs and shows the page.
+    let frame = match driver.desktop_screenshot(sbx, true).await.unwrap() {
+        DesktopScreen::Frame(frame) => frame,
+        other => panic!("the desktop is not running after the browser opened: {other:?}"),
+    };
+    assert_eq!((frame.width, frame.height), (1280, 800));
+
+    // Chromium runs with a window: no --headless, the process sandbox on, and the display is
+    // the local socket only.
+    let (code, ps) = sh(
+        &b,
+        "for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null; echo; done | grep -i chrom",
+    )
+    .await;
+    assert_eq!(code, 0, "ps: {ps}");
+    assert!(
+        ps.contains("--kiosk"),
+        "the browser is not on the desktop: {ps}"
+    );
+    assert!(!ps.contains("--headless"), "{ps}");
+    assert!(!ps.contains("no-sandbox"), "{ps}");
+    let (_, listening) = sh(&b, "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null").await;
+    // 6000 is 0x1770: no X server listens on TCP.
+    assert!(
+        !listening.contains(":1770 "),
+        "X11 is listening on TCP: {listening}"
+    );
+
+    // The bot's tools: read, snapshot, type, click.
+    let read = driver.browser_read(sbx, 0, 2_000).await.unwrap();
+    assert!(
+        read.ok && !read.text.is_empty(),
+        "read failed: {}",
+        read.message
+    );
+    let textbox = |snap: &uggla_sandbox::cdp::AxSnapshot| {
+        snap.nodes
+            .iter()
+            .find(|n| n.interactive && n.element_ref.role == "textbox")
+            .expect("the form has a text field")
+            .element_ref
+            .clone()
+    };
+    let snap = driver.browser_snapshot(sbx, &page.page_id).await.unwrap();
+    let before = driver.screenshot(sbx).await.unwrap();
+    driver
+        .browser_act(
+            sbx,
+            textbox(&snap),
+            CdpActionKind::Type {
+                text: "Alice Example".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let typed = driver.screenshot(sbx).await.unwrap();
+    assert_ne!(before, typed, "typing did not change the rendered page");
+    assert_eq!(
+        png_dimensions(&typed),
+        (1280, 800),
+        "viewport on the desktop"
+    );
+
+    // A secret goes only to its bound origin, on the desktop as headless.
+    let snap = driver.browser_snapshot(sbx, &page.page_id).await.unwrap();
+    let refused = driver
+        .fill_secret(
+            sbx,
+            textbox(&snap),
+            "https://evil.test".into(),
+            [3u8; 16],
+            b"hunter2".to_vec(),
+        )
+        .await;
+    assert!(
+        !matches!(refused, Ok((true, _))),
+        "a fill for another origin was accepted"
+    );
+    assert!(!format!("{refused:?}").contains("hunter2"));
+    let snap = driver.browser_snapshot(sbx, &page.page_id).await.unwrap();
+    let (ok, status) = driver
+        .fill_secret(
+            sbx,
+            textbox(&snap),
+            "https://httpbin.org".into(),
+            [4u8; 16],
+            b"correct horse".to_vec(),
+        )
+        .await
+        .unwrap();
+    assert!(ok, "a fill for the bound origin failed: {status}");
+    let snap = driver.browser_snapshot(sbx, &page.page_id).await.unwrap();
+    assert!(!format!("{snap:?}").contains("correct horse"));
+
+    let button = snap
+        .nodes
+        .iter()
+        .find(|n| n.interactive && n.element_ref.role == "button")
+        .expect("the form has a submit button")
+        .element_ref
+        .clone();
+    driver
+        .browser_act(sbx, button, CdpActionKind::Click)
+        .await
+        .unwrap();
+
+    // The desktop frame changed while the bot worked, so Live View shows the browser.
+    match driver.desktop_screenshot(sbx, true).await.unwrap() {
+        DesktopScreen::Frame(after) => {
+            assert_ne!(after.jpeg, frame.jpeg, "the desktop did not change")
+        }
+        other => panic!("the desktop stopped: {other:?}"),
+    }
+
+    driver.destroy(sbx).await.unwrap();
 }
