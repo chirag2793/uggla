@@ -559,11 +559,15 @@ async fn the_shell_installs_things_through_the_filtered_proxy_and_cannot_reach_p
     }
 
     // The destinations were logged, and the refused ones are marked as such.
-    let log = b.log.lock().unwrap();
-    assert!(
-        log.iter().any(|e| format!("{e:?}").contains("github.com")),
-        "{log:?}"
-    );
+    {
+        let log = b.log.lock().unwrap();
+        assert!(
+            log.iter().any(|e| format!("{e:?}").contains("github.com")),
+            "{log:?}"
+        );
+    }
+
+    b.driver.destroy(b.sbx).await.unwrap();
 }
 
 /// Runs one desktop tool call the way the agent does: its script, with the screen's address set.
@@ -780,4 +784,67 @@ async fn real_chromium_on_the_desktop_013() {
     }
 
     driver.destroy(sbx).await.unwrap();
+}
+
+/// Take control on the desktop: Live View's pointer and keys reach a real app through XTest.
+#[tokio::test]
+#[ignore = "needs docker and the 013 guest image built from this tree; run with --ignored"]
+async fn take_control_input_reaches_a_desktop_app_013() {
+    use uggla_sandbox::stream::DesktopScreen;
+
+    let b = boot(&[]).await;
+    let (code, out) = desktop(
+        &b,
+        "desktop_run",
+        serde_json::json!({
+            "command": "xterm -T tc-term -geometry 60x10+50+50 -e sh -c 'read line; echo \"$line\" > /workspace/tc.txt; sleep 5'"
+        }),
+    )
+    .await;
+    assert_eq!(code, 0, "run: {out}");
+    let before = match b.driver.desktop_screenshot(b.sbx, true).await.unwrap() {
+        DesktopScreen::Frame(f) => f,
+        other => panic!("no desktop: {other:?}"),
+    };
+
+    // Click into the terminal, as a person in Live View would.
+    b.driver
+        .desktop_input_pointer(b.sbx, 150, 100, 0)
+        .await
+        .unwrap();
+    for key in ["H", "i", " ", "X", "!"] {
+        b.driver.desktop_input_key(b.sbx, key, true).await.unwrap();
+        b.driver.desktop_input_key(b.sbx, key, false).await.unwrap();
+    }
+    // Leave Shift held, then hand back: release must let go of it.
+    b.driver
+        .desktop_input_key(b.sbx, "Shift", true)
+        .await
+        .unwrap();
+    b.driver.desktop_input_release(b.sbx).await.unwrap();
+    // With Shift still down this would arrive as "Z".
+    b.driver.desktop_input_key(b.sbx, "z", true).await.unwrap();
+    b.driver.desktop_input_key(b.sbx, "z", false).await.unwrap();
+    b.driver
+        .desktop_input_key(b.sbx, "Enter", true)
+        .await
+        .unwrap();
+    b.driver
+        .desktop_input_key(b.sbx, "Enter", false)
+        .await
+        .unwrap();
+
+    let (_, typed) = sh(&b, "sleep 1; cat /workspace/tc.txt").await;
+    assert_eq!(
+        typed.trim(),
+        "Hi X!z",
+        "the app received Live View's keys, and hand back let go of Shift"
+    );
+
+    match b.driver.desktop_screenshot(b.sbx, true).await.unwrap() {
+        DesktopScreen::Frame(after) => assert_eq!((after.width, after.height), (1280, 800)),
+        other => panic!("the desktop stopped: {other:?}"),
+    }
+    let _ = before;
+    b.driver.destroy(b.sbx).await.unwrap();
 }
