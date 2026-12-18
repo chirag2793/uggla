@@ -49,7 +49,8 @@ An audit found that the first implementation was largely simulated: it never lau
 **Known limits, not defects hidden:**
 
 - Profile size is capped at 3 MiB (one channel frame). Larger profiles are refused with an error; chunked transfer is not built.
-- One tab; popups are blocked. The viewport is fixed at 1280×800.
+- The bot opens, switches and closes its own tabs with `browser_tabs`, up to the 8-tab limit; tabs a page tries to open itself are still blocked. The viewport is fixed at 1280×800. Whether `Target.createTarget` works with `--block-new-web-contents` has not been seen live; `real_chromium_hovers_presses_waits_scrolls_shoots_uploads_and_uses_tabs_013` checks it and has not yet been run.
+- The testing tools (`browser_hover`, `browser_key`, `browser_scroll`, `browser_wait`, `browser_screenshot`, `browser_upload`, `browser_tabs`; `crates/uggla-agent/src/browser_qa_tools.rs`, `crates/uggla-guest/src/browser/qa.rs`) are unit-tested; their live test needs Docker and has not been run. In the local browser on the user's machine, upload and screenshot are refused.
 - HTTPS is tunnelled (`CONNECT`): policy is by host name, and page content is not inspected. Each new connection, including redirect targets, is re-validated.
 - Chromium's network service runs outside its own sandbox (upstream default on Linux).
 - DevTools runs over a private pipe (`--remote-debugging-pipe`), not a loopback port the bot's shell could reach. The live probe for it in `browser_live_013` was added with that change and has not yet been run.

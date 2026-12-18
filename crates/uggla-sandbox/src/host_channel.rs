@@ -665,6 +665,17 @@ impl HostChannelSession {
         }
     }
 
+    /// Runs one QA browser tool. See [`Message::BrowserQa`].
+    pub async fn browser_qa(
+        &mut self,
+        op: crate::browser_qa::BrowserQaOp,
+    ) -> Result<crate::browser_qa::BrowserQaOutput, DriverError> {
+        match self.round_trip(Message::BrowserQa { op }).await? {
+            Message::BrowserQaResult(out) => Ok(out),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     async fn act_reply(&mut self, request: Message) -> Result<String, DriverError> {
         match self.round_trip(request).await? {
             Message::CdpActResult { ok, message } => {

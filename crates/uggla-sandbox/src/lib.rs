@@ -3,6 +3,7 @@
 pub mod browser_logs;
 #[cfg(feature = "driver")]
 pub mod browser_output;
+pub mod browser_qa;
 pub mod cdp;
 // The container driver and its host channel use Unix domain sockets, so they are Unix-only.
 // Elsewhere a stand-in with the same API that can never be constructed keeps the host

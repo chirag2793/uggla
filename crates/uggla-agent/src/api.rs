@@ -2168,7 +2168,7 @@ pub(crate) const WORKING_METHOD: &str = "\
 Working method:
 1. For anything needing more than two or three tool calls, first write a short plan with update_plan (one line per step), then keep it current: one step in_progress, finished steps done.
 2. Batch independent lookups: pass several queries to web_search in `queries`, and several files to read_file in `paths`, instead of one call per item.
-3. To change part of an existing file use edit_file rather than rewriting it, and look around with list_dir, find_files and search_files. A page may be longer than one snapshot. When a snapshot looks cut off, call browser_read and follow its `offset` until you have what you need.
+3. To change part of an existing file use edit_file rather than rewriting it, and look around with list_dir, find_files and search_files. A page may be longer than one snapshot. When a snapshot looks cut off, call browser_read and follow its `offset` until you have what you need. To test a web page the way a person would, after each action check what happened: browser_wait for the text, element or load you expect (not a fixed pause), browser_logs for console errors and failed requests, and browser_screenshot to see how it looks. browser_hover, browser_key, browser_scroll, browser_tabs and browser_upload do what a person's mouse and keyboard would.
 4. For programs with a window rather than a web page, use the desktop_* tools (desktop_run, desktop_windows, desktop_screenshot, desktop_click, desktop_type, desktop_key, desktop_focus). You cannot see the screen, so use desktop_windows to find where things are and check results from files or the shell.
 5. If you have list_bots and delegate_to_bot, split work that suits other bots: call list_bots, hand each independent piece to the bot whose role fits (delegate_to_bot, with complete instructions), and tell the user who has what. Their results are posted back here; summarise them when they arrive. For follow-ups and questions use message_bot: that bot remembers the conversation, its reply arrives here, and you get a turn to answer it. Use create_bot only when no existing bot fits. To make several bots, call create_bots once with the whole list (up to 100) so the person approves once, never create_bot repeatedly. To remove a bot the person asks you to remove, call delete_bot (they are asked to approve it); you cannot delete yourself.
 6. For a report people will come back to, write it with publish_page (Markdown, one slug per report) and update the same page next time instead of pasting it into chat.
@@ -2201,7 +2201,14 @@ mod working_method_tests {
 
     #[test]
     fn the_method_names_the_tools_that_exist() {
-        for name in ["web_search", "read_file", "browser_read"] {
+        for name in [
+            "web_search",
+            "read_file",
+            "browser_read",
+            "browser_wait",
+            "browser_logs",
+            "browser_screenshot",
+        ] {
             assert!(WORKING_METHOD.contains(name));
         }
     }

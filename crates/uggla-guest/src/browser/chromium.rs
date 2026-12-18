@@ -240,11 +240,32 @@ fn is_browser_command(method: &str) -> bool {
     method.starts_with("Browser.") || method.starts_with("Target.")
 }
 
+/// A page this process opened and attached to.
+struct Tab {
+    /// The id tools use: `tab-1`, `tab-2`, ... Never reused within one browser run.
+    tab_id: String,
+    target_id: String,
+    session_id: String,
+}
+
+/// What `browser_tabs` reports about one tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabInfo {
+    pub tab_id: String,
+    pub url: String,
+    pub title: String,
+    pub active: bool,
+}
+
 pub struct ChromiumSession {
     child: Child,
     sink: Arc<tokio::sync::Mutex<Outbound>>,
     shared: Arc<Shared>,
     reader: JoinHandle<()>,
+    /// The pages this process opened and is attached to, oldest first. The active one is the
+    /// page session in [`Shared`].
+    tabs: Vec<Tab>,
+    tabs_opened: u64,
     main_frame_id: String,
 }
 
@@ -388,7 +409,7 @@ impl ChromiumSession {
                     Ok::<_, String>((Outbound::Pipe(to), Inbound::Pipe(BufReader::new(from))))
                 }
                 DevtoolsLink::Port(port) => {
-                    let ws_url = wait_for_page_target(port).await?;
+                    let ws_url = wait_for_browser_target(port).await?;
                     let tcp = TcpStream::connect(("127.0.0.1", port))
                         .await
                         .map_err(|e| format!("connect devtools: {e}"))?;
@@ -412,10 +433,12 @@ impl ChromiumSession {
             sink,
             shared,
             reader,
+            tabs: Vec::new(),
+            tabs_opened: 0,
             main_frame_id: "main-frame".into(),
         };
-        if link == DevtoolsLink::Pipe {
-            // If the browser dies, its end of the pipe closes and the attach fails at once.
+        {
+            // If the browser dies, its connection closes and the attach fails at once.
             let attached = tokio::time::timeout(LAUNCH_TIMEOUT, session.attach_first_page())
                 .await
                 .unwrap_or_else(|_| Err("browser did not open a page in time".into()));
@@ -425,41 +448,11 @@ impl ChromiumSession {
                 return Err(explain(&e));
             }
         }
-        for domain in [
-            "Page.enable",
-            "DOM.enable",
-            "Accessibility.enable",
-            // Console messages and uncaught exceptions, for `browser_logs`.
-            "Runtime.enable",
-        ] {
-            session.call(domain, json!({})).await?;
-        }
-        // Request outcomes, for `browser_logs`. Bodies are never read, so the browser keeps
-        // little of them, and post data never travels to this process at all.
+        session.prepare_page().await?;
+        // Browser-wide, so tabs opened later download to the same place.
         session
             .call(
-                "Network.enable",
-                json!({
-                    "maxTotalBufferSize": 1_000_000,
-                    "maxResourceBufferSize": 100_000,
-                    "maxPostDataSize": 0,
-                }),
-            )
-            .await?;
-        session
-            .call(
-                "Emulation.setDeviceMetricsOverride",
-                json!({
-                    "width": VIEWPORT_WIDTH,
-                    "height": VIEWPORT_HEIGHT,
-                    "deviceScaleFactor": 1,
-                    "mobile": false,
-                }),
-            )
-            .await?;
-        session
-            .call(
-                "Page.setDownloadBehavior",
+                "Browser.setDownloadBehavior",
                 json!({ "behavior": "allow", "downloadPath": downloads_dir.display().to_string() }),
             )
             .await?;
@@ -488,6 +481,135 @@ impl ChromiumSession {
         matches!(self.child.try_wait(), Ok(None))
     }
 
+    /// The tabs this process has open, in the order they were opened. A tab the page itself
+    /// closed (`window.close()`) is dropped from the list.
+    pub async fn list_tabs(&mut self) -> Result<Vec<TabInfo>, String> {
+        let targets = self.call("Target.getTargets", json!({})).await?;
+        let infos = targets
+            .get("targetInfos")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let find = |id: &str| {
+            infos
+                .iter()
+                .find(|t| t.get("targetId").and_then(Value::as_str) == Some(id))
+        };
+        self.tabs.retain(|t| find(&t.target_id).is_some());
+        let active = self.shared.page_session();
+        Ok(self
+            .tabs
+            .iter()
+            .map(|t| {
+                let info = find(&t.target_id);
+                let field = |k: &str| {
+                    info.and_then(|i| i.get(k))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string()
+                };
+                TabInfo {
+                    tab_id: t.tab_id.clone(),
+                    url: field("url"),
+                    title: field("title"),
+                    active: active.as_deref() == Some(t.session_id.as_str()),
+                }
+            })
+            .collect())
+    }
+
+    /// Opens a blank tab, makes it the active one and returns its id. Refuses once `max` tabs
+    /// are open, so a bot cannot exhaust the computer's memory with tabs.
+    pub async fn new_tab(&mut self, max: usize) -> Result<String, String> {
+        let open = self.list_tabs().await?.len();
+        if open >= max {
+            return Err(format!(
+                "{open} tabs are open, the most this browser allows; close one first"
+            ));
+        }
+        let created = self
+            .call("Target.createTarget", json!({ "url": "about:blank" }))
+            .await?;
+        let target = created
+            .get("targetId")
+            .and_then(Value::as_str)
+            .ok_or("the browser did not open a tab")?
+            .to_string();
+        let session = match self.attach(&target).await {
+            Ok(s) => s,
+            Err(e) => {
+                let _ = self
+                    .call("Target.closeTarget", json!({ "targetId": target }))
+                    .await;
+                return Err(e);
+            }
+        };
+        let previous = self.shared.page_session();
+        self.set_active(Some(session.clone()));
+        if let Err(e) = self.prepare_page().await {
+            self.set_active(previous);
+            let _ = self
+                .call("Target.closeTarget", json!({ "targetId": target }))
+                .await;
+            return Err(e);
+        }
+        self.tabs_opened += 1;
+        let tab_id = format!("tab-{}", self.tabs_opened);
+        self.tabs.push(Tab {
+            tab_id: tab_id.clone(),
+            target_id: target.clone(),
+            session_id: session,
+        });
+        let _ = self
+            .call("Target.activateTarget", json!({ "targetId": target }))
+            .await;
+        self.main_frame_id = self.live_main_frame().await?;
+        Ok(tab_id)
+    }
+
+    /// Makes `tab_id` the tab every other tool acts on.
+    pub async fn switch_tab(&mut self, tab_id: &str) -> Result<(), String> {
+        self.list_tabs().await?;
+        let (target, session) = self
+            .tabs
+            .iter()
+            .find(|t| t.tab_id == tab_id)
+            .map(|t| (t.target_id.clone(), t.session_id.clone()))
+            .ok_or_else(|| format!("no open tab `{tab_id}`; list the tabs to see their ids"))?;
+        self.set_active(Some(session));
+        // Shown on the desktop, the tab also comes to the front. Headless, this is a no-op.
+        let _ = self
+            .call("Target.activateTarget", json!({ "targetId": target }))
+            .await;
+        self.main_frame_id = self.live_main_frame().await?;
+        Ok(())
+    }
+
+    /// Closes `tab_id`. The last tab cannot be closed. Closing the active tab makes the most
+    /// recently opened remaining tab active.
+    pub async fn close_tab(&mut self, tab_id: &str) -> Result<(), String> {
+        self.list_tabs().await?;
+        let index = self
+            .tabs
+            .iter()
+            .position(|t| t.tab_id == tab_id)
+            .ok_or_else(|| format!("no open tab `{tab_id}`; list the tabs to see their ids"))?;
+        if self.tabs.len() == 1 {
+            return Err("this is the only tab; open another before closing it".into());
+        }
+        let closing = self.tabs.remove(index);
+        let was_active = self.shared.page_session().as_deref() == Some(closing.session_id.as_str());
+        self.call(
+            "Target.closeTarget",
+            json!({ "targetId": closing.target_id }),
+        )
+        .await?;
+        if was_active && let Some(last) = self.tabs.last().map(|t| t.tab_id.clone()) {
+            self.switch_tab(&last).await?;
+        }
+        Ok(())
+    }
+
     /// Sends one command and waits for its reply. Events are handled by the background reader
     /// as they arrive, whether or not a command is waiting (see [`read_loop`]).
     pub async fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
@@ -501,8 +623,66 @@ impl ChromiumSession {
         self.send_and_wait(id, method, &request.to_string()).await
     }
 
-    /// Over a pipe, finds the browser's first page and attaches to it. Retries while the
-    /// browser is still creating it.
+    /// Turns on what the tools need in the active page: events for loads, the DOM and the
+    /// accessibility tree, console and network problems for `browser_logs`, and the fixed
+    /// viewport every page is rendered at.
+    async fn prepare_page(&mut self) -> Result<(), String> {
+        for domain in [
+            "Page.enable",
+            "DOM.enable",
+            "Accessibility.enable",
+            // Console messages and uncaught exceptions, for `browser_logs`.
+            "Runtime.enable",
+        ] {
+            self.call(domain, json!({})).await?;
+        }
+        // Request outcomes, for `browser_logs`. Bodies are never read, so the browser keeps
+        // little of them, and post data never travels to this process at all.
+        self.call(
+            "Network.enable",
+            json!({
+                "maxTotalBufferSize": 1_000_000,
+                "maxResourceBufferSize": 100_000,
+                "maxPostDataSize": 0,
+            }),
+        )
+        .await?;
+        self.call(
+            "Emulation.setDeviceMetricsOverride",
+            json!({
+                "width": VIEWPORT_WIDTH,
+                "height": VIEWPORT_HEIGHT,
+                "deviceScaleFactor": 1,
+                "mobile": false,
+            }),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Attaches to a page target with a flattened session and returns the session id.
+    async fn attach(&mut self, target_id: &str) -> Result<String, String> {
+        let attached = self
+            .call(
+                "Target.attachToTarget",
+                json!({ "targetId": target_id, "flatten": true }),
+            )
+            .await?;
+        attached
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| "the browser gave no page session".to_string())
+    }
+
+    fn set_active(&mut self, session_id: Option<String>) {
+        if let Ok(mut s) = self.shared.page_session.lock() {
+            *s = session_id;
+        }
+    }
+
+    /// Finds the browser's first page and attaches to it. Retries while the browser is still
+    /// creating it.
     async fn attach_first_page(&mut self) -> Result<(), String> {
         loop {
             let targets = self.call("Target.getTargets", json!({})).await?;
@@ -517,20 +697,14 @@ impl ChromiumSession {
                 .and_then(Value::as_str)
                 .map(str::to_string);
             if let Some(target) = page {
-                let attached = self
-                    .call(
-                        "Target.attachToTarget",
-                        json!({ "targetId": target, "flatten": true }),
-                    )
-                    .await?;
-                let session = attached
-                    .get("sessionId")
-                    .and_then(Value::as_str)
-                    .ok_or("the browser gave no page session")?
-                    .to_string();
-                if let Ok(mut s) = self.shared.page_session.lock() {
-                    *s = Some(session);
-                }
+                let session = self.attach(&target).await?;
+                self.set_active(Some(session.clone()));
+                self.tabs_opened = 1;
+                self.tabs = vec![Tab {
+                    tab_id: "tab-1".into(),
+                    target_id: target,
+                    session_id: session,
+                }];
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -939,7 +1113,7 @@ impl ChromiumSession {
         if let Err(reason) = actionability::state_verdict(check, &state, previous, require_stable) {
             return Ok(Probe::NotReady(reason, rect));
         }
-        if check != ActionCheck::Click {
+        if !check.hit_tests() {
             return Ok(Probe::Ready(None));
         }
         // The point the click will land on, and what the browser would hit there.
@@ -1096,6 +1270,330 @@ impl ChromiumSession {
         self.wait_actionable(backend_node_id, ActionCheck::Focus, wait_ms, role, name)
             .await?;
         self.focus_node(backend_node_id).await
+    }
+
+    /// Waits for the element to be shown, still and not covered, then rests the pointer on it.
+    pub async fn hover_node_when_ready(
+        &mut self,
+        backend_node_id: i64,
+        wait_ms: u64,
+        role: &str,
+        name: &str,
+    ) -> Result<(), String> {
+        let point = self
+            .wait_actionable(backend_node_id, ActionCheck::Hover, wait_ms, role, name)
+            .await?;
+        let (x, y) = match point {
+            Some(p) => p,
+            None => self.node_center(backend_node_id).await?,
+        };
+        self.call(
+            "Input.dispatchMouseEvent",
+            json!({ "type": "mouseMoved", "x": x, "y": y, "button": "none", "buttons": 0 }),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Waits for the element to be shown and still, scrolling it into view.
+    pub async fn show_node_when_ready(
+        &mut self,
+        backend_node_id: i64,
+        wait_ms: u64,
+        role: &str,
+        name: &str,
+    ) -> Result<(), String> {
+        self.wait_actionable(backend_node_id, ActionCheck::Visible, wait_ms, role, name)
+            .await
+            .map(|_| ())
+    }
+
+    /// Presses and releases one key with modifiers held, as a keyboard would: each modifier
+    /// goes down first and up last, and the key carries its code and virtual key so the page
+    /// sees the same events as from a person.
+    pub async fn press_key(
+        &mut self,
+        def: &super::keys::KeyDef,
+        modifiers: &[uggla_sandbox::browser_qa::KeyModifier],
+    ) -> Result<(), String> {
+        let mut held = Vec::new();
+        for m in modifiers {
+            if held.contains(m) {
+                continue;
+            }
+            held.push(*m);
+            let k = super::keys::modifier_key(*m);
+            self.key_event("rawKeyDown", &k, super::keys::modifier_bits(&held))
+                .await?;
+        }
+        let bits = super::keys::modifier_bits(&held);
+        let down = if def.text.is_some() {
+            "keyDown"
+        } else {
+            "rawKeyDown"
+        };
+        let pressed = self.key_event(down, def, bits).await;
+        // Release everything even if the press failed, so no modifier stays stuck down.
+        let released = self.key_event("keyUp", def, bits).await;
+        while let Some(m) = held.pop() {
+            let k = super::keys::modifier_key(m);
+            let _ = self
+                .key_event("keyUp", &k, super::keys::modifier_bits(&held))
+                .await;
+        }
+        pressed.and(released)
+    }
+
+    async fn key_event(
+        &mut self,
+        kind: &str,
+        def: &super::keys::KeyDef,
+        modifiers: u8,
+    ) -> Result<(), String> {
+        let mut params = json!({
+            "type": kind,
+            "key": def.key,
+            "code": def.code,
+            "windowsVirtualKeyCode": def.virtual_key,
+            "nativeVirtualKeyCode": def.virtual_key,
+            "modifiers": modifiers,
+        });
+        if kind == "keyDown"
+            && let Some(text) = &def.text
+        {
+            params["text"] = json!(text);
+            params["unmodifiedText"] = json!(text);
+        }
+        // The key is never put into an error: it may be part of something private.
+        self.call("Input.dispatchKeyEvent", params)
+            .await
+            .map(|_| ())
+            .map_err(|_| "the browser did not take the key press".to_string())
+    }
+
+    /// Whether the page's shown text contains `needle`. Runs in the isolated world, with the
+    /// text passed as an argument, so neither page scripts nor the text can change the check.
+    pub async fn page_shows_text(&mut self, needle: &str) -> Result<bool, String> {
+        let context = self.isolated_context().await?;
+        let r = self
+            .call(
+                "Runtime.callFunctionOn",
+                json!({
+                    "functionDeclaration":
+                        "function(t){return !!document.body && document.body.innerText.includes(t);}",
+                    "executionContextId": context,
+                    "arguments": [{ "value": needle }],
+                    "returnByValue": true,
+                }),
+            )
+            .await?;
+        Ok(r.pointer("/result/value").and_then(Value::as_bool) == Some(true))
+    }
+
+    /// `document.readyState` of the active page, read from the isolated world.
+    pub async fn ready_state(&mut self) -> Result<String, String> {
+        let context = self.isolated_context().await?;
+        let r = self
+            .call(
+                "Runtime.callFunctionOn",
+                json!({
+                    "functionDeclaration": "function(){return document.readyState;}",
+                    "executionContextId": context,
+                    "returnByValue": true,
+                }),
+            )
+            .await?;
+        Ok(r.pointer("/result/value")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string())
+    }
+
+    /// Whether an element with this accessibility role and name is rendered. An empty name
+    /// matches any; otherwise the name must contain it, ignoring case.
+    pub async fn shows_element(&mut self, role: &str, name: &str) -> Result<bool, String> {
+        let tree = self.call("Accessibility.getFullAXTree", json!({})).await?;
+        let wanted = name.to_lowercase();
+        let candidates: Vec<i64> = tree
+            .get("nodes")
+            .and_then(Value::as_array)
+            .map(|nodes| {
+                nodes
+                    .iter()
+                    .filter(|n| n.get("ignored").and_then(Value::as_bool) != Some(true))
+                    .filter(|n| {
+                        n.pointer("/role/value")
+                            .and_then(Value::as_str)
+                            .is_some_and(|r| r.eq_ignore_ascii_case(role))
+                    })
+                    .filter(|n| {
+                        wanted.is_empty()
+                            || n.pointer("/name/value")
+                                .and_then(Value::as_str)
+                                .is_some_and(|v| v.to_lowercase().contains(&wanted))
+                    })
+                    .filter_map(|n| n.get("backendDOMNodeId").and_then(Value::as_i64))
+                    .take(20)
+                    .collect()
+            })
+            .unwrap_or_default();
+        for node in candidates {
+            // Rendered with a box: not display:none and not detached.
+            if let Ok(b) = self
+                .call("DOM.getBoxModel", json!({ "backendNodeId": node }))
+                .await
+                && b.pointer("/model/width")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0)
+                    > 0.0
+                && b.pointer("/model/height")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0)
+                    > 0.0
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Loads finished in the active tab so far, to wait for the next one.
+    #[must_use]
+    pub fn load_count(&self) -> u64 {
+        self.loads_seen()
+    }
+
+    /// Waits up to `limit` for a load counted after `seen`.
+    pub async fn wait_for_next_load(&self, seen: u64, limit: Duration) -> Result<(), String> {
+        self.wait_for_load(seen, limit).await
+    }
+
+    /// A PNG of the whole page, cut at `max_height` CSS pixels.
+    pub async fn full_page_png(&mut self, max_height: u32) -> Result<Vec<u8>, String> {
+        let metrics = self.call("Page.getLayoutMetrics", json!({})).await?;
+        let size = metrics
+            .get("cssContentSize")
+            .or_else(|| metrics.get("contentSize"))
+            .ok_or("the page reported no size")?;
+        let dim = |k: &str| size.get(k).and_then(Value::as_f64).unwrap_or(0.0).ceil();
+        let width = dim("width").clamp(1.0, f64::from(VIEWPORT_WIDTH));
+        let height = dim("height").clamp(1.0, f64::from(max_height));
+        self.capture(json!({ "x": 0, "y": 0, "width": width, "height": height, "scale": 1 }))
+            .await
+    }
+
+    /// A PNG of one element, after scrolling it into view. Its box is clipped to the page.
+    pub async fn element_png(
+        &mut self,
+        backend_node_id: i64,
+        wait_ms: u64,
+        role: &str,
+        name: &str,
+    ) -> Result<Vec<u8>, String> {
+        self.show_node_when_ready(backend_node_id, wait_ms, role, name)
+            .await?;
+        let boxed = self
+            .call(
+                "DOM.getBoxModel",
+                json!({ "backendNodeId": backend_node_id }),
+            )
+            .await?;
+        let quad: Vec<f64> = boxed
+            .pointer("/model/border")
+            .and_then(Value::as_array)
+            .map(|q| q.iter().filter_map(Value::as_f64).collect())
+            .unwrap_or_default();
+        if quad.len() < 8 {
+            return Err("the element has no box to photograph".into());
+        }
+        let xs = [quad[0], quad[2], quad[4], quad[6]];
+        let ys = [quad[1], quad[3], quad[5], quad[7]];
+        let min = |v: [f64; 4]| v.iter().copied().fold(f64::INFINITY, f64::min);
+        let max = |v: [f64; 4]| v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        // Box coordinates are relative to the viewport; the clip is relative to the page.
+        let metrics = self.call("Page.getLayoutMetrics", json!({})).await?;
+        let scroll = |k: &str| {
+            metrics
+                .pointer(&format!("/cssLayoutViewport/{k}"))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0)
+        };
+        let width = (max(xs) - min(xs)).max(1.0);
+        let height = (max(ys) - min(ys)).clamp(
+            1.0,
+            f64::from(uggla_sandbox::browser_qa::MAX_FULL_PAGE_HEIGHT),
+        );
+        self.capture(json!({
+            "x": (min(xs) + scroll("pageX")).max(0.0),
+            "y": (min(ys) + scroll("pageY")).max(0.0),
+            "width": width,
+            "height": height,
+            "scale": 1,
+        }))
+        .await
+    }
+
+    async fn capture(&mut self, clip: Value) -> Result<Vec<u8>, String> {
+        let shot = self
+            .call(
+                "Page.captureScreenshot",
+                json!({ "format": "png", "clip": clip, "captureBeyondViewport": true }),
+            )
+            .await?;
+        let data = shot
+            .get("data")
+            .and_then(Value::as_str)
+            .ok_or("screenshot had no data")?;
+        base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|e| format!("screenshot decode: {e}"))
+    }
+
+    /// Whether the node is an `<input type="file">`, and whether it takes several files.
+    pub async fn file_input(&mut self, backend_node_id: i64) -> Result<Option<bool>, String> {
+        let d = self
+            .call(
+                "DOM.describeNode",
+                json!({ "backendNodeId": backend_node_id }),
+            )
+            .await?;
+        let node = d.get("node").ok_or("the element could not be read")?;
+        if !node
+            .get("nodeName")
+            .and_then(Value::as_str)
+            .is_some_and(|n| n.eq_ignore_ascii_case("input"))
+        {
+            return Ok(None);
+        }
+        let attrs: Vec<&str> = node
+            .get("attributes")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let attr = |name: &str| {
+            attrs
+                .chunks(2)
+                .find(|kv| kv[0].eq_ignore_ascii_case(name))
+                .map(|kv| kv.get(1).copied().unwrap_or(""))
+        };
+        if !attr("type").is_some_and(|t| t.eq_ignore_ascii_case("file")) {
+            return Ok(None);
+        }
+        Ok(Some(attr("multiple").is_some()))
+    }
+
+    /// Puts files into a file input. The page sees a person's file choice; nothing is sent.
+    pub async fn set_input_files(
+        &mut self,
+        backend_node_id: i64,
+        files: &[String],
+    ) -> Result<(), String> {
+        self.call(
+            "DOM.setFileInputFiles",
+            json!({ "files": files, "backendNodeId": backend_node_id }),
+        )
+        .await
+        .map(|_| ())
     }
 
     /// A wheel scroll at the viewport centre.
@@ -1311,18 +1809,14 @@ fn descendants_of_roles(raw: &[Value], roles: &[&str]) -> std::collections::Hash
     hidden
 }
 
-/// Polls the DevTools HTTP endpoint (loopback only) until a page target is listed.
-async fn wait_for_page_target(port: u16) -> Result<String, String> {
+/// Polls the DevTools HTTP endpoint (loopback only) until it names the browser's own
+/// websocket. The connection is to the browser, as over a pipe, so both links reach pages the
+/// same way: through flattened page sessions.
+async fn wait_for_browser_target(port: u16) -> Result<String, String> {
     loop {
-        if let Ok(body) = http_get_local(port, "/json/list").await
-            && let Ok(list) = serde_json::from_str::<Value>(&body)
-            && let Some(url) = list.as_array().and_then(|targets| {
-                targets
-                    .iter()
-                    .find(|t| t.get("type").and_then(Value::as_str) == Some("page"))
-                    .and_then(|t| t.get("webSocketDebuggerUrl"))
-                    .and_then(Value::as_str)
-            })
+        if let Ok(body) = http_get_local(port, "/json/version").await
+            && let Ok(info) = serde_json::from_str::<Value>(&body)
+            && let Some(url) = info.get("webSocketDebuggerUrl").and_then(Value::as_str)
         {
             return Ok(url.to_string());
         }

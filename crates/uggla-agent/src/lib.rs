@@ -5,6 +5,7 @@ pub(crate) mod artifacts;
 pub(crate) mod ask_user;
 pub mod automation;
 pub mod background_calls;
+pub mod browser_qa_tools;
 pub mod checkpoint;
 pub(crate) mod computer_api;
 pub mod connector_dispatch;
