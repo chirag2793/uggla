@@ -105,6 +105,35 @@ jobs:
             cargo hack check --locked --each-feature --exclude-all-features -p uggla-sandbox -p uggla-vault -p uggla-approvals -p uggla-mcp -p uggla-mcp-first -p uggla-search -p uggla-mcp-kit -p server-hosted -p server-local -p uggla-desktop -p uggla-stt -p uggla-import -p uggla-redactor
           fi
 
+  # Builds the bot computer image and runs it the way a bot computer is run, so a change to the
+  # base image (a new Alpine, a new Chromium) cannot break the browser unnoticed. No internet
+  # is needed: the checks use pages they write themselves.
+  guest-image:
+    name: Bot computer image (Chromium, Playwright, Office)
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - name: Allow unprivileged user namespaces (Chromium's own sandbox needs them)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install musl tools
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build the guest image
+        env:
+          UGGLA_GUEST_IMAGE: uggla/guest:ci
+        run: ./scripts/build-guest-image.sh
+      - name: Chromium with its sandbox on (Playwright and the DevTools pipe)
+        run: ./scripts/check-guest-playwright.sh uggla/guest:ci
+      - name: Office documents
+        run: ./scripts/check-guest-office.sh uggla/guest:ci
+
   portable-matrix:
     name: Portable Crates (rust)
     needs: [changes]

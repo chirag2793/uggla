@@ -58,6 +58,19 @@ RUN cd /opt/uggla-node \
     && npm cache clean --force \
     && ln -s /opt/uggla-node/node_modules /node_modules
 COPY playwright/smoke.mjs /usr/local/share/uggla/playwright-smoke.mjs
+COPY playwright/pipe-smoke.mjs /usr/local/share/uggla/devtools-pipe-smoke.mjs
+
+# Chromium and Alpine 3.25's musl disagree about pwrite(). musl 1.2.6 implements pwrite() and
+# pwritev() with pwritev2(..., RWF_NOAPPEND); Chromium's own seccomp-bpf policy allows pwrite64
+# and pwritev but not pwritev2, so a sandboxed Chromium process is killed (SIGSYS) the first time
+# it calls pwrite() and the browser aborts with "GPU process isn't usable". This small library
+# sends pwrite*() back to the old system calls. It is loaded into every process here, which
+# changes nothing else, and it lets Chromium keep its sandbox on. The smoke test fails if it
+# stops working. Drop it once Chromium's policy allows pwritev2.
+COPY pwritefix.c /tmp/pwritefix.c
+RUN gcc -shared -fPIC -O2 -Wall -Wextra -o /usr/local/lib/libuggla-pwritefix.so /tmp/pwritefix.c \
+    && rm /tmp/pwritefix.c
+ENV LD_PRELOAD=/usr/local/lib/libuggla-pwritefix.so
 
 COPY sandboxd /usr/local/bin/sandboxd
 # The Chromium that Playwright starts. It drops the flags that turn Chromium's sandbox off
@@ -65,7 +78,7 @@ COPY sandboxd /usr/local/bin/sandboxd
 COPY uggla-chromium /usr/local/bin/uggla-chromium
 COPY LICENSES.txt /usr/share/doc/uggla/LICENSES.txt
 RUN chmod 0755 /usr/local/bin/sandboxd /usr/local/bin/uggla-chromium \
-    && chmod 0644 /usr/local/share/uggla/playwright-smoke.mjs
+    && chmod 0644 /usr/local/share/uggla/playwright-smoke.mjs /usr/local/share/uggla/devtools-pipe-smoke.mjs
 
 USER 65534:65534
 ENV HOME=/workspace

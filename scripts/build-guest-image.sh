@@ -16,6 +16,7 @@ if command -v docker >/dev/null 2>&1; then
   cp infra/docker/guest/LICENSES.txt "$CONTEXT/"
   cp infra/docker/guest/requirements.txt "$CONTEXT/"
   cp infra/docker/guest/uggla-chromium "$CONTEXT/"
+  cp infra/docker/guest/pwritefix.c "$CONTEXT/"
   cp -R infra/docker/guest/playwright/ "$CONTEXT/playwright/"
   docker build -f infra/docker/guest/Dockerfile -t "$IMAGE_TAG" "$CONTEXT"
   docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE_TAG" 2>/dev/null || true
