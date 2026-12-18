@@ -175,15 +175,17 @@
   backdrop-filter: none;
 }
 
-/* Sign-in: the same wallpaper as the app. The brand, the intro beside the card, the card and the
-   footer are each a pane of frosted glass on it; the card is the thicker one. Every line of text
+/* Sign-in: the same wallpaper as the app. The brand, the intro beside the card, the card, the
+   first-run note under it and the footer are each a pane of frosted glass on it; the card is the
+   thicker one. Every line of text
    sits on glass, never on the wallpaper itself, so its contrast holds over any wallpaper
    (src/tokens/loginContrast.test.ts). */
 [data-theme^="glass"] .signin {
   background: var(--glass-scene-solid);
 }
 
-[data-theme^="glass"] :is(.signin__brand, .signin__intro, .signin__footer, .signin__card) {
+[data-theme^="glass"]
+  :is(.signin__brand, .signin__intro, .signin__footer, .signin__card, .signin__note) {
   border: 1px solid var(--glass-edge);
   background: var(--glass-pane);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
@@ -214,6 +216,16 @@
 
 [data-theme^="glass"] .signin__card {
   background: var(--glass-pane-strong);
+}
+
+/* The note sits under the card, outside it, so it is a small pane of its own. */
+[data-theme^="glass"] .signin__note {
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+  padding: 0.5rem 1rem;
+  border-radius: var(--lg-radius-lg);
 }
 
 /* The approval example and the point tiles are solid chips inside the intro pane. */

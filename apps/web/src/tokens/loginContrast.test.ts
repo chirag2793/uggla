@@ -175,4 +175,21 @@ describe("sign-in contrast in the glass themes", () => {
       }
     }
   });
+
+  it("puts every text block outside the card on a pane, the note under the card included", () => {
+    const glass = readFileSync("src/styles/glass.css", "utf8");
+    const panes = /\[data-theme\^="glass"\]\s*:is\(([^)]*\.signin__card[^)]*)\)\s*\{/.exec(glass);
+    expect(panes, "the sign-in pane rule in glass.css").not.toBeNull();
+    const listed = (panes?.[1] ?? "").split(",").map((name) => name.trim());
+    // The blocks with text that sit straight on the wallpaper in SignInPage.tsx.
+    for (const block of [
+      ".signin__brand",
+      ".signin__intro",
+      ".signin__card",
+      ".signin__note",
+      ".signin__footer",
+    ]) {
+      expect(listed, block).toContain(block);
+    }
+  });
 });
