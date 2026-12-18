@@ -7,6 +7,14 @@ All notable changes to Uggla are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **The browser in a bot computer no longer crashes since the move to Alpine 3.25.** Alpine 3.25's
+  libc makes a system call (`pwritev2`) that Chromium's own sandbox does not allow, so Chromium
+  stopped with "GPU process isn't usable" as soon as it started, in the hardened container. The
+  guest image now loads a small library that uses the older call, and Chromium keeps its sandbox
+  on. CI now builds the guest image and runs Chromium in it, so this cannot slip through again.
+
 ### Added
 
 - **Bots know about the vault.** A bot with a computer has a new read-only tool,

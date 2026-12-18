@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Proves a guest image can run Playwright against its own Chromium with the sandbox on.
+# Proves a guest image can run its Chromium with the sandbox on: through Playwright, and over the
+# DevTools pipe the way sandboxd drives it.
 #
 # Runs the image's smoke test (/usr/local/share/uggla/playwright-smoke.mjs) in a container
 # hardened as a bot computer is: user 65534, read-only root, all capabilities dropped,
@@ -31,5 +32,6 @@ mkdir -p /workspace/.tmp
 cd /workspace
 node -e "require(\"playwright-core\"); console.log(\"require ok\")"
 node /usr/local/share/uggla/playwright-smoke.mjs
+node /usr/local/share/uggla/devtools-pipe-smoke.mjs
 '
 echo "guest Playwright check passed for $image"
