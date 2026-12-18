@@ -20,6 +20,7 @@ import {
   saveLocale,
   SUPPORTED_LOCALES,
 } from "../../i18n";
+import { isLookId, LOOK_IDS, setLook, useLook, type LookId } from "../../state/glassLook";
 import { setInterfaceMode, useAdvancedMode } from "../../state/interfaceMode";
 import { useUgglaApp, type UiDensity } from "../../state/sessionStore";
 import { AboutCard } from "./AboutCard";
@@ -204,6 +205,33 @@ export function SettingsView(): React.ReactElement {
           "glass-dark": intl.formatMessage({
             id: "common.themeGlassDark",
             defaultMessage: "Glass dark theme",
+          }),
+        }[id];
+        return { value: id, label };
+      }),
+    [intl],
+  );
+
+  const currentLook = useLook();
+  const lookOptions: readonly SelectOption[] = React.useMemo(
+    () =>
+      LOOK_IDS.map((id: LookId) => {
+        const label = {
+          arctic: intl.formatMessage({
+            id: "settings.look.arctic",
+            defaultMessage: "Arctic Glass (Glacier cobalt)",
+          }),
+          obsidian: intl.formatMessage({
+            id: "settings.look.obsidian",
+            defaultMessage: "Obsidian Pearl (Graphite & indigo)",
+          }),
+          fjord: intl.formatMessage({
+            id: "settings.look.fjord",
+            defaultMessage: "Nordic Fjord (Pine teal)",
+          }),
+          iris: intl.formatMessage({
+            id: "settings.look.iris",
+            defaultMessage: "Twilight Iris (Royal violet)",
           }),
         }[id];
         return { value: id, label };
@@ -425,6 +453,26 @@ export function SettingsView(): React.ReactElement {
                   onValueChange={(nextValue) => {
                     if (isThemeName(nextValue)) {
                       setTheme(nextValue);
+                    }
+                  }}
+                />
+
+                <Select
+                  id="settings-look-select"
+                  label={intl.formatMessage({
+                    id: "settings.lookLabel",
+                    defaultMessage: "Appearance look",
+                  })}
+                  hint={intl.formatMessage({
+                    id: "settings.lookHint",
+                    defaultMessage:
+                      "Sets the unified palette for buttons, focus rings, highlights, and glass backdrop.",
+                  })}
+                  options={lookOptions}
+                  value={currentLook}
+                  onValueChange={(nextValue) => {
+                    if (isLookId(nextValue)) {
+                      setLook(nextValue);
                     }
                   }}
                 />

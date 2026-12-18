@@ -18,7 +18,7 @@ const SHOTS = [
   { theme: "dark" },
   { theme: "high-contrast" },
   ...(["glass-light", "glass-dark"] as const).flatMap((theme) =>
-    (["lagoon", "orchid"] as const).map((wallpaper) => ({ theme, wallpaper })),
+    (["arctic", "orchid"] as const).map((wallpaper) => ({ theme, wallpaper })),
   ),
 ] as const satisfies readonly { theme: string; wallpaper?: string }[];
 

@@ -56,7 +56,7 @@ describe("WallpaperPicker", () => {
     const { container } = renderPicker();
     const group = screen.getByRole("radiogroup", { name: "Wallpaper" });
     expect(group).toBeInTheDocument();
-    expect(screen.getAllByRole("radio")).toHaveLength(6);
+    expect(screen.getAllByRole("radio")).toHaveLength(9);
     expect(screen.getByRole("radio", { name: "Soft gradient" })).toHaveAttribute(
       "aria-checked",
       "true",
@@ -81,8 +81,8 @@ describe("WallpaperPicker", () => {
     expect(screen.getByRole("radio", { name: "Soft gradient" })).toHaveFocus();
     await user.keyboard("{ArrowRight}");
     // Wraps from the last picture to the first.
-    expect(screen.getByRole("radio", { name: "Lagoon" })).toHaveFocus();
-    expect(localStorage.getItem(WALLPAPER_KEY)).toBe("lagoon");
+    expect(screen.getByRole("radio", { name: "Arctic" })).toHaveFocus();
+    expect(localStorage.getItem(WALLPAPER_KEY)).toBe("arctic");
     await user.keyboard("{ArrowLeft}");
     expect(localStorage.getItem(WALLPAPER_KEY)).toBe("soft");
   });

@@ -144,12 +144,12 @@ describe("themes", () => {
     expect(THEMES.filter(isGlassTheme)).toEqual(["glass-light", "glass-dark"]);
   });
 
-  it("gives both glass themes an amber action and a user bubble from the shared palette", () => {
+  it("gives both glass themes unified primary actions and user bubbles from the palette", () => {
     const css = readFileSync("src/tokens/tokens.css", "utf8");
-    expect(css).toContain("--glass-amber-fill: var(--palette-amber);");
-    expect(css).toContain("--glass-amber-fill: var(--palette-amber-bright);");
-    expect(css).toContain("--glass-amber-ink: var(--palette-navy);");
-    expect(css.match(/--glass-user-bubble:/g)?.length).toBe(2);
+    expect(css).toContain("--glass-primary-fill: #1a56db;");
+    expect(css).toContain("--glass-primary-fill: #2563eb;");
+    expect(css).toContain("--glass-primary-ink: #ffffff;");
+    expect(css.match(/--glass-user-bubble:/g)?.length).toBeGreaterThanOrEqual(2);
   });
 
   it("handles missing document gracefully in applyTheme and getAppliedTheme", () => {

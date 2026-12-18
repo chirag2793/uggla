@@ -3,7 +3,19 @@
 (function () {
   var root = document.documentElement;
   var THEMES = ["light", "dark", "high-contrast", "glass-light", "glass-dark"];
-  var WALLPAPERS = ["lagoon", "daybreak", "meadow", "orchid", "borealis", "soft", "custom"];
+  var LOOKS = ["arctic", "obsidian", "fjord", "iris"];
+  var WALLPAPERS = [
+    "arctic",
+    "obsidian",
+    "fjord",
+    "iris",
+    "daybreak",
+    "meadow",
+    "orchid",
+    "borealis",
+    "soft",
+    "custom",
+  ];
 
   function read(key) {
     try {
@@ -43,8 +55,11 @@
   root.setAttribute("data-theme", theme);
   root.setAttribute("data-lg-theme", theme === "dark" || theme === "glass-dark" ? "dark" : "light");
 
+  var look = read("uggla.look");
+  root.setAttribute("data-look", LOOKS.indexOf(look) !== -1 ? look : "arctic");
+
   var wallpaper = read("uggla.wallpaper");
-  root.setAttribute("data-wallpaper", WALLPAPERS.indexOf(wallpaper) !== -1 ? wallpaper : "lagoon");
+  root.setAttribute("data-wallpaper", WALLPAPERS.indexOf(wallpaper) !== -1 ? wallpaper : "arctic");
 
   var menus = read("uggla.glass-menus");
   root.setAttribute("data-glass-menus", menus === "off" ? "off" : "on");

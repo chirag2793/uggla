@@ -772,8 +772,8 @@
 /* ------------------------------------------------------------------------------------------ */
 
 [data-theme^="glass"] .ui-button--primary.lg-button--prominent {
-  --lg-ink: var(--glass-amber-ink);
-  color: var(--glass-amber-ink);
+  --lg-ink: var(--glass-primary-ink);
+  color: var(--glass-primary-ink);
 }
 
 [data-theme^="glass"]
@@ -784,7 +784,7 @@
   .ui-button--primary.lg-button--prominent:not(:disabled, [aria-disabled="true"]):hover
   > .lg-button__layers
   > .lg-button__distortion {
-  background: var(--glass-amber-fill);
+  background: var(--glass-primary-fill);
 }
 
 [data-theme^="glass"] .ui-button--danger.lg-button--prominent {
@@ -821,14 +821,14 @@
 [data-theme^="glass"] .side-action {
   justify-content: center;
   border-radius: 999px;
-  background: var(--glass-amber-fill);
-  color: var(--glass-amber-ink);
+  background: var(--glass-primary-fill);
+  color: var(--glass-primary-ink);
   font-weight: var(--font-semibold);
 }
 
 [data-theme^="glass"] .side-action:hover {
-  background: var(--glass-amber-fill);
-  color: var(--glass-amber-ink);
+  background: var(--glass-primary-fill);
+  color: var(--glass-primary-ink);
 }
 
 [data-theme^="glass"] .side-section {

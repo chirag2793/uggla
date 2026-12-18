@@ -8,8 +8,8 @@
   --palette-navy: #0b2239;
   --palette-amber: #f5b63d;
   --palette-amber-bright: #ffc857;
-  /* The glow round a reply while it is being written; the same amber in every theme. */
-  --brand-glow: color-mix(in srgb, var(--palette-amber) 60%, transparent);
+  /* The glow round a reply while it is being written matches the active accent look. */
+  --brand-glow: color-mix(in srgb, var(--focus-ring-color) 55%, transparent);
   --palette-teal: #0e9aa7;
   --palette-cream: #f4f1ea;
   --palette-white: #ffffff;
@@ -39,12 +39,12 @@
   --border-default: #8aa3b1;
   --border-strong: #415b6a;
 
-  /* Accent */
-  --accent-primary: #0a6784;
-  --accent-primary-hover: #07526a;
+  /* Accent (Arctic Glass default) */
+  --accent-primary: #1a56db;
+  --accent-primary-hover: #1545b3;
   --accent-primary-text: #ffffff;
-  --accent-subtle: #dcf1f6;
-  --accent-subtle-text: #07475c;
+  --accent-subtle: #e4edfc;
+  --accent-subtle-text: #123c9c;
 
   /* Semantic statuses */
   --status-neutral-bg: #f1f5f9;
@@ -83,7 +83,7 @@
   --policy-lock-text: #1e293b;
 
   /* Focus ring */
-  --focus-ring-color: #0a6784;
+  --focus-ring-color: #1a56db;
   --focus-ring-width: 2px;
   --focus-ring-offset: 2px;
   --focus-ring: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--focus-ring-color);
@@ -178,11 +178,11 @@
   --border-default: #335670;
   --border-strong: #8aa9bd;
 
-  --accent-primary: #4cc4dc;
-  --accent-primary-hover: #7ad5e8;
-  --accent-primary-text: #04121c;
-  --accent-subtle: #103d52;
-  --accent-subtle-text: #d5f3fa;
+  --accent-primary: #60a5fa;
+  --accent-primary-hover: #8ac0ff;
+  --accent-primary-text: #061428;
+  --accent-subtle: #132a4a;
+  --accent-subtle-text: #d6e7ff;
 
   --status-neutral-bg: #10263a;
   --status-neutral-border: #64748b;
@@ -219,16 +219,16 @@
   --policy-lock-border: #94a3b8;
   --policy-lock-text: #f1f5f9;
 
-  --focus-ring-color: #4cc4dc;
+  --focus-ring-color: #60a5fa;
   --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.35);
   --shadow-md: 0 4px 12px -2px rgb(0 0 0 / 0.45);
   --shadow-lg: 0 12px 28px -4px rgb(0 0 0 / 0.6);
   --nav-bg: #030c14;
   --nav-text: #eef6f9;
   --nav-text-muted: #8fa9b9;
-  --nav-active-bg: #103d52;
+  --nav-active-bg: #132a4a;
   --nav-active-text: #ffffff;
-  --nav-accent: #4cc4dc;
+  --nav-accent: #60a5fa;
 }
 
 [data-theme="high-contrast"] {
@@ -1468,18 +1468,18 @@ body {
      the bot's screen included, so this keeps their text at 4.5:1 over any colour at all. */
   --glass-menu-alpha: 0.88;
   --glass-menu-frosted: rgb(var(--glass-tint) / var(--glass-menu-alpha));
-  --glass-highlight: #f5b63d;
+  --glass-highlight: #1a56db;
   --glass-prominent-shade: 11 34 57;
   --glass-prominent-glow: 214 236 239;
   --nav-bg: var(--glass-pane);
   --nav-active-bg: rgb(255 255 255 / 0.85);
-  --glass-amber-fill: var(--palette-amber);
-  --glass-amber-ink: var(--palette-navy);
-  --glass-user-bubble: color-mix(in srgb, var(--palette-teal) 18%, var(--palette-white));
+  --glass-primary-fill: #1a56db;
+  --glass-primary-ink: #ffffff;
+  --glass-user-bubble: color-mix(in srgb, #1a56db 12%, var(--palette-white));
 }
 
 [data-theme="glass-dark"] {
-  --glass-tint: 15 36 58;
+  --glass-tint: 14 26 46;
   /* The floor is higher than in glass light: light text on dark glass loses contrast over the
      brightest part of a wallpaper, even under its dusk wash. 0.63 keeps --text-muted and the
      sidebar's muted text at 4.5:1 over every built-in wallpaper (src/__tests__/redesign.test.tsx). */
@@ -1502,12 +1502,145 @@ body {
      the bot's screen included, so this keeps their text at 4.5:1 over any colour at all. */
   --glass-menu-alpha: 0.9;
   --glass-menu-frosted: rgb(var(--glass-tint) / var(--glass-menu-alpha));
-  --glass-highlight: #ffc857;
+  --glass-highlight: #60a5fa;
   --glass-prominent-shade: 3 12 22;
   --glass-prominent-glow: 210 232 240;
   --nav-bg: var(--glass-pane);
-  --nav-active-bg: rgb(244 241 234 / 0.1);
-  --glass-amber-fill: var(--palette-amber-bright);
-  --glass-amber-ink: var(--palette-navy);
-  --glass-user-bubble: color-mix(in srgb, var(--palette-teal) 32%, var(--palette-navy));
+  --nav-active-bg: rgb(226 238 252 / 0.11);
+  --glass-primary-fill: #2563eb;
+  --glass-primary-ink: #ffffff;
+  --glass-user-bubble: color-mix(in srgb, #2563eb 26%, #0b172a);
+}
+
+/* ------------------------------------------------------------------------------------------
+ * Unified Appearance Looks (data-look): arctic (default), obsidian, fjord, iris.
+ * High-contrast keeps its own strictly accessible palette unchanged.
+ * ------------------------------------------------------------------------------------------ */
+:root:is([data-theme="light"], [data-theme="glass-light"])[data-look="obsidian"] {
+  --accent-primary: #18181b;
+  --accent-primary-hover: #27272a;
+  --accent-primary-text: #ffffff;
+  --accent-subtle: #e9ecf2;
+  --accent-subtle-text: #18181b;
+  --focus-ring-color: #4f46e5;
+  --nav-active-bg: #ebeff5;
+  --nav-active-text: #0f172a;
+  --nav-accent: #4f46e5;
+}
+
+:root[data-theme="glass-light"][data-look="obsidian"] {
+  --glass-tint: 250 251 253;
+  --glass-highlight: #4f46e5;
+  --glass-primary-fill: #18181b;
+  --glass-primary-ink: #ffffff;
+  --glass-user-bubble: color-mix(in srgb, #4f46e5 10%, var(--palette-white));
+  --nav-active-bg: rgb(255 255 255 / 0.88);
+}
+
+:root:is([data-theme="dark"], [data-theme="glass-dark"])[data-look="obsidian"] {
+  --accent-primary: #e4e4e7;
+  --accent-primary-hover: #f4f4f5;
+  --accent-primary-text: #09090b;
+  --accent-subtle: #20232f;
+  --accent-subtle-text: #e4e7f5;
+  --focus-ring-color: #818cf8;
+  --nav-active-bg: #20232f;
+  --nav-active-text: #ffffff;
+  --nav-accent: #818cf8;
+}
+
+:root[data-theme="glass-dark"][data-look="obsidian"] {
+  --glass-tint: 16 18 25;
+  --glass-pane-solid: #11141d;
+  --glass-highlight: #818cf8;
+  --glass-primary-fill: #f4f4f5;
+  --glass-primary-ink: #09090b;
+  --glass-user-bubble: color-mix(in srgb, #6366f1 22%, #11131a);
+  --nav-active-bg: rgb(236 240 248 / 0.12);
+}
+
+:root:is([data-theme="light"], [data-theme="glass-light"])[data-look="fjord"] {
+  --accent-primary: #0a6e75;
+  --accent-primary-hover: #07575d;
+  --accent-primary-text: #ffffff;
+  --accent-subtle: #dcf2f1;
+  --accent-subtle-text: #074c52;
+  --focus-ring-color: #0a6e75;
+  --nav-active-bg: #e1f2f1;
+  --nav-active-text: #06282b;
+  --nav-accent: #0a6e75;
+}
+
+:root[data-theme="glass-light"][data-look="fjord"] {
+  --glass-tint: 247 252 252;
+  --glass-highlight: #0a6e75;
+  --glass-primary-fill: #0a6e75;
+  --glass-primary-ink: #ffffff;
+  --glass-user-bubble: color-mix(in srgb, #0e9aa7 16%, var(--palette-white));
+  --nav-active-bg: rgb(255 255 255 / 0.86);
+}
+
+:root:is([data-theme="dark"], [data-theme="glass-dark"])[data-look="fjord"] {
+  --accent-primary: #2dd4bf;
+  --accent-primary-hover: #5eead4;
+  --accent-primary-text: #041d1c;
+  --accent-subtle: #0d363b;
+  --accent-subtle-text: #ccfbf1;
+  --focus-ring-color: #2dd4bf;
+  --nav-active-bg: #0d363b;
+  --nav-active-text: #ffffff;
+  --nav-accent: #2dd4bf;
+}
+
+:root[data-theme="glass-dark"][data-look="fjord"] {
+  --glass-tint: 10 28 34;
+  --glass-pane-solid: #0a1f26;
+  --glass-highlight: #2dd4bf;
+  --glass-primary-fill: #0d9488;
+  --glass-primary-ink: #ffffff;
+  --glass-user-bubble: color-mix(in srgb, #0d9488 26%, #07171c);
+  --nav-active-bg: rgb(218 247 244 / 0.11);
+}
+
+:root:is([data-theme="light"], [data-theme="glass-light"])[data-look="iris"] {
+  --accent-primary: #5b46f6;
+  --accent-primary-hover: #4935db;
+  --accent-primary-text: #ffffff;
+  --accent-subtle: #ece9fe;
+  --accent-subtle-text: #3a28b8;
+  --focus-ring-color: #5b46f6;
+  --nav-active-bg: #ece9fe;
+  --nav-active-text: #1b144f;
+  --nav-accent: #5b46f6;
+}
+
+:root[data-theme="glass-light"][data-look="iris"] {
+  --glass-tint: 251 249 255;
+  --glass-highlight: #5b46f6;
+  --glass-primary-fill: #5b46f6;
+  --glass-primary-ink: #ffffff;
+  --glass-user-bubble: color-mix(in srgb, #5b46f6 12%, var(--palette-white));
+  --nav-active-bg: rgb(255 255 255 / 0.86);
+}
+
+:root:is([data-theme="dark"], [data-theme="glass-dark"])[data-look="iris"] {
+  --accent-primary: #a594ff;
+  --accent-primary-hover: #c0b4ff;
+  --accent-primary-text: #120b38;
+  --accent-subtle: #251e54;
+  --accent-subtle-text: #e6e2ff;
+  --focus-ring-color: #a594ff;
+  --nav-active-bg: #251e54;
+  --nav-active-text: #ffffff;
+  --nav-accent: #a594ff;
+}
+
+:root[data-theme="glass-dark"][data-look="iris"] {
+  --glass-tint: 17 16 36;
+  --glass-pane-solid: #121228;
+  --glass-highlight: #a594ff;
+  --glass-primary-fill: #6d5dfc;
+  --glass-primary-ink: #ffffff;
+  --glass-user-bubble: color-mix(in srgb, #6d5dfc 26%, #0c0d1c);
+  --nav-active-bg: rgb(232 228 255 / 0.11);
 }

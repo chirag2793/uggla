@@ -50,7 +50,10 @@ export interface Wallpaper {
 }
 
 export const WALLPAPER_IDS = [
-  "lagoon",
+  "arctic",
+  "obsidian",
+  "fjord",
+  "iris",
   "daybreak",
   "meadow",
   "orchid",
@@ -61,7 +64,7 @@ export const WALLPAPER_IDS = [
 export type WallpaperId = (typeof WALLPAPER_IDS)[number];
 
 /** The wallpaper someone gets until they pick one. */
-export const DEFAULT_WALLPAPER: WallpaperId = "lagoon";
+export const DEFAULT_WALLPAPER: WallpaperId = "arctic";
 
 /** A wallpaper the person added themselves; it lives in this browser only (IndexedDB). */
 export const CUSTOM_WALLPAPER = "custom";
@@ -78,21 +81,131 @@ export const WALLPAPER_ATTRIBUTE = "data-wallpaper";
 
 export const WALLPAPERS: readonly Wallpaper[] = [
   {
-    id: "lagoon",
+    id: "arctic",
     light: {
       angle: 160,
       stops: [
-        ["#e6fbf6", 0],
-        ["#f2f8ff", 55],
-        ["#fff4e0", 100],
+        ["#eef4fa", 0],
+        ["#f5f9fd", 55],
+        ["#e7eff9", 100],
+      ],
+      glows: [
+        { x: 38, y: 50, width: 34, height: 24, color: "#ffffff", alpha: 0.55, fade: 70 },
+        { x: 10, y: 6, width: 56, height: 40, color: "#7dd3fc", alpha: 0.44, fade: 64 },
+        { x: 92, y: 14, width: 46, height: 36, color: "#93c5fd", alpha: 0.38, fade: 62 },
+        { x: 64, y: 108, width: 62, height: 44, color: "#c7d2fe", alpha: 0.36, fade: 62 },
+      ],
+      solid: "#eef4fa",
+    },
+    dark: {
+      angle: 160,
+      stops: [
+        ["#08101d", 0],
+        ["#0b1628", 52],
+        ["#071222", 100],
+      ],
+      glows: [
+        { x: 8, y: 4, width: 58, height: 42, color: "#1d4ed8", alpha: 0.34, fade: 64 },
+        { x: 92, y: 14, width: 46, height: 36, color: "#0284c7", alpha: 0.28, fade: 60 },
+        { x: 56, y: 112, width: 64, height: 46, color: "#3b82f6", alpha: 0.2, fade: 62 },
+      ],
+      solid: "#09111e",
+    },
+  },
+  {
+    id: "obsidian",
+    light: {
+      angle: 165,
+      stops: [
+        ["#f4f5f8", 0],
+        ["#f8f9fb", 55],
+        ["#eceff4", 100],
+      ],
+      glows: [
+        { x: 35, y: 48, width: 32, height: 24, color: "#ffffff", alpha: 0.55, fade: 70 },
+        { x: 10, y: 8, width: 52, height: 38, color: "#cbd5e1", alpha: 0.44, fade: 64 },
+        { x: 90, y: 16, width: 44, height: 34, color: "#a5b4fc", alpha: 0.26, fade: 62 },
+        { x: 58, y: 108, width: 60, height: 42, color: "#94a3b8", alpha: 0.28, fade: 62 },
+      ],
+      solid: "#f2f4f7",
+    },
+    dark: {
+      angle: 165,
+      stops: [
+        ["#090c12", 0],
+        ["#0f131b", 52],
+        ["#080b10", 100],
+      ],
+      glows: [
+        { x: 8, y: 6, width: 58, height: 42, color: "#334155", alpha: 0.36, fade: 64 },
+        { x: 92, y: 14, width: 44, height: 34, color: "#4f46e5", alpha: 0.22, fade: 60 },
+        { x: 54, y: 112, width: 64, height: 46, color: "#1e293b", alpha: 0.3, fade: 62 },
+      ],
+      solid: "#0b0e14",
+    },
+  },
+  {
+    id: "fjord",
+    light: {
+      angle: 160,
+      stops: [
+        ["#eaf5f4", 0],
+        ["#f2f9f9", 54],
+        ["#e6f2f6", 100],
       ],
       glows: [
         { x: 38, y: 52, width: 30, height: 22, color: "#ffffff", alpha: 0.5, fade: 70 },
-        { x: 8, y: 4, width: 56, height: 40, color: "#3fd2c9", alpha: 0.55, fade: 64 },
-        { x: 94, y: 12, width: 46, height: 36, color: "#ffbf57", alpha: 0.5, fade: 60 },
-        { x: 62, y: 110, width: 62, height: 44, color: "#6eaefc", alpha: 0.45, fade: 62 },
+        { x: 8, y: 4, width: 56, height: 40, color: "#2dd4bf", alpha: 0.42, fade: 64 },
+        { x: 92, y: 14, width: 46, height: 36, color: "#38bdf8", alpha: 0.34, fade: 60 },
+        { x: 62, y: 110, width: 62, height: 44, color: "#0e9aa7", alpha: 0.24, fade: 62 },
       ],
-      solid: "#eef7f6",
+      solid: "#edf6f5",
+    },
+    dark: {
+      angle: 160,
+      stops: [
+        ["#061519", 0],
+        ["#091e24", 52],
+        ["#06171e", 100],
+      ],
+      glows: [
+        { x: 8, y: 4, width: 58, height: 42, color: "#0d9488", alpha: 0.36, fade: 64 },
+        { x: 92, y: 12, width: 46, height: 36, color: "#0284c7", alpha: 0.26, fade: 60 },
+        { x: 54, y: 114, width: 64, height: 46, color: "#14b8a6", alpha: 0.2, fade: 62 },
+      ],
+      solid: "#07171c",
+    },
+  },
+  {
+    id: "iris",
+    light: {
+      angle: 158,
+      stops: [
+        ["#f3f1fc", 0],
+        ["#f8f7fe", 55],
+        ["#edf1ff", 100],
+      ],
+      glows: [
+        { x: 38, y: 50, width: 32, height: 22, color: "#ffffff", alpha: 0.52, fade: 70 },
+        { x: 10, y: 6, width: 54, height: 40, color: "#a78bfa", alpha: 0.42, fade: 64 },
+        { x: 92, y: 16, width: 44, height: 34, color: "#818cf8", alpha: 0.34, fade: 60 },
+        { x: 58, y: 110, width: 60, height: 44, color: "#93c5fd", alpha: 0.32, fade: 62 },
+      ],
+      solid: "#f4f2fc",
+    },
+    dark: {
+      angle: 158,
+      stops: [
+        ["#0c0d1c", 0],
+        ["#121329", 52],
+        ["#0b0e20", 100],
+      ],
+      glows: [
+        { x: 8, y: 4, width: 58, height: 42, color: "#6d28d9", alpha: 0.34, fade: 64 },
+        { x: 92, y: 14, width: 46, height: 36, color: "#4f46e5", alpha: 0.28, fade: 60 },
+        { x: 54, y: 114, width: 64, height: 46, color: "#8b5cf6", alpha: 0.2, fade: 62 },
+      ],
+      solid: "#0d0e1e",
     },
   },
   {

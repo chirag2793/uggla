@@ -21,9 +21,19 @@ import {
  */
 
 export const WALLPAPER_KEY = "uggla.wallpaper";
+export const LOOK_KEY = "uggla.look";
 export const GLASS_STRENGTH_KEY = "uggla.glass-strength";
 export const GLASS_MENUS_KEY = "uggla.glass-menus";
 export const GLASS_LENS_KEY = "uggla.glass-lens";
+
+export const LOOK_IDS = ["arctic", "obsidian", "fjord", "iris"] as const;
+export type LookId = (typeof LOOK_IDS)[number];
+export const DEFAULT_LOOK: LookId = "arctic";
+export const LOOK_ATTRIBUTE = "data-look";
+
+export function isLookId(value: unknown): value is LookId {
+  return LOOK_IDS.some((id) => id === value);
+}
 
 /**
  * Glass strength, 0 to 1: how see-through and how blurred the panes are. 0 is frosted, 1 the
@@ -35,6 +45,7 @@ export const GLASS_MENUS_ATTRIBUTE = "data-glass-menus";
 
 const listeners = new Set<() => void>();
 let memoryWallpaper: WallpaperChoice | null = null;
+let memoryLook: LookId | null = null;
 let memoryStrength: number | null = null;
 let memoryMenus: boolean | null = null;
 let memoryLens: boolean | null = null;
@@ -77,6 +88,14 @@ export function readWallpaper(): WallpaperChoice {
     return stored;
   }
   return memoryWallpaper ?? DEFAULT_WALLPAPER;
+}
+
+export function readLook(): LookId {
+  const stored = readStored(LOOK_KEY);
+  if (isLookId(stored)) {
+    return stored;
+  }
+  return memoryLook ?? DEFAULT_LOOK;
 }
 
 export function readGlassStrength(): number {
@@ -127,6 +146,7 @@ export function applyGlassLook(element: HTMLElement | null = root()): void {
   if (element === null) {
     return;
   }
+  element.setAttribute(LOOK_ATTRIBUTE, readLook());
   element.setAttribute(WALLPAPER_ATTRIBUTE, readWallpaper());
   element.setAttribute(GLASS_MENUS_ATTRIBUTE, readGlassMenus() ? "on" : "off");
   element.style.setProperty(GLASS_STRENGTH_VARIABLE, String(readGlassStrength()));
@@ -135,6 +155,17 @@ export function applyGlassLook(element: HTMLElement | null = root()): void {
   } else {
     element.style.setProperty(CUSTOM_PICTURE_VARIABLE, `url("${pictureUrl}")`);
   }
+}
+
+export function setLook(choice: LookId, { syncWallpaper = true } = {}): void {
+  memoryLook = choice;
+  writeStored(LOOK_KEY, choice);
+  if (syncWallpaper && readWallpaper() !== CUSTOM_WALLPAPER) {
+    memoryWallpaper = choice;
+    writeStored(WALLPAPER_KEY, choice);
+  }
+  applyGlassLook();
+  notify();
 }
 
 export function setWallpaper(choice: WallpaperChoice): void {
@@ -232,6 +263,10 @@ export async function removeCustomWallpaper(
 
 export function useWallpaper(): WallpaperChoice {
   return React.useSyncExternalStore(subscribe, readWallpaper, () => DEFAULT_WALLPAPER);
+}
+
+export function useLook(): LookId {
+  return React.useSyncExternalStore(subscribe, readLook, () => DEFAULT_LOOK);
 }
 
 /** The blob: URL of the person's own picture, or null when there is none. */
