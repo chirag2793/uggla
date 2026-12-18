@@ -694,6 +694,16 @@ impl ContainerDriver {
         guard.browser_logs(since, max, min_level).await
     }
 
+    pub async fn browser_qa(
+        &self,
+        sandbox_id: SandboxId,
+        op: crate::browser_qa::BrowserQaOp,
+    ) -> Result<crate::browser_qa::BrowserQaOutput, DriverError> {
+        let session = self.session_for(sandbox_id).await?;
+        let mut guard = session.lock().await;
+        guard.browser_qa(op).await
+    }
+
     pub async fn desktop_input_pointer(
         &self,
         sandbox_id: SandboxId,

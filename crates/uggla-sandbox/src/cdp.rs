@@ -296,6 +296,14 @@ impl CdpBridge {
         Ok(snap)
     }
 
+    /// Checks a reference against the latest snapshot (page, frame, version, interactive)
+    /// without acting, for tools that act through other means than [`Self::act`].
+    pub fn validate(&self, element_ref: &ElementRef) -> Result<(), CdpError> {
+        let snap = self.current_snapshot.as_ref().ok_or(CdpError::NoSnapshot)?;
+        validate_element_ref(snap, element_ref)?;
+        Ok(())
+    }
+
     pub fn act(
         &self,
         element_ref: &ElementRef,

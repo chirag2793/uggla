@@ -95,9 +95,10 @@ impl<'de> Deserialize<'de> for ScreenBytes {
 type HmacSha256 = Hmac<Sha256>;
 
 /// Version 2 added the desktop frame messages; version 3 added [`Message::CdpActWithin`] and
-/// [`Message::BrowserLogs`]. An older guest image would drop the channel on a message it cannot
-/// decode, so it is refused at `Hello` with a clear error instead.
-pub const PROTO_VERSION: u16 = 3;
+/// [`Message::BrowserLogs`]; version 4 added [`Message::BrowserQa`]. An older guest image would
+/// drop the channel on a message it cannot decode, so it is refused at `Hello` with a clear
+/// error instead.
+pub const PROTO_VERSION: u16 = 4;
 pub const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_EXEC_OUTPUT_BYTES: usize = 1024 * 1024;
 pub const FILE_CHUNK_SIZE: usize = 256 * 1024;
@@ -244,6 +245,12 @@ pub enum Message {
         min_level: crate::browser_logs::BrowserLogLevel,
     },
     BrowserLogsResult(crate::browser_logs::BrowserLogsOutput),
+    /// One of the QA browser tools: hover, key, scroll, wait, screenshot, upload or tabs.
+    /// Answered with [`Message::BrowserQaResult`]. Added in version 4.
+    BrowserQa {
+        op: crate::browser_qa::BrowserQaOp,
+    },
+    BrowserQaResult(crate::browser_qa::BrowserQaOutput),
     CdpSetOrigin {
         page_id: String,
         origin: String,
@@ -537,6 +544,84 @@ mod tests {
                 missed: 1,
             }),
         ];
+        for (id, message) in messages.into_iter().enumerate() {
+            let frame = Frame {
+                id: id as u64,
+                message,
+            };
+            assert_eq!(
+                decode_frame_bytes(&encode_frame(&frame).unwrap()).unwrap(),
+                frame
+            );
+        }
+    }
+
+    #[test]
+    fn the_qa_tool_messages_of_version_4_round_trip() {
+        use crate::browser_qa::{
+            BrowserQaOp, BrowserQaOutput, BrowserTab, KeyModifier, TabAction, WaitFor,
+        };
+        let el = crate::cdp::ElementRef {
+            page_id: "p".into(),
+            frame_id: "f".into(),
+            backend_node_id: 9,
+            snapshot_version: 3,
+            role: "textbox".into(),
+            name: "Search".into(),
+        };
+        let ops = [
+            BrowserQaOp::Hover {
+                element_ref: el.clone(),
+                wait_ms: Some(100),
+            },
+            BrowserQaOp::Key {
+                key: "Enter".into(),
+                modifiers: vec![KeyModifier::Control, KeyModifier::Shift],
+                element_ref: Some(el.clone()),
+                wait_ms: None,
+            },
+            BrowserQaOp::Scroll {
+                element_ref: None,
+                dx: 0,
+                dy: -400,
+            },
+            BrowserQaOp::Wait {
+                until: WaitFor::Element {
+                    role: "button".into(),
+                    name: String::new(),
+                },
+                timeout_ms: Some(30_000),
+            },
+            BrowserQaOp::Screenshot {
+                full_page: true,
+                element_ref: None,
+            },
+            BrowserQaOp::Upload {
+                element_ref: el,
+                paths: vec!["/workspace/a.pdf".into()],
+            },
+            BrowserQaOp::Tabs {
+                action: TabAction::New {
+                    url: Some("https://example.com".into()),
+                },
+            },
+        ];
+        let mut messages: Vec<Message> = ops
+            .into_iter()
+            .map(|op| Message::BrowserQa { op })
+            .collect();
+        messages.push(Message::BrowserQaResult(BrowserQaOutput {
+            ok: true,
+            message: "switched".into(),
+            url: Some("https://example.com/".into()),
+            saved_path: None,
+            tabs: vec![BrowserTab {
+                tab_id: "tab-2".into(),
+                url: "https://example.com/".into(),
+                title: "Example".into(),
+                active: true,
+            }],
+        }));
         for (id, message) in messages.into_iter().enumerate() {
             let frame = Frame {
                 id: id as u64,

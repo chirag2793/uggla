@@ -599,6 +599,190 @@ async fn real_chromium_waits_for_elements_and_lists_page_problems_013() {
     driver.destroy(sbx).await.unwrap();
 }
 
+/// A page for the testing tools: a hover tooltip, a field that reacts to Enter, a file input,
+/// text that turns up late and a page taller than the window.
+const QA_TOOLS_PAGE: &str = r#"<!doctype html><title>QA tools</title>
+<button onmouseover="document.getElementById('tip').hidden=false">Menu</button>
+<p id="tip" hidden>hover-ok</p>
+<input aria-label="Query" onkeydown="if(event.key==='Enter'){document.body.insertAdjacentHTML('beforeend','<p>enter-'+this.value+'</p>')}">
+<input type="file" aria-label="Attach" multiple onchange="document.body.insertAdjacentHTML('beforeend','<p>files-'+this.files.length+'</p>')">
+<div style="height:3000px"></div><p>bottom-of-page</p>
+<script>setTimeout(function(){document.body.insertAdjacentHTML('beforeend','<p>late-text</p>')},1500)</script>"#;
+
+#[tokio::test]
+#[ignore = "needs docker, the 013 guest image built from this tree and outbound internet; run with --ignored"]
+async fn real_chromium_hovers_presses_waits_scrolls_shoots_uploads_and_uses_tabs_013() {
+    use uggla_sandbox::browser_qa::{BrowserQaOp, TabAction, WaitFor};
+
+    let Booted {
+        driver, sbx, _dir, ..
+    } = boot(&["httpbin.org"]).await;
+    let url = format!(
+        "https://httpbin.org/base64/{}",
+        b64url(QA_TOOLS_PAGE.as_bytes())
+    );
+    let page = driver.browser_open(sbx, &url, 4).await.unwrap();
+    assert!(page.ok, "open failed: {}", page.message);
+    let snap = driver.browser_snapshot(sbx, &page.page_id).await.unwrap();
+    let find = |name: &str| {
+        snap.nodes
+            .iter()
+            .find(|n| n.interactive && n.element_ref.name == name)
+            .unwrap_or_else(|| panic!("the page has {name}"))
+            .element_ref
+            .clone()
+    };
+    let (menu, query, attach) = (find("Menu"), find("Query"), find("Attach"));
+    let qa = |op: BrowserQaOp| {
+        let driver = &driver;
+        async move { driver.browser_qa(sbx, op).await.unwrap() }
+    };
+    let page_text = || {
+        let driver = &driver;
+        async move { driver.browser_read(sbx, 0, 8_000).await.unwrap().text }
+    };
+
+    // --- Hover shows what only a mouse over the button shows.
+    let out = qa(BrowserQaOp::Hover {
+        element_ref: menu,
+        wait_ms: None,
+    })
+    .await;
+    assert!(out.ok, "{}", out.message);
+    assert!(page_text().await.contains("hover-ok"));
+
+    // --- Enter reaches the page as a real key: the page's keydown handler sees it.
+    driver
+        .browser_act_within(
+            sbx,
+            query.clone(),
+            CdpActionKind::Type { text: "abc".into() },
+            None,
+        )
+        .await
+        .unwrap();
+    let out = qa(BrowserQaOp::Key {
+        key: "Enter".into(),
+        modifiers: vec![],
+        element_ref: Some(query),
+        wait_ms: None,
+    })
+    .await;
+    assert!(out.ok, "{}", out.message);
+    assert!(page_text().await.contains("enter-abc"));
+
+    // --- Waits end when the thing happens, and give up with a reason when it does not.
+    let out = qa(BrowserQaOp::Wait {
+        until: WaitFor::Text {
+            text: "late-text".into(),
+        },
+        timeout_ms: Some(10_000),
+    })
+    .await;
+    assert!(out.ok, "{}", out.message);
+    let out = qa(BrowserQaOp::Wait {
+        until: WaitFor::Text {
+            text: "never-on-this-page".into(),
+        },
+        timeout_ms: Some(500),
+    })
+    .await;
+    assert!(
+        !out.ok && out.message.contains("never-on-this-page"),
+        "{}",
+        out.message
+    );
+
+    // --- Scrolling and screenshots: the full page is taller than the window.
+    assert!(
+        qa(BrowserQaOp::Scroll {
+            element_ref: None,
+            dx: 0,
+            dy: 2_500
+        })
+        .await
+        .ok
+    );
+    let shot = |full_page: bool| {
+        let qa = &qa;
+        let driver = &driver;
+        async move {
+            let out = qa(BrowserQaOp::Screenshot {
+                full_page,
+                element_ref: None,
+            })
+            .await;
+            assert!(out.ok, "{}", out.message);
+            let rel = out.saved_path.expect("a screenshot is saved");
+            assert!(
+                rel.starts_with("screenshots/shot-") && rel.ends_with(".png"),
+                "{rel}"
+            );
+            let png = driver.get_file(sbx, &rel).await.unwrap();
+            assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+            png_dimensions(&png)
+        }
+    };
+    let (_, visible_h) = shot(false).await;
+    let (_, full_h) = shot(true).await;
+    assert!(
+        full_h > visible_h && full_h >= 3_000,
+        "{visible_h} vs {full_h}"
+    );
+
+    // --- Uploads take workspace files only.
+    driver
+        .put_file(sbx, "fixtures/cv.txt", b"a test file")
+        .await
+        .unwrap();
+    let out = qa(BrowserQaOp::Upload {
+        element_ref: attach.clone(),
+        paths: vec!["/workspace/fixtures/cv.txt".into()],
+    })
+    .await;
+    assert!(out.ok, "{}", out.message);
+    assert!(page_text().await.contains("files-1"));
+    for outside in ["/etc/passwd", "/workspace/.chrome-profile/Default/Cookies"] {
+        let out = qa(BrowserQaOp::Upload {
+            element_ref: attach.clone(),
+            paths: vec![outside.into()],
+        })
+        .await;
+        assert!(!out.ok, "{outside} was uploaded");
+    }
+
+    // --- Tabs: open, switch, close; the last tab stays.
+    let out = qa(BrowserQaOp::Tabs {
+        action: TabAction::New {
+            url: Some(url.clone()),
+        },
+    })
+    .await;
+    assert!(out.ok, "a new tab: {}", out.message);
+    assert_eq!(out.tabs.len(), 2, "{:?}", out.tabs);
+    let first = out.tabs.iter().find(|t| !t.active).unwrap().tab_id.clone();
+    let second = out.tabs.iter().find(|t| t.active).unwrap().tab_id.clone();
+    let out = qa(BrowserQaOp::Tabs {
+        action: TabAction::Switch {
+            tab_id: first.clone(),
+        },
+    })
+    .await;
+    assert!(out.ok && out.tabs.iter().any(|t| t.active && t.tab_id == first));
+    let out = qa(BrowserQaOp::Tabs {
+        action: TabAction::Close { tab_id: second },
+    })
+    .await;
+    assert!(out.ok && out.tabs.len() == 1, "{:?}", out.tabs);
+    let out = qa(BrowserQaOp::Tabs {
+        action: TabAction::Close { tab_id: first },
+    })
+    .await;
+    assert!(!out.ok, "the last tab was closed");
+
+    driver.destroy(sbx).await.unwrap();
+}
+
 /// Runs `script` in the computer's shell and returns (exit code, stdout + stderr).
 async fn sh(b: &Booted, script: &str) -> (i32, String) {
     let out = b

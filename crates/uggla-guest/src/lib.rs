@@ -480,6 +480,7 @@ async fn handle_message(
             Message::BrowserLogsResult(browser.read_logs(since, max, min_level)),
             None,
         ),
+        Message::BrowserQa { op } => (Message::BrowserQaResult(browser.qa(op).await), None),
         Message::CdpSetOrigin { page_id, origin } => {
             browser.cdp.set_page_origin(page_id, origin);
             (Message::CdpSetOriginAck, None)

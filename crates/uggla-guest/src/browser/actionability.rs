@@ -34,6 +34,19 @@ pub enum ActionCheck {
     Click,
     Type,
     Focus,
+    /// Like a click (shown, still, not covered at the point) but a disabled element can be
+    /// hovered, as a person can point at a greyed-out button to read its tooltip.
+    Hover,
+    /// Shown and still: what scrolling to an element, or a picture of it, needs.
+    Visible,
+}
+
+impl ActionCheck {
+    /// Whether the pointer will land on the element, so the point must hit it.
+    #[must_use]
+    pub const fn hit_tests(self) -> bool {
+        matches!(self, Self::Click | Self::Hover)
+    }
 }
 
 impl ActionCheck {
@@ -43,6 +56,8 @@ impl ActionCheck {
             Self::Click => "click",
             Self::Type => "type into",
             Self::Focus => "focus",
+            Self::Hover => "hover over",
+            Self::Visible => "show",
         }
     }
 }
@@ -134,7 +149,7 @@ pub fn state_verdict(
     if !state.visible {
         return Err(NotReady::Hidden);
     }
-    if !state.enabled {
+    if matches!(check, ActionCheck::Click | ActionCheck::Type) && !state.enabled {
         return Err(NotReady::Disabled);
     }
     if check == ActionCheck::Type && !state.editable {
@@ -316,6 +331,31 @@ mod tests {
             state_verdict(ActionCheck::Click, &tiny_jitter, ready().rect, true),
             Ok(())
         );
+    }
+
+    #[test]
+    fn hover_and_show_accept_a_disabled_element_but_not_a_hidden_or_moving_one() {
+        let disabled = ElementState {
+            enabled: false,
+            ..ready()
+        };
+        for check in [ActionCheck::Hover, ActionCheck::Visible] {
+            assert_eq!(state_verdict(check, &disabled, disabled.rect, true), Ok(()));
+            let hidden = ElementState {
+                visible: false,
+                ..ready()
+            };
+            assert_eq!(
+                state_verdict(check, &hidden, hidden.rect, true),
+                Err(NotReady::Hidden)
+            );
+            assert_eq!(
+                state_verdict(check, &ready(), None, true),
+                Err(NotReady::Moving)
+            );
+        }
+        assert!(ActionCheck::Hover.hit_tests() && ActionCheck::Click.hit_tests());
+        assert!(!ActionCheck::Visible.hit_tests() && !ActionCheck::Type.hit_tests());
     }
 
     #[test]

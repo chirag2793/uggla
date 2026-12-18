@@ -3,8 +3,10 @@ pub mod chromium;
 pub mod devtools;
 pub mod files;
 pub mod input;
+pub mod keys;
 pub mod launch;
 pub mod logs;
+pub mod qa;
 pub mod screencast;
 pub mod snapshot;
 

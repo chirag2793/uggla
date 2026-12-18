@@ -165,6 +165,14 @@ impl ContainerDriver {
         match self.never {}
     }
 
+    pub async fn browser_qa(
+        &self,
+        _sandbox_id: SandboxId,
+        _op: crate::browser_qa::BrowserQaOp,
+    ) -> Result<crate::browser_qa::BrowserQaOutput, DriverError> {
+        match self.never {}
+    }
+
     pub async fn desktop_input_pointer(
         &self,
         _sandbox_id: SandboxId,

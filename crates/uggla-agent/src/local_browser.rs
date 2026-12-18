@@ -330,6 +330,41 @@ impl LocalBrowserManager {
                 Self::verify_page(rt, &page.url, policy, self.resolver.as_ref()).await?;
                 out
             }
+            n if crate::browser_qa_tools::is_qa_tool(n) => {
+                use crate::browser_qa_tools as qa;
+                use uggla_sandbox::browser_qa::{BrowserQaOp, TabAction};
+                // Only the bot's own computer holds files meant for pages, and its pictures are
+                // what the model is shown; this window is on the user's machine.
+                if n == qa::UPLOAD {
+                    return Err("files are uploaded only from the bot's own computer, never from the local browser on this machine".into());
+                }
+                if n == qa::SCREENSHOT {
+                    return Err("screenshots are taken in the bot's own computer; the local browser window is on the user's screen".into());
+                }
+                let op = qa::parse(n, args, crate::sandbox::wait_arg)?;
+                if let BrowserQaOp::Tabs {
+                    action: TabAction::New { url: Some(url) },
+                } = &op
+                {
+                    check_navigation(url, policy, self.resolver.as_ref()).await?;
+                }
+                // A key can submit a form and a tab can show another page: check where it is.
+                let may_move = matches!(
+                    &op,
+                    BrowserQaOp::Key { .. }
+                        | BrowserQaOp::Tabs {
+                            action: TabAction::New { .. }
+                                | TabAction::Switch { .. }
+                                | TabAction::Close { .. }
+                        }
+                );
+                let out = rt.qa(op).await;
+                if may_move {
+                    let page = rt.sync_chromium_page().await?;
+                    Self::verify_page(rt, &page.url, policy, self.resolver.as_ref()).await?;
+                }
+                qa::render(&out)?
+            }
             other => return Err(format!("`{other}` is not a local browser tool")),
         };
         Ok(result)
@@ -613,6 +648,45 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("sign in yourself"), "{err}");
+        manager.revoke(bot).await;
+    }
+
+    #[tokio::test]
+    async fn the_local_browser_uploads_nothing_and_opens_no_tab_somewhere_private() {
+        let tmp = tempfile::tempdir().unwrap();
+        let manager = LocalBrowserManager::new(
+            tmp.path().to_path_buf(),
+            Some(PathBuf::from("/bin/true")),
+            true,
+        );
+        let bot = Uuid::new_v4();
+        manager.enable(bot, None, None).await.unwrap();
+        let policy = EgressPolicyConfig::default();
+        let upload = manager
+            .run(
+                bot,
+                "browser_upload",
+                &serde_json::json!({"element_ref": element_ref_json(), "paths": ["cv.pdf"]}),
+                &policy,
+            )
+            .await
+            .unwrap_err();
+        assert!(upload.contains("bot's own computer"), "{upload}");
+        let shot = manager
+            .run(bot, "browser_screenshot", &serde_json::json!({}), &policy)
+            .await
+            .unwrap_err();
+        assert!(shot.contains("bot's own computer"), "{shot}");
+        let tab = manager
+            .run(
+                bot,
+                "browser_tabs",
+                &serde_json::json!({"action": "new", "url": "http://169.254.169.254/"}),
+                &policy,
+            )
+            .await
+            .unwrap_err();
+        assert!(!tab.is_empty());
         manager.revoke(bot).await;
     }
 

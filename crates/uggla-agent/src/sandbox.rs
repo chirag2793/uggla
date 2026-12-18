@@ -97,7 +97,7 @@ pub fn is_browser_tool(tool_name: &str) -> bool {
             | "browser_read"
             | "browser_logs"
             | ASK_HUMAN_TOOL
-    )
+    ) || crate::browser_qa_tools::is_qa_tool(tool_name)
 }
 
 /// Most files one `read_file` call may batch.
@@ -261,10 +261,38 @@ pub(crate) fn render_logs(out: &BrowserLogsOutput) -> String {
     text
 }
 
+/// What a control's label alone says about pressing it: spending, deleting, changing a
+/// credential or sending. `None` when the label says none of these.
+fn click_label_risk(args: &Value) -> Option<RiskClass> {
+    let label = args
+        .get("name")
+        .or_else(|| args.get("label"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| label.contains(w));
+    if has(&["buy", "pay", "purchase", "checkout"]) {
+        Some(RiskClass::Spend)
+    } else if has(&["delete", "remove", "erase", "destroy"]) {
+        Some(RiskClass::Irreversible)
+    } else if has(&["password", "2fa", "token", "credential"]) {
+        Some(RiskClass::CredentialChange)
+    } else if has(&["submit", "send", "post", "publish", "reply"]) {
+        Some(RiskClass::Send)
+    } else {
+        None
+    }
+}
+
 /// Classifies browser tool invocations per `013-bot-computer` R4 & FR-003:
 /// submits, sends, posts, spends, deletes, credential changes, and unknown clicks are writes.
 #[must_use]
 pub fn classify_browser_tool_risk(tool_name: &str, args: &Value) -> RiskClass {
+    if let Some(risk) = crate::browser_qa_tools::risk(tool_name, args, click_label_risk, |a| {
+        classify_browser_tool_risk("browser_click", a)
+    }) {
+        return risk;
+    }
     match tool_name {
         "browser_open" | "browser_snapshot" | "browser_back" | "browser_read" | "browser_logs"
         | ASK_HUMAN_TOOL => RiskClass::Read,
@@ -280,40 +308,8 @@ pub fn classify_browser_tool_risk(tool_name: &str, args: &Value) -> RiskClass {
             }
         }
         "browser_click" => {
-            let label = args
-                .get("name")
-                .or_else(|| args.get("label"))
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if label.contains("buy")
-                || label.contains("pay")
-                || label.contains("purchase")
-                || label.contains("checkout")
-            {
-                return RiskClass::Spend;
-            }
-            if label.contains("delete")
-                || label.contains("remove")
-                || label.contains("erase")
-                || label.contains("destroy")
-            {
-                return RiskClass::Irreversible;
-            }
-            if label.contains("password")
-                || label.contains("2fa")
-                || label.contains("token")
-                || label.contains("credential")
-            {
-                return RiskClass::CredentialChange;
-            }
-            if label.contains("submit")
-                || label.contains("send")
-                || label.contains("post")
-                || label.contains("publish")
-                || label.contains("reply")
-            {
-                return RiskClass::Send;
+            if let Some(risk) = click_label_risk(args) {
+                return risk;
             }
             let role = args
                 .get("role")
@@ -964,6 +960,13 @@ impl SandboxTools {
             "browser_back",
             "browser_read",
             "browser_logs",
+            "browser_hover",
+            "browser_key",
+            "browser_scroll",
+            "browser_wait",
+            "browser_screenshot",
+            "browser_upload",
+            "browser_tabs",
             ASK_HUMAN_TOOL,
         ]
     }
@@ -1017,7 +1020,7 @@ impl SandboxTools {
         }
         // A bot the user has granted the local browser drives that window instead of its
         // container's browser. Its site rules still apply (see `local_browser`).
-        if matches!(
+        if (matches!(
             name,
             "browser_open"
                 | "browser_snapshot"
@@ -1026,7 +1029,8 @@ impl SandboxTools {
                 | "browser_back"
                 | "browser_read"
                 | "browser_logs"
-        ) && self.manager.local_browser().is_active(self.bot_id).await
+        ) || crate::browser_qa_tools::is_qa_tool(name))
+            && self.manager.local_browser().is_active(self.bot_id).await
         {
             let policy = self.manager.policy_for(self.bot_id).await;
             return self
@@ -1369,6 +1373,17 @@ impl SandboxTools {
                         .map_err(act_error)
                 }
             }
+            n if crate::browser_qa_tools::is_qa_tool(n) => {
+                self.manager.touch(self.bot_id).await;
+                let op = crate::browser_qa_tools::parse(n, args, wait_arg)?;
+                let out = driver.browser_qa(id, op).await.map_err(act_error)?;
+                if out.ok
+                    && let Some(url) = &out.url
+                {
+                    self.manager.set_current_origin(self.bot_id, url).await;
+                }
+                crate::browser_qa_tools::render(&out)
+            }
             ASK_HUMAN_TOOL => Ok("waiting for human assistance".into()),
             other => Err(format!("unknown sandbox tool `{other}`")),
         }
@@ -1511,6 +1526,7 @@ impl ToolExecutor for SandboxTools {
                 &["reason"],
             ),
         ];
+        defs.extend(crate::browser_qa_tools::definitions(&TIMEOUT_MS_SCHEMA));
         defs.extend(crate::workspace_tools::definitions());
         defs.extend(crate::desktop::definitions());
         defs
@@ -1519,6 +1535,7 @@ impl ToolExecutor for SandboxTools {
     fn is_idempotent(&self, tool_name: &str) -> bool {
         crate::desktop::is_idempotent(tool_name)
             || crate::workspace_tools::is_idempotent(tool_name)
+            || crate::browser_qa_tools::is_idempotent(tool_name)
             || matches!(
                 tool_name,
                 "read_file"
@@ -1551,7 +1568,9 @@ impl ToolExecutor for SandboxTools {
         }
         // A screenshot's picture travels in raw_json. The loop takes it out before anything is
         // stored, and decides whether the model may see it.
-        let raw_json = if call.name == crate::desktop::SCREENSHOT {
+        let raw_json = if call.name == crate::desktop::SCREENSHOT
+            || call.name == crate::browser_qa_tools::SCREENSHOT
+        {
             self.screenshot_image(&summary).await.unwrap_or(Value::Null)
         } else {
             Value::Null
@@ -1838,6 +1857,139 @@ mod page_window_render_tests {
 mod qa_tool_tests {
     use super::*;
     use uggla_sandbox::browser_logs::BrowserLogEntry;
+
+    #[test]
+    fn every_testing_tool_is_routed_and_classified_in_both_browsers() {
+        let el = json!({ "page_id": "p", "frame_id": "f", "backend_node_id": 1,
+                         "snapshot_version": 1, "role": "button", "name": "Next" });
+        // (tool, args, on the person's machine, in the bot's own computer)
+        let cases = [
+            (
+                "browser_hover",
+                json!({ "element_ref": el }),
+                RiskClass::Read,
+                RiskClass::Read,
+            ),
+            (
+                "browser_scroll",
+                json!({ "dy": 400 }),
+                RiskClass::Read,
+                RiskClass::Read,
+            ),
+            (
+                "browser_wait",
+                json!({ "for": "load" }),
+                RiskClass::Read,
+                RiskClass::Read,
+            ),
+            (
+                "browser_screenshot",
+                json!({}),
+                RiskClass::Read,
+                RiskClass::Read,
+            ),
+            (
+                "browser_tabs",
+                json!({ "action": "list" }),
+                RiskClass::Read,
+                RiskClass::Read,
+            ),
+            (
+                "browser_tabs",
+                json!({ "action": "new" }),
+                RiskClass::Read,
+                RiskClass::Read,
+            ),
+            (
+                "browser_tabs",
+                json!({ "action": "switch", "tab_id": "tab-2" }),
+                RiskClass::Read,
+                RiskClass::Read,
+            ),
+            (
+                "browser_tabs",
+                json!({ "action": "close", "tab_id": "tab-2" }),
+                RiskClass::ExternalWrite,
+                RiskClass::Read,
+            ),
+            (
+                "browser_key",
+                json!({ "key": "Tab" }),
+                RiskClass::ExternalWrite,
+                RiskClass::Read,
+            ),
+            (
+                "browser_key",
+                json!({ "key": "Enter" }),
+                RiskClass::Send,
+                RiskClass::Send,
+            ),
+            (
+                "browser_key",
+                json!({ "key": "Enter", "element_ref": el }),
+                RiskClass::Send,
+                RiskClass::Send,
+            ),
+            (
+                "browser_key",
+                json!({ "key": "Enter", "name": "Buy now" }),
+                RiskClass::Spend,
+                RiskClass::Spend,
+            ),
+            (
+                "browser_key",
+                json!({ "key": " ", "name": "Delete account" }),
+                RiskClass::Irreversible,
+                RiskClass::Irreversible,
+            ),
+            (
+                "browser_key",
+                json!({ "key": "Space", "name": "Next" }),
+                RiskClass::ExternalWrite,
+                RiskClass::Read,
+            ),
+            (
+                "browser_upload",
+                json!({ "element_ref": el, "paths": ["a.pdf"] }),
+                RiskClass::Send,
+                RiskClass::Send,
+            ),
+        ];
+        for (tool, args, strict, container) in cases {
+            assert!(is_browser_tool(tool), "{tool}");
+            assert!(SandboxTools::browser_tool_names().contains(&tool), "{tool}");
+            assert_eq!(
+                classify_browser_tool_risk(tool, &args),
+                strict,
+                "{tool} {args}"
+            );
+            assert_eq!(
+                classify_container_browser_risk(tool, &args),
+                container,
+                "{tool} {args}"
+            );
+        }
+        for name in crate::browser_qa_tools::NAMES {
+            assert!(SandboxTools::browser_tool_names().contains(&name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_click_rule_is_unchanged_by_sharing_its_label_check() {
+        let r = |name: &str| classify_browser_tool_risk("browser_click", &json!({ "name": name }));
+        assert_eq!(r("Checkout"), RiskClass::Spend);
+        assert_eq!(r("Remove item"), RiskClass::Irreversible);
+        assert_eq!(r("Change password"), RiskClass::CredentialChange);
+        assert_eq!(r("Reply"), RiskClass::Send);
+        assert_eq!(r("Next"), RiskClass::ExternalWrite);
+        assert_eq!(
+            classify_browser_tool_risk(
+                "browser_click",
+                &json!({ "name": "Docs", "role": "link", "is_submit": false })
+            ),
+            RiskClass::Read
+        );
+    }
 
     #[test]
     fn browser_logs_is_a_routed_read_only_browser_tool() {
