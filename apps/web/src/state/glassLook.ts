@@ -1,0 +1,256 @@
+import * as React from "react";
+import {
+  CUSTOM_PICTURE_VARIABLE,
+  CUSTOM_WALLPAPER,
+  DEFAULT_WALLPAPER,
+  isWallpaperChoice,
+  WALLPAPER_ATTRIBUTE,
+  type WallpaperChoice,
+} from "../tokens/wallpapers";
+import {
+  checkPicture,
+  indexedDbPictureStore,
+  type PictureProblem,
+  type PictureStore,
+} from "./customWallpaper";
+
+/**
+ * How the glass themes look: which wallpaper sits behind the glass. Kept in this browser's
+ * storage, like the theme, and mirrored onto the root element so the stylesheet can draw it.
+ * The person's own picture is kept in this browser too (src/state/customWallpaper.ts).
+ */
+
+export const WALLPAPER_KEY = "uggla.wallpaper";
+export const GLASS_STRENGTH_KEY = "uggla.glass-strength";
+export const GLASS_MENUS_KEY = "uggla.glass-menus";
+export const GLASS_LENS_KEY = "uggla.glass-lens";
+
+/**
+ * Glass strength, 0 to 1: how see-through and how blurred the panes are. 0 is frosted, 1 the
+ * clearest glass that still keeps text at 4.5:1 (the floor is --glass-clearest in tokens.css).
+ */
+export const DEFAULT_GLASS_STRENGTH = 0.75;
+export const GLASS_STRENGTH_VARIABLE = "--glass-strength";
+export const GLASS_MENUS_ATTRIBUTE = "data-glass-menus";
+
+const listeners = new Set<() => void>();
+let memoryWallpaper: WallpaperChoice | null = null;
+let memoryStrength: number | null = null;
+let memoryMenus: boolean | null = null;
+let memoryLens: boolean | null = null;
+/** A blob: URL for the person's own picture, once it has been read from this browser. */
+let pictureUrl: string | null = null;
+
+function readStored(key: string): string | null {
+  try {
+    return globalThis.localStorage.getItem(key);
+  } catch {
+    // Storage can be unavailable (private windows, tests); choices then last for the page.
+    return null;
+  }
+}
+
+function writeStored(key: string, value: string): void {
+  try {
+    globalThis.localStorage.setItem(key, value);
+  } catch {
+    // Kept in memory only.
+  }
+}
+
+function notify(): void {
+  listeners.forEach((listener) => {
+    listener();
+  });
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function readWallpaper(): WallpaperChoice {
+  const stored = readStored(WALLPAPER_KEY);
+  if (isWallpaperChoice(stored)) {
+    return stored;
+  }
+  return memoryWallpaper ?? DEFAULT_WALLPAPER;
+}
+
+export function readGlassStrength(): number {
+  const stored = readStored(GLASS_STRENGTH_KEY);
+  const value = stored === null ? Number.NaN : Number(stored);
+  if (Number.isFinite(value)) {
+    return Math.min(Math.max(value, 0), 1);
+  }
+  return memoryStrength ?? DEFAULT_GLASS_STRENGTH;
+}
+
+/** Whether menus, dropdowns and pickers are glass too. On unless the person turns it off. */
+export function readGlassMenus(): boolean {
+  const stored = readStored(GLASS_MENUS_KEY);
+  if (stored === "on" || stored === "off") {
+    return stored === "on";
+  }
+  return memoryMenus ?? true;
+}
+
+/** Whether the person turned the glass lens on. Off unless they do. */
+export function readGlassLens(): boolean {
+  const stored = readStored(GLASS_LENS_KEY);
+  if (stored === "on" || stored === "off") {
+    return stored === "on";
+  }
+  return memoryLens ?? false;
+}
+
+/**
+ * Whether this browser can draw the glass lens. The lens is an SVG filter inside backdrop-filter,
+ * which only Chromium draws: WebKit and Gecko drop the whole declaration, and CSS.supports() says
+ * yes in all three, so the engine is told apart by userAgentData, which only Chromium has (the
+ * same test as Glassy UI's lens, src/components/glassyui/lib/use-refraction-filter.tsx).
+ */
+export function lensSupported(
+  nav: object | null = typeof navigator === "undefined" ? null : navigator,
+): boolean {
+  return nav !== null && "userAgentData" in nav && typeof ResizeObserver !== "undefined";
+}
+
+function root(): HTMLElement | null {
+  return typeof document === "undefined" ? null : document.documentElement;
+}
+
+/** Puts the stored glass look on the root element. Safe to call more than once. */
+export function applyGlassLook(element: HTMLElement | null = root()): void {
+  if (element === null) {
+    return;
+  }
+  element.setAttribute(WALLPAPER_ATTRIBUTE, readWallpaper());
+  element.setAttribute(GLASS_MENUS_ATTRIBUTE, readGlassMenus() ? "on" : "off");
+  element.style.setProperty(GLASS_STRENGTH_VARIABLE, String(readGlassStrength()));
+  if (pictureUrl === null) {
+    element.style.removeProperty(CUSTOM_PICTURE_VARIABLE);
+  } else {
+    element.style.setProperty(CUSTOM_PICTURE_VARIABLE, `url("${pictureUrl}")`);
+  }
+}
+
+export function setWallpaper(choice: WallpaperChoice): void {
+  memoryWallpaper = choice;
+  writeStored(WALLPAPER_KEY, choice);
+  applyGlassLook();
+  notify();
+}
+
+export function setGlassStrength(strength: number): void {
+  const value = Math.min(Math.max(strength, 0), 1);
+  memoryStrength = value;
+  writeStored(GLASS_STRENGTH_KEY, String(value));
+  applyGlassLook();
+  notify();
+}
+
+export function setGlassMenus(on: boolean): void {
+  memoryMenus = on;
+  writeStored(GLASS_MENUS_KEY, on ? "on" : "off");
+  applyGlassLook();
+  notify();
+}
+
+export function setGlassLens(on: boolean): void {
+  memoryLens = on;
+  writeStored(GLASS_LENS_KEY, on ? "on" : "off");
+  notify();
+}
+
+function showPicture(picture: Blob | null): void {
+  if (pictureUrl !== null) {
+    URL.revokeObjectURL(pictureUrl);
+  }
+  pictureUrl = picture === null ? null : URL.createObjectURL(picture);
+  applyGlassLook();
+  notify();
+}
+
+/**
+ * Reads the person's own picture from this browser, if they kept one. When the chosen wallpaper
+ * is their picture and it is gone (storage cleared), the default comes back.
+ */
+export async function loadCustomWallpaper(
+  store: PictureStore = indexedDbPictureStore,
+): Promise<void> {
+  let picture: Blob | null = null;
+  try {
+    picture = await store.get();
+  } catch {
+    // No IndexedDB here (some private windows): there is no picture to show.
+  }
+  showPicture(picture);
+  if (picture === null && readWallpaper() === CUSTOM_WALLPAPER) {
+    setWallpaper(DEFAULT_WALLPAPER);
+  }
+}
+
+export type UploadProblem = PictureProblem | "storage";
+
+/** Keeps `file` in this browser and shows it behind the glass, or says why it can't. */
+export async function uploadCustomWallpaper(
+  file: File,
+  store: PictureStore = indexedDbPictureStore,
+): Promise<UploadProblem | null> {
+  const problem = await checkPicture(file, file.name);
+  if (problem !== null) {
+    return problem;
+  }
+  // Keep the bytes only, under the format the check found, never the file's name.
+  const picture = new Blob([file], { type: file.type });
+  try {
+    await store.put(picture);
+  } catch {
+    return "storage";
+  }
+  showPicture(picture);
+  setWallpaper(CUSTOM_WALLPAPER);
+  return null;
+}
+
+/** Deletes the person's picture from this browser and goes back to a built-in wallpaper. */
+export async function removeCustomWallpaper(
+  store: PictureStore = indexedDbPictureStore,
+): Promise<void> {
+  try {
+    await store.remove();
+  } finally {
+    showPicture(null);
+    if (readWallpaper() === CUSTOM_WALLPAPER) {
+      setWallpaper(DEFAULT_WALLPAPER);
+    }
+  }
+}
+
+export function useWallpaper(): WallpaperChoice {
+  return React.useSyncExternalStore(subscribe, readWallpaper, () => DEFAULT_WALLPAPER);
+}
+
+/** The blob: URL of the person's own picture, or null when there is none. */
+export function useCustomPicture(): string | null {
+  return React.useSyncExternalStore(
+    subscribe,
+    () => pictureUrl,
+    () => null,
+  );
+}
+
+export function useGlassStrength(): number {
+  return React.useSyncExternalStore(subscribe, readGlassStrength, () => DEFAULT_GLASS_STRENGTH);
+}
+
+export function useGlassMenus(): boolean {
+  return React.useSyncExternalStore(subscribe, readGlassMenus, () => true);
+}
+
+export function useGlassLens(): boolean {
+  return React.useSyncExternalStore(subscribe, readGlassLens, () => false);
+}

@@ -22,7 +22,7 @@ What Uggla gives each bot:
 - **Routines.** Work that runs on a schedule, from a webhook, or when something happens in a connected app.
 - **Memory and skills.** Bots can remember facts and reuse skills, including skills taught by demonstration. Changes that matter wait for your approval.
 - **Connectors.** Bots reach outside tools through MCP servers, from the built-in catalog or your own server. Saved logins stay in an encrypted vault and are never shown to the model.
-- **Looks.** Light, dark, high-contrast and two glass themes, switched from the sidebar.
+- **Looks.** Glass by default (frosted panes over a bright wallpaper or your own picture, with adjustable strength), plus light, dark and high-contrast themes, switched from the sidebar.
 - **Human approvals.** Sending, posting, spending, deleting, using a secret and similar actions stop and ask you first.
 
 Uggla is planned in two editions from one codebase: a **self-hosted** edition that runs on your own machine, and a **hosted** multi-tenant service. Created by [Chirag Panchal](https://github.com/chirag2793).

@@ -119,7 +119,7 @@ describe("ThemeToggle", () => {
     expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("high-contrast");
 
     await user.click(screen.getByTestId("theme-menu"));
-    await user.click(screen.getByRole("menuitemradio", { name: "System" }));
+    await user.click(screen.getByRole("menuitemradio", { name: "Classic, follows system" }));
     expect(screen.getByTestId("probe-choice")).toHaveTextContent("system");
     expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("system");
     expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("light");
@@ -134,5 +134,95 @@ describe("ThemeToggle", () => {
     expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("dark");
     expect(document.documentElement.getAttribute(GLASS_THEME_ATTRIBUTE)).toBe("dark");
     expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("system");
+  });
+
+  it("starts in glass that follows the system when no theme is stored", async () => {
+    const user = userEvent.setup();
+    const listeners = new Set<() => void>();
+    let dark = false;
+    let more = false;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        get matches() {
+          if (query === "(prefers-color-scheme: dark)") return dark;
+          if (query === "(prefers-contrast: more)") return more;
+          return false;
+        },
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: (_type: string, listener: () => void) => {
+          listeners.add(listener);
+        },
+        removeEventListener: (_type: string, listener: () => void) => {
+          listeners.delete(listener);
+        },
+        dispatchEvent: () => false,
+      }),
+    });
+    const systemChanged = (): void => {
+      act(() => {
+        for (const listener of listeners) {
+          listener();
+        }
+      });
+    };
+
+    mount();
+    expect(screen.getByTestId("probe-choice")).toHaveTextContent("auto");
+    expect(screen.getByTestId("probe-theme")).toHaveTextContent("glass-light");
+    expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("glass-light");
+    // Nothing is written until the person picks a theme.
+    expect(window.localStorage.getItem(PREF_THEME_KEY)).toBeNull();
+
+    dark = true;
+    systemChanged();
+    expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("glass-dark");
+    expect(document.documentElement.getAttribute(GLASS_THEME_ATTRIBUTE)).toBe("dark");
+
+    more = true;
+    systemChanged();
+    expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("high-contrast");
+
+    more = false;
+    systemChanged();
+    await user.click(screen.getByTestId("theme-menu"));
+    expect(screen.getByRole("menuitemradio", { name: "Glass, follows system" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await user.click(screen.getByRole("menuitemradio", { name: "Light theme" }));
+    expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("light");
+    dark = false;
+    systemChanged();
+    dark = true;
+    systemChanged();
+    expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("light");
+
+    await user.click(screen.getByTestId("theme-menu"));
+    await user.click(screen.getByRole("menuitemradio", { name: "Glass, follows system" }));
+    expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("auto");
+    expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("glass-dark");
+  });
+
+  it("keeps a theme picked before glass became the default", () => {
+    for (const stored of ["light", "dark", "glass-dark", "system"] as const) {
+      window.localStorage.setItem(PREF_THEME_KEY, stored);
+      const view = render(
+        <UgglaAppProvider wsClient={stubWs()} loginEnabled={false}>
+          <Probe />
+        </UgglaAppProvider>,
+      );
+      expect(screen.getByTestId("probe-choice")).toHaveTextContent(stored);
+      // jsdom's matchMedia matches nothing, so the classic System choice shows light.
+      expect(screen.getByTestId("probe-theme")).toHaveTextContent(
+        stored === "system" ? "light" : stored,
+      );
+      expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe(stored);
+      view.unmount();
+    }
   });
 });

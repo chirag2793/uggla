@@ -1,7 +1,7 @@
 import * as React from "react";
 import type { ComponentAnnotations, StoryAnnotations, WebRenderer } from "storybook/internal/types";
 import { ThemeToggle } from "./ThemeToggle";
-import { applyTheme, getSystemPreferredTheme, type ThemeChoice } from "../tokens/themes";
+import { applyTheme, followsSystem, resolveThemeChoice, type ThemeChoice } from "../tokens/themes";
 
 const meta: ComponentAnnotations<WebRenderer> = {
   title: "Design System/Theme toggle",
@@ -14,10 +14,10 @@ type Story = StoryAnnotations<WebRenderer>;
 
 function Demo(): React.ReactElement {
   const [choice, setChoice] = React.useState<ThemeChoice>("glass-dark");
-  const theme = choice === "system" ? getSystemPreferredTheme() : choice;
+  const theme = resolveThemeChoice(choice);
 
   React.useEffect(() => {
-    if (choice !== "system") {
+    if (!followsSystem(choice)) {
       applyTheme(choice);
     }
   }, [choice]);

@@ -2,7 +2,12 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_THEME,
+  DEFAULT_THEME_CHOICE,
+  followsSystem,
+  getSystemGlassTheme,
+  GLASS_SYSTEM_THEME,
   GLASS_THEME_ATTRIBUTE,
+  resolveThemeChoice,
   THEME_ATTRIBUTE,
   THEME_DESCRIPTORS,
   THEMES,
@@ -36,7 +41,9 @@ describe("themes", () => {
 
   it("validates theme names with isThemeName and exposes descriptors", () => {
     expect(THEMES).toEqual(["light", "dark", "high-contrast", "glass-light", "glass-dark"]);
-    expect(DEFAULT_THEME).toBe("light");
+    // Glass is the default look; see DEFAULT_THEME_CHOICE.
+    expect(DEFAULT_THEME).toBe("glass-light");
+    expect(DEFAULT_THEME_CHOICE).toBe(GLASS_SYSTEM_THEME);
     expect(THEME_DESCRIPTORS["high-contrast"].defaultLabel).toBe("High contrast");
 
     expect(isThemeName("light")).toBe(true);
@@ -55,10 +62,10 @@ describe("themes", () => {
 
   it("applies and reads themes on custom target and documentElement", () => {
     const el = document.createElement("div");
-    expect(getAppliedTheme(el)).toBe("light");
+    expect(getAppliedTheme(el)).toBe("glass-light");
 
     el.setAttribute(THEME_ATTRIBUTE, "unknown-theme");
-    expect(getAppliedTheme(el)).toBe("light");
+    expect(getAppliedTheme(el)).toBe("glass-light");
 
     applyTheme("dark", el);
     expect(el.getAttribute(THEME_ATTRIBUTE)).toBe("dark");
@@ -208,6 +215,45 @@ describe("themes", () => {
       }),
     });
     expect(getSystemPreferredTheme()).toBe("light");
+  });
+
+  it("follows the system with glass by default, and keeps the classic System choice classic", () => {
+    const media = (dark: boolean, more: boolean) => (query: string) => ({
+      matches:
+        (query === "(prefers-color-scheme: dark)" && dark) ||
+        (query === "(prefers-contrast: more)" && more),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    });
+    const cases = [
+      { dark: false, more: false, glass: "glass-light", classic: "light" },
+      { dark: true, more: false, glass: "glass-dark", classic: "dark" },
+      // High contrast from the system still wins over glass.
+      { dark: false, more: true, glass: "high-contrast", classic: "high-contrast" },
+      { dark: true, more: true, glass: "high-contrast", classic: "high-contrast" },
+    ] as const;
+    for (const { dark, more, glass, classic } of cases) {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: media(dark, more),
+      });
+      expect(getSystemGlassTheme()).toBe(glass);
+      expect(resolveThemeChoice(GLASS_SYSTEM_THEME)).toBe(glass);
+      expect(resolveThemeChoice(SYSTEM_THEME)).toBe(classic);
+      // A theme someone picked is kept whatever the system prefers.
+      expect(resolveThemeChoice("light")).toBe("light");
+      expect(resolveThemeChoice("glass-dark")).toBe("glass-dark");
+    }
+    expect(isThemeChoice(GLASS_SYSTEM_THEME)).toBe(true);
+    expect(followsSystem(GLASS_SYSTEM_THEME)).toBe(true);
+    expect(followsSystem(SYSTEM_THEME)).toBe(true);
+    expect(followsSystem("glass-light")).toBe(false);
   });
 
   it("detects prefers-reduced-motion", () => {

@@ -8,9 +8,10 @@ import { LOGIN_ENABLED } from "../features/auth/flags";
 import { GlassThemeProvider } from "../components/GlassThemeProvider";
 import {
   applyTheme,
-  getSystemPreferredTheme,
+  DEFAULT_THEME_CHOICE,
+  followsSystem,
   isThemeChoice,
-  SYSTEM_THEME,
+  resolveThemeChoice,
   watchSystemTheme,
   type ThemeChoice,
   type ThemeName,
@@ -151,19 +152,22 @@ export function UgglaAppProvider({
 
   const [themeChoice, setThemeChoiceState] = React.useState<ThemeChoice>(() => {
     const stored = safeReadStorage(PREF_THEME_KEY);
-    // Nothing saved yet means follow the system, and keep following it when it changes.
-    return isThemeChoice(stored) ? stored : SYSTEM_THEME;
+    // Nothing saved yet means glass that follows the system, and keeps following it when it
+    // changes. A theme someone picked earlier (classic "system" included) is kept as it is.
+    return isThemeChoice(stored) ? stored : DEFAULT_THEME_CHOICE;
   });
-  const [systemTheme, setSystemTheme] = React.useState<ThemeName>(() => getSystemPreferredTheme());
-  const theme = themeChoice === SYSTEM_THEME ? systemTheme : themeChoice;
+  const [systemTheme, setSystemTheme] = React.useState<ThemeName>(() =>
+    resolveThemeChoice(themeChoice),
+  );
+  const theme = followsSystem(themeChoice) ? systemTheme : themeChoice;
 
   React.useEffect(() => {
-    if (themeChoice !== SYSTEM_THEME) {
+    if (!followsSystem(themeChoice)) {
       return;
     }
-    setSystemTheme(getSystemPreferredTheme());
+    setSystemTheme(resolveThemeChoice(themeChoice));
     return watchSystemTheme(() => {
-      setSystemTheme(getSystemPreferredTheme());
+      setSystemTheme(resolveThemeChoice(themeChoice));
     });
   }, [themeChoice]);
 
@@ -328,9 +332,9 @@ export function UgglaAppProvider({
   const setThemeChoice = React.useCallback((next: ThemeChoice) => {
     setThemeChoiceState(next);
     safeWriteStorage(PREF_THEME_KEY, next);
-    applyTheme(next === SYSTEM_THEME ? getSystemPreferredTheme() : next);
-    if (next === SYSTEM_THEME) {
-      setSystemTheme(getSystemPreferredTheme());
+    applyTheme(resolveThemeChoice(next));
+    if (followsSystem(next)) {
+      setSystemTheme(resolveThemeChoice(next));
     }
   }, []);
 

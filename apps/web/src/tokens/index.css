@@ -1,5 +1,6 @@
 /* Everything, in cascade order. Import this, not the pieces. */
 @import "./tokens.css";
+@import "./wallpapers.css";
 @import "./components.css";
 @import "./tasks.css";
 @import "./work-pages.css";

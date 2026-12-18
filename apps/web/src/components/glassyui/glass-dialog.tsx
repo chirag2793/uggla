@@ -2,6 +2,7 @@
 
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import clsx from 'clsx';
+import { useGlassLensActive } from '@/components/GlassLens';
 import { GlassPanel } from './glass-panel';
 
 const radixSlotProps = { asChild: true };
@@ -28,6 +29,8 @@ export type GlassDialogContentProps = React.ComponentPropsWithoutRef<
   container?: HTMLElement | null;
   /** How thick the glass is, as a multiple of regular. See GlassSurface. */
   thickness?: number;
+  /** Uggla: the Chromium edge lens. Follows the Glass lens setting when left out. */
+  lens?: boolean;
 };
 
 export function GlassDialogContent({
@@ -35,14 +38,16 @@ export function GlassDialogContent({
   children,
   closeLabel = 'Close dialog',
   container,
+  lens,
   ...props
 }: GlassDialogContentProps) {
+  const lensSetting = useGlassLensActive();
   return (
     <GlassDialogPortal {...(container !== undefined ? { container } : {})}>
       <GlassDialogOverlay />
       <DialogPrimitive.Content {...props} {...radixSlotProps}>
         <GlassPanel
-          lens={false}
+          lens={lens ?? lensSetting}
           preset="prominent"
           refraction="none"
           variant="panel"

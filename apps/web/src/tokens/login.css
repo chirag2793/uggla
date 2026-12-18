@@ -4,7 +4,7 @@
  * first and the decoration is dropped.
  */
 
-/* Palette. Contrast is checked by src/features/auth/loginContrast.test.ts. */
+/* Palette. Its contrast is checked by src/tokens/loginContrast.test.ts. */
 .signin {
   --login-bg: #f6f4ef;
   --login-surface: #ffffff;
@@ -69,6 +69,26 @@
   --login-danger-border: #6b2a30;
   --login-danger-ink: #ffb4b4;
   --login-glow: #123a3a;
+}
+
+/* Glass: the sign-in page's own colours over a wallpaper. Text sits on glass panes, never on the
+   wallpaper, and src/tokens/loginContrast.test.ts checks it at 4.5:1 where the panes are clearest
+   (Glass strength all the way up), over every wallpaper and any picture of your own. Input
+   borders and focus rings are checked at 3:1 against the field and the card. Compared with the
+   solid themes, the faintest text, the teal links and the input border are a step stronger. */
+[data-theme="glass-light"] .signin {
+  --login-teal: #0b6b6a;
+  --login-muted: #535d6c;
+  --login-input-border: #76818e;
+  --login-field: #ffffff;
+  --login-glow: transparent;
+}
+
+[data-theme="glass-dark"] .signin {
+  --login-muted: #a3aebb;
+  --login-input-border: #738298;
+  --login-field: #10263a;
+  --login-glow: transparent;
 }
 
 /* High contrast keeps the app's own tokens. */
@@ -349,7 +369,7 @@
   padding: 0 1rem;
   border: 1px solid var(--login-input-border);
   border-radius: 10px;
-  background: var(--login-surface);
+  background: var(--login-field, var(--login-surface));
   color: var(--login-navy);
   font: inherit;
   font-size: 1rem;
