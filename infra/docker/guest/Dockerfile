@@ -1,7 +1,9 @@
 # Bot Computer guest image (`013-bot-computer`, T002).
 # Keeps non-root UID 65534, read-only rootfs compatibility, Chromium internal sandbox ON
 # (no --no-sandbox, and the launcher wrapper that reads CHROMIUM_USER_FLAGS is bypassed; narrow seccomp in uggla-sandbox allows unprivileged userns), and network=none.
-FROM alpine:3.21
+# Alpine 3.25 is supported until 2028-11-01; its community packages (chromium, libreoffice) get
+# fixes only until the next stable Alpine release, so move to each new release when it ships.
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 # Office documents (Word, Excel, PowerPoint, PDF) are made and edited with python-docx, openpyxl,
 # python-pptx and pypdf; LibreOffice converts between formats and exports PDF. Checked by
