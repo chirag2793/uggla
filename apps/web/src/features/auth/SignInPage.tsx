@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Tooltip } from "../../components/ui";
+import { Button, Tooltip } from "../../components/ui";
 import {
   ArrowLeft,
   ArrowRight,
@@ -145,7 +145,13 @@ function SubmitButton({
   readonly busyLabel: React.ReactNode;
 }): React.ReactElement {
   return (
-    <button type="submit" className="signin__submit" disabled={busy} aria-busy={busy}>
+    <Button
+      type="submit"
+      variant="primary"
+      className="signin__submit"
+      disabled={busy}
+      aria-busy={busy}
+    >
       {busy ? (
         <>
           <Loader2 size={18} aria-hidden="true" className="signin__status-spin" />
@@ -157,7 +163,7 @@ function SubmitButton({
           <ArrowRight size={18} aria-hidden="true" />
         </>
       )}
-    </button>
+    </Button>
   );
 }
 

@@ -600,8 +600,9 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
                     </button>
                   </Tooltip>
                   {loginEnabled && !isAuthRoute ? (
-                    <button
+                    <Button
                       type="button"
+                      variant="primary"
                       className="side-action"
                       data-testid="sign-out-button"
                       disabled={isSigningOut}
@@ -610,7 +611,7 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
                       }}
                     >
                       <FormattedMessage id="nav.signOut" />
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
               </nav>

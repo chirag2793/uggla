@@ -463,7 +463,7 @@ body {
   flex-direction: column;
 }
 
-.side-action,
+.side-action:not(.ui-button),
 .side-chat,
 .app-nav__link {
   display: flex;
@@ -483,7 +483,11 @@ body {
   cursor: pointer;
 }
 
-.side-action:hover,
+.side-action.ui-button {
+  width: 100%;
+}
+
+.side-action:not(.ui-button):hover,
 .side-chat:hover,
 .app-nav__link:hover,
 .side-chat[aria-current="true"],

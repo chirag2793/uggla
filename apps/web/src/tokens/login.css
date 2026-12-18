@@ -77,16 +77,47 @@
    borders and focus rings are checked at 3:1 against the field and the card. Compared with the
    solid themes, the faintest text, the teal links and the input border are a step stronger. */
 [data-theme="glass-light"] .signin {
-  --login-teal: #0b6b6a;
-  --login-muted: #535d6c;
-  --login-input-border: #76818e;
+  --login-navy: #0f1b2d;
+  --login-ink: #1a2840;
+  --login-teal: #154bc2;
+  --login-teal-ink: #123e9e;
+  --login-text-2: #354259;
+  --login-text-3: #445168;
+  --login-muted: #505c71;
+  --login-border: #d5e0ef;
+  --login-divider: #dce6f4;
+  --login-input-border: #768499;
+  --login-button: #1a56db;
+  --login-button-text: #ffffff;
+  --login-on-teal: #ffffff;
+  --login-mint: #e8f1fc;
+  --login-mint-border: #bdd3f5;
+  --login-mint-ink: #123e9e;
+  --login-eyebrow: #e6effc;
+  --login-tile-border: #c5d6ed;
   --login-field: #ffffff;
   --login-glow: transparent;
 }
 
 [data-theme="glass-dark"] .signin {
-  --login-muted: #a3aebb;
+  --login-navy: #edf3ff;
+  --login-ink: #d8e3f5;
+  --login-teal: #7db7ff;
+  --login-teal-ink: #a8cfff;
+  --login-text-2: #b8c6db;
+  --login-text-3: #a6b6cc;
+  --login-muted: #9eb0c9;
+  --login-border: #253652;
+  --login-divider: #253652;
   --login-input-border: #738298;
+  --login-button: #60a5fa;
+  --login-button-text: #081224;
+  --login-on-teal: #081224;
+  --login-mint: #11223d;
+  --login-mint-border: #22406e;
+  --login-mint-ink: #9ec8ff;
+  --login-eyebrow: #132642;
+  --login-tile-border: #263e63;
   --login-field: #10263a;
   --login-glow: transparent;
 }
@@ -505,30 +536,33 @@
   justify-content: center;
   gap: 0.5rem;
   width: 100%;
-  height: 54px;
+  min-height: 3.375rem;
   margin-top: 0.25rem;
-  border: 0;
-  border-radius: 11px;
-  background: var(--login-button);
-  color: var(--login-button-text);
   font: inherit;
   font-size: 1.03125rem;
   font-weight: 600;
   cursor: pointer;
+}
+
+.signin__submit:not(.ui-button) {
+  border: 0;
+  border-radius: 11px;
+  background: var(--login-button);
+  color: var(--login-button-text);
   transition:
     background-color 120ms ease,
     transform 120ms ease;
 }
 
-.signin__submit:hover:not(:disabled) {
+.signin__submit:not(.ui-button):hover:not(:disabled) {
   background: color-mix(in srgb, var(--login-button) 86%, var(--login-teal));
 }
 
-.signin__submit:active:not(:disabled) {
+.signin__submit:not(.ui-button):active:not(:disabled) {
   transform: translateY(1px);
 }
 
-.signin__submit:disabled {
+.signin__submit:not(.ui-button):disabled {
   cursor: progress;
   opacity: 0.78;
 }
