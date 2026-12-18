@@ -86,7 +86,9 @@ export function ModelKeyCard({ onChanged }: ModelKeyCardProps): React.ReactEleme
       const result = await api.saveModelSettings({
         provider,
         api_key: key,
-        base_url: baseUrl.trim() === "" ? null : baseUrl.trim(),
+        // Only a server of your own has an address. The box is hidden for every other provider,
+        // so an address left from an earlier choice must not follow you to DeepSeek or OpenAI.
+        base_url: provider === "openai-compat" && baseUrl.trim() !== "" ? baseUrl.trim() : null,
       });
       adopt(result.settings);
       setKey("");

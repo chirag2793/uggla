@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createApiClient, type FetchLike } from "../../api/client";
 import type { ModelSettingsView, UiSession } from "../../api/types";
 import { UgglaWsClient, type WebSocketFactory, type WebSocketLike } from "../../api/wsClient";
@@ -8,6 +8,19 @@ import { UgglaAppProvider } from "../../state/sessionStore";
 import { ModelKeyCard } from "./ModelKeyCard";
 import { ModelKeyNudge } from "./ModelKeyNudge";
 import { AboutCard } from "./AboutCard";
+
+// The provider list is a Radix select, which jsdom has no pointer or scrolling support for.
+beforeAll(() => {
+  if (typeof HTMLElement.prototype.scrollIntoView !== "function") {
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+  }
+  if (typeof HTMLElement.prototype.hasPointerCapture !== "function") {
+    HTMLElement.prototype.hasPointerCapture = () => false;
+  }
+  if (typeof HTMLElement.prototype.releasePointerCapture !== "function") {
+    HTMLElement.prototype.releasePointerCapture = vi.fn();
+  }
+});
 
 const SESSION: UiSession = {
   authenticated: true,
@@ -160,6 +173,46 @@ describe("model key settings", () => {
     await user.click(screen.getByRole("button", { name: /save and check/i }));
     expect(await screen.findByText(/Saved\. Your bots use it/)).toBeInTheDocument();
     expect(sent).toEqual([{ provider: "nvidia", api_key: "nvapi-secret-abcd", base_url: null }]);
+  });
+
+  it("does not send a local server's address along when the provider is changed to one that has its own", async () => {
+    const user = userEvent.setup();
+    const sent: unknown[] = [];
+    const local: ModelSettingsView = {
+      ...NONE,
+      source: "saved",
+      provider: "openai-compat",
+      base_url: "http://127.0.0.1:8888/v1",
+      has_key: false,
+    };
+    const fetchMock = vi.fn<FetchLike>((input, init) => {
+      if (urlOf(input).endsWith("/v1/settings/model")) {
+        if (init?.method === "PUT") {
+          sent.push(JSON.parse(init.body as string));
+          return Promise.resolve(
+            json({
+              settings: { ...local, provider: "deepseek", base_url: null, has_key: true },
+              verified: true,
+              detail: null,
+            }),
+          );
+        }
+        return Promise.resolve(json(local));
+      }
+      return Promise.resolve(json({}, 404));
+    });
+    render(app(fetchMock, <ModelKeyCard />));
+
+    // The saved local server is shown while it is the provider.
+    expect(await screen.findByLabelText("Server address")).toHaveValue("http://127.0.0.1:8888/v1");
+    await user.click(screen.getByRole("combobox", { name: /provider/i }));
+    await user.click(await screen.findByRole("option", { name: "DeepSeek" }));
+    expect(screen.queryByLabelText("Server address")).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("API key"), "sk-deepseek-1234");
+    await user.click(screen.getByRole("button", { name: /save and check/i }));
+    expect(await screen.findByText(/Saved\. Your bots use it/)).toBeInTheDocument();
+    // The address is not on the form any more, so it must not be sent.
+    expect(sent).toEqual([{ provider: "deepseek", api_key: "sk-deepseek-1234", base_url: null }]);
   });
 
   it("hides itself on a server that takes its model from the environment", async () => {
