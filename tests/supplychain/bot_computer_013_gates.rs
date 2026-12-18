@@ -59,13 +59,19 @@ fn bot_computer_013_supplychain_guest_sandbox_fuzz_and_no_unsafe_gates() {
         let args = build_chromium_args(&ChromiumLaunchConfig {
             proxy_url: "http://127.0.0.1:8888".into(),
             profile_dir: "/workspace/.chrome-profile".into(),
-            devtools_port: 9222,
             on_desktop,
         });
         assert!(!args.iter().any(|a| a.contains("no-sandbox")));
         assert!(
             args.iter()
                 .any(|a| a == "--proxy-server=http://127.0.0.1:8888")
+        );
+        // DevTools over a private pipe only: no port the bot's shell could connect to.
+        assert!(args.iter().any(|a| a == "--remote-debugging-pipe"));
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.starts_with("--remote-debugging-port"))
         );
     }
 

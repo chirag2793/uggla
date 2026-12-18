@@ -35,12 +35,18 @@ fn chromium_launch_args_never_disable_sandbox() {
     let args = build_chromium_args(&ChromiumLaunchConfig {
         proxy_url: "http://127.0.0.1:8888".into(),
         profile_dir: "/workspace/.chrome-profile".into(),
-        devtools_port: 9222,
         on_desktop: false,
     });
     assert!(!args.iter().any(|a| a == "--no-sandbox"));
     assert!(args.iter().any(|a| a.starts_with("--proxy-server=")));
     assert!(args.iter().any(|a| a.starts_with("--user-data-dir=")));
+    // DevTools over a private pipe only: no port the bot's shell could connect to.
+    assert!(args.iter().any(|a| a == "--remote-debugging-pipe"));
+    assert!(
+        !args
+            .iter()
+            .any(|a| a.starts_with("--remote-debugging-port"))
+    );
 }
 
 #[test]
