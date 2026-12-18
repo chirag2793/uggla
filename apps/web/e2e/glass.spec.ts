@@ -8,6 +8,37 @@ import { openApp, openSidebar, resetE2eServer, runAxeAudit } from "./helpers.ts"
  */
 const THEMES = ["glass-light", "glass-dark"] as const;
 
+/**
+ * Wait until every entrance animation and colour transition on the page has finished.
+ * The sidebar rows slide in only once the session list has loaded, so a fixed sleep after the
+ * page appears can end while they are still fading, and axe then reads washed-out text.
+ * Looping animations (the owl blinking) never finish, so they are left out.
+ */
+async function waitForMotionToSettle(page: Page): Promise<void> {
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForFunction(
+    () =>
+      document
+        .getAnimations()
+        .every(
+          (animation) =>
+            animation.playState === "finished" ||
+            animation.effect?.getComputedTiming().iterations === Number.POSITIVE_INFINITY,
+        ),
+    undefined,
+    { timeout: 10_000 },
+  );
+  // One more frame, so the finished values are what has been painted.
+  await page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => {
+          done(null);
+        }),
+      ),
+  );
+}
+
 test.describe("Glass themes", () => {
   test.beforeEach(async ({ request }) => {
     await resetE2eServer(request);
@@ -26,8 +57,7 @@ test.describe("Glass themes", () => {
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       // The empty chat rises in over about 600ms. Axe during that fade reads the text as
       // washed out. Wait until the entrance has finished, then check the resting colours.
-      await page.evaluate(() => document.fonts.ready);
-      await page.waitForTimeout(800);
+      await waitForMotionToSettle(page);
       await runAxeAudit(page, `${theme} chat`);
 
       let focusVisible = false;
@@ -51,8 +81,7 @@ test.describe("Glass themes", () => {
       await page.goto("/settings");
       await expect(page.getByTestId("app-nav")).toBeVisible();
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-      await page.evaluate(() => document.fonts.ready);
-      await page.waitForTimeout(800);
+      await waitForMotionToSettle(page);
       await runAxeAudit(page, `${theme} settings`);
     });
   }
@@ -125,7 +154,7 @@ test.describe("Glass themes", () => {
       );
       expect(spilling).toEqual([]);
       // The drawer fades in. Axe during that fade reads its text as washed out.
-      await page.waitForTimeout(800);
+      await waitForMotionToSettle(page);
       await runAxeAudit(page, `${theme} configure bot`);
     });
   }
@@ -377,12 +406,12 @@ test.describe("Glass themes", () => {
         expect(await html.evaluate((el) => el.style.getPropertyValue("--glass-strength"))).toBe(
           "1",
         );
-        await page.evaluate(() => document.fonts.ready);
+        await waitForMotionToSettle(page);
         await runAxeAudit(page, `${theme} chat over ${wallpaper}`);
 
         await page.goto("/settings");
         await expect(page.getByRole("slider", { name: "Glass strength" })).toHaveValue("100");
-        await page.evaluate(() => document.fonts.ready);
+        await waitForMotionToSettle(page);
         await runAxeAudit(page, `${theme} settings over ${wallpaper}`);
       });
     }
