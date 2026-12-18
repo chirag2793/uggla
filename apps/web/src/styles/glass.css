@@ -389,6 +389,19 @@
   z-index: var(--z-modal);
 }
 
+/* Pop-ups open above dialogs, as in the other themes. Glassy's own scale puts them at 50-60,
+   under the dialog overlay Uggla raises to --z-overlay above, so a model list or menu opened
+   inside a dialog showed behind its overlay and could not be clicked. */
+.lg-select-content.lg-select-content,
+.lg-menu-content.lg-menu-content,
+.lg-popover-content.lg-popover-content {
+  z-index: var(--z-popover);
+}
+
+.lg-tooltip-content.lg-tooltip-content {
+  z-index: var(--z-tooltip);
+}
+
 .lg-dialog-content.ui-dialog-content {
   transform: none;
 }

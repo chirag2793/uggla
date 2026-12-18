@@ -14,8 +14,8 @@
       "unit": "ms"
     },
     "dist_bundle_gzip": {
-      "bytes": 348347,
-      "file_count": 14,
+      "bytes": 410644,
+      "file_count": 16,
       "unit": "bytes"
     }
   }

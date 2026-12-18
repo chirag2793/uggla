@@ -19,6 +19,7 @@ import {
   type VoiceTranscriptListener,
 } from "../../platform";
 import { setInterfaceMode } from "../../state/interfaceMode";
+import { announceModelsChanged } from "../../state/modelsChanged";
 import { UgglaAppProvider } from "../../state/sessionStore";
 import { BotsAndChatView } from "./BotsAndChatView";
 import { ConversationList } from "./ConversationList";
@@ -293,6 +294,43 @@ describe("BotsAndChatView", () => {
     expect(harness.spies.createBot).toHaveBeenCalledWith(
       expect.objectContaining({ name: "Ops Bot", model: "deepseek-reasoner" }),
     );
+  });
+
+  it("lists a provider chosen in Settings without a reload", async () => {
+    const user = userEvent.setup();
+    const harness = createTestHarness();
+    const listModels = vi
+      .spyOn(harness.api, "listModels")
+      .mockResolvedValueOnce({
+        provider: "deepseek",
+        detected: true,
+        default_model: "deepseek-chat",
+        models: [{ id: "deepseek-chat" }],
+      })
+      .mockResolvedValue({
+        provider: "openai_compat",
+        detected: true,
+        default_model: "qwen3-coder",
+        models: [{ id: "qwen3-coder" }],
+      });
+    renderChatView(harness);
+    await within(screen.getByRole("navigation")).findByRole("button", { name: /^Research Bot/ });
+    await waitFor(() => {
+      expect(listModels).toHaveBeenCalledTimes(1);
+    });
+
+    // A local model server saved in Settings.
+    act(() => {
+      announceModelsChanged();
+    });
+    await waitFor(() => {
+      expect(listModels).toHaveBeenCalledTimes(2);
+    });
+
+    await user.click(screen.getByRole("button", { name: /create bot/i }));
+    const dialog = await screen.findByRole("dialog");
+    const picker = await within(dialog).findByRole("combobox", { name: /primary model/i });
+    expect(picker).toHaveTextContent("qwen3-coder");
   });
 
   it("shows other bots and ready-made ones on an empty chat, and a template fills the new bot's form", async () => {

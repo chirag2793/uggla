@@ -243,6 +243,11 @@ impl ModelSettings {
         plain.expose_utf8().ok().map(str::to_string)
     }
 
+    /// Whether a provider was chosen in the app, which then replaces the environment's.
+    pub async fn is_saved(&self) -> bool {
+        self.saved.lock().await.is_some()
+    }
+
     pub async fn view(&self) -> ModelSettingsView {
         let providers = PROVIDER_NAMES.to_vec();
         let residency = residency_from_env().as_db_str();
@@ -443,6 +448,8 @@ pub(crate) async fn put_model_settings(
         SettingsError::Invalid(why) => ApiError::bad_request(why),
         SettingsError::Storage => ApiError::internal("could not save the model settings"),
     })?;
+    // The list of models belonged to the old provider; the next request asks the new one.
+    *gov.model_cache.lock().await = None;
     // The key is never written to the audit log, only that it changed.
     append_audit(&*scope, &principal, "settings.model.saved", "model").await?;
     result.settings = with_waiver(result.settings, &*scope, state.provider.kind()).await;
@@ -459,6 +466,7 @@ pub(crate) async fn delete_model_settings(
         .clear(Arc::new(FailClosedProvider), ProviderKind::OpenAiCompat)
         .await
         .map_err(|_| ApiError::internal("could not remove the saved key"))?;
+    *gov.model_cache.lock().await = None;
     append_audit(&*scope, &principal, "settings.model.cleared", "model").await?;
     Ok(Json(
         with_waiver(view, &*scope, state.provider.kind()).await,

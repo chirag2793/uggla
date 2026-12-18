@@ -5,6 +5,7 @@ import { ApiError } from "../../api/client";
 import type { ModelSettingsView } from "../../api/types";
 import { Badge, Banner, Button, Card, Input, Select, Tooltip } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
+import { announceModelsChanged } from "../../state/modelsChanged";
 import { useUgglaApp } from "../../state/sessionStore";
 
 const LABELS: Record<string, string> = {
@@ -108,6 +109,7 @@ export function ModelKeyCard({ onChanged }: ModelKeyCardProps): React.ReactEleme
           }),
         });
       }
+      announceModelsChanged();
       onChanged?.();
     } catch (err) {
       setError(
@@ -126,6 +128,7 @@ export function ModelKeyCard({ onChanged }: ModelKeyCardProps): React.ReactEleme
     setOutcome(null);
     try {
       adopt(await api.clearModelSettings());
+      announceModelsChanged();
       onChanged?.();
     } catch (err) {
       setError(
