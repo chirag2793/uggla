@@ -60,6 +60,36 @@ describe("pages", () => {
     expect(document.querySelector("script")).toBeNull();
   });
 
+  it("auto-selects the most recent page and filters the list by search query", async () => {
+    const api = createApiClient();
+    const older = summary({
+      id: "11111111-1111-4111-8111-111111111111",
+      title: "Older summary",
+      bot_name: "Planner",
+      updated_at: "2026-12-01T09:00:00Z",
+    });
+    const newer = summary({
+      id: "33333333-3333-4333-8333-333333333333",
+      title: "Latest energy digest",
+      bot_name: "Researcher",
+      updated_at: "2026-12-10T09:00:00Z",
+    });
+    vi.spyOn(api, "listPages").mockResolvedValue([older, newer]);
+    vi.spyOn(api, "getPage").mockImplementation((id) =>
+      Promise.resolve({
+        ...(id === newer.id ? newer : older),
+        content: id === newer.id ? "Newest body" : "Older body",
+      }),
+    );
+    mount(api);
+
+    expect(await screen.findByText("Newest body")).toBeTruthy();
+    const search = screen.getByRole("searchbox", { name: /Search pages/ });
+    fireEvent.change(search, { target: { value: "Older" } });
+    expect(screen.queryByRole("button", { name: /Latest energy digest/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Older summary/ })).toBeTruthy();
+  });
+
   it("deletes a page and refreshes the list", async () => {
     const api = createApiClient();
     const list = vi.spyOn(api, "listPages").mockResolvedValue([summary()]);

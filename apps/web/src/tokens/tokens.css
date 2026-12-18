@@ -701,6 +701,7 @@ body {
 .app-main {
   display: flex;
   flex-direction: column;
+  gap: var(--space-3);
   min-width: 0;
   min-height: 0;
   background-color: var(--bg-surface);
@@ -719,6 +720,10 @@ body {
   width: 100%;
   max-width: 60rem;
   margin-inline: auto;
+}
+
+.app-content:not(.app-content--chat) > .pages-page {
+  max-width: 72rem;
 }
 
 .app-content--chat {

@@ -104,6 +104,7 @@
 
 [data-theme^="glass"] .app-main {
   background-color: transparent;
+  gap: 0.75rem;
 }
 
 /* Large, mostly still regions: frosted glass. */
@@ -378,6 +379,7 @@
 /* Pages other than the chat: one pane under the whole page, so its headings, filters and empty
    states sit on glass rather than on the wallpaper. The chat brings its own panes. */
 [data-theme^="glass"] .app-shell:not(.app-shell--signed-out) .app-content:not(.app-content--chat) {
+  padding: var(--space-5) var(--space-6);
   border: 1px solid var(--glass-line);
   border-radius: var(--lg-radius-lg);
   background-color: var(--glass-pane);
@@ -386,6 +388,25 @@
   box-shadow:
     inset 0 1px 0 var(--glass-edge),
     var(--glass-shadow);
+}
+
+[data-theme^="glass"] .pages__item[aria-current="true"] {
+  border-color: color-mix(in srgb, var(--glass-highlight) 55%, var(--glass-line));
+  background-color: color-mix(in srgb, var(--glass-highlight) 18%, var(--glass-pane-solid));
+  color: var(--text-primary);
+  box-shadow:
+    inset 3px 0 0 var(--glass-highlight),
+    inset 0 1px 0 var(--glass-edge),
+    var(--glass-shadow);
+}
+
+[data-theme^="glass"] .pages__item:hover:not([aria-current="true"]) {
+  background-color: color-mix(in srgb, var(--glass-highlight) 10%, var(--glass-pane-solid));
+}
+
+[data-theme^="glass"] .pages__meta-pill {
+  background-color: color-mix(in srgb, var(--glass-highlight) 12%, var(--glass-pane-solid));
+  border: 1px solid var(--glass-line);
 }
 
 /* Menus, dropdowns and pickers (Glass menus in Settings). On, they are frosted slabs opaque
