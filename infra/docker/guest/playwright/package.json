@@ -1,0 +1,9 @@
+{
+  "name": "uggla-guest-node",
+  "private": true,
+  "description": "Node packages preinstalled in the bot computer image. Browsers are never downloaded: Playwright drives the image's own Chromium through /usr/local/bin/uggla-chromium.",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

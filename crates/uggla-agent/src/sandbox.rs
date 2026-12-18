@@ -1432,7 +1432,10 @@ impl ToolExecutor for SandboxTools {
                  proxy (private networks are blocked), so git, curl, pip and npm work. You cannot \
                  install system packages; install into your workspace instead (`pip install \
                  --user`, `npm install`, or a virtualenv). Servers you start inside the computer \
-                 can be reached from the shell on localhost.",
+                 can be reached from the shell on localhost. For scripted browser tests, \
+                 playwright-core is installed: launch Chromium with `chromium.launch({ \
+                 executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })`. That \
+                 browser has no saved logins; use a test account, never a saved secret.",
                 &["command"],
             ),
             ToolDefinition {

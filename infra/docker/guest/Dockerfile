@@ -49,14 +49,32 @@ RUN apk add --no-cache \
     && mkdir -p /workspace /workspace/.chrome-profile /run/uggla-chan \
     && chown -R 65534:65534 /workspace
 
+# Playwright for test scripts: playwright-core only, pinned by its lockfile hash, never a
+# downloaded browser. It lives in /opt/uggla-node and is linked from /node_modules, so
+# `require` and `import` of "playwright-core" work from any folder, /workspace included.
+COPY playwright/package.json playwright/package-lock.json /opt/uggla-node/
+RUN cd /opt/uggla-node \
+    && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --ignore-scripts --omit=dev --no-audit --no-fund \
+    && npm cache clean --force \
+    && ln -s /opt/uggla-node/node_modules /node_modules
+COPY playwright/smoke.mjs /usr/local/share/uggla/playwright-smoke.mjs
+
 COPY sandboxd /usr/local/bin/sandboxd
+# The Chromium that Playwright starts. It drops the flags that turn Chromium's sandbox off
+# (Playwright adds one to every launch by default) and uses the egress proxy.
+COPY uggla-chromium /usr/local/bin/uggla-chromium
 COPY LICENSES.txt /usr/share/doc/uggla/LICENSES.txt
-RUN chmod 0755 /usr/local/bin/sandboxd
+RUN chmod 0755 /usr/local/bin/sandboxd /usr/local/bin/uggla-chromium \
+    && chmod 0644 /usr/local/share/uggla/playwright-smoke.mjs
 
 USER 65534:65534
 ENV HOME=/workspace
 ENV UGGLA_BROWSER_BIN=/usr/lib/chromium/chromium
 ENV UGGLA_BROWSER_PROFILE=/workspace/.chrome-profile
+# playwright-core does not read PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH itself: scripts pass it as
+# `executablePath`, as the bot's shell tool description says.
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
+    PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/local/bin/uggla-chromium
 # The root filesystem is read-only and the user is not root, so installs go to the workspace.
 # The internet is reachable only through the filtered egress proxy (HTTP(S)_PROXY is set by the
 # host when the computer is created); the container itself still has no network interface.

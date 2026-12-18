@@ -14,3 +14,13 @@ Uggla Guest Image Third-Party Licence & Update Record (013-bot-computer T002)
    - Licences: MPL-2.0 (`nss`), FTL / GPLv2+exception / MIT (`freetype`, `harfbuzz`),
      OFL-1.1 (`font-noto`, `ttf-freefont`). Executed strictly inside isolated guest
      image as external system binaries/fonts; zero GPL Rust crate linkage.
+
+3. playwright-core (npm, exact version and sha512 in `infra/docker/guest/playwright/package-lock.json`):
+   - Licence: Apache-2.0 (Microsoft Corporation); its NOTICE and ThirdPartyNotices.txt ship in
+     `/opt/uggla-node/node_modules/playwright-core/`.
+   - No dependencies, installed with `npm ci --ignore-scripts`, and no browser is downloaded
+     (`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`). It drives the image's own Chromium through
+     `/usr/local/bin/uggla-chromium`, which keeps Chromium's sandbox on.
+   - Update path: change the version in `package.json`, regenerate the lockfile with
+     `npm install --package-lock-only --ignore-scripts`, rebuild the image and run
+     `scripts/check-guest-playwright.sh` on it.
