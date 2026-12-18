@@ -1,18 +1,23 @@
+pub mod actionability;
 pub mod chromium;
 pub mod devtools;
 pub mod files;
 pub mod input;
 pub mod launch;
+pub mod logs;
 pub mod screencast;
 pub mod snapshot;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
+use uggla_sandbox::browser_logs::{BrowserLogLevel, BrowserLogsOutput};
 use uggla_sandbox::cdp::{AxSnapshot, CdpActionKind, CdpBridge, CdpError, ElementRef};
 
 use self::chromium::{ChromiumSession, downloads_dir};
 use self::launch::ChromiumLaunchConfig;
+use self::logs::LogBuffer;
 
 /// Which browser backs a guest.
 #[derive(Debug, Clone)]
@@ -79,6 +84,9 @@ pub struct GuestBrowserRuntime {
     shown_on_desktop: bool,
     /// A shown browser failed to start once; this guest runs it headless from then on.
     desktop_failed: bool,
+    /// Console problems, uncaught exceptions and failed requests, for `browser_logs`. Kept
+    /// here rather than in the session so a reader's cursor survives a browser restart.
+    logs: Arc<Mutex<LogBuffer>>,
 }
 
 impl GuestBrowserRuntime {
@@ -100,6 +108,7 @@ impl GuestBrowserRuntime {
             page_seq: 0,
             shown_on_desktop: false,
             desktop_failed: false,
+            logs: Arc::new(Mutex::new(LogBuffer::new())),
             cdp: CdpBridge::new(),
             workspace_root,
             proxy_listen_addr: proxy_listen_addr.into(),
@@ -211,6 +220,7 @@ impl GuestBrowserRuntime {
             settings.devtools_port,
             &downloads_dir(&self.workspace_root),
             display,
+            Arc::clone(&self.logs),
         )
         .await
     }
@@ -356,9 +366,21 @@ impl GuestBrowserRuntime {
             let text = std::str::from_utf8(secret_utf8)
                 .map_err(|_| CdpError::InvalidPayload("secret is not valid UTF-8".into()))?;
             let node = element_ref.backend_node_id;
-            self.chromium_session()
+            let session = self.chromium_session().await.map_err(CdpError::Browser)?;
+            // Register the secret before it reaches the page, so a page that echoes it into
+            // the console or a request URL has it scrubbed from `browser_logs`.
+            session.remember_secret(text);
+            session
+                .wait_actionable(
+                    node,
+                    actionability::ActionCheck::Type,
+                    actionability::DEFAULT_WAIT_MS,
+                    &element_ref.role,
+                    &element_ref.name,
+                )
                 .await
-                .map_err(CdpError::Browser)?
+                .map_err(CdpError::NotActionable)?;
+            session
                 .type_into_node(node, text)
                 .await
                 .map_err(CdpError::Browser)?;
@@ -476,29 +498,69 @@ impl GuestBrowserRuntime {
             .ingest_snapshot(&page.page_id, std::slice::from_ref(&page.frame_id), &raw_ax)
     }
 
+    /// Acts on an element after waiting up to the default time for it to be ready.
     pub async fn act(
         &mut self,
         el: &ElementRef,
         action: &CdpActionKind,
+    ) -> Result<String, CdpError> {
+        self.act_with_wait(el, action, None).await
+    }
+
+    /// Acts on an element once it is ready: attached, visible, enabled, not moving and, for a
+    /// click, not covered by another element. `wait_ms` caps the wait (default
+    /// [`actionability::DEFAULT_WAIT_MS`], at most [`actionability::MAX_WAIT_MS`]; `Some(0)`
+    /// checks once). A timeout fails with [`CdpError::NotActionable`] saying why.
+    pub async fn act_with_wait(
+        &mut self,
+        el: &ElementRef,
+        action: &CdpActionKind,
+        wait_ms: Option<u64>,
     ) -> Result<String, CdpError> {
         // The bridge validates the reference (page, frame, snapshot version, interactive)
         // before anything reaches the browser.
         let out = self.cdp.act(el, action)?;
         if matches!(self.engine, BrowserEngine::Chromium(_)) {
             let node = el.backend_node_id;
+            let wait = actionability::clamp_wait_ms(wait_ms);
             let session = self.chromium_session().await.map_err(CdpError::Browser)?;
+            let (role, name) = (el.role.as_str(), el.name.as_str());
             match action {
-                CdpActionKind::Click => session.click_node(node).await,
-                CdpActionKind::Focus => session.focus_node(node).await,
-                CdpActionKind::Type { text } => session.type_into_node(node, text).await,
+                CdpActionKind::Click => session.click_node_when_ready(node, wait, role, name).await,
+                CdpActionKind::Focus => session.focus_node_when_ready(node, wait, role, name).await,
+                CdpActionKind::Type { text } => {
+                    session
+                        .type_into_node_when_ready(node, text, wait, role, name)
+                        .await
+                }
             }
-            .map_err(CdpError::Browser)?;
+            .map_err(|e| {
+                if e.starts_with("could not ") {
+                    CdpError::NotActionable(e)
+                } else {
+                    CdpError::Browser(e)
+                }
+            })?;
             return Ok(out);
         }
         if let Some(ref page) = self.current_page {
             self.latest_frame_png = screencast::render_state_png(page, &self.input_state);
         }
         Ok(out)
+    }
+}
+
+impl GuestBrowserRuntime {
+    /// Warnings and errors the page produced after `since`: console problems, uncaught
+    /// exceptions and failed requests. Text is capped and secrets typed by secret fill are
+    /// scrubbed. Works whether or not a browser is running (an empty read if none ever ran).
+    #[must_use]
+    pub fn read_logs(&self, since: u64, max: u32, min_level: BrowserLogLevel) -> BrowserLogsOutput {
+        let max = max.clamp(1, uggla_sandbox::browser_logs::MAX_BROWSER_LOGS_PER_READ);
+        match self.logs.lock() {
+            Ok(logs) => logs.read(since, max, min_level),
+            Err(_) => BrowserLogsOutput::default(),
+        }
     }
 }
 

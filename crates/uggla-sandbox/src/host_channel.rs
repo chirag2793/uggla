@@ -623,13 +623,50 @@ impl HostChannelSession {
         element_ref: crate::cdp::ElementRef,
         action: crate::cdp::CdpActionKind,
     ) -> Result<String, DriverError> {
+        self.act_reply(Message::CdpAct {
+            element_ref,
+            action,
+        })
+        .await
+    }
+
+    /// [`Self::browser_act`] with a cap on the guest's wait for the element to be ready.
+    pub async fn browser_act_within(
+        &mut self,
+        element_ref: crate::cdp::ElementRef,
+        action: crate::cdp::CdpActionKind,
+        wait_ms: Option<u32>,
+    ) -> Result<String, DriverError> {
+        self.act_reply(Message::CdpActWithin {
+            element_ref,
+            action,
+            wait_ms,
+        })
+        .await
+    }
+
+    /// Reads the page's problem log. See [`Message::BrowserLogs`].
+    pub async fn browser_logs(
+        &mut self,
+        since: u64,
+        max: u32,
+        min_level: crate::browser_logs::BrowserLogLevel,
+    ) -> Result<crate::browser_logs::BrowserLogsOutput, DriverError> {
         match self
-            .round_trip(Message::CdpAct {
-                element_ref,
-                action,
+            .round_trip(Message::BrowserLogs {
+                since,
+                max,
+                min_level,
             })
             .await?
         {
+            Message::BrowserLogsResult(out) => Ok(out),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    async fn act_reply(&mut self, request: Message) -> Result<String, DriverError> {
+        match self.round_trip(request).await? {
             Message::CdpActResult { ok, message } => {
                 if ok {
                     Ok(message)

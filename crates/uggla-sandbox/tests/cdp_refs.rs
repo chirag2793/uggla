@@ -238,8 +238,47 @@ async fn guest_cdp_bridge_handles_snapshot_and_rejects_stale_ref_over_channel() 
     let res_ok = read_frame(&mut host_io).await.unwrap().message;
     assert!(matches!(res_ok, Message::CdpActResult { ok: true, .. }));
 
+    // The version-3 act with a wait cap goes through the same validation.
+    write_frame(
+        &mut host_io,
+        &Frame {
+            id: 10,
+            message: Message::CdpActWithin {
+                element_ref: btn_ref.clone(),
+                action: CdpActionKind::Click,
+                wait_ms: Some(0),
+            },
+        },
+    )
+    .await
+    .unwrap();
+    let res_within = read_frame(&mut host_io).await.unwrap().message;
+    assert!(matches!(res_within, Message::CdpActResult { ok: true, .. }));
+
+    // The problem log answers even when no real browser has run, with nothing in it.
+    write_frame(
+        &mut host_io,
+        &Frame {
+            id: 11,
+            message: Message::BrowserLogs {
+                since: 0,
+                max: 10,
+                min_level: uggla_sandbox::browser_logs::BrowserLogLevel::Warning,
+            },
+        },
+    )
+    .await
+    .unwrap();
+    match read_frame(&mut host_io).await.unwrap().message {
+        Message::BrowserLogsResult(out) => {
+            assert!(out.entries.is_empty());
+            assert_eq!(out.missed, 0);
+        }
+        other => panic!("unexpected reply {other:?}"),
+    }
+
     // Stale/foreign ref over guest channel is rejected cleanly with ok: false
-    let mut bad_ref = btn_ref;
+    let mut bad_ref = btn_ref.clone();
     bad_ref.snapshot_version = 999;
     write_frame(
         &mut host_io,
@@ -255,6 +294,27 @@ async fn guest_cdp_bridge_handles_snapshot_and_rejects_stale_ref_over_channel() 
     .unwrap();
     let res_bad = read_frame(&mut host_io).await.unwrap().message;
     assert!(matches!(res_bad, Message::CdpActResult { ok: false, .. }));
+
+    let mut bad_ref = btn_ref;
+    bad_ref.snapshot_version = 999;
+    write_frame(
+        &mut host_io,
+        &Frame {
+            id: 12,
+            message: Message::CdpActWithin {
+                element_ref: bad_ref,
+                action: CdpActionKind::Click,
+                wait_ms: None,
+            },
+        },
+    )
+    .await
+    .unwrap();
+    let res_bad_within = read_frame(&mut host_io).await.unwrap().message;
+    assert!(matches!(
+        res_bad_within,
+        Message::CdpActResult { ok: false, .. }
+    ));
 
     drop(host_io);
     let _ = guest_task.await;

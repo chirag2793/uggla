@@ -457,6 +457,128 @@ async fn real_chromium_types_and_fills_secrets_only_on_the_bound_origin_013() {
     driver.destroy(sbx).await.unwrap();
 }
 
+/// URL-safe base64 without padding, for httpbin's `/base64/` echo of a test page.
+fn b64url(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |acc, (i, b)| acc | (u32::from(*b) << (16 - 8 * i)));
+        for i in 0..=chunk.len() {
+            out.push(ABC[((n >> (18 - 6 * i)) & 63) as usize] as char);
+        }
+    }
+    out
+}
+
+/// A test page served back by httpbin (`/base64/<page>` answers with the decoded HTML), so
+/// the delays and failures below run in a real browser on a real HTTPS origin.
+const QA_PAGE: &str = r#"<!doctype html><title>QA</title>
+<input id="field" aria-label="Field" oninput="console.error('typed:' + this.value)">
+<button onclick="document.body.insertAdjacentHTML('beforeend', '<p>clicked-ok</p>')">Late</button>
+<div id="cover" style="position:fixed;inset:0;background:rgba(255,255,255,.6)">covering</div>
+<script>
+console.error('qa-console-error');
+console.log('plain log is not a problem');
+fetch('/status/404');
+setTimeout(function () { document.getElementById('cover').remove(); }, 2500);
+</script>"#;
+
+#[tokio::test]
+#[ignore = "needs docker, the 013 guest image built from this tree and outbound internet; run with --ignored"]
+async fn real_chromium_waits_for_elements_and_lists_page_problems_013() {
+    use uggla_sandbox::browser_logs::{BrowserLogKind, BrowserLogLevel};
+
+    let Booted {
+        driver, sbx, _dir, ..
+    } = boot(&["httpbin.org"]).await;
+    let url = format!("https://httpbin.org/base64/{}", b64url(QA_PAGE.as_bytes()));
+    let page = driver.browser_open(sbx, &url, 4).await.unwrap();
+    assert!(page.ok, "open failed: {}", page.message);
+    let snap = driver.browser_snapshot(sbx, &page.page_id).await.unwrap();
+    let find = |role: &str| {
+        snap.nodes
+            .iter()
+            .find(|n| n.interactive && n.element_ref.role == role)
+            .unwrap_or_else(|| panic!("the page has a {role}"))
+            .element_ref
+            .clone()
+    };
+    let (button, field) = (find("button"), find("textbox"));
+
+    // --- Checked once, the covered button is refused with the reason, not clicked.
+    let refused = driver
+        .browser_act_within(sbx, button.clone(), CdpActionKind::Click, Some(0))
+        .await
+        .expect_err("a covered button was clicked");
+    let said = refused.to_string();
+    assert!(said.contains("could not click"), "{said}");
+    assert!(said.contains(r#"<div id="cover""#), "{said}");
+
+    // --- With the default wait, the click happens once the cover is gone.
+    driver
+        .browser_act_within(sbx, button, CdpActionKind::Click, None)
+        .await
+        .unwrap();
+    let read = driver.browser_read(sbx, 0, 2_000).await.unwrap();
+    assert!(read.text.contains("clicked-ok"), "{}", read.text);
+
+    // --- A secret the page echoes into the console never comes back through the log.
+    let (ok, status) = driver
+        .fill_secret(
+            sbx,
+            field,
+            "https://httpbin.org".into(),
+            [5u8; 16],
+            b"correct horse".to_vec(),
+        )
+        .await
+        .unwrap();
+    assert!(ok, "fill failed: {status}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    // --- The log has the console error and the 404, and nothing else of the page's chatter.
+    let logs = driver
+        .browser_logs(sbx, 0, 50, BrowserLogLevel::Warning)
+        .await
+        .unwrap();
+    let dump = format!("{logs:?}");
+    assert!(!dump.contains("correct horse"), "secret in the log: {dump}");
+    assert!(!dump.contains("plain log"), "{dump}");
+    assert!(
+        logs.entries
+            .iter()
+            .any(|e| e.kind == BrowserLogKind::Console && e.text.contains("qa-console-error")),
+        "{dump}"
+    );
+    assert!(
+        logs.entries
+            .iter()
+            .any(|e| e.kind == BrowserLogKind::Console
+                && e.text.contains("typed:")
+                && e.text.contains("[REDACTED]")),
+        "{dump}"
+    );
+    assert!(
+        logs.entries
+            .iter()
+            .any(|e| e.kind == BrowserLogKind::Network
+                && e.status == Some(404)
+                && e.url.ends_with("/status/404")),
+        "{dump}"
+    );
+    // Reading on from the cursor returns nothing new.
+    let again = driver
+        .browser_logs(sbx, logs.next_since, 50, BrowserLogLevel::Warning)
+        .await
+        .unwrap();
+    assert!(again.entries.is_empty(), "{again:?}");
+
+    driver.destroy(sbx).await.unwrap();
+}
+
 /// Runs `script` in the computer's shell and returns (exit code, stdout + stderr).
 async fn sh(b: &Booted, script: &str) -> (i32, String) {
     let out = b

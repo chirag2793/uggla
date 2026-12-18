@@ -668,6 +668,32 @@ impl ContainerDriver {
         guard.browser_act(element_ref, action).await
     }
 
+    /// [`Self::browser_act`] with a cap on how long the guest waits for the element to be
+    /// ready. The session stays locked for the wait, so Live View frames pause during it.
+    pub async fn browser_act_within(
+        &self,
+        sandbox_id: SandboxId,
+        element_ref: crate::cdp::ElementRef,
+        action: crate::cdp::CdpActionKind,
+        wait_ms: Option<u32>,
+    ) -> Result<String, DriverError> {
+        let session = self.session_for(sandbox_id).await?;
+        let mut guard = session.lock().await;
+        guard.browser_act_within(element_ref, action, wait_ms).await
+    }
+
+    pub async fn browser_logs(
+        &self,
+        sandbox_id: SandboxId,
+        since: u64,
+        max: u32,
+        min_level: crate::browser_logs::BrowserLogLevel,
+    ) -> Result<crate::browser_logs::BrowserLogsOutput, DriverError> {
+        let session = self.session_for(sandbox_id).await?;
+        let mut guard = session.lock().await;
+        guard.browser_logs(since, max, min_level).await
+    }
+
     pub async fn desktop_input_pointer(
         &self,
         sandbox_id: SandboxId,

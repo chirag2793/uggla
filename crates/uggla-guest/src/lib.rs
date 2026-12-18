@@ -449,6 +449,37 @@ async fn handle_message(
                 None,
             ),
         },
+        Message::CdpActWithin {
+            element_ref,
+            action,
+            wait_ms,
+        } => match browser
+            .act_with_wait(&element_ref, &action, wait_ms.map(u64::from))
+            .await
+        {
+            Ok(msg) => (
+                Message::CdpActResult {
+                    ok: true,
+                    message: msg,
+                },
+                None,
+            ),
+            Err(e) => (
+                Message::CdpActResult {
+                    ok: false,
+                    message: e.to_string(),
+                },
+                None,
+            ),
+        },
+        Message::BrowserLogs {
+            since,
+            max,
+            min_level,
+        } => (
+            Message::BrowserLogsResult(browser.read_logs(since, max, min_level)),
+            None,
+        ),
         Message::CdpSetOrigin { page_id, origin } => {
             browser.cdp.set_page_origin(page_id, origin);
             (Message::CdpSetOriginAck, None)

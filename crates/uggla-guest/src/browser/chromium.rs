@@ -10,20 +10,28 @@
 //! in-guest loopback proxy, which tunnels over the authenticated host channel, and loopback
 //! destinations are *not* exempt from the proxy, so a page cannot reach the DevTools port.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
+use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
+use tokio::sync::{oneshot, watch};
+use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::{WebSocketStream, client_async};
 use zeroize::Zeroizing;
+
+use super::actionability::{self, ActionCheck, ElementState, NotReady};
+use super::logs::LogBuffer;
 
 /// Viewport the live screen and pointer coordinates are expressed in.
 pub const VIEWPORT_WIDTH: u32 = 1280;
@@ -47,12 +55,96 @@ pub struct PageInfo {
 /// How much of the browser's own stderr is kept, to explain a failed start.
 const STDERR_TAIL_BYTES: usize = 4096;
 
+type WsSink = SplitSink<WebSocketStream<TcpStream>, WsMessage>;
+type Reply = Result<Value, String>;
+
+/// The problem log shared between the browser's event reader and whoever reads it. It lives
+/// in the runtime, so it survives a browser restart and the bot's cursor stays valid.
+pub type SharedLogs = Arc<Mutex<LogBuffer>>;
+
+/// State shared with the background task that reads the DevTools connection.
+struct Shared {
+    pending: Mutex<HashMap<u64, oneshot::Sender<Reply>>>,
+    next_id: AtomicU64,
+    closed: AtomicBool,
+    /// Counts main-frame load events, so a navigation can wait for the next one.
+    loads: watch::Sender<u64>,
+    logs: SharedLogs,
+}
+
+impl Shared {
+    fn take_id(&self) -> u64 {
+        self.next_id.fetch_add(1, Ordering::SeqCst)
+    }
+}
+
 pub struct ChromiumSession {
     child: Child,
-    ws: WebSocketStream<TcpStream>,
-    next_id: u64,
+    sink: Arc<tokio::sync::Mutex<WsSink>>,
+    shared: Arc<Shared>,
+    reader: JoinHandle<()>,
     main_frame_id: String,
-    load_fired: bool,
+}
+
+impl Drop for ChromiumSession {
+    fn drop(&mut self) {
+        self.reader.abort();
+    }
+}
+
+/// A function run on the target element in an isolated world, so the page's own scripts
+/// cannot change what it reports. Returns the facts [`ElementState`] holds.
+const ELEMENT_STATE_JS: &str = r#"function () {
+  const n = this;
+  if (!n || !n.isConnected) return { connected: false };
+  const el = n.nodeType === 1 ? n : n.parentElement;
+  if (!el) return { connected: false };
+  const r = el.getBoundingClientRect();
+  const st = el.ownerDocument.defaultView.getComputedStyle(el);
+  let visible = r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.visibility !== 'collapse';
+  if (visible && typeof el.checkVisibility === 'function') {
+    visible = el.checkVisibility({ visibilityProperty: true, contentVisibilityAuto: true });
+  }
+  const nativeDisabled = typeof el.matches === 'function' && el.matches(':disabled');
+  const ariaDisabled = el.closest('[aria-disabled="true"]') !== null;
+  let editable = false;
+  if (el.isContentEditable) {
+    editable = true;
+  } else if (el instanceof HTMLTextAreaElement) {
+    editable = !el.readOnly;
+  } else if (el instanceof HTMLInputElement) {
+    const t = (el.type || 'text').toLowerCase();
+    editable = !el.readOnly && !['button', 'submit', 'reset', 'checkbox', 'radio', 'file',
+      'image', 'range', 'color', 'hidden'].includes(t);
+  }
+  if (el.getAttribute('aria-readonly') === 'true') editable = false;
+  return { connected: true, visible, enabled: !(nativeDisabled || ariaDisabled), editable,
+           rect: [r.x, r.y, r.width, r.height] };
+}"#;
+
+/// Run on the element the browser hit, with the target as its argument: is the hit the target
+/// or inside it (through shadow roots)? If not, the facts needed to name it, and nothing more.
+const HIT_INSIDE_JS: &str = r#"function (target) {
+  let n = this;
+  while (n) {
+    if (n === target) return { inside: true };
+    n = n.parentNode || n.host || null;
+  }
+  const el = this.nodeType === 1 ? this : this.parentElement;
+  if (!el) return { inside: false };
+  return { inside: false, tag: el.localName || '', id: el.id || '',
+           cls: typeof el.className === 'string' ? el.className : '',
+           role: el.getAttribute('role') || '' };
+}"#;
+
+const ISOLATED_WORLD: &str = "uggla_actionability";
+const OBJECT_GROUP: &str = "uggla-actionability";
+
+/// One probe's answer.
+enum Probe {
+    /// Ready. For a click, the point to click.
+    Ready(Option<(f64, f64)>),
+    NotReady(NotReady, Option<[f64; 4]>),
 }
 
 impl ChromiumSession {
@@ -64,6 +156,7 @@ impl ChromiumSession {
         devtools_port: u16,
         downloads_dir: &Path,
         display: Option<&str>,
+        logs: SharedLogs,
     ) -> Result<Self, String> {
         // A crash can leave profile locks behind, which would make the next start refuse the
         // profile. They are per-process files, never user data.
@@ -140,16 +233,44 @@ impl ChromiumSession {
             .await
             .map_err(|e| format!("devtools handshake: {e}"))?;
 
+        let (sink, stream) = ws.split();
+        let sink = Arc::new(tokio::sync::Mutex::new(sink));
+        let shared = Arc::new(Shared {
+            pending: Mutex::new(HashMap::new()),
+            next_id: AtomicU64::new(1),
+            closed: AtomicBool::new(false),
+            loads: watch::channel(0).0,
+            logs,
+        });
+        let reader = tokio::spawn(read_loop(stream, Arc::clone(&sink), Arc::clone(&shared)));
         let mut session = Self {
             child,
-            ws,
-            next_id: 1,
+            sink,
+            shared,
+            reader,
             main_frame_id: "main-frame".into(),
-            load_fired: false,
         };
-        for domain in ["Page.enable", "DOM.enable", "Accessibility.enable"] {
+        for domain in [
+            "Page.enable",
+            "DOM.enable",
+            "Accessibility.enable",
+            // Console messages and uncaught exceptions, for `browser_logs`.
+            "Runtime.enable",
+        ] {
             session.call(domain, json!({})).await?;
         }
+        // Request outcomes, for `browser_logs`. Bodies are never read, so the browser keeps
+        // little of them, and post data never travels to this process at all.
+        session
+            .call(
+                "Network.enable",
+                json!({
+                    "maxTotalBufferSize": 1_000_000,
+                    "maxResourceBufferSize": 100_000,
+                    "maxPostDataSize": 0,
+                }),
+            )
+            .await?;
         session
             .call(
                 "Emulation.setDeviceMetricsOverride",
@@ -192,16 +313,85 @@ impl ChromiumSession {
         matches!(self.child.try_wait(), Ok(None))
     }
 
-    /// Sends one command and waits for its reply. Events that arrive meanwhile are handled
-    /// (JavaScript dialogs are dismissed so a page cannot wedge the browser) or dropped.
+    /// Sends one command and waits for its reply. Events are handled by the background reader
+    /// as they arrive, whether or not a command is waiting (see [`read_loop`]).
     pub async fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
-        let id = self.take_id();
+        let id = self.shared.take_id();
         let text = json!({ "id": id, "method": method, "params": params }).to_string();
-        self.ws
-            .send(WsMessage::text(text))
-            .await
-            .map_err(|e| format!("{method}: {e}"))?;
-        self.await_reply(id, method).await
+        self.send_and_wait(id, method, WsMessage::text(text)).await
+    }
+
+    async fn send_and_wait(&self, id: u64, method: &str, msg: WsMessage) -> Result<Value, String> {
+        let closed = || format!("{method}: browser connection closed");
+        let (tx, rx) = oneshot::channel();
+        if let Ok(mut p) = self.shared.pending.lock() {
+            p.insert(id, tx);
+        }
+        // The reader marks the connection closed before it drops waiting replies, so a command
+        // registered after that sees the mark here instead of waiting for the timeout.
+        if self.shared.closed.load(Ordering::SeqCst) {
+            self.forget(id);
+            return Err(closed());
+        }
+        if let Err(e) = self.sink.lock().await.send(msg).await {
+            self.forget(id);
+            return Err(format!("{method}: {e}"));
+        }
+        match tokio::time::timeout(CALL_TIMEOUT, rx).await {
+            Ok(Ok(Ok(v))) => Ok(v),
+            Ok(Ok(Err(reason))) => Err(format!("{method}: {reason}")),
+            Ok(Err(_)) => Err(closed()),
+            Err(_) => {
+                self.forget(id);
+                Err(format!("{method}: timed out"))
+            }
+        }
+    }
+
+    fn forget(&self, id: u64) {
+        if let Ok(mut p) = self.shared.pending.lock() {
+            p.remove(&id);
+        }
+    }
+
+    /// Waits until the main frame fires a load event counted after `seen`.
+    async fn wait_for_load(&self, seen: u64, limit: Duration) -> Result<(), String> {
+        let mut rx = self.shared.loads.subscribe();
+        let wait = async {
+            loop {
+                if *rx.borrow_and_update() > seen {
+                    return Ok(());
+                }
+                tokio::select! {
+                    changed = rx.changed() => {
+                        if changed.is_err() {
+                            return Err("browser connection closed".to_string());
+                        }
+                    }
+                    () = tokio::time::sleep(Duration::from_millis(250)) => {
+                        if self.shared.closed.load(Ordering::SeqCst) {
+                            return Err("browser connection closed".to_string());
+                        }
+                    }
+                }
+            }
+        };
+        match tokio::time::timeout(limit, wait).await {
+            Ok(r) => r,
+            // A page that never finishes loading (long-poll, streaming) is still usable.
+            Err(_) => Ok(()),
+        }
+    }
+
+    fn loads_seen(&self) -> u64 {
+        *self.shared.loads.borrow()
+    }
+
+    /// Remembers a secret about to be typed, so the problem log scrubs any copy of it.
+    pub fn remember_secret(&self, secret: &str) {
+        if let Ok(mut logs) = self.shared.logs.lock() {
+            logs.remember_secret(secret);
+        }
     }
 
     /// Like [`Self::call`] for a payload that is a secret: the request text is built outside a
@@ -211,80 +401,16 @@ impl ChromiumSession {
         method: &str,
         secret_text: &str,
     ) -> Result<Value, String> {
-        let id = self.take_id();
+        let id = self.shared.take_id();
         let encoded =
             Zeroizing::new(serde_json::to_string(secret_text).map_err(|e| e.to_string())?);
         let text = Zeroizing::new(format!(
             r#"{{"id":{id},"method":"{method}","params":{{"text":{}}}}}"#,
             encoded.as_str()
         ));
-        self.ws
-            .send(WsMessage::text(text.as_str()))
-            .await
-            .map_err(|e| format!("{method}: {e}"))?;
         // Never put the text into an error: only the method name is reported.
-        self.await_reply(id, method).await
-    }
-
-    fn take_id(&mut self) -> u64 {
-        let id = self.next_id;
-        self.next_id += 1;
-        id
-    }
-
-    async fn await_reply(&mut self, id: u64, method: &str) -> Result<Value, String> {
-        let wait = async {
-            loop {
-                let msg = self.next_json().await?;
-                if msg.get("id").and_then(Value::as_u64) == Some(id) {
-                    if let Some(err) = msg.get("error") {
-                        let reason = err
-                            .get("message")
-                            .and_then(Value::as_str)
-                            .unwrap_or("error");
-                        return Err(format!("{method}: {reason}"));
-                    }
-                    return Ok(msg.get("result").cloned().unwrap_or(Value::Null));
-                }
-                self.on_event(&msg).await;
-            }
-        };
-        tokio::time::timeout(CALL_TIMEOUT, wait)
+        self.send_and_wait(id, method, WsMessage::text(text.as_str()))
             .await
-            .map_err(|_| format!("{method}: timed out"))?
-    }
-
-    async fn next_json(&mut self) -> Result<Value, String> {
-        loop {
-            match self.ws.next().await {
-                Some(Ok(WsMessage::Text(t))) => {
-                    return serde_json::from_str(t.as_str()).map_err(|e| e.to_string());
-                }
-                Some(Ok(WsMessage::Close(_))) | None => {
-                    return Err("browser connection closed".into());
-                }
-                Some(Ok(_)) => {}
-                Some(Err(e)) => return Err(format!("browser connection: {e}")),
-            }
-        }
-    }
-
-    async fn on_event(&mut self, msg: &Value) {
-        match msg.get("method").and_then(Value::as_str) {
-            Some("Page.loadEventFired") => self.load_fired = true,
-            Some("Page.javascriptDialogOpening") => {
-                // Dialogs block the page until answered; refuse them (their reply is ignored).
-                let id = self.take_id();
-                let dismiss = json!({
-                    "id": id,
-                    "method": "Page.handleJavaScriptDialog",
-                    "params": { "accept": false },
-                })
-                .to_string();
-                let _ = self.ws.send(WsMessage::text(dismiss)).await;
-            }
-            _ => {}
-        }
     }
 
     /// Navigates and waits for the load event. Only `http`/`https` are allowed: `file:`,
@@ -294,7 +420,7 @@ impl ChromiumSession {
         if !(lower.starts_with("http://") || lower.starts_with("https://")) {
             return Err("only http and https URLs can be opened".into());
         }
-        self.load_fired = false;
+        let seen = self.loads_seen();
         let result = self.call("Page.navigate", json!({ "url": url })).await?;
         if let Some(err) = result.get("errorText").and_then(Value::as_str) {
             return Err(format!("navigation failed: {err}"));
@@ -302,17 +428,7 @@ impl ChromiumSession {
         if let Some(frame) = result.get("frameId").and_then(Value::as_str) {
             self.main_frame_id = frame.to_string();
         }
-        let wait = async {
-            while !self.load_fired {
-                let msg = self.next_json().await?;
-                self.on_event(&msg).await;
-            }
-            Ok::<(), String>(())
-        };
-        // A page that never finishes loading (long-poll, streaming) is still usable.
-        if let Ok(Err(e)) = tokio::time::timeout(LOAD_TIMEOUT, wait).await {
-            return Err(e);
-        }
+        self.wait_for_load(seen, LOAD_TIMEOUT).await?;
         self.current_page().await
     }
 
@@ -376,17 +492,10 @@ impl ChromiumSession {
             .and_then(|e| e.get("id"))
             .cloned()
             .ok_or("no previous navigation entry")?;
-        self.load_fired = false;
+        let seen = self.loads_seen();
         self.call("Page.navigateToHistoryEntry", json!({ "entryId": id }))
             .await?;
-        let wait = async {
-            while !self.load_fired {
-                let msg = self.next_json().await?;
-                self.on_event(&msg).await;
-            }
-            Ok::<(), String>(())
-        };
-        let _ = tokio::time::timeout(Duration::from_secs(10), wait).await;
+        let _ = self.wait_for_load(seen, Duration::from_secs(10)).await;
         self.current_page().await
     }
 
@@ -503,6 +612,273 @@ impl ChromiumSession {
             .map(|_| ())
     }
 
+    /// The main frame's id as the browser reports it now.
+    async fn live_main_frame(&mut self) -> Result<String, String> {
+        let tree = self.call("Page.getFrameTree", json!({})).await?;
+        tree.pointer("/frameTree/frame/id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| "page has no main frame".to_string())
+    }
+
+    /// An isolated JavaScript world in the main frame: it shares the page's DOM but not its
+    /// globals or prototypes, so page scripts cannot change what probes there report.
+    async fn isolated_context(&mut self) -> Result<i64, String> {
+        let frame = self.live_main_frame().await?;
+        let r = self
+            .call(
+                "Page.createIsolatedWorld",
+                json!({ "frameId": frame, "worldName": ISOLATED_WORLD, "grantUniveralAccess": false }),
+            )
+            .await?;
+        r.get("executionContextId")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| "no isolated world".to_string())
+    }
+
+    /// A handle to a node in the isolated world. `Ok(None)` when the node no longer exists.
+    async fn resolve_isolated(
+        &mut self,
+        backend_node_id: i64,
+        context: i64,
+    ) -> Result<Option<String>, String> {
+        match self
+            .call(
+                "DOM.resolveNode",
+                json!({
+                    "backendNodeId": backend_node_id,
+                    "executionContextId": context,
+                    "objectGroup": OBJECT_GROUP,
+                }),
+            )
+            .await
+        {
+            Ok(r) => Ok(r
+                .pointer("/object/objectId")
+                .and_then(Value::as_str)
+                .map(str::to_string)),
+            Err(e) if e.contains("No node") || e.contains("not found") => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn call_on(
+        &mut self,
+        object_id: &str,
+        function: &str,
+        argument: Option<&str>,
+    ) -> Result<Value, String> {
+        let mut params = json!({
+            "objectId": object_id,
+            "functionDeclaration": function,
+            "returnByValue": true,
+            "silent": true,
+        });
+        if let Some(arg) = argument {
+            params["arguments"] = json!([{ "objectId": arg }]);
+        }
+        let r = self.call("Runtime.callFunctionOn", params).await?;
+        if r.get("exceptionDetails").is_some() {
+            return Err("could not inspect the element".into());
+        }
+        Ok(r.pointer("/result/value").cloned().unwrap_or(Value::Null))
+    }
+
+    async fn probe_once(
+        &mut self,
+        backend_node_id: i64,
+        context: i64,
+        check: ActionCheck,
+        previous: Option<[f64; 4]>,
+        require_stable: bool,
+    ) -> Result<Probe, String> {
+        if check != ActionCheck::Focus {
+            // Hidden or detached elements refuse this; the state below says why.
+            let _ = self
+                .call(
+                    "DOM.scrollIntoViewIfNeeded",
+                    json!({ "backendNodeId": backend_node_id }),
+                )
+                .await;
+        }
+        let Some(target) = self.resolve_isolated(backend_node_id, context).await? else {
+            return Ok(Probe::NotReady(NotReady::Detached, None));
+        };
+        let raw = self.call_on(&target, ELEMENT_STATE_JS, None).await?;
+        let rect = raw.get("rect").and_then(Value::as_array).and_then(|a| {
+            let v: Vec<f64> = a.iter().filter_map(Value::as_f64).collect();
+            (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]])
+        });
+        let flag = |k: &str| raw.get(k).and_then(Value::as_bool).unwrap_or(false);
+        let state = ElementState {
+            connected: flag("connected"),
+            visible: flag("visible"),
+            enabled: flag("enabled"),
+            editable: flag("editable"),
+            rect,
+        };
+        if let Err(reason) = actionability::state_verdict(check, &state, previous, require_stable) {
+            return Ok(Probe::NotReady(reason, rect));
+        }
+        if check != ActionCheck::Click {
+            return Ok(Probe::Ready(None));
+        }
+        // The point the click will land on, and what the browser would hit there.
+        let quads = self
+            .call(
+                "DOM.getContentQuads",
+                json!({ "backendNodeId": backend_node_id }),
+            )
+            .await
+            .ok()
+            .and_then(|q| q.get("quads").cloned())
+            .and_then(|q| serde_json::from_value::<Vec<Vec<f64>>>(q).ok())
+            .unwrap_or_default();
+        let Some(point) = actionability::click_point(&quads) else {
+            return Ok(Probe::NotReady(NotReady::Hidden, rect));
+        };
+        if !actionability::in_viewport(point, VIEWPORT_WIDTH, VIEWPORT_HEIGHT) {
+            return Ok(Probe::NotReady(NotReady::OffScreen, rect));
+        }
+        let hit = self
+            .call(
+                "DOM.getNodeForLocation",
+                json!({
+                    "x": point.0.floor() as i64,
+                    "y": point.1.floor() as i64,
+                    "includeUserAgentShadowDOM": false,
+                    "ignorePointerEventsNone": false,
+                }),
+            )
+            .await?;
+        let Some(hit_id) = hit.get("backendNodeId").and_then(Value::as_i64) else {
+            return Ok(Probe::NotReady(NotReady::OffScreen, rect));
+        };
+        if hit_id == backend_node_id {
+            return Ok(Probe::Ready(Some(point)));
+        }
+        let Some(hit_obj) = self.resolve_isolated(hit_id, context).await? else {
+            return Ok(Probe::NotReady(NotReady::Moving, rect));
+        };
+        let inside = self.call_on(&hit_obj, HIT_INSIDE_JS, Some(&target)).await?;
+        if inside.get("inside").and_then(Value::as_bool) == Some(true) {
+            return Ok(Probe::Ready(Some(point)));
+        }
+        let text = |k: &str| inside.get(k).and_then(Value::as_str).unwrap_or("");
+        Ok(Probe::NotReady(
+            NotReady::Covered(actionability::describe_element(
+                text("tag"),
+                text("id"),
+                text("cls"),
+                text("role"),
+            )),
+            rect,
+        ))
+    }
+
+    /// Waits until the element is ready for `check`, probing with a backoff for up to
+    /// `wait_ms`. Returns the click point for a click. On timeout the error says why the
+    /// element never became ready (see [`actionability::timeout_message`]).
+    pub async fn wait_actionable(
+        &mut self,
+        backend_node_id: i64,
+        check: ActionCheck,
+        wait_ms: u64,
+        role: &str,
+        name: &str,
+    ) -> Result<Option<(f64, f64)>, String> {
+        let started = Instant::now();
+        let limit = Duration::from_millis(wait_ms);
+        let mut context = self.isolated_context().await?;
+        let mut previous = None;
+        let mut attempt = 0usize;
+        let mut last: NotReady;
+        let outcome = loop {
+            let pause = actionability::backoff(attempt);
+            attempt += 1;
+            if !pause.is_zero() {
+                tokio::time::sleep(pause).await;
+            }
+            let probe = match self
+                .probe_once(backend_node_id, context, check, previous, wait_ms > 0)
+                .await
+            {
+                // A navigation destroys the isolated world. Make a new one and probe again.
+                Err(e) if e.contains("context") => {
+                    context = self.isolated_context().await?;
+                    self.probe_once(backend_node_id, context, check, previous, wait_ms > 0)
+                        .await
+                }
+                other => other,
+            };
+            match probe {
+                Ok(Probe::Ready(point)) => break Ok(point),
+                Ok(Probe::NotReady(reason, rect)) => {
+                    last = reason;
+                    previous = rect;
+                }
+                Err(e) => break Err(e),
+            }
+            if started.elapsed() >= limit {
+                break Err(actionability::timeout_message(
+                    check, role, name, wait_ms, &last,
+                ));
+            }
+        };
+        let _ = self
+            .call(
+                "Runtime.releaseObjectGroup",
+                json!({ "objectGroup": OBJECT_GROUP }),
+            )
+            .await;
+        outcome
+    }
+
+    /// Waits for the element to be clickable, then clicks where it was hit-tested.
+    pub async fn click_node_when_ready(
+        &mut self,
+        backend_node_id: i64,
+        wait_ms: u64,
+        role: &str,
+        name: &str,
+    ) -> Result<(), String> {
+        let point = self
+            .wait_actionable(backend_node_id, ActionCheck::Click, wait_ms, role, name)
+            .await?;
+        let (x, y) = match point {
+            Some(p) => p,
+            None => self.node_center(backend_node_id).await?,
+        };
+        self.click_at(x, y, 0).await
+    }
+
+    /// Waits for the field to accept text, then types into it (the text is never logged).
+    pub async fn type_into_node_when_ready(
+        &mut self,
+        backend_node_id: i64,
+        text: &str,
+        wait_ms: u64,
+        role: &str,
+        name: &str,
+    ) -> Result<(), String> {
+        self.wait_actionable(backend_node_id, ActionCheck::Type, wait_ms, role, name)
+            .await?;
+        self.type_into_node(backend_node_id, text).await
+    }
+
+    /// Waits for the element to be on the page, then focuses it.
+    pub async fn focus_node_when_ready(
+        &mut self,
+        backend_node_id: i64,
+        wait_ms: u64,
+        role: &str,
+        name: &str,
+    ) -> Result<(), String> {
+        self.wait_actionable(backend_node_id, ActionCheck::Focus, wait_ms, role, name)
+            .await?;
+        self.focus_node(backend_node_id).await
+    }
+
     /// A wheel scroll at the viewport centre.
     pub async fn scroll(&mut self, dx: i32, dy: i32) -> Result<(), String> {
         self.call(
@@ -515,6 +891,69 @@ impl ChromiumSession {
         )
         .await
         .map(|_| ())
+    }
+}
+
+/// Reads the DevTools connection for as long as it is open: replies go to the command waiting
+/// for them, events are handled at once. JavaScript dialogs are dismissed so a page cannot
+/// wedge the browser; console, exception and network events go to the problem log. Nothing
+/// read here is logged.
+async fn read_loop(
+    mut stream: SplitStream<WebSocketStream<TcpStream>>,
+    sink: Arc<tokio::sync::Mutex<WsSink>>,
+    shared: Arc<Shared>,
+) {
+    loop {
+        let text = match stream.next().await {
+            Some(Ok(WsMessage::Text(t))) => t,
+            Some(Ok(WsMessage::Close(_)) | Err(_)) | None => break,
+            Some(Ok(_)) => continue,
+        };
+        let Ok(msg) = serde_json::from_str::<Value>(text.as_str()) else {
+            continue;
+        };
+        if let Some(id) = msg.get("id").and_then(Value::as_u64) {
+            let waiting = shared.pending.lock().ok().and_then(|mut p| p.remove(&id));
+            if let Some(tx) = waiting {
+                let reply = match msg.get("error") {
+                    Some(err) => Err(err
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("error")
+                        .to_string()),
+                    None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
+                };
+                let _ = tx.send(reply);
+            }
+            continue;
+        }
+        let Some(method) = msg.get("method").and_then(Value::as_str) else {
+            continue;
+        };
+        let params = msg.get("params").unwrap_or(&Value::Null);
+        match method {
+            "Page.loadEventFired" => shared.loads.send_modify(|n| *n += 1),
+            "Page.javascriptDialogOpening" => {
+                // Dialogs block the page until answered; refuse them (the reply is ignored).
+                let dismiss = json!({
+                    "id": shared.take_id(),
+                    "method": "Page.handleJavaScriptDialog",
+                    "params": { "accept": false },
+                })
+                .to_string();
+                let _ = sink.lock().await.send(WsMessage::text(dismiss)).await;
+            }
+            _ => {
+                if let Ok(mut logs) = shared.logs.lock() {
+                    logs.on_cdp_event(method, params);
+                }
+            }
+        }
+    }
+    shared.closed.store(true, Ordering::SeqCst);
+    // Dropping the senders fails every command still waiting, at once.
+    if let Ok(mut p) = shared.pending.lock() {
+        p.clear();
     }
 }
 

@@ -145,6 +145,26 @@ impl ContainerDriver {
         match self.never {}
     }
 
+    pub async fn browser_act_within(
+        &self,
+        _sandbox_id: SandboxId,
+        _element_ref: crate::cdp::ElementRef,
+        _action: crate::cdp::CdpActionKind,
+        _wait_ms: Option<u32>,
+    ) -> Result<String, DriverError> {
+        match self.never {}
+    }
+
+    pub async fn browser_logs(
+        &self,
+        _sandbox_id: SandboxId,
+        _since: u64,
+        _max: u32,
+        _min_level: crate::browser_logs::BrowserLogLevel,
+    ) -> Result<crate::browser_logs::BrowserLogsOutput, DriverError> {
+        match self.never {}
+    }
+
     pub async fn desktop_input_pointer(
         &self,
         _sandbox_id: SandboxId,
