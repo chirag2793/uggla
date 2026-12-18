@@ -10,10 +10,13 @@ import { prefersReducedMotion } from "../../tokens/themes";
 
 /** The slowest pace, in characters per second, so a short reply never crawls. */
 export const MIN_RATE = 70;
-/** The fastest, so a long reply that arrived at once is caught up with in about a second. */
-export const MAX_RATE = 1400;
+/**
+ * The fastest. A very fast model sends a burst at once; drawn at this pace it still flows for
+ * a second or two instead of snapping into place.
+ */
+export const MAX_RATE = 900;
 /** Redraw at most this often. The reply's HTML is rebuilt each time. */
-export const STEP_MS = 30;
+export const STEP_MS = 16;
 
 /**
  * Characters per second to draw at when `backlog` characters have arrived but are not drawn.
@@ -21,7 +24,7 @@ export const STEP_MS = 30;
  * there is nothing to set: a quick model is followed quickly, a slow one slowly.
  */
 export function drawRate(backlog: number): number {
-  return Math.max(MIN_RATE, Math.min(MAX_RATE, 55 + backlog * 7));
+  return Math.max(MIN_RATE, Math.min(MAX_RATE, 55 + backlog * 4));
 }
 
 /**

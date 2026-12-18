@@ -5,8 +5,8 @@ import { cutPoint, drawRate, MAX_RATE, MIN_RATE, STEP_MS, useSmoothedReply } fro
 describe("drawRate", () => {
   it("never crawls and never jumps, and speeds up with the backlog", () => {
     expect(drawRate(0)).toBe(MIN_RATE);
-    expect(drawRate(5)).toBe(90);
-    expect(drawRate(100)).toBe(755);
+    expect(drawRate(5)).toBe(75);
+    expect(drawRate(100)).toBe(455);
     expect(drawRate(1_000_000)).toBe(MAX_RATE);
     expect(drawRate(40)).toBeGreaterThan(drawRate(10));
   });
