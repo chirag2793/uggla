@@ -8,7 +8,7 @@ import {
   GlassDialogTitle,
 } from "@/components/glassyui/glass-dialog";
 import type { ActivityStep, Artifact } from "../../api/types";
-import { Banner } from "../../components/ui";
+import { AppLink, Banner } from "../../components/ui";
 import { useUgglaApp } from "../../state/sessionStore";
 import { FilePanel } from "../artifacts/FilePanel";
 import { KIND_ICONS, kindOfName } from "../artifacts/fileUtils";
@@ -198,13 +198,13 @@ export function RunResults({
               ) : (
                 <span className="run-results__card run-results__card--static">{card}</span>
               )}
-              <a href={result.kind === "page" ? "/pages" : "/files"}>
+              <AppLink to={result.kind === "page" ? "/pages" : "/files"}>
                 {result.kind === "page" ? (
                   <FormattedMessage id="results.openPages" defaultMessage="Open in Pages" />
                 ) : (
                   <FormattedMessage id="results.openFiles" defaultMessage="Open in Files" />
                 )}
-              </a>
+              </AppLink>
             </li>
           );
         })}

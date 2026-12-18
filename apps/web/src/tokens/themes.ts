@@ -146,6 +146,8 @@ export function watchSystemTheme(onChange: () => void): () => void {
  * and keeps Glassy UI's `[data-lg-theme]` on the same element in step with it.
  * Theme preference is kept in memory / DOM attribute rather than browser storage.
  */
+const fadeTimers = new WeakMap<HTMLElement, number>();
+
 export function applyTheme(theme: ThemeName, target?: HTMLElement): void {
   const root = target ?? (typeof document !== "undefined" ? document.documentElement : undefined);
   if (!root) {
@@ -154,11 +156,17 @@ export function applyTheme(theme: ThemeName, target?: HTMLElement): void {
   const changing =
     root.getAttribute(THEME_ATTRIBUTE) !== null && root.getAttribute(THEME_ATTRIBUTE) !== theme;
   if (changing) {
+    const prev = fadeTimers.get(root);
+    if (prev !== undefined) {
+      window.clearTimeout(prev);
+    }
     // Colours ease across for a moment instead of flipping.
     root.classList.add("theme-fading");
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      fadeTimers.delete(root);
       root.classList.remove("theme-fading");
     }, 350);
+    fadeTimers.set(root, timer);
   }
   root.setAttribute(THEME_ATTRIBUTE, theme);
   root.setAttribute(GLASS_THEME_ATTRIBUTE, glassToneOf(theme));

@@ -191,14 +191,74 @@ export interface SafeMarkdownProps {
   readonly content: string;
   readonly className?: string;
   readonly ariaLabel?: string;
+  readonly streaming?: boolean;
+}
+
+const SafeMarkdownBlock = React.memo(function SafeMarkdownBlock({
+  markdown,
+}: {
+  readonly markdown: string;
+}): React.ReactElement {
+  const sanitizedHtml = React.useMemo(() => sanitizeMarkdownToHtml(markdown), [markdown]);
+  return (
+    <div
+      className="ui-markdown__block"
+      // The HTML is DOMPurify output from sanitizeMarkdownToHtml above, never raw input.
+      // nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml
+      dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
+    />
+  );
+});
+
+/** Splits streaming markdown into immutable settled block strings plus the active trailing block. */
+function splitMarkdownBlocks(markdown: string): readonly string[] | null {
+  const redacted = redactSecrets(markdown);
+  const tokens = marked.lexer(redacted, { gfm: true, breaks: true });
+  if (Object.keys(tokens.links).length > 0 || tokens.length <= 1) {
+    return null;
+  }
+  const blocks: string[] = [];
+  for (const token of tokens) {
+    if (token.type === "space") {
+      const last = blocks.pop();
+      if (last !== undefined) {
+        blocks.push(last + token.raw);
+      }
+      continue;
+    }
+    blocks.push(token.raw);
+  }
+  return blocks.length > 1 ? blocks : null;
 }
 
 export function SafeMarkdown({
   content,
   className,
   ariaLabel,
+  streaming = false,
 }: SafeMarkdownProps): React.ReactElement {
-  const sanitizedHtml = React.useMemo(() => sanitizeMarkdownToHtml(content), [content]);
+  const blocks = React.useMemo(
+    () => (streaming ? splitMarkdownBlocks(content) : null),
+    [content, streaming],
+  );
+  const sanitizedHtml = React.useMemo(
+    () => (blocks === null ? sanitizeMarkdownToHtml(content) : ""),
+    [blocks, content],
+  );
+
+  if (blocks !== null) {
+    return (
+      <div
+        className={className ? `ui-markdown ${className}` : "ui-markdown"}
+        aria-label={ariaLabel}
+      >
+        {blocks.map((block, index) => (
+          // Settled prefixes stay index/content stable so React.memo keeps their DOM nodes intact.
+          <SafeMarkdownBlock key={index} markdown={block} />
+        ))}
+      </div>
+    );
+  }
 
   return (
     <div

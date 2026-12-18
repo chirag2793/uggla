@@ -583,11 +583,17 @@
   overflow-wrap: anywhere;
 }
 
-.ui-markdown > :first-child {
+.ui-markdown__block {
+  display: contents;
+}
+
+.ui-markdown > :first-child,
+.ui-markdown > .ui-markdown__block:first-child > :first-child {
   margin-top: 0;
 }
 
-.ui-markdown > :last-child {
+.ui-markdown > :last-child,
+.ui-markdown > .ui-markdown__block:last-child > :last-child {
   margin-bottom: 0;
 }
 

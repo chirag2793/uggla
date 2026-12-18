@@ -511,9 +511,12 @@ body {
 /* Ctrl/Cmd+K */
 .palette {
   top: 18%;
-  transform: translateX(-50%);
   width: min(calc(100vw - 2rem), 34rem);
   padding: var(--space-2);
+}
+
+.palette:not(.lg-dialog-content) {
+  transform: translateX(-50%);
 }
 
 .palette__input {
@@ -561,7 +564,7 @@ body {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .palette[data-state="open"] {
+  .palette:not(.lg-dialog-content)[data-state="open"] {
     animation: orc-palette-in 240ms var(--ease-out) both;
   }
 }
@@ -809,8 +812,9 @@ body {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* Pages fade in. Opacity only, so fixed children (toasts, sheets) never shift. */
-  .app-content > * {
+  /* Pages fade in on opaque themes. Opacity is skipped in glass themes so nested backdrop-filter
+     panes never lose their blur while entering. */
+  :root:not([data-theme^="glass"]) .app-content > * {
     animation: orc-fade-in 320ms ease both;
   }
 
@@ -932,17 +936,31 @@ body {
     animation: orc-pop-in 600ms var(--ease-spring) both;
   }
 
-  /* Light and dark ease across instead of flipping. */
-  html.theme-fading,
-  html.theme-fading *,
-  html.theme-fading *::before,
-  html.theme-fading *::after {
+  /* Theme colours ease across on the app shell and card surfaces without stomping interactive
+     glass springs or forcing transitions across every descendant node. */
+  html.theme-fading body,
+  html.theme-fading
+    :is(
+      .app-nav,
+      .app-main,
+      .chat-main,
+      .chat-head__title,
+      .chat-head__actions,
+      .composer,
+      .signin,
+      .ui-card,
+      .bot-card,
+      .turn__card,
+      .chat-approval,
+      .computer-card,
+      .lg-glass-surface,
+      .lg-glass-surface::before
+    ) {
     transition:
       background-color 300ms ease,
       color 300ms ease,
       border-color 300ms ease,
-      fill 300ms ease,
-      box-shadow 300ms ease !important;
+      box-shadow 300ms ease;
   }
 }
 

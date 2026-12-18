@@ -177,4 +177,20 @@ describe("theme-boot.js", () => {
     // The CSP allows no inline script, so the file must not be inlined.
     expect(head).not.toMatch(/<script>(?!<\/script>)/);
   });
+
+  it("initializes glassy-ui preference attributes before mount and dark boot-shell fallbacks", () => {
+    window.localStorage.setItem(
+      "glassy-ui-preferences",
+      JSON.stringify({ mode: "tinted", quality: "medium", reduceMotion: true }),
+    );
+    setMedia({ dark: true, more: false });
+    runBoot();
+    const root = document.documentElement;
+    expect(root.getAttribute("data-lg-mode")).toBe("tinted");
+    expect(root.getAttribute("data-lg-quality")).toBe("medium");
+    expect(root.getAttribute("data-lg-reduce-motion")).toBe("1");
+    expect(root.getAttribute("data-lg-reduce-transparency")).toBe("0");
+    expect(INDEX).toContain('html[data-theme="glass-dark"]');
+    expect(INDEX).toContain('html[data-theme="dark"] .boot-shell');
+  });
 });

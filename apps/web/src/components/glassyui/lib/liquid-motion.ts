@@ -435,7 +435,11 @@ export function useLiquidIndicator(
       }
     };
 
+    const indicatorHidden = () =>
+      typeof getComputedStyle === 'function' && getComputedStyle(indicator).display === 'none';
+
     const sync = (snap: boolean) => {
+      if (indicatorHidden()) return;
       const frame = frameOf();
       const target = root.querySelector<HTMLElement>(selected);
 
@@ -532,6 +536,7 @@ export function useLiquidIndicator(
     };
 
     const onPointerDown = (event: PointerEvent) => {
+      if (indicatorHidden()) return;
       if (!event.isPrimary || event.button !== 0 || !(event.target instanceof Element)) return;
 
       const pressed = event.target.closest(item);
@@ -597,19 +602,39 @@ export function useLiquidIndicator(
 
     const observeSizes = () => {
       resizes.disconnect();
+      if (indicatorHidden()) return;
       resizes.observe(root);
       root.querySelectorAll<HTMLElement>(item).forEach((element) => resizes.observe(element));
     };
 
     const mutations = new MutationObserver((records) => {
+      if (indicatorHidden()) return;
       if (records.some((record) => record.type === 'childList')) observeSizes();
 
       sync(false);
     });
 
+    const themeObserver = new MutationObserver(() => {
+      if (indicatorHidden()) {
+        loop.stop();
+        resizes.disconnect();
+      } else {
+        observeSizes();
+        sync(true);
+      }
+    });
+
     root.setAttribute('data-lg-indicator', 'ready');
-    sync(true);
-    observeSizes();
+    if (!indicatorHidden()) {
+      sync(true);
+      observeSizes();
+    }
+    if (typeof document !== 'undefined') {
+      themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-theme'],
+      });
+    }
     mutations.observe(root, {
       attributes: true,
       attributeFilter: ['data-state', 'data-disabled'],
@@ -625,6 +650,7 @@ export function useLiquidIndicator(
     return () => {
       loop.stop();
       plane?.destroy();
+      themeObserver.disconnect();
       mutations.disconnect();
       resizes.disconnect();
       root.removeEventListener('pointerdown', onPointerDown);

@@ -586,10 +586,8 @@ body {
 }
 
 .theme-toggle__menu {
-  position: absolute;
+  position: fixed;
   z-index: var(--z-popover);
-  inset-inline-end: 0;
-  bottom: calc(100% + var(--space-1));
   display: flex;
   flex-direction: column;
   min-width: 12rem;

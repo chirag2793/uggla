@@ -382,12 +382,16 @@ export function BackgroundTasks({
   });
   // Which tasks were already waiting for approval, so each asks for attention once.
   const askingRef = React.useRef<Set<string>>(new Set());
+  const prevTaskKeyRef = React.useRef<string>("");
+  const prevBusyKeyRef = React.useRef<string>("");
 
   React.useEffect(() => {
     setTasks([]);
     setOpen(false);
     setSelectedId(null);
     setError(null);
+    prevTaskKeyRef.current = "";
+    prevBusyKeyRef.current = "";
   }, [sessionId]);
 
   React.useEffect(() => {
@@ -416,9 +420,21 @@ export function BackgroundTasks({
           session: sessionId,
           ids: new Set(next.filter((t) => isTaskActive(t.state)).map((t) => t.run_id)),
         };
-        setTasks(next);
-        onTasks(next.map((t) => t.run_id));
-        onBusyBots?.([...new Set(next.filter((t) => isTaskActive(t.state)).map((t) => t.bot_id))]);
+        setTasks((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+        const ids = next.map((t) => t.run_id);
+        const taskKey = ids.join("\0");
+        if (taskKey !== prevTaskKeyRef.current) {
+          prevTaskKeyRef.current = taskKey;
+          onTasks(ids);
+        }
+        const busyIds = [
+          ...new Set(next.filter((t) => isTaskActive(t.state)).map((t) => t.bot_id)),
+        ];
+        const busyKey = busyIds.join("\0");
+        if (busyKey !== prevBusyKeyRef.current) {
+          prevBusyKeyRef.current = busyKey;
+          onBusyBots?.(busyIds);
+        }
         if (ended) {
           setPulsing(true);
           window.setTimeout(() => {

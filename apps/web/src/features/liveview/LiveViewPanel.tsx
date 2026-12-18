@@ -335,6 +335,42 @@ export function createDefaultLiveViewAdapter({
   };
 }
 
+function LeaseCountdownText({
+  expiresAt,
+  timeZone,
+}: {
+  readonly expiresAt: string;
+  readonly timeZone: string;
+}): React.ReactElement {
+  const intl = useIntl();
+  const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
+  React.useEffect(() => {
+    setNowMs(Date.now());
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => {
+      window.clearInterval(id);
+    };
+  }, [expiresAt]);
+  const expiresAtMs = Date.parse(expiresAt);
+  const remainingSeconds = Number.isFinite(expiresAtMs)
+    ? Math.max(0, Math.ceil((expiresAtMs - nowMs) / 1000))
+    : 0;
+  const formattedExpiry = formatExplicitTimestamp(expiresAt, timeZone);
+  return (
+    <>
+      {intl.formatMessage(
+        {
+          id: "liveview.holdingControlUntil",
+          defaultMessage: "You hold control until {expiresAt} ({remainingSeconds}s remaining)",
+        },
+        { expiresAt: formattedExpiry, remainingSeconds },
+      )}
+    </>
+  );
+}
+
 export function LiveViewPanel({
   sandboxId: initialSandboxId,
   botName,
@@ -365,7 +401,7 @@ export function LiveViewPanel({
   const [leaseExpiredNotice, setLeaseExpiredNotice] = React.useState<boolean>(false);
   const [leaseError, setLeaseError] = React.useState<string | null>(null);
   const [isLeasePending, setIsLeasePending] = React.useState<boolean>(false);
-  const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
+  const [expiredNowMs, setExpiredNowMs] = React.useState<number>(() => Date.now());
 
   const [frameSrc, setFrameSrc] = React.useState<string | null>(null);
   const [screenSource, setScreenSource] = React.useState<ScreenSource | null>(null);
@@ -434,22 +470,31 @@ export function LiveViewPanel({
     }
   }, [initialSandboxId]);
 
-  // Lease expiry timer & countdown tick
+  // Fire once when the lease expires instead of re-rendering the full video/terminal panel every tick.
   React.useEffect(() => {
     if (!lease) {
       return;
     }
-    setNowMs(Date.now());
-    const interval = setInterval(() => {
-      setNowMs(Date.now());
-    }, 500);
+    const deadline = Date.parse(lease.expiresAt);
+    const now = Date.now();
+    setExpiredNowMs(now);
+    if (!Number.isFinite(deadline)) {
+      return;
+    }
+    const remaining = deadline - now;
+    if (remaining <= 0) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setExpiredNowMs(Date.now());
+    }, remaining);
     return () => {
-      clearInterval(interval);
+      window.clearTimeout(timer);
     };
   }, [lease]);
 
   const expiresAtMs = lease ? Date.parse(lease.expiresAt) : Number.NaN;
-  const isUnexpired = lease !== null && Number.isFinite(expiresAtMs) && expiresAtMs > nowMs;
+  const isUnexpired = lease !== null && Number.isFinite(expiresAtMs) && expiresAtMs > expiredNowMs;
   const isHeldByCurrentUser =
     lease !== null && (session?.subject_id ? lease.holderSubject === session.subject_id : true);
   const hasActiveLease = isUnexpired && isHeldByCurrentUser && contestedBy === null;
@@ -847,37 +892,25 @@ export function LiveViewPanel({
     setTerminalCommand("");
   };
 
-  const remainingSeconds =
-    hasActiveLease && Number.isFinite(expiresAtMs)
-      ? Math.max(0, Math.ceil((expiresAtMs - nowMs) / 1000))
-      : 0;
-
   const activeLease = hasActiveLease ? lease : null;
 
-  let bannerMessage: string;
-  if (contestedBy !== null) {
-    bannerMessage = intl.formatMessage(
-      {
-        id: "liveview.controlledByContested",
-        defaultMessage: "Controlled by {holderSubject} (contested)",
-      },
-      { holderSubject: contestedBy },
+  const bannerMessage: React.ReactNode =
+    contestedBy !== null ? (
+      intl.formatMessage(
+        {
+          id: "liveview.controlledByContested",
+          defaultMessage: "Controlled by {holderSubject} (contested)",
+        },
+        { holderSubject: contestedBy },
+      )
+    ) : activeLease !== null ? (
+      <LeaseCountdownText expiresAt={activeLease.expiresAt} timeZone={timeZone} />
+    ) : (
+      intl.formatMessage({
+        id: "liveview.viewOnlyMode",
+        defaultMessage: "View-only mode",
+      })
     );
-  } else if (activeLease !== null) {
-    const formattedExpiry = formatExplicitTimestamp(activeLease.expiresAt, timeZone);
-    bannerMessage = intl.formatMessage(
-      {
-        id: "liveview.holdingControlUntil",
-        defaultMessage: "You hold control until {expiresAt} ({remainingSeconds}s remaining)",
-      },
-      { expiresAt: formattedExpiry, remainingSeconds },
-    );
-  } else {
-    bannerMessage = intl.formatMessage({
-      id: "liveview.viewOnlyMode",
-      defaultMessage: "View-only mode",
-    });
-  }
 
   // In the chat's side panel a sleeping computer is just its status line.
   const idle = embedded && computerState === "asleep";

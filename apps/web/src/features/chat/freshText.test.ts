@@ -1,5 +1,7 @@
+import * as React from "react";
+import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { markArrivals } from "./freshText";
+import { markArrivals, useFreshText } from "./freshText";
 
 function reply(html: string): HTMLElement {
   const root = document.createElement("div");
@@ -46,5 +48,29 @@ describe("markArrivals", () => {
     markArrivals(root, [{ from: 0, at: 0 }], 0);
     markArrivals(root, [], 500);
     expect(root.innerHTML).toBe("<p>abc</p>");
+  });
+});
+
+describe("useFreshText", () => {
+  function StreamingHost({ text, live }: { readonly text: string; readonly live: boolean }) {
+    const ref = useFreshText(live);
+    return React.createElement(
+      "div",
+      { ref, "data-testid": "host" },
+      React.createElement("p", null, text),
+    );
+  }
+
+  it("keeps still-fading arrivals when closing markdown syntax trims rendered text length", () => {
+    const { container, rerender } = render(
+      React.createElement(StreamingHost, { text: "Hello", live: true }),
+    );
+    rerender(React.createElement(StreamingHost, { text: "Hello **world*", live: true }));
+    expect(container.querySelectorAll(".fresh-text").length).toBeGreaterThan(0);
+
+    // Closing "**" reduces rendered textContent by 3 characters ("**world*" -> "world").
+    rerender(React.createElement(StreamingHost, { text: "Hello world", live: true }));
+    expect(container.querySelectorAll(".fresh-text").length).toBeGreaterThan(0);
+    expect(container.textContent).toBe("Hello world");
   });
 });

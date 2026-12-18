@@ -39,7 +39,7 @@ import { BrandMark } from "../../components/BrandMark";
 import { Constellation, useFitSize } from "../../components/Constellation";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
 import { copyText } from "../../components/copyText";
-import { Banner, Button, Tooltip } from "../../components/ui";
+import { AppLink, Banner, Button, Tooltip } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
 import { deliverVoiceTranscript, getPlatformCapabilities } from "../../platform";
 import { useUgglaApp } from "../../state/sessionStore";
@@ -96,11 +96,34 @@ function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
-function getMessageTimestamp(
-  msg: MessageView,
-  capturedTimestamps: ReadonlyMap<string, string>,
+function getMessageTimestamp(msg: MessageView, capturedTimestamps: Map<string, string>): string {
+  if (msg.created_at) {
+    return msg.created_at;
+  }
+  const existing = capturedTimestamps.get(msg.id);
+  if (existing !== undefined) {
+    return existing;
+  }
+  const created = new Date().toISOString();
+  capturedTimestamps.set(msg.id, created);
+  return created;
+}
+
+function getRunTimestamp(
+  runId: string,
+  storedCreatedAt: string | undefined,
+  runTimestamps: Map<string, string>,
 ): string {
-  return msg.created_at ?? capturedTimestamps.get(msg.id) ?? new Date().toISOString();
+  if (storedCreatedAt) {
+    return storedCreatedAt;
+  }
+  const existing = runTimestamps.get(runId);
+  if (existing !== undefined) {
+    return existing;
+  }
+  const created = new Date().toISOString();
+  runTimestamps.set(runId, created);
+  return created;
 }
 
 function isRunActive(state: RunStreamState["state"]): boolean {
@@ -573,7 +596,7 @@ const TimelineRunRow = React.memo(function TimelineRunRow({
           ) : null}
           {run.reply.length > 0 ? (
             <div ref={replyRef} className={`turn__body${writing ? " turn__body--streaming" : ""}`}>
-              <SafeMarkdown content={reply} />
+              <SafeMarkdown content={reply} streaming={writing} />
             </div>
           ) : !active && run.state === "failed" && run.error === null ? (
             <p className="turn__empty">
@@ -628,7 +651,7 @@ function ChatScreen({
   readonly registerAnswer: (answer: ((text: string) => void) | null) => void;
 }): React.ReactElement {
   const intl = useIntl();
-  const { api, ws, wsState: appWsState, timeZone, hasRole } = useUgglaApp();
+  const { api, ws, wsState, timeZone, hasRole } = useUgglaApp();
   const {
     selectedBot,
     selectedSession,
@@ -660,11 +683,6 @@ function ChatScreen({
     },
     [selectSession, sessions],
   );
-
-  const [wsState, setWsState] = React.useState(appWsState);
-  React.useEffect(() => {
-    setWsState(appWsState);
-  }, [appWsState]);
 
   const [showComputer, setShowComputer] = React.useState(false);
   const [messages, setMessages] = React.useState<MessageView[]>([]);
@@ -701,11 +719,7 @@ function ChatScreen({
 
   // Connect WS & subscribe to incoming frames
   React.useEffect(() => {
-    const unsubState = ws.onStateChange((next) => {
-      setWsState(next);
-    });
     ws.connect();
-    setWsState(ws.connectionState);
     const unsubFrame = ws.onFrame((frame) => {
       if ("delta" in frame || "tool_call" in frame || "run_state" in frame) {
         const runId =
@@ -721,7 +735,6 @@ function ChatScreen({
       setEventState((prev) => reduceAgentEvent(prev, frame));
     });
     return () => {
-      unsubState();
       unsubFrame();
     };
   }, [ws]);
@@ -968,10 +981,11 @@ function ChatScreen({
 
     const turns: { turn: RunTurn; timestamp: string }[] = live.map((run) => ({
       turn: liveTurn(run, selectToolCalls(eventState, selectedSessionId ?? "", run.runId)),
-      timestamp:
-        storedById.get(run.runId)?.created_at ??
-        runTimestampsRef.current.get(run.runId) ??
-        new Date().toISOString(),
+      timestamp: getRunTimestamp(
+        run.runId,
+        storedById.get(run.runId)?.created_at,
+        runTimestampsRef.current,
+      ),
     }));
     // Steps of replies the live stream no longer holds, for instance after a restart.
     for (const run of stored) {
@@ -990,16 +1004,41 @@ function ChatScreen({
       }
     }
 
-    // A stored reply that is also shown as part of a run would show twice.
-    const shown = new Set(turns.map((t) => t.turn.reply).filter((text) => text.length > 0));
-    for (const run of live) {
-      if (run.text.length > 0) {
-        shown.add(run.text);
+    // Match each rendered run turn 1-to-1 to at most one assistant message with identical reply
+    // text (preferring the closest timestamp), so duplicate stored copies are hidden without
+    // collapsing distinct replies that happen to have identical text.
+    const matchedAssistantIds = new Set<string>();
+    for (const { turn, timestamp } of turns) {
+      if (turn.reply.length === 0) {
+        continue;
+      }
+      const runMs = Date.parse(timestamp);
+      let bestId: string | null = null;
+      let bestDiff = Number.POSITIVE_INFINITY;
+      for (const message of messages) {
+        if (
+          message.role !== "assistant" ||
+          matchedAssistantIds.has(message.id) ||
+          message.content !== turn.reply
+        ) {
+          continue;
+        }
+        const msgMs = Date.parse(getMessageTimestamp(message, capturedTimestampsRef.current));
+        const diff = Number.isFinite(msgMs) && Number.isFinite(runMs) ? Math.abs(msgMs - runMs) : 0;
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestId = message.id;
+        }
+      }
+      if (bestId !== null) {
+        matchedAssistantIds.add(bestId);
       }
     }
     const items: TimelineItem[] = messages
       // Tool results are shown inside the run that produced them.
-      .filter((m) => m.role !== "tool" && (m.role !== "assistant" || !shown.has(m.content)))
+      .filter(
+        (m) => m.role !== "tool" && (m.role !== "assistant" || !matchedAssistantIds.has(m.id)),
+      )
       .map((message): TimelineItem => {
         const timestamp = getMessageTimestamp(message, capturedTimestampsRef.current);
         // The same object for the same message, so its memoised row is not redrawn by every
@@ -1806,13 +1845,13 @@ function ChatScreen({
             />
           </React.Suspense>
           {selectedBot ? (
-            <a className="chat-computer__settings" href="/settings?section=computers">
+            <AppLink className="chat-computer__settings" to="/settings?section=computers">
               <Settings2 size={14} aria-hidden="true" />
               <FormattedMessage
                 id="chat.computerSettings"
                 defaultMessage="Browser and site access settings"
               />
-            </a>
+            </AppLink>
           ) : null}
         </aside>
       ) : null}

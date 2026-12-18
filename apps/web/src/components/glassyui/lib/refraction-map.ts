@@ -349,7 +349,7 @@ export type LensMapBuildResult = {
 
 const MAX_LENS_MAP_PIXELS = 420000;
 
-export const MAX_LENS_SURFACE_AREA = 720000;
+export const MAX_LENS_SURFACE_AREA = 4_000_000;
 
 // The rim reads the backdrop from no further than this share of its width, and
 // the point it reads from advances by at least a quarter of every pixel across

@@ -73,6 +73,10 @@ export function useWorkspace(): Workspace {
   return value;
 }
 
+function jsonEquals<T>(a: T, b: T): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 function messageOf(err: unknown, fallback: string): string {
   return err instanceof Error ? err.message : fallback;
 }
@@ -208,9 +212,11 @@ export function WorkspaceProvider({
         if (cancelled) {
           return;
         }
-        setBots(nextBots);
-        setSessions(perBot.flatMap((s) => (Array.isArray(s) ? s : [])));
-        setGroups(Array.isArray(foundGroups) ? foundGroups : []);
+        const nextSessions = perBot.flatMap((s) => (Array.isArray(s) ? s : []));
+        const nextGroups = Array.isArray(foundGroups) ? foundGroups : [];
+        setBots((prev) => (jsonEquals(prev, nextBots) ? prev : nextBots));
+        setSessions((prev) => (jsonEquals(prev, nextSessions) ? prev : nextSessions));
+        setGroups((prev) => (jsonEquals(prev, nextGroups) ? prev : nextGroups));
       } catch {
         // Keep what is shown; the next tick tries again.
       }
@@ -229,192 +235,218 @@ export function WorkspaceProvider({
   const selectedSession = sessions.find((s) => s.id === sessionId) ?? null;
   const openGroup = groups.find((g) => g.session_id === sessionId) ?? null;
 
-  const audit = (id: string, defaultMessage: string, values: Record<string, string>): void => {
-    setAudit(intl.formatMessage({ id, defaultMessage }, values));
-  };
+  const audit = React.useCallback(
+    (id: string, defaultMessage: string, values: Record<string, string>): void => {
+      setAudit(intl.formatMessage({ id, defaultMessage }, values));
+    },
+    [intl],
+  );
 
-  const value: Workspace = {
-    bots,
-    models,
-    modelOf: (bot) => getBotModel(bot, models.default_model ?? ""),
-    sessions,
-    groups,
-    openGroup,
-    makeGroup: async (name, memberIds) => {
-      setError(null);
-      try {
-        const created = await api.createGroup({ name, members: memberIds });
-        setGroups((prev) => [created, ...prev]);
-        const chat = (await api.listBotSessions(created.lead)).find(
-          (s) => s.id === created.session_id,
-        );
-        if (chat) {
-          setSessions((prev) => [chat, ...prev.filter((s) => s.id !== chat.id)]);
+  const value: Workspace = React.useMemo(
+    () => ({
+      bots,
+      models,
+      modelOf: (bot) => getBotModel(bot, models.default_model ?? ""),
+      sessions,
+      groups,
+      openGroup,
+      makeGroup: async (name, memberIds) => {
+        setError(null);
+        try {
+          const created = await api.createGroup({ name, members: memberIds });
+          setGroups((prev) => [created, ...prev]);
+          const chat = (await api.listBotSessions(created.lead)).find(
+            (s) => s.id === created.session_id,
+          );
+          if (chat) {
+            setSessions((prev) => [chat, ...prev.filter((s) => s.id !== chat.id)]);
+          }
+          setBotId(created.lead);
+          setSessionId(created.session_id);
+          return true;
+        } catch (err: unknown) {
+          setError(messageOf(err, "Failed to create group"));
+          return false;
         }
-        setBotId(created.lead);
-        setSessionId(created.session_id);
-        return true;
-      } catch (err: unknown) {
-        setError(messageOf(err, "Failed to create group"));
-        return false;
-      }
-    },
-    removeGroup: async (group) => {
-      setError(null);
-      try {
-        await api.deleteGroup(group.id);
-        setGroups((prev) => prev.filter((g) => g.id !== group.id));
-      } catch (err: unknown) {
-        setError(messageOf(err, "Failed to delete group"));
-      }
-    },
-    selectedBot,
-    selectedSession,
-    loading,
-    errorMessage,
-    auditFeedback,
-    dialog,
-    setDialog,
-    template,
-    startFromTemplate: (next) => {
-      setTemplate(next);
-      setDialog("create");
-    },
-    setError,
-    selectBot: (id) => {
-      setBotId(id);
-      setSessionId(sessions.find((s) => s.bot_id === id)?.id ?? null);
-    },
-    selectSession: (next) => {
-      setBotId(next.bot_id);
-      setSessionId(next.id);
-    },
-    adoptSession: (next) => {
-      setSessions((prev) => [next, ...prev.filter((s) => s.id !== next.id)]);
-      setBotId(next.bot_id);
-      setSessionId(next.id);
-    },
-    startNewChat: () => {
-      setSessionId(null);
-    },
-    createSession: async (title) => {
-      if (!botId) {
-        return null;
-      }
-      setError(null);
-      try {
-        const created = await api.createBotSession(botId, title ? { title } : {});
-        setSessions((prev) => [created, ...prev]);
-        setSessionId(created.id);
-        return created;
-      } catch (err: unknown) {
-        setError(messageOf(err, "Failed to create session"));
-        return null;
-      }
-    },
-    createBot: async (name, model, prompt, look) => {
-      setError(null);
-      try {
-        const created = await api.createBot({
-          name,
-          model: model || null,
-          config: { avatar: look, ...(prompt ? { system_prompt: prompt } : {}) },
-        });
-        setBots((prev) => [...prev, created]);
-        setBotId(created.id);
+      },
+      removeGroup: async (group) => {
+        setError(null);
+        try {
+          await api.deleteGroup(group.id);
+          setGroups((prev) => prev.filter((g) => g.id !== group.id));
+        } catch (err: unknown) {
+          setError(messageOf(err, "Failed to delete group"));
+        }
+      },
+      selectedBot,
+      selectedSession,
+      loading,
+      errorMessage,
+      auditFeedback,
+      dialog,
+      setDialog,
+      template,
+      startFromTemplate: (next) => {
+        setTemplate(next);
+        setDialog("create");
+      },
+      setError,
+      selectBot: (id) => {
+        setBotId(id);
+        setSessionId(sessions.find((s) => s.bot_id === id)?.id ?? null);
+      },
+      selectSession: (next) => {
+        setBotId(next.bot_id);
+        setSessionId(next.id);
+      },
+      adoptSession: (next) => {
+        setSessions((prev) => [next, ...prev.filter((s) => s.id !== next.id)]);
+        setBotId(next.bot_id);
+        setSessionId(next.id);
+      },
+      startNewChat: () => {
         setSessionId(null);
-        setDialog(null);
-        audit("bots.createdAudit", "Created bot {name} at {timestamp}.", {
-          name: created.name,
-          timestamp: formatExplicitTimestamp(created.created_at, timeZone),
-        });
-      } catch (err: unknown) {
-        setError(messageOf(err, "Failed to create bot"));
-      }
-    },
-    updateBot: async (name, model, prompt, look) => {
-      if (!selectedBot) {
-        return;
-      }
-      setError(null);
-      const config: Record<string, unknown> = { ...selectedBot.config, avatar: look };
-      if (model) {
-        config["model"] = model;
-      }
-      if (prompt) {
-        config["system_prompt"] = prompt;
-      } else {
-        delete config["system_prompt"];
-      }
-      try {
-        const updated = await api.updateBot(selectedBot.id, {
-          name,
-          state: selectedBot.state,
-          config,
-        });
-        setBots((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
-        setDialog(null);
-        // Say plainly that the change stuck, and which model the next reply uses.
-        pushNotification({
-          title: intl.formatMessage({ id: "bots.savedTitle", defaultMessage: "Saved" }),
-          detail: intl.formatMessage(
-            {
-              id: "bots.savedModel",
-              defaultMessage: "{name} will use {model} from its next reply.",
-            },
-            { name: updated.name, model: getBotModel(updated, models.default_model ?? "") },
-          ),
-          severity: "info",
-        });
-        audit("bots.updatedAudit", "Updated bot {name} at {timestamp}.", {
-          name: updated.name,
-          timestamp: formatExplicitTimestamp(updated.updated_at, timeZone),
-        });
-      } catch (err: unknown) {
-        setError(messageOf(err, "Failed to update bot"));
-      }
-    },
-    removeSession: async (target) => {
-      setError(null);
-      try {
-        await api.deleteSession(target.id);
-      } catch (err: unknown) {
-        setError(messageOf(err, "Failed to delete chat"));
-        return false;
-      }
-      setSessions((prev) => prev.filter((s) => s.id !== target.id));
-      if (sessionId === target.id) {
-        setSessionId(
-          sessions.find((s) => s.bot_id === target.bot_id && s.id !== target.id)?.id ?? null,
-        );
-      }
-      return true;
-    },
-    deleteBot: async () => {
-      if (!selectedBot) {
-        return;
-      }
-      const target = selectedBot;
-      setError(null);
-      try {
-        await api.deleteBot(target.id);
-        const remaining = bots.filter((b) => b.id !== target.id);
-        const nextId = remaining[0]?.id ?? null;
-        setBots(remaining);
-        setSessions((prev) => prev.filter((s) => s.bot_id !== target.id));
-        setBotId(nextId);
-        setSessionId(sessions.find((s) => s.bot_id === nextId)?.id ?? null);
-        setDialog(null);
-        audit("bots.deletedAudit", "Deleted/archived bot {name} ({id}) at {timestamp}.", {
-          name: target.name,
-          id: target.id,
-          timestamp: formatExplicitTimestamp(new Date(), timeZone),
-        });
-      } catch (err: unknown) {
-        setError(messageOf(err, "Failed to delete bot"));
-      }
-    },
-  };
+      },
+      createSession: async (title) => {
+        if (!botId) {
+          return null;
+        }
+        setError(null);
+        try {
+          const created = await api.createBotSession(botId, title ? { title } : {});
+          setSessions((prev) => [created, ...prev]);
+          setSessionId(created.id);
+          return created;
+        } catch (err: unknown) {
+          setError(messageOf(err, "Failed to create session"));
+          return null;
+        }
+      },
+      createBot: async (name, model, prompt, look) => {
+        setError(null);
+        try {
+          const created = await api.createBot({
+            name,
+            model: model || null,
+            config: { avatar: look, ...(prompt ? { system_prompt: prompt } : {}) },
+          });
+          setBots((prev) => [...prev, created]);
+          setBotId(created.id);
+          setSessionId(null);
+          setDialog(null);
+          audit("bots.createdAudit", "Created bot {name} at {timestamp}.", {
+            name: created.name,
+            timestamp: formatExplicitTimestamp(created.created_at, timeZone),
+          });
+        } catch (err: unknown) {
+          setError(messageOf(err, "Failed to create bot"));
+        }
+      },
+      updateBot: async (name, model, prompt, look) => {
+        if (!selectedBot) {
+          return;
+        }
+        setError(null);
+        const config: Record<string, unknown> = { ...selectedBot.config, avatar: look };
+        if (model) {
+          config["model"] = model;
+        }
+        if (prompt) {
+          config["system_prompt"] = prompt;
+        } else {
+          delete config["system_prompt"];
+        }
+        try {
+          const updated = await api.updateBot(selectedBot.id, {
+            name,
+            state: selectedBot.state,
+            config,
+          });
+          setBots((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
+          setDialog(null);
+          // Say plainly that the change stuck, and which model the next reply uses.
+          pushNotification({
+            title: intl.formatMessage({ id: "bots.savedTitle", defaultMessage: "Saved" }),
+            detail: intl.formatMessage(
+              {
+                id: "bots.savedModel",
+                defaultMessage: "{name} will use {model} from its next reply.",
+              },
+              { name: updated.name, model: getBotModel(updated, models.default_model ?? "") },
+            ),
+            severity: "info",
+          });
+          audit("bots.updatedAudit", "Updated bot {name} at {timestamp}.", {
+            name: updated.name,
+            timestamp: formatExplicitTimestamp(updated.updated_at, timeZone),
+          });
+        } catch (err: unknown) {
+          setError(messageOf(err, "Failed to update bot"));
+        }
+      },
+      removeSession: async (target) => {
+        setError(null);
+        try {
+          await api.deleteSession(target.id);
+        } catch (err: unknown) {
+          setError(messageOf(err, "Failed to delete chat"));
+          return false;
+        }
+        setSessions((prev) => prev.filter((s) => s.id !== target.id));
+        if (sessionId === target.id) {
+          setSessionId(
+            sessions.find((s) => s.bot_id === target.bot_id && s.id !== target.id)?.id ?? null,
+          );
+        }
+        return true;
+      },
+      deleteBot: async () => {
+        if (!selectedBot) {
+          return;
+        }
+        const target = selectedBot;
+        setError(null);
+        try {
+          await api.deleteBot(target.id);
+          const remaining = bots.filter((b) => b.id !== target.id);
+          const nextId = remaining[0]?.id ?? null;
+          setBots(remaining);
+          setSessions((prev) => prev.filter((s) => s.bot_id !== target.id));
+          setBotId(nextId);
+          setSessionId(sessions.find((s) => s.bot_id === nextId)?.id ?? null);
+          setDialog(null);
+          audit("bots.deletedAudit", "Deleted/archived bot {name} ({id}) at {timestamp}.", {
+            name: target.name,
+            id: target.id,
+            timestamp: formatExplicitTimestamp(new Date(), timeZone),
+          });
+        } catch (err: unknown) {
+          setError(messageOf(err, "Failed to delete bot"));
+        }
+      },
+    }),
+    [
+      api,
+      audit,
+      auditFeedback,
+      botId,
+      bots,
+      dialog,
+      errorMessage,
+      groups,
+      intl,
+      loading,
+      models,
+      openGroup,
+      pushNotification,
+      selectedBot,
+      selectedSession,
+      sessionId,
+      sessions,
+      template,
+      timeZone,
+    ],
+  );
 
   return (
     <WorkspaceContext.Provider value={value}>

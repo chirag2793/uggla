@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useRouter } from "@tanstack/react-router";
 import { AlertTriangle, Hand, Info, Lock, ShieldAlert } from "lucide-react";
 import { IntlContext, createIntl, createIntlCache, type IntlShape } from "react-intl";
 import "@fontsource-variable/inter";
@@ -686,20 +687,45 @@ export function TabsList({ className, children, ...props }: TabsListProps): Reac
     if (!list) {
       return;
     }
+    let lastX = "";
+    let lastW = "";
+    const isGlassTheme = (): boolean =>
+      typeof document !== "undefined" &&
+      (document.documentElement.getAttribute("data-theme")?.startsWith("glass") ?? false);
+
     const place = (): void => {
+      if (isGlassTheme()) {
+        return;
+      }
       const active = list.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
       if (active) {
-        list.style.setProperty("--tab-x", `${String(active.offsetLeft)}px`);
-        list.style.setProperty("--tab-w", `${String(active.offsetWidth)}px`);
+        const nextX = `${String(active.offsetLeft)}px`;
+        const nextW = `${String(active.offsetWidth)}px`;
+        if (nextX !== lastX) {
+          lastX = nextX;
+          list.style.setProperty("--tab-x", nextX);
+        }
+        if (nextW !== lastW) {
+          lastW = nextW;
+          list.style.setProperty("--tab-w", nextW);
+        }
       }
     };
     place();
     const changes = new MutationObserver(place);
     changes.observe(list, { attributes: true, subtree: true, attributeFilter: ["data-state"] });
+    const themeChanges = new MutationObserver(place);
+    if (typeof document !== "undefined") {
+      themeChanges.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme"],
+      });
+    }
     const resize = typeof ResizeObserver === "function" ? new ResizeObserver(place) : null;
     resize?.observe(list);
     return () => {
       changes.disconnect();
+      themeChanges.disconnect();
       resize?.disconnect();
     };
   }, []);
@@ -915,7 +941,67 @@ export function Select({
 /* Tooltip                                                                    */
 /* -------------------------------------------------------------------------- */
 
-export const TooltipProvider = GlassTooltipProvider;
+const HasTooltipProviderContext = React.createContext(false);
+
+export function TooltipProvider(
+  props: React.ComponentProps<typeof GlassTooltipProvider>,
+): React.ReactElement {
+  return (
+    <HasTooltipProviderContext.Provider value={true}>
+      <GlassTooltipProvider {...props} />
+    </HasTooltipProviderContext.Provider>
+  );
+}
+
+interface NavigableRouter {
+  navigate: (opts: {
+    to: string;
+    search?: Record<string, string>;
+    replace?: boolean;
+  }) => Promise<void> | void;
+}
+
+export interface AppLinkProps extends Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>, "href"> {
+  readonly to: string;
+}
+
+/** Internal navigation link using TanStack Router when mounted, falling back to anchor tags in tests. */
+export const AppLink = React.forwardRef<HTMLAnchorElement, AppLinkProps>(function AppLink(
+  { to, onClick, target, children, ...rest },
+  ref,
+) {
+  const router = useRouter({ warn: false }) as unknown as NavigableRouter | undefined;
+
+  return (
+    <a
+      ref={ref}
+      href={to}
+      target={target}
+      onClick={(event) => {
+        onClick?.(event);
+        if (
+          event.defaultPrevented ||
+          event.button !== 0 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.shiftKey ||
+          event.altKey ||
+          target === "_blank" ||
+          typeof router?.navigate !== "function"
+        ) {
+          return;
+        }
+        event.preventDefault();
+        const url = new URL(to, "https://uggla.local");
+        const search = url.search ? Object.fromEntries(url.searchParams.entries()) : undefined;
+        void router.navigate(search ? { to: url.pathname, search } : { to: url.pathname });
+      }}
+      {...rest}
+    >
+      {children}
+    </a>
+  );
+});
 
 export interface TooltipProps {
   readonly content: React.ReactNode;
@@ -930,17 +1016,17 @@ export function Tooltip({
   side = "top",
   delayDuration = 300,
 }: TooltipProps): React.ReactElement {
-  // Its own provider, so a button can carry a tooltip wherever it is used.
-  return (
-    <GlassTooltipProvider>
-      <GlassTooltip delayDuration={delayDuration}>
-        <GlassTooltipTrigger asChild>{children}</GlassTooltipTrigger>
-        <GlassTooltipContent side={side} sideOffset={6} className="ui-tooltip-content">
-          {content}
-        </GlassTooltipContent>
-      </GlassTooltip>
-    </GlassTooltipProvider>
+  const hasProvider = React.useContext(HasTooltipProviderContext);
+  const tip = (
+    <GlassTooltip delayDuration={delayDuration}>
+      <GlassTooltipTrigger asChild>{children}</GlassTooltipTrigger>
+      <GlassTooltipContent side={side} sideOffset={6} className="ui-tooltip-content">
+        {content}
+      </GlassTooltipContent>
+    </GlassTooltip>
   );
+  // Reuse the app's single provider when mounted; fall back for standalone tests.
+  return hasProvider ? tip : <GlassTooltipProvider>{tip}</GlassTooltipProvider>;
 }
 
 /** A placeholder shaped like what is loading. Decorative: the page also says "Loading". */

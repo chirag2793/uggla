@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useRouter } from "@tanstack/react-router";
 import type { SurfaceName } from "../../api/types";
 import { Cpu, Laptop, ShieldCheck, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
@@ -72,14 +73,51 @@ const SECTIONS: readonly { readonly id: SettingsSection; readonly icon: LucideIc
   { id: "surfaces", icon: ShieldCheck },
 ];
 
+function readSectionFromUrl(): SettingsSection {
+  if (typeof window === "undefined") {
+    return "general";
+  }
+  const wanted = new URLSearchParams(window.location.search).get("section");
+  return SECTIONS.find((s) => s.id === wanted)?.id ?? "general";
+}
+
+interface SettingsRouterLike {
+  subscribe?: (eventType: "onResolved", fn: () => void) => () => void;
+  navigate?: (opts: {
+    to: string;
+    search?: Record<string, string>;
+    replace?: boolean;
+  }) => Promise<void> | void;
+}
+
 export function SettingsView(): React.ReactElement {
   const intl = useIntl();
+  const router = useRouter({ warn: false }) as unknown as SettingsRouterLike | undefined;
   const [notifyJobs, setNotifyJobs] = React.useState(jobNotificationsEnabled);
-  const [section, setSection] = React.useState<SettingsSection>(() => {
-    // A link such as /settings?section=models opens that part directly.
-    const wanted = new URLSearchParams(window.location.search).get("section");
-    return SECTIONS.find((s) => s.id === wanted)?.id ?? "general";
-  });
+  const [section, setSection] = React.useState<SettingsSection>(readSectionFromUrl);
+
+  React.useEffect(() => {
+    const syncFromUrl = (): void => {
+      setSection(readSectionFromUrl());
+    };
+    window.addEventListener("popstate", syncFromUrl);
+    const unsub = router?.subscribe?.("onResolved", syncFromUrl);
+    return () => {
+      window.removeEventListener("popstate", syncFromUrl);
+      unsub?.();
+    };
+  }, [router]);
+
+  const selectSection = (next: SettingsSection): void => {
+    setSection(next);
+    if (typeof router?.navigate === "function") {
+      void router.navigate({
+        to: "/settings",
+        search: next === "general" ? {} : { section: next },
+        replace: true,
+      });
+    }
+  };
   const [modelsEpoch, setModelsEpoch] = React.useState(0);
   const {
     session,
@@ -292,7 +330,7 @@ export function SettingsView(): React.ReactElement {
             className="settings__nav-item"
             aria-current={section === id ? "page" : undefined}
             onClick={() => {
-              setSection(id);
+              selectSection(id);
             }}
           >
             <Icon size={16} aria-hidden="true" />

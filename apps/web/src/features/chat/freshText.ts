@@ -78,14 +78,21 @@ export function useFreshText(live: boolean): React.RefObject<HTMLDivElement | nu
     const now = performance.now();
     const length = root.textContent.length;
     let next = arrivals.current.filter((a) => now - a.at < FADE_MS);
-    if (length < seen.current) {
-      // Markdown that has just closed can draw as fewer characters; start over.
+    if (length === 0 || (seen.current - length > 32 && length < seen.current * 0.5)) {
+      // Reply cleared or replaced with much shorter content.
       next = [];
+    } else if (length < seen.current) {
+      // Closing markdown markers (e.g. **bold** or `code`) trims a few rendered characters;
+      // clamp remaining fade spans instead of discarding active arrivals.
+      next = next.filter((a) => a.from < length);
     } else if (live && length > seen.current) {
       next = [...next, { from: seen.current, at: now }];
     }
     seen.current = length;
     arrivals.current = next;
+    if (next.length === 0 && root.querySelector(".fresh-text") === null) {
+      return;
+    }
     markArrivals(root, next, now);
   });
   return ref;

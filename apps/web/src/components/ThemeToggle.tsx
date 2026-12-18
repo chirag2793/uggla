@@ -1,8 +1,9 @@
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { ChevronUp, Moon, Sun } from "lucide-react";
 import { useIntl } from "react-intl";
 import { useUgglaApp } from "../state/sessionStore";
-import { Tooltip, TooltipProvider } from "./ui";
+import { Tooltip } from "./ui";
 import {
   flippedTheme,
   GLASS_SYSTEM_THEME,
@@ -62,12 +63,47 @@ export function ThemeToggle({ theme, choice, onChoice }: ThemeToggleProps): Reac
     }
   }, []);
 
+  const [menuStyle, setMenuStyle] = React.useState<React.CSSProperties>({});
+
+  React.useLayoutEffect(() => {
+    if (!open) {
+      return;
+    }
+    const position = (): void => {
+      const btn = menuButtonRef.current;
+      if (!btn) {
+        return;
+      }
+      const rect = btn.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const openAbove = rect.top > 240 || vh - rect.bottom < 220;
+      const next: React.CSSProperties = openAbove
+        ? { bottom: Math.max(8, vh - rect.top + 4) }
+        : { top: Math.min(vh - 16, rect.bottom + 4) };
+      if (rect.right >= 200) {
+        next.right = Math.max(8, vw - rect.right);
+      } else {
+        next.left = Math.max(8, rect.left);
+      }
+      setMenuStyle(next);
+    };
+    position();
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    return () => {
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
+    };
+  }, [open]);
+
   React.useEffect(() => {
     if (!open) {
       return;
     }
     const onPointer = (event: PointerEvent): void => {
-      if (!rootRef.current?.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (!rootRef.current?.contains(target) && !menuRef.current?.contains(target)) {
         setOpen(false);
       }
     };
@@ -141,79 +177,82 @@ export function ThemeToggle({ theme, choice, onChoice }: ThemeToggleProps): Reac
     }
   };
 
+  const menuNode = open ? (
+    <div
+      ref={menuRef}
+      id={menuId}
+      className="theme-toggle__menu"
+      style={menuStyle}
+      role="menu"
+      tabIndex={-1}
+      aria-label={menuLabel}
+      onKeyDown={onMenuKeyDown}
+    >
+      {MENU_CHOICES.map((item) => (
+        <button
+          key={item}
+          type="button"
+          role="menuitemradio"
+          className="theme-toggle__item"
+          aria-checked={choice === item}
+          onClick={() => {
+            onChoice(item);
+            closeMenu(true);
+          }}
+        >
+          {labelOf(item)}
+        </button>
+      ))}
+    </div>
+  ) : null;
+
   return (
-    <TooltipProvider>
-      <div ref={rootRef} className="theme-toggle">
-        <Tooltip content={flipLabel}>
-          <button
-            type="button"
-            className="icon-button theme-toggle__flip"
-            data-testid="theme-toggle"
-            aria-label={flipLabel}
-            aria-disabled={next === null ? true : undefined}
-            onClick={() => {
-              if (next !== null) {
-                onChoice(next);
-              }
-            }}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              setOpen(true);
-            }}
-          >
-            {darkNow ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
-          </button>
-        </Tooltip>
-        <Tooltip content={menuLabel}>
-          <button
-            ref={menuButtonRef}
-            type="button"
-            className="icon-button theme-toggle__more"
-            data-testid="theme-menu"
-            aria-label={menuLabel}
-            aria-haspopup="menu"
-            aria-expanded={open}
-            aria-controls={menuId}
-            onClick={() => {
-              setOpen((prev) => !prev);
-            }}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              setOpen(true);
-            }}
-          >
-            <ChevronUp size={14} aria-hidden="true" />
-          </button>
-        </Tooltip>
-        {open ? (
-          <div
-            ref={menuRef}
-            id={menuId}
-            className="theme-toggle__menu"
-            role="menu"
-            tabIndex={-1}
-            aria-label={menuLabel}
-            onKeyDown={onMenuKeyDown}
-          >
-            {MENU_CHOICES.map((item) => (
-              <button
-                key={item}
-                type="button"
-                role="menuitemradio"
-                className="theme-toggle__item"
-                aria-checked={choice === item}
-                onClick={() => {
-                  onChoice(item);
-                  closeMenu(true);
-                }}
-              >
-                {labelOf(item)}
-              </button>
-            ))}
-          </div>
-        ) : null}
-      </div>
-    </TooltipProvider>
+    <div ref={rootRef} className="theme-toggle">
+      <Tooltip content={flipLabel}>
+        <button
+          type="button"
+          className="icon-button theme-toggle__flip"
+          data-testid="theme-toggle"
+          aria-label={flipLabel}
+          aria-disabled={next === null ? true : undefined}
+          onClick={() => {
+            if (next !== null) {
+              onChoice(next);
+            }
+          }}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            setOpen(true);
+          }}
+        >
+          {darkNow ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
+        </button>
+      </Tooltip>
+      <Tooltip content={menuLabel}>
+        <button
+          ref={menuButtonRef}
+          type="button"
+          className="icon-button theme-toggle__more"
+          data-testid="theme-menu"
+          aria-label={menuLabel}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-controls={menuId}
+          onClick={() => {
+            setOpen((prev) => !prev);
+          }}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            setOpen(true);
+          }}
+        >
+          <ChevronUp size={14} aria-hidden="true" />
+        </button>
+      </Tooltip>
+      {menuNode && typeof document !== "undefined"
+        ? createPortal(menuNode, document.body)
+        : menuNode}
+    </div>
   );
 }
 

@@ -137,10 +137,17 @@
   box-shadow: inset 3px 0 0 var(--glass-highlight);
 }
 
-/* Cards, approval cards and rows: translucent, no blur (there can be many of them). Glassy
-   UI's card frosts on its ::before layer; here that layer is the tested pane colour instead. */
+/* Static view cards get a light frosted backdrop while keeping the tested legible pane tint;
+   long scrolling lists and video streams below keep backdrop-filter: none for scroll speed. */
 [data-theme^="glass"] .lg-glass-surface.ui-card::before {
   background: var(--glass-pane-strong);
+  -webkit-backdrop-filter: blur(10px) saturate(1.15);
+  backdrop-filter: blur(10px) saturate(1.15);
+}
+
+[data-theme^="glass"]
+  :is(.chat-timeline, .conversation-timeline, .app-nav__list, .chat-computer)
+  .lg-glass-surface.ui-card::before {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
@@ -382,8 +389,33 @@
   background: var(--text-primary);
 }
 
+/* Glass tooltips and collapsed-nav CSS tooltips share one clean frosted pill look without
+   inheriting card-scale specular rims. */
+[data-theme^="glass"] .lg-glass-surface.ui-tooltip-content {
+  --lg-slab-tint: var(--glass-menu);
+  background: var(--glass-menu);
+  color: var(--text-primary);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-menu-filter);
+  backdrop-filter: var(--glass-menu-filter);
+}
+
+[data-theme^="glass"] .lg-glass-surface.ui-tooltip-content::after {
+  display: none;
+}
+
+[data-theme^="glass"] .app-shell[data-nav="collapsed"] .app-nav__link::after {
+  background: var(--glass-menu);
+  color: var(--text-primary);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-menu-filter);
+  backdrop-filter: var(--glass-menu-filter);
+}
+
 /* Glassy UI clips its panes; Uggla's cards hold focus rings and menus that must not be cut. */
-:root:not([data-theme^="glass"]) .lg-glass-surface.ui-card {
+.lg-glass-surface.ui-card {
   overflow: visible;
   contain: none;
 }
@@ -518,6 +550,20 @@
   display: none;
 }
 
+@keyframes orc-drawer-in {
+  from {
+    opacity: 0;
+    translate: 1.5rem 0;
+  }
+}
+
+@keyframes orc-drawer-out {
+  to {
+    opacity: 0;
+    translate: 1.5rem 0;
+  }
+}
+
 .lg-dialog-content:is(.bot-panel, .file-drawer) {
   translate: none;
   top: 0;
@@ -527,8 +573,16 @@
   max-height: none;
   height: auto;
   inset-inline-end: 0;
-  --lg-pop-x: 1rem;
-  --lg-pop-y: 0;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.lg-dialog-content:is(.bot-panel, .file-drawer)[data-state="open"] {
+  animation: orc-drawer-in 240ms var(--lg-ease-out);
+}
+
+.lg-dialog-content:is(.bot-panel, .file-drawer)[data-state="closed"] {
+  animation: orc-drawer-out 180ms ease-in forwards;
 }
 
 .lg-dialog-content.bot-panel {
@@ -781,18 +835,18 @@
    conversation starts below the header instead of scrolling under it. */
 [data-theme^="glass"] .chat-head + .chat-timeline {
   margin-top: 0;
-  padding-top: 0;
+  padding-top: 0.75rem;
   -webkit-mask-image: linear-gradient(
     to bottom,
     transparent,
-    var(--palette-black) 1rem,
+    var(--palette-black) 0.75rem,
     var(--palette-black) calc(100% - 1.5rem),
     transparent
   );
   mask-image: linear-gradient(
     to bottom,
     transparent,
-    var(--palette-black) 1rem,
+    var(--palette-black) 0.75rem,
     var(--palette-black) calc(100% - 1.5rem),
     transparent
   );

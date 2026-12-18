@@ -53,4 +53,36 @@
   var strength = stored === null ? NaN : Number(stored);
   strength = isFinite(strength) ? Math.min(Math.max(strength, 0), 1) : 0.75;
   root.style.setProperty("--glass-strength", String(strength));
+
+  var lgPrefs = {};
+  try {
+    var rawLg = read("glassy-ui-preferences");
+    if (rawLg) {
+      lgPrefs = JSON.parse(rawLg) || {};
+    }
+  } catch {
+    lgPrefs = {};
+  }
+  var reduceMotion = matches("(prefers-reduced-motion: reduce)");
+  var reduceTransparency = matches("(prefers-reduced-transparency: reduce)");
+  var coarse = matches("(pointer: coarse)");
+  var lowMem = typeof window.navigator !== "undefined" && window.navigator.deviceMemory <= 4;
+  var autoQuality =
+    reduceTransparency || lowMem ? "low" : coarse || reduceMotion ? "medium" : "high";
+
+  var mode = lgPrefs.mode === "tinted" ? "tinted" : "clear";
+  var quality =
+    lgPrefs.quality === "low" || lgPrefs.quality === "medium" || lgPrefs.quality === "high"
+      ? lgPrefs.quality
+      : autoQuality;
+  var rm = typeof lgPrefs.reduceMotion === "boolean" ? lgPrefs.reduceMotion : reduceMotion;
+  var rt =
+    typeof lgPrefs.reduceTransparency === "boolean"
+      ? lgPrefs.reduceTransparency
+      : reduceTransparency;
+
+  root.setAttribute("data-lg-mode", mode);
+  root.setAttribute("data-lg-quality", quality);
+  root.setAttribute("data-lg-reduce-motion", rm ? "1" : "0");
+  root.setAttribute("data-lg-reduce-transparency", rt ? "1" : "0");
 })();

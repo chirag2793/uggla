@@ -266,14 +266,19 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
       return false;
     }
   });
+  const manageRef = React.useRef<HTMLDetailsElement | null>(null);
   const toggleNavCollapsed = (): void => {
     setNavCollapsed((prev) => {
+      const next = !prev;
+      if (next) {
+        manageRef.current?.removeAttribute("open");
+      }
       try {
-        globalThis.localStorage.setItem("uggla.nav-collapsed", prev ? "0" : "1");
+        globalThis.localStorage.setItem("uggla.nav-collapsed", next ? "1" : "0");
       } catch {
         // Not remembered; it still works for this visit.
       }
-      return !prev;
+      return next;
     });
   };
   const [notificationsOpen, setNotificationsOpen] = React.useState(false);
@@ -394,9 +399,8 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
   const closeMenu = (): void => {
     setMobileMenuOpen(false);
   };
-  const manageRef = React.useRef<HTMLDetailsElement | null>(null);
-  // Folded, picking a page (or folding the panel) closes the pop-out.
-  React.useEffect(() => {
+  // Folded, picking a page (or folding the panel) closes the pop-out before paint.
+  React.useLayoutEffect(() => {
     if (navCollapsed) {
       manageRef.current?.removeAttribute("open");
     }

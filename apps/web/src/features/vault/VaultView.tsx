@@ -9,6 +9,7 @@ import type {
   SecretMetadataRecord,
 } from "../../api/types";
 import {
+  AppLink,
   Badge,
   Banner,
   Button,
@@ -237,12 +238,12 @@ export function VaultView(): React.ReactElement {
           })}
           actions={
             <Button asChild variant="secondary" size="sm">
-              <a href="/approvals">
+              <AppLink to="/approvals">
                 <FormattedMessage
                   id="vault.reviewFillApprovals"
                   defaultMessage="Review fill approvals"
                 />
-              </a>
+              </AppLink>
             </Button>
           }
         >
