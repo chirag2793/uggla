@@ -20,6 +20,7 @@ import { FormattedMessage, useIntl } from "react-intl";
 import type { BackgroundTask, RunActivity, RunState } from "../../api/types";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
 import { Badge, Banner, Button } from "../../components/ui";
+import { startVisibleInterval } from "../../state/polling";
 import { useUgglaApp } from "../../state/sessionStore";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { notifyJob } from "./notify";
@@ -228,12 +229,10 @@ function TaskDialog({
         });
     };
     load();
-    const timer = active ? window.setInterval(load, TASK_POLL_MS) : null;
+    const stopPolling = active ? startVisibleInterval(load, TASK_POLL_MS, true) : null;
     return () => {
       stopped = true;
-      if (timer !== null) {
-        window.clearInterval(timer);
-      }
+      stopPolling?.();
     };
   }, [active, api, task.run_id]);
 
@@ -457,12 +456,13 @@ export function BackgroundTasks({
     if (running === 0) {
       return;
     }
-    const timer = window.setInterval(() => {
-      setTick((n) => n + 1);
-    }, TASK_POLL_MS);
-    return () => {
-      window.clearInterval(timer);
-    };
+    return startVisibleInterval(
+      () => {
+        setTick((n) => n + 1);
+      },
+      TASK_POLL_MS,
+      true,
+    );
   }, [running]);
 
   const act = (work: Promise<unknown>): void => {

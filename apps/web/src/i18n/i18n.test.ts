@@ -97,6 +97,8 @@ const SAMPLE_ICU_VALUES: Readonly<
   percent: 85,
   handle: "vault:prod-db-readonly",
   scope: "read:issues",
+  targets: "slack, email",
+  field: "SMTP host",
   reason: "Disabled by workspace security baseline",
   policyId: "pol-001",
   retryAfterSeconds: 30,

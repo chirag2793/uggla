@@ -4,6 +4,7 @@ import type { BotGroup, BotRecord, ModelsView, SessionRecord } from "../../api/t
 import type { BotLook } from "../../avatars/botLook";
 import { formatExplicitTimestamp } from "../../i18n";
 import { MODELS_CHANGED_EVENT } from "../../state/modelsChanged";
+import { startVisibleInterval } from "../../state/polling";
 import { useUgglaApp } from "../../state/sessionStore";
 import { BotDialogs } from "./BotDialogs";
 import type { BotTemplate } from "./botTemplates";
@@ -221,12 +222,12 @@ export function WorkspaceProvider({
         // Keep what is shown; the next tick tries again.
       }
     };
-    const timer = window.setInterval(() => void refresh(), 8000);
+    const stopPolling = startVisibleInterval(() => void refresh(), 8000, true);
     const onFocus = (): void => void refresh();
     window.addEventListener("focus", onFocus);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      stopPolling();
       window.removeEventListener("focus", onFocus);
     };
   }, [api, signedIn]);

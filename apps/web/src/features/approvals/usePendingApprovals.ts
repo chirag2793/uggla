@@ -1,5 +1,6 @@
 import * as React from "react";
 import type { ApprovalView } from "../../api/types";
+import { startVisibleInterval } from "../../state/polling";
 import { useUgglaApp } from "../../state/sessionStore";
 import { isApprovalExpired } from "./decision";
 
@@ -34,10 +35,7 @@ export function usePendingApprovals(
     if (!enabled) {
       return;
     }
-    const timer = window.setInterval(() => void refresh(), intervalMs);
-    return () => {
-      window.clearInterval(timer);
-    };
+    return startVisibleInterval(() => void refresh(), intervalMs, true);
   }, [enabled, intervalMs, refresh, refreshKey]);
 
   return { pending, refresh };

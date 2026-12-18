@@ -1,8 +1,9 @@
 import * as React from "react";
 import { BudgetLevelBanner } from "../coworker/CoworkerTab";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, BarChart3, Plus, Trash2, Wallet } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
+import { EmptyState } from "../../components/EmptyState";
 import type {
   FigureKind,
   LabelledBudgetView,
@@ -22,6 +23,7 @@ import {
   Input,
   Select,
   type SelectOption,
+  Skeleton,
   Switch,
   Tooltip,
 } from "../../components/ui";
@@ -407,9 +409,14 @@ export function UsageView(): React.ReactElement {
         })}
       >
         {limitsQuery.isLoading ? (
-          <p>
-            <FormattedMessage id="common.loading" defaultMessage="Loading..." />
-          </p>
+          <div className="usage-kpi-grid" role="status">
+            <span className="sr-only">
+              <FormattedMessage id="common.loading" defaultMessage="Loading..." />
+            </span>
+            <Skeleton height="5.5rem" />
+            <Skeleton height="5.5rem" />
+            <Skeleton height="5.5rem" />
+          </div>
         ) : limits ? (
           <div className="usage-kpi-grid">
             <Card
@@ -631,9 +638,15 @@ export function UsageView(): React.ReactElement {
               })}
             </div>
           ) : (
-            <p>
+            <EmptyState
+              icon={Wallet}
+              title={intl.formatMessage({
+                id: "usage.noBudgetsTitle",
+                defaultMessage: "No spend caps",
+              })}
+            >
               <FormattedMessage id="usage.noBudgets" defaultMessage="No budgets configured yet." />
-            </p>
+            </EmptyState>
           )}
 
           <form
@@ -959,16 +972,26 @@ export function UsageView(): React.ReactElement {
         title={intl.formatMessage({ id: "usage.byModelTitle", defaultMessage: "By model" })}
       >
         {usageQuery.isLoading ? (
-          <p>
-            <FormattedMessage id="common.loading" defaultMessage="Loading..." />
-          </p>
+          <div className="stack" role="status">
+            <span className="sr-only">
+              <FormattedMessage id="common.loading" defaultMessage="Loading..." />
+            </span>
+            <Skeleton height="4rem" />
+            <Skeleton height="6rem" />
+          </div>
         ) : modelRows.length === 0 ? (
-          <p>
+          <EmptyState
+            icon={BarChart3}
+            title={intl.formatMessage({
+              id: "usage.noRecordsTitle",
+              defaultMessage: "Nothing recorded yet",
+            })}
+          >
             <FormattedMessage
               id="usage.noRecords"
               defaultMessage="No usage records recorded yet."
             />
-          </p>
+          </EmptyState>
         ) : (
           <div className="stack">
             {unpricedCount > 0 ? (

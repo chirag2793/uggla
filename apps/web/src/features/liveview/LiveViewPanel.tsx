@@ -29,6 +29,7 @@ import {
   TabsTrigger,
 } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
+import { startVisibleInterval } from "../../state/polling";
 import { useUgglaApp } from "../../state/sessionStore";
 
 export type LiveViewTransportKind = "ws-png" | "novnc" | "webrtc";
@@ -346,12 +347,13 @@ function LeaseCountdownText({
   const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
   React.useEffect(() => {
     setNowMs(Date.now());
-    const id = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => {
-      window.clearInterval(id);
-    };
+    return startVisibleInterval(
+      () => {
+        setNowMs(Date.now());
+      },
+      1000,
+      true,
+    );
   }, [expiresAt]);
   const expiresAtMs = Date.parse(expiresAt);
   const remainingSeconds = Number.isFinite(expiresAtMs)

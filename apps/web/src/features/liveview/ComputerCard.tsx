@@ -3,6 +3,7 @@ import { Monitor, Moon } from "lucide-react";
 import { FormattedMessage } from "react-intl";
 import { Button } from "../../components/ui";
 import type { ComputerStatus } from "../../api/types";
+import { startVisibleInterval } from "../../state/polling";
 import { useUgglaApp } from "../../state/sessionStore";
 
 const POLL_MS = 15_000;
@@ -44,10 +45,10 @@ export function ComputerCard({
         });
     };
     load();
-    const timer = window.setInterval(load, POLL_MS);
+    const stopPolling = startVisibleInterval(load, POLL_MS, true);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      stopPolling();
     };
   }, [api, botId]);
 

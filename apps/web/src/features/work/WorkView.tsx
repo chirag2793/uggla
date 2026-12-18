@@ -1,12 +1,17 @@
 import * as React from "react";
+import { Bell, CheckSquare } from "lucide-react";
+import { FormattedMessage, useIntl } from "react-intl";
 import type { ChannelSettings, NotificationView, WorkItemView } from "../../api/client";
-import { Badge, Button, Card, Input } from "../../components/ui";
+import { EmptyState } from "../../components/EmptyState";
+import { Badge, Banner, Button, Card, Input, Skeleton } from "../../components/ui";
+import { startVisibleInterval } from "../../state/polling";
 import { useUgglaApp } from "../../state/sessionStore";
 import { DigestCard } from "../coworker/DigestCard";
 
 /** What the bots tell you, the work they track for days, and where they reach you. */
 export function WorkView(): React.ReactElement {
   const { api } = useUgglaApp();
+  const intl = useIntl();
   const [notes, setNotes] = React.useState<NotificationView[]>([]);
   const [items, setItems] = React.useState<WorkItemView[]>([]);
   const [channels, setChannels] = React.useState<ChannelSettings>({});
@@ -34,10 +39,7 @@ export function WorkView(): React.ReactElement {
 
   React.useEffect(() => {
     void load();
-    const timer = window.setInterval(() => void load(), 15000);
-    return () => {
-      window.clearInterval(timer);
-    };
+    return startVisibleInterval(() => void load(), 15000, true);
   }, [load]);
 
   const unread = notes.filter((n) => !n.read).length;
@@ -45,15 +47,24 @@ export function WorkView(): React.ReactElement {
   async function saveChannels(): Promise<void> {
     try {
       setChannels(await api.putChannels(channels));
-      setStatus("Saved.");
+      setStatus(intl.formatMessage({ id: "work.saved", defaultMessage: "Saved." }));
     } catch (e) {
-      setStatus(e instanceof Error ? e.message : "Could not save.");
+      setStatus(
+        e instanceof Error
+          ? e.message
+          : intl.formatMessage({ id: "work.saveFailed", defaultMessage: "Could not save." }),
+      );
     }
   }
 
   async function sendTest(): Promise<void> {
     const res = await api.testNotification();
-    setStatus("Test sent to: " + res.delivered.join(", "));
+    setStatus(
+      intl.formatMessage(
+        { id: "work.testSent", defaultMessage: "Test sent to: {targets}" },
+        { targets: res.delivered.join(", ") },
+      ),
+    );
     await load();
   }
 
@@ -68,107 +79,223 @@ export function WorkView(): React.ReactElement {
     <section className="work-page" data-testid="work-view" aria-labelledby="work-title">
       <header className="work-page__head">
         <div className="work-page__intro">
-          <h1 id="work-title">Work</h1>
+          <h1 id="work-title">
+            <FormattedMessage id="work.title" defaultMessage="Work" />
+          </h1>
         </div>
       </header>
-      {failed ? <p role="alert">Could not load your work. Trying again shortly.</p> : null}
+      {failed ? (
+        <Banner
+          variant="danger"
+          role="alert"
+          title={intl.formatMessage({
+            id: "error.genericTitle",
+            defaultMessage: "Something went wrong",
+          })}
+          actions={
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                void load();
+              }}
+            >
+              <FormattedMessage id="error.retry" defaultMessage="Retry" />
+            </Button>
+          }
+        >
+          <FormattedMessage
+            id="work.loadFailed"
+            defaultMessage="Could not load your work. Trying again shortly."
+          />
+        </Banner>
+      ) : null}
       <Card
         as="section"
         title={
           <span className="cluster">
-            <span>Notifications</span>
-            {unread > 0 ? <Badge variant="info">{unread} new</Badge> : null}
+            <span>
+              <FormattedMessage id="work.notificationsTitle" defaultMessage="Notifications" />
+            </span>
+            {unread > 0 ? (
+              <Badge variant="info">
+                <FormattedMessage
+                  id="work.unreadCount"
+                  defaultMessage="{count} new"
+                  values={{ count: unread }}
+                />
+              </Badge>
+            ) : null}
           </span>
         }
       >
-        {!loaded && !failed ? <p>Loading...</p> : null}
+        {!loaded && !failed ? (
+          <div className="stack" role="status">
+            <span className="sr-only">
+              <FormattedMessage id="common.loading" defaultMessage="Loading..." />
+            </span>
+            <Skeleton height="3.25rem" />
+            <Skeleton height="3.25rem" />
+          </div>
+        ) : null}
         {loaded && notes.length === 0 ? (
-          <p>Nothing yet. Bots tell you here when they finish or need you.</p>
+          <EmptyState
+            icon={Bell}
+            title={intl.formatMessage({
+              id: "work.notificationsEmptyTitle",
+              defaultMessage: "All caught up",
+            })}
+          >
+            <FormattedMessage
+              id="work.notificationsEmpty"
+              defaultMessage="Nothing yet. Bots tell you here when they finish or need you."
+            />
+          </EmptyState>
         ) : null}
-        <ul
-          className="stack"
-          style={{ listStyle: "none", margin: 0, padding: 0 }}
-          data-testid="notification-list"
-        >
-          {notes.map((n) => (
-            <li key={n.id} style={n.read ? { opacity: 0.7 } : undefined}>
-              <div className="stack" style={{ gap: "var(--space-1)" }}>
-                <div className="cluster" style={{ justifyContent: "space-between" }}>
-                  <strong>
-                    {n.bot_name}: {n.title}
-                  </strong>
-                  <span>{new Date(n.created_at).toLocaleString()}</span>
-                </div>
-                <p style={{ margin: 0 }}>{n.message}</p>
-                <div className="cluster" style={{ justifyContent: "space-between" }}>
-                  <small>Sent to: {n.delivered.join(", ")}</small>
-                  {!n.read ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => void api.markNotificationRead(n.id).then(load)}
-                    >
-                      Mark read
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-            </li>
-          ))}
-        </ul>
-      </Card>
-      <Card as="section" title="Tasks the bots own">
-        {!loaded && !failed ? <p>Loading...</p> : null}
-        {loaded && items.length === 0 ? (
-          <p>No tracked tasks. Bots add them with create_task.</p>
-        ) : null}
-        {/* A phone cannot fit six columns: the table scrolls inside its card. */}
-        {/* Focusable so a keyboard can scroll it (WCAG 2.1.1). */}
-        {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
-        <div className="table-scroll" role="region" aria-label="Tracked tasks" tabIndex={0}>
-          <table className="w-full text-left" data-testid="work-items">
-            <thead>
-              <tr>
-                <th>Task</th>
-                <th>Status</th>
-                <th>Due</th>
-                <th>Waiting on</th>
-                <th>Check back</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((w) => (
-                <tr key={w.id}>
-                  <td>{w.title}</td>
-                  <td>
-                    <Badge>{w.status}</Badge>
-                  </td>
-                  <td>{w.due ?? "-"}</td>
-                  <td>{w.waiting_on ?? "-"}</td>
-                  <td>{w.check_back_at ? new Date(w.check_back_at).toLocaleString() : "-"}</td>
-                  <td>
-                    {w.status !== "done" ? (
+        {notes.length > 0 ? (
+          <ul className="stack work-note-list" data-testid="notification-list">
+            {notes.map((n) => (
+              <li key={n.id} className={n.read ? "work-note work-note--read" : "work-note"}>
+                <div className="work-note__body">
+                  <div className="work-note__head">
+                    <strong>
+                      {n.bot_name}: {n.title}
+                    </strong>
+                    <span className="work-note__time">
+                      {new Date(n.created_at).toLocaleString()}
+                    </span>
+                  </div>
+                  <p className="work-note__msg">{n.message}</p>
+                  <div className="work-note__head">
+                    <small className="work-note__time">
+                      <FormattedMessage
+                        id="work.sentTo"
+                        defaultMessage="Sent to: {targets}"
+                        values={{ targets: n.delivered.join(", ") }}
+                      />
+                    </small>
+                    {!n.read ? (
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => void setItemStatus(w.id, "done")}
+                        onClick={() => void api.markNotificationRead(n.id).then(load)}
                       >
-                        Mark done
+                        <FormattedMessage id="work.markRead" defaultMessage="Mark read" />
                       </Button>
                     ) : null}
-                  </td>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </Card>
+      <Card
+        as="section"
+        title={intl.formatMessage({
+          id: "work.tasksTitle",
+          defaultMessage: "Tasks the bots own",
+        })}
+      >
+        {!loaded && !failed ? (
+          <div className="stack" role="status">
+            <span className="sr-only">
+              <FormattedMessage id="common.loading" defaultMessage="Loading..." />
+            </span>
+            <Skeleton height="2.75rem" />
+            <Skeleton height="2.75rem" />
+          </div>
+        ) : null}
+        {loaded && items.length === 0 ? (
+          <EmptyState
+            icon={CheckSquare}
+            title={intl.formatMessage({
+              id: "work.tasksEmptyTitle",
+              defaultMessage: "No tracked tasks",
+            })}
+          >
+            <FormattedMessage
+              id="work.tasksEmpty"
+              defaultMessage="No tracked tasks. Bots add them with create_task."
+            />
+          </EmptyState>
+        ) : null}
+        {items.length > 0 ? (
+          /* A phone cannot fit six columns: the table scrolls inside its card. */
+          /* Focusable so a keyboard can scroll it (WCAG 2.1.1). */
+          <div
+            className="table-scroll"
+            role="region"
+            aria-label={intl.formatMessage({
+              id: "work.trackedTasksAria",
+              defaultMessage: "Tracked tasks",
+            })}
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+            tabIndex={0}
+          >
+            <table className="usage-table" data-testid="work-items">
+              <thead>
+                <tr>
+                  <th>
+                    <FormattedMessage id="work.colTask" defaultMessage="Task" />
+                  </th>
+                  <th>
+                    <FormattedMessage id="work.colStatus" defaultMessage="Status" />
+                  </th>
+                  <th>
+                    <FormattedMessage id="work.colDue" defaultMessage="Due" />
+                  </th>
+                  <th>
+                    <FormattedMessage id="work.colWaitingOn" defaultMessage="Waiting on" />
+                  </th>
+                  <th>
+                    <FormattedMessage id="work.colCheckBack" defaultMessage="Check back" />
+                  </th>
+                  <th />
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {items.map((w) => (
+                  <tr key={w.id}>
+                    <td>{w.title}</td>
+                    <td>
+                      <Badge>{w.status}</Badge>
+                    </td>
+                    <td>{w.due ?? "-"}</td>
+                    <td>{w.waiting_on ?? "-"}</td>
+                    <td>{w.check_back_at ? new Date(w.check_back_at).toLocaleString() : "-"}</td>
+                    <td>
+                      {w.status !== "done" ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => void setItemStatus(w.id, "done")}
+                        >
+                          <FormattedMessage id="work.markDone" defaultMessage="Mark done" />
+                        </Button>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
       </Card>
       <DigestCard />
-      <Card as="section" title="Where bots reach you">
+      <Card
+        as="section"
+        title={intl.formatMessage({
+          id: "work.channelsTitle",
+          defaultMessage: "Where bots reach you",
+        })}
+      >
         <div className="stack">
           <Input
-            label="Slack incoming webhook URL"
+            label={intl.formatMessage({
+              id: "work.slackLabel",
+              defaultMessage: "Slack incoming webhook URL",
+            })}
             value={channels.slack_webhook_url ?? ""}
             onChange={(e) => {
               setChannels({ ...channels, slack_webhook_url: e.target.value });
@@ -179,7 +306,10 @@ export function WorkView(): React.ReactElement {
             {(["host", "port", "from", "to"] as const).map((field) => (
               <Input
                 key={field}
-                label={`Email ${field === "host" ? "SMTP host" : field}`}
+                label={intl.formatMessage(
+                  { id: "work.emailFieldLabel", defaultMessage: "Email {field}" },
+                  { field: field === "host" ? "SMTP host" : field },
+                )}
                 type={field === "port" ? "number" : "text"}
                 value={String(email[field])}
                 onChange={(e) => {
@@ -195,9 +325,11 @@ export function WorkView(): React.ReactElement {
             ))}
           </div>
           <div className="cluster">
-            <Button onClick={() => void saveChannels()}>Save channels</Button>
+            <Button onClick={() => void saveChannels()}>
+              <FormattedMessage id="work.saveChannels" defaultMessage="Save channels" />
+            </Button>
             <Button variant="secondary" onClick={() => void sendTest()}>
-              Send a test
+              <FormattedMessage id="work.sendTest" defaultMessage="Send a test" />
             </Button>
           </div>
           {status ? <p role="status">{status}</p> : null}

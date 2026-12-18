@@ -8,6 +8,7 @@ import type {
   SecretGrantRecord,
   SecretMetadataRecord,
 } from "../../api/types";
+import { EmptyState } from "../../components/EmptyState";
 import {
   AppLink,
   Badge,
@@ -17,6 +18,7 @@ import {
   ConfirmDialog,
   Input,
   Select,
+  Skeleton,
   type SelectOption,
 } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
@@ -364,16 +366,26 @@ export function VaultView(): React.ReactElement {
         })}
       >
         {secretsQuery.isLoading ? (
-          <p>
-            <FormattedMessage id="common.loading" defaultMessage="Loading..." />
-          </p>
+          <div className="stack" role="status">
+            <span className="sr-only">
+              <FormattedMessage id="common.loading" defaultMessage="Loading..." />
+            </span>
+            <Skeleton height="5rem" />
+            <Skeleton height="5rem" />
+          </div>
         ) : secrets.length === 0 ? (
-          <p>
+          <EmptyState
+            icon={KeyRound}
+            title={intl.formatMessage({
+              id: "vault.emptyTitle",
+              defaultMessage: "No secret handles yet",
+            })}
+          >
             <FormattedMessage
               id="vault.emptyHandles"
               defaultMessage="No secret handles stored yet."
             />
-          </p>
+          </EmptyState>
         ) : (
           <div className="stack">
             {secrets.map((secret) => {
