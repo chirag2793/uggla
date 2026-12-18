@@ -66,8 +66,20 @@
 
 [data-theme^="glass"] body {
   min-height: 100dvh;
-  background: var(--glass-scene) fixed;
+  background: var(--glass-scene-solid);
+}
+
+/* The wallpaper is a fixed layer of its own rather than background-attachment: fixed. WebKit
+   repaints a fixed background, and every frosted pane over it, on each scroll and layout, and
+   iOS Safari ignores background-attachment: fixed altogether; a fixed layer is drawn once. */
+[data-theme^="glass"] :is(body, .signin)::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--glass-scene);
   background-color: var(--glass-scene-solid);
+  pointer-events: none;
 }
 
 [data-theme^="glass"] .app-main {
@@ -168,8 +180,7 @@
    sits on glass, never on the wallpaper itself, so its contrast holds over any wallpaper
    (src/tokens/loginContrast.test.ts). */
 [data-theme^="glass"] .signin {
-  background: var(--glass-scene) fixed;
-  background-color: var(--glass-scene-solid);
+  background: var(--glass-scene-solid);
 }
 
 [data-theme^="glass"] :is(.signin__brand, .signin__intro, .signin__footer, .signin__card) {
@@ -286,6 +297,10 @@
   background: var(--glass-scene-solid);
 }
 
+:root[data-theme^="glass"][data-lg-reduce-transparency="1"] :is(body, .signin)::before {
+  content: none;
+}
+
 :root[data-theme^="glass"][data-lg-reduce-transparency="1"] * {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
@@ -305,6 +320,10 @@
     background: var(--glass-scene-solid);
   }
 
+  :root[data-theme^="glass"] :is(body, .signin)::before {
+    content: none;
+  }
+
   :root[data-theme^="glass"] * {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
@@ -315,6 +334,10 @@
 @media (forced-colors: active) {
   [data-theme^="glass"] body {
     background: Canvas;
+  }
+
+  [data-theme^="glass"] :is(body, .signin)::before {
+    content: none;
   }
 
   [data-theme^="glass"] * {

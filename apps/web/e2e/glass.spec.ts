@@ -188,7 +188,9 @@ test.describe("Glass themes", () => {
     await expect
       .poll(() => html.evaluate((el) => el.style.getPropertyValue("--glass-custom-picture")))
       .toMatch(/^url\("blob:/);
-    const scene = await page.locator("body").evaluate((el) => getComputedStyle(el).backgroundImage);
+    const scene = await page
+      .locator("body")
+      .evaluate((el) => getComputedStyle(el, "::before").backgroundImage);
     expect(scene).toContain("blob:");
 
     await page.getByRole("button", { name: "Remove" }).click();
