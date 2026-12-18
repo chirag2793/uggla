@@ -1,6 +1,6 @@
 import * as React from "react";
 import type { ChannelSettings, NotificationView, WorkItemView } from "../../api/client";
-import { Badge, Button, Card } from "../../components/ui";
+import { Badge, Button, Card, Input } from "../../components/ui";
 import { useUgglaApp } from "../../state/sessionStore";
 import { DigestCard } from "../coworker/DigestCard";
 
@@ -65,38 +65,59 @@ export function WorkView(): React.ReactElement {
   const email = channels.email ?? { host: "", port: 25, from: "", to: "" };
 
   return (
-    <div className="flex flex-col gap-4 p-4" data-testid="work-view">
-      <h1>Work</h1>
+    <section className="work-page" data-testid="work-view" aria-labelledby="work-title">
+      <header className="work-page__head">
+        <div className="work-page__intro">
+          <h1 id="work-title">Work</h1>
+        </div>
+      </header>
       {failed ? <p role="alert">Could not load your work. Trying again shortly.</p> : null}
-      <Card>
-        <h2>Notifications {unread > 0 ? <Badge>{unread} new</Badge> : null}</h2>
+      <Card
+        as="section"
+        title={
+          <span className="cluster">
+            <span>Notifications</span>
+            {unread > 0 ? <Badge variant="info">{unread} new</Badge> : null}
+          </span>
+        }
+      >
         {!loaded && !failed ? <p>Loading...</p> : null}
         {loaded && notes.length === 0 ? (
           <p>Nothing yet. Bots tell you here when they finish or need you.</p>
         ) : null}
-        <ul data-testid="notification-list">
+        <ul
+          className="stack"
+          style={{ listStyle: "none", margin: 0, padding: 0 }}
+          data-testid="notification-list"
+        >
           {notes.map((n) => (
-            <li key={n.id} className={n.read ? "opacity-70" : ""}>
-              <strong>
-                {n.bot_name}: {n.title}
-              </strong>{" "}
-              <span>{new Date(n.created_at).toLocaleString()}</span>
-              <p>{n.message}</p>
-              <small>Sent to: {n.delivered.join(", ")}</small>{" "}
-              {!n.read ? (
-                <Button
-                  variant="ghost"
-                  onClick={() => void api.markNotificationRead(n.id).then(load)}
-                >
-                  Mark read
-                </Button>
-              ) : null}
+            <li key={n.id} style={n.read ? { opacity: 0.7 } : undefined}>
+              <div className="stack" style={{ gap: "var(--space-1)" }}>
+                <div className="cluster" style={{ justifyContent: "space-between" }}>
+                  <strong>
+                    {n.bot_name}: {n.title}
+                  </strong>
+                  <span>{new Date(n.created_at).toLocaleString()}</span>
+                </div>
+                <p style={{ margin: 0 }}>{n.message}</p>
+                <div className="cluster" style={{ justifyContent: "space-between" }}>
+                  <small>Sent to: {n.delivered.join(", ")}</small>
+                  {!n.read ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => void api.markNotificationRead(n.id).then(load)}
+                    >
+                      Mark read
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
             </li>
           ))}
         </ul>
       </Card>
-      <Card>
-        <h2>Tasks the bots own</h2>
+      <Card as="section" title="Tasks the bots own">
         {!loaded && !failed ? <p>Loading...</p> : null}
         {loaded && items.length === 0 ? (
           <p>No tracked tasks. Bots add them with create_task.</p>
@@ -128,7 +149,11 @@ export function WorkView(): React.ReactElement {
                   <td>{w.check_back_at ? new Date(w.check_back_at).toLocaleString() : "-"}</td>
                   <td>
                     {w.status !== "done" ? (
-                      <Button variant="ghost" onClick={() => void setItemStatus(w.id, "done")}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => void setItemStatus(w.id, "done")}
+                      >
                         Mark done
                       </Button>
                     ) : null}
@@ -140,25 +165,22 @@ export function WorkView(): React.ReactElement {
         </div>
       </Card>
       <DigestCard />
-      <Card>
-        <h2>Where bots reach you</h2>
-        <label className="flex flex-col">
-          Slack incoming webhook URL
-          <input
-            className="ui-input"
+      <Card as="section" title="Where bots reach you">
+        <div className="stack">
+          <Input
+            label="Slack incoming webhook URL"
             value={channels.slack_webhook_url ?? ""}
             onChange={(e) => {
               setChannels({ ...channels, slack_webhook_url: e.target.value });
             }}
             placeholder="https://hooks.slack.com/services/..."
           />
-        </label>
-        <div className="grid grid-cols-2 gap-2">
-          {(["host", "port", "from", "to"] as const).map((field) => (
-            <label key={field} className="flex flex-col">
-              Email {field === "host" ? "SMTP host" : field}
-              <input
-                className="ui-input"
+          <div className="work-form-grid work-form-grid--two">
+            {(["host", "port", "from", "to"] as const).map((field) => (
+              <Input
+                key={field}
+                label={`Email ${field === "host" ? "SMTP host" : field}`}
+                type={field === "port" ? "number" : "text"}
                 value={String(email[field])}
                 onChange={(e) => {
                   setChannels({
@@ -170,17 +192,17 @@ export function WorkView(): React.ReactElement {
                   });
                 }}
               />
-            </label>
-          ))}
+            ))}
+          </div>
+          <div className="cluster">
+            <Button onClick={() => void saveChannels()}>Save channels</Button>
+            <Button variant="secondary" onClick={() => void sendTest()}>
+              Send a test
+            </Button>
+          </div>
+          {status ? <p role="status">{status}</p> : null}
         </div>
-        <div className="flex gap-2 pt-2">
-          <Button onClick={() => void saveChannels()}>Save channels</Button>
-          <Button variant="secondary" onClick={() => void sendTest()}>
-            Send a test
-          </Button>
-        </div>
-        {status ? <p role="status">{status}</p> : null}
       </Card>
-    </div>
+    </section>
   );
 }

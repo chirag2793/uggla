@@ -283,16 +283,24 @@
 .ui-field__textarea:where(:root:not([data-theme^="glass"]) *, :not(.lg-input)),
 .ui-select-trigger:where(:root:not([data-theme^="glass"]) *, :not(.lg-select-trigger)) {
   width: 100%;
-  min-height: var(--touch-target-min);
+  min-height: 2.625rem;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   border: 1px solid var(--border-default);
   background-color: var(--bg-surface);
   color: var(--text-primary);
   font-family: inherit;
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   line-height: var(--leading-normal);
-  transition: border-color var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.ui-field__input.work-search:where(:root:not([data-theme^="glass"]) *, :not(.lg-input)) {
+  min-height: 2.375rem;
+  padding-inline: var(--space-4);
+  border-radius: var(--radius-full);
 }
 
 .ui-field__textarea:where(:root:not([data-theme^="glass"]) *, :not(.lg-input)) {

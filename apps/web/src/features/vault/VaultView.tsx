@@ -295,7 +295,7 @@ export function VaultView(): React.ReactElement {
         })}
       >
         <form onSubmit={handlePutSecretSubmit} className="stack">
-          <div className="cluster">
+          <div className="work-form-grid">
             <Input
               label={intl.formatMessage({
                 id: "vault.handleInputLabel",
@@ -422,39 +422,41 @@ export function VaultView(): React.ReactElement {
                       </span>
                     </div>
 
-                    <div className="cluster">
-                      {botOptions.length > 0 ? (
-                        <Select
-                          label={intl.formatMessage({
-                            id: "vault.targetBotLabel",
-                            defaultMessage: "Target bot",
-                          })}
-                          options={botOptions}
-                          value={selectedBotId}
-                          onValueChange={(nextBotId) => {
-                            setSelectedBotBySecret((prev) => ({
-                              ...prev,
-                              [secret.id]: nextBotId,
-                            }));
-                          }}
-                        />
-                      ) : (
-                        <Input
-                          label={intl.formatMessage({
-                            id: "vault.targetBotIdLabel",
-                            defaultMessage: "Target bot ID",
-                          })}
-                          value={manualBotId}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setManualBotIdBySecret((prev) => ({
-                              ...prev,
-                              [secret.id]: val,
-                            }));
-                          }}
-                          placeholder="UUID"
-                        />
-                      )}
+                    <div className="field-row">
+                      <div className="field-row__main">
+                        {botOptions.length > 0 ? (
+                          <Select
+                            label={intl.formatMessage({
+                              id: "vault.targetBotLabel",
+                              defaultMessage: "Target bot",
+                            })}
+                            options={botOptions}
+                            value={selectedBotId}
+                            onValueChange={(nextBotId) => {
+                              setSelectedBotBySecret((prev) => ({
+                                ...prev,
+                                [secret.id]: nextBotId,
+                              }));
+                            }}
+                          />
+                        ) : (
+                          <Input
+                            label={intl.formatMessage({
+                              id: "vault.targetBotIdLabel",
+                              defaultMessage: "Target bot ID",
+                            })}
+                            value={manualBotId}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setManualBotIdBySecret((prev) => ({
+                                ...prev,
+                                [secret.id]: val,
+                              }));
+                            }}
+                            placeholder="UUID"
+                          />
+                        )}
+                      </div>
                       <Button
                         variant="secondary"
                         disabled={effectiveBotId.length === 0 || grantSecretMutation.isPending}

@@ -85,17 +85,19 @@ export function PagesView(): React.ReactElement {
   };
 
   return (
-    <section className="stack" aria-labelledby="pages-title">
-      <header className="stack">
-        <h1 id="pages-title">
-          <FormattedMessage id="pages.title" defaultMessage="Pages" />
-        </h1>
-        <p className="ui-card__description">
-          <FormattedMessage
-            id="pages.description"
-            defaultMessage="Reports and summaries your bots keep up to date. Ask a bot to write one."
-          />
-        </p>
+    <section className="work-page" aria-labelledby="pages-title">
+      <header className="work-page__head">
+        <div className="work-page__intro">
+          <h1 id="pages-title">
+            <FormattedMessage id="pages.title" defaultMessage="Pages" />
+          </h1>
+          <p>
+            <FormattedMessage
+              id="pages.description"
+              defaultMessage="Reports and summaries your bots keep up to date. Ask a bot to write one."
+            />
+          </p>
+        </div>
       </header>
       {error !== null ? (
         <Banner variant="danger" role="alert">
