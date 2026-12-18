@@ -42,6 +42,10 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Changed
 
+- **The bot computer image moves from Alpine 3.21 to Alpine 3.25**, pinned by digest. Alpine 3.21's
+  Chromium and LibreOffice stopped getting fixes when 3.22 shipped, and 3.21 itself reached end of
+  support on 2026-11-01. This brings Chromium 136 to 159 and LibreOffice 7.6 to 25.8. Rebuild the
+  image with `scripts/build-guest-image.sh`; the image grows by roughly 100 MB.
 - **Glass is now the default look.** If you never picked a theme, Uggla opens in Glass light, or
   Glass dark when your system is set to dark, after you upgrade. High contrast in your system still
   wins, and a theme you picked yourself is kept. The old "System" theme is now called **Classic,

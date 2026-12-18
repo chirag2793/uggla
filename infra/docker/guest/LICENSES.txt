@@ -1,12 +1,13 @@
 Uggla Guest Image Third-Party Licence & Update Record (013-bot-computer T002)
 ================================================================================
 
-1. Chromium (`chromium` Alpine 3.21 package):
+1. Chromium (`chromium` Alpine 3.25 package, 159.x at the time of the 3.25 bump):
    - Licence: BSD-3-Clause and Chromium open-source third-party licences.
    - Sandbox posture: internal multi-process user-namespace + seccomp sandbox ENABLED
      (never launched with `--no-sandbox`).
-   - Update path: bumped via `apk upgrade` against pinned `alpine:3.21` digest in CI,
-     verified by guest image rebuild + Cosign digest signing in `release.yml`.
+   - Update path: the base is pinned by digest (`alpine:3.25.1@sha256:...` in the Dockerfile);
+     `apk add` takes the newest 3.25 package at build time, so each rebuild picks up Alpine's
+     security fixes. Verified by guest image rebuild + Cosign digest signing in `release.yml`.
 
 2. Supporting font/runtime libraries (`nss`, `freetype`, `harfbuzz`, `ca-certificates`,
    `font-noto`, `ttf-freefont`):
