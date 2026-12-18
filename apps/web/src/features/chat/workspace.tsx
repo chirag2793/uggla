@@ -3,6 +3,7 @@ import { useIntl } from "react-intl";
 import type { BotGroup, BotRecord, ModelsView, SessionRecord } from "../../api/types";
 import type { BotLook } from "../../avatars/botLook";
 import { formatExplicitTimestamp } from "../../i18n";
+import { MODELS_CHANGED_EVENT } from "../../state/modelsChanged";
 import { useUgglaApp } from "../../state/sessionStore";
 import { BotDialogs } from "./BotDialogs";
 import type { BotTemplate } from "./botTemplates";
@@ -170,18 +171,24 @@ export function WorkspaceProvider({
       return;
     }
     let cancelled = false;
-    api
-      .listModels()
-      .then((found) => {
-        if (!cancelled && Array.isArray(found.models)) {
-          setModels(found);
-        }
-      })
-      .catch(() => {
-        // Without a list the picker falls back to typing a model id.
-      });
+    const load = (): void => {
+      api
+        .listModels()
+        .then((found) => {
+          if (!cancelled && Array.isArray(found.models)) {
+            setModels(found);
+          }
+        })
+        .catch(() => {
+          // Without a list the picker falls back to typing a model id.
+        });
+    };
+    load();
+    // A provider chosen or detected again in Settings: ask for the new list.
+    window.addEventListener(MODELS_CHANGED_EVENT, load);
     return () => {
       cancelled = true;
+      window.removeEventListener(MODELS_CHANGED_EVENT, load);
     };
   }, [api, signedIn]);
 
