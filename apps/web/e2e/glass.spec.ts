@@ -209,11 +209,14 @@ test.describe("Glass themes", () => {
     await page
       .getByTestId("settings-wallpaper-file")
       .setInputFiles({ name: "me.png", mimeType: "image/png", buffer: png });
-    // The SVG's problem goes once the picture is checked; a new problem here says why the
-    // picture wasn't kept, so a failure shows the reason.
+    // The SVG's problem goes once the picture is checked. Wait for it to go, not for its text to
+    // differ: `not.toContainText` fails with "element(s) not found" once the banner is gone,
+    // which is the state wanted here. A problem that stays (or a new one) is read back, so a
+    // failure shows the reason the picture wasn't kept.
     const problem = page.getByTestId("settings-wallpaper-problem");
-    await expect(problem).not.toContainText("SVG");
-    await expect(problem).toHaveCount(0);
+    await expect
+      .poll(async () => ((await problem.count()) === 0 ? "" : await problem.innerText()))
+      .toBe("");
     await expect(page.getByRole("radio", { name: "Your picture" })).toHaveAttribute(
       "aria-checked",
       "true",
