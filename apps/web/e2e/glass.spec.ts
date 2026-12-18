@@ -214,9 +214,7 @@ test.describe("Glass themes", () => {
     // which is the state wanted here. A problem that stays (or a new one) is read back, so a
     // failure shows the reason the picture wasn't kept.
     const problem = page.getByTestId("settings-wallpaper-problem");
-    await expect
-      .poll(async () => ((await problem.count()) === 0 ? "" : await problem.innerText()))
-      .toBe("");
+    await expect.poll(async () => (await problem.allInnerTexts()).join(" ")).toBe("");
     await expect(page.getByRole("radio", { name: "Your picture" })).toHaveAttribute(
       "aria-checked",
       "true",
