@@ -864,6 +864,27 @@
   background: color-mix(in srgb, var(--glass-highlight) 22%, transparent);
 }
 
+[data-theme^="glass"]
+  .side-list
+  > li:has(> .side-sessions)
+  > .side-bot
+  > .side-chat[aria-current="true"] {
+  background: color-mix(in srgb, var(--glass-highlight) 10%, transparent);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+
+[data-theme^="glass"]
+  .side-list
+  > li:has(> .side-sessions)
+  > .side-bot
+  > .side-chat[aria-current="true"]::before {
+  opacity: 0.45;
+}
+
+[data-theme^="glass"] .side-sessions {
+  border-inline-start-color: var(--glass-line);
+}
+
 [data-theme^="glass"] .chat-main {
   border: 1px solid var(--glass-line);
   border-radius: var(--lg-radius-lg);
@@ -911,18 +932,52 @@
   }
 }
 
-[data-theme^="glass"] :is(.settings__nav, .work-page__section, .tasks__list, .connectors-section) {
+[data-theme^="glass"] .work-page__section {
+  border: 1px solid var(--glass-line);
+  border-radius: var(--lg-radius-lg);
+  background-color: var(--glass-pane);
+  padding: var(--space-4);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+
+[data-theme^="glass"] :is(.settings__nav, .tasks__list, .connectors-section) {
   border: 1px solid var(--glass-line);
   border-radius: var(--lg-radius-lg);
   background-color: var(--glass-pane-strong);
   box-shadow: inset 0 1px 0 var(--glass-edge);
+  padding: var(--space-3);
 }
 
-[data-theme^="glass"] .settings__nav,
-[data-theme^="glass"] .tasks__list,
-[data-theme^="glass"] .work-page__section,
-[data-theme^="glass"] .connectors-section {
-  padding: var(--space-3);
+[data-theme^="glass"] .work-card--button[aria-current="true"] {
+  border-color: color-mix(in srgb, var(--glass-highlight) 55%, var(--glass-line));
+  background-color: color-mix(in srgb, var(--glass-highlight) 18%, var(--glass-pane-solid));
+  color: var(--text-primary);
+  box-shadow:
+    inset 3px 0 0 var(--glass-highlight),
+    inset 0 1px 0 var(--glass-edge),
+    var(--glass-shadow);
+}
+
+[data-theme^="glass"] .work-card--button:hover:not([aria-current="true"]) {
+  background-color: color-mix(in srgb, var(--glass-highlight) 10%, var(--glass-pane-solid));
+}
+
+[data-theme^="glass"] .teach-row {
+  border-color: var(--glass-line);
+  background-color: var(--glass-pane-strong);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    var(--glass-shadow);
+}
+
+[data-theme^="glass"] .usage-chart {
+  border-color: var(--glass-line);
+  background-color: var(--glass-pane-strong);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+
+[data-theme^="glass"] .usage-meter__track {
+  background-color: color-mix(in srgb, var(--glass-highlight) 12%, var(--glass-pane-solid));
 }
 
 /* The selected section sits on an opaque tint. A translucent wash let the page show through

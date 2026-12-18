@@ -69,6 +69,14 @@
   gap: var(--space-3);
 }
 
+.work-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.work-section-head > h2,
 .work-page__section > h2 {
   margin: 0;
   font-size: var(--text-sm);
@@ -274,6 +282,9 @@
   border-color: var(--accent-primary);
   background-color: var(--nav-active-bg);
   color: var(--nav-active-text);
+  box-shadow:
+    inset 3px 0 0 var(--accent-primary),
+    var(--shadow-sm);
 }
 
 .work-card--button:focus-visible {

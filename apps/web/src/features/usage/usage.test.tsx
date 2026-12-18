@@ -403,4 +403,31 @@ describe("usage summary by model", () => {
     const list = screen.getByRole("list", { name: /recent requests/i });
     expect(within(list).getAllByRole("listitem")).toHaveLength(20); // capped
   });
+
+  it("renders spend progressbars and flags unpriced models honestly instead of showing €0.00", async () => {
+    const api = new UgglaApiClient({ csrfToken: "csrf-test" });
+    vi.spyOn(api, "getUsageLimits").mockResolvedValue(makeSampleUsageLimits());
+    vi.spyOn(api, "listUsage").mockResolvedValue([
+      record({
+        id: "ds-1",
+        provider: "deepseek",
+        model: "deepseek-reasoner",
+        input_tokens: 120_000,
+        output_tokens: 80_000,
+        cost_micro_eur: null,
+        figure_kind: "computed",
+      }),
+    ]);
+    renderUsageView(api);
+
+    const bars = await screen.findAllByRole("progressbar", { name: /Spend vs cap/i });
+    expect(bars.length).toBeGreaterThanOrEqual(2);
+    expect(bars[0]).toHaveAttribute("aria-valuenow", "18");
+
+    expect(
+      await screen.findByText(/1 recent requests have token counts without a EUR cost/i),
+    ).toBeInTheDocument();
+    const table = screen.getByRole("table", { name: /by model/i });
+    expect(within(table).getByText("N/A")).toBeInTheDocument();
+  });
 });

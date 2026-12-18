@@ -118,6 +118,8 @@ export interface ModelUsage {
   readonly provider: string;
   readonly model: string;
   readonly requests: number;
+  readonly pricedRequests: number;
+  readonly unpricedRequests: number;
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly costMicroEur: number;
@@ -131,7 +133,7 @@ const KIND_STRENGTH: Readonly<Record<FigureKind, number>> = {
   estimated: 2,
 };
 
-/** One row per provider/model, most expensive first. */
+/** One row per provider/model, most expensive first (with token tie-breaker). */
 export function aggregateUsage(records: readonly UsageRecord[]): ModelUsage[] {
   const byModel = new Map<string, ModelUsage>();
   for (const r of records) {
@@ -139,17 +141,24 @@ export function aggregateUsage(records: readonly UsageRecord[]): ModelUsage[] {
     const prev = byModel.get(key);
     const kind =
       prev && KIND_STRENGTH[prev.kind] > KIND_STRENGTH[r.figure_kind] ? prev.kind : r.figure_kind;
+    const hasPrice = r.cost_micro_eur !== null;
     byModel.set(key, {
       provider: r.provider,
       model: r.model,
       requests: (prev?.requests ?? 0) + 1,
+      pricedRequests: (prev?.pricedRequests ?? 0) + (hasPrice ? 1 : 0),
+      unpricedRequests: (prev?.unpricedRequests ?? 0) + (hasPrice ? 0 : 1),
       inputTokens: (prev?.inputTokens ?? 0) + (r.input_tokens ?? 0),
       outputTokens: (prev?.outputTokens ?? 0) + (r.output_tokens ?? 0),
       costMicroEur: (prev?.costMicroEur ?? 0) + (r.cost_micro_eur ?? 0),
       kind,
     });
   }
-  return [...byModel.values()].sort((a, b) => b.costMicroEur - a.costMicroEur);
+  return [...byModel.values()].sort(
+    (a, b) =>
+      b.costMicroEur - a.costMicroEur ||
+      b.inputTokens + b.outputTokens - (a.inputTokens + a.outputTokens),
+  );
 }
 
 const RECENT_REQUESTS_SHOWN = 20;
@@ -349,11 +358,16 @@ export function UsageView(): React.ReactElement {
   const recentRecords = [...usageRecords]
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
     .slice(0, RECENT_REQUESTS_SHOWN);
-  const totalTokens = modelRows.reduce((sum, r) => sum + r.inputTokens + r.outputTokens, 0);
+  const totalInputTokens = modelRows.reduce((sum, r) => sum + r.inputTokens, 0);
+  const totalOutputTokens = modelRows.reduce((sum, r) => sum + r.outputTokens, 0);
+  const totalTokens = totalInputTokens + totalOutputTokens;
+  const unpricedCount = modelRows.reduce((sum, r) => sum + r.unpricedRequests, 0);
+  const maxModelTokens = Math.max(1, ...modelRows.map((r) => r.inputTokens + r.outputTokens));
+  const inputSharePct = totalTokens > 0 ? Math.round((totalInputTokens / totalTokens) * 100) : 0;
   const loadError = limitsQuery.error ?? usageQuery.error;
 
   return (
-    <section className="stack" aria-labelledby="usage-page-title">
+    <section className="stack usage-page" aria-labelledby="usage-page-title">
       <header className="stack">
         <h1 id="usage-page-title">
           <FormattedMessage id="usage.title" defaultMessage="Usage & Limits" />
@@ -397,30 +411,95 @@ export function UsageView(): React.ReactElement {
             <FormattedMessage id="common.loading" defaultMessage="Loading..." />
           </p>
         ) : limits ? (
-          <div className="cluster">
+          <div className="usage-kpi-grid">
             <Card
               as="div"
+              className="usage-kpi"
               title={intl.formatMessage({
                 id: "usage.totalCostLabel",
                 defaultMessage: "Total cost",
               })}
             >
-              <ProvenanceFigure
-                valueText={formatMicroEur(limits.usage_summary.total_cost_micro_eur, intl.locale)}
-                kind={limits.usage_summary.cost_figure_kind}
-              />
+              <div className="stack" style={{ gap: "var(--space-2)" }}>
+                <ProvenanceFigure
+                  valueText={formatMicroEur(limits.usage_summary.total_cost_micro_eur, intl.locale)}
+                  kind={limits.usage_summary.cost_figure_kind}
+                />
+                {unpricedCount > 0 ? (
+                  <small className="usage-kpi__sub">
+                    <FormattedMessage
+                      id="usage.unpricedSummaryHint"
+                      defaultMessage="{count} requests have no server price-table rate"
+                      values={{ count: intl.formatNumber(unpricedCount) }}
+                    />
+                  </small>
+                ) : null}
+              </div>
             </Card>
             <Card
               as="div"
+              className="usage-kpi"
               title={intl.formatMessage({ id: "usage.requestsLabel", defaultMessage: "Requests" })}
             >
-              <strong>{intl.formatNumber(limits.usage_summary.total_records)}</strong>
+              <div className="stack" style={{ gap: "var(--space-2)" }}>
+                <strong className="usage-kpi__value">
+                  {intl.formatNumber(limits.usage_summary.total_records)}
+                </strong>
+                {modelRows.length > 0 ? (
+                  <small className="usage-kpi__sub">
+                    <FormattedMessage
+                      id="usage.modelsActiveCount"
+                      defaultMessage="{count, plural, one {# model} other {# models}} recorded"
+                      values={{ count: modelRows.length }}
+                    />
+                  </small>
+                ) : null}
+              </div>
             </Card>
             <Card
               as="div"
+              className="usage-kpi"
               title={intl.formatMessage({ id: "usage.tokensLabel", defaultMessage: "Tokens" })}
             >
-              <strong>{intl.formatNumber(totalTokens, { notation: "compact" })}</strong>
+              <div className="stack" style={{ gap: "var(--space-2)" }}>
+                <strong className="usage-kpi__value">
+                  {intl.formatNumber(totalTokens, { notation: "compact" })}
+                </strong>
+                {totalTokens > 0 ? (
+                  <>
+                    <div
+                      className="usage-meter__track"
+                      role="img"
+                      aria-label={intl.formatMessage(
+                        { id: "usage.tokenSplit", defaultMessage: "{input} in, {output} out" },
+                        {
+                          input: intl.formatNumber(totalInputTokens, { notation: "compact" }),
+                          output: intl.formatNumber(totalOutputTokens, { notation: "compact" }),
+                        },
+                      )}
+                    >
+                      <span
+                        className="usage-meter__fill"
+                        style={{ width: `${String(inputSharePct)}%` }}
+                      />
+                      <span
+                        className="usage-meter__secondary"
+                        style={{ width: `${String(100 - inputSharePct)}%` }}
+                      />
+                    </div>
+                    <small className="usage-kpi__sub">
+                      <FormattedMessage
+                        id="usage.tokenSplit"
+                        defaultMessage="{input} in, {output} out"
+                        values={{
+                          input: intl.formatNumber(totalInputTokens, { notation: "compact" }),
+                          output: intl.formatNumber(totalOutputTokens, { notation: "compact" }),
+                        }}
+                      />
+                    </small>
+                  </>
+                ) : null}
+              </div>
             </Card>
           </div>
         ) : null}
@@ -441,71 +520,115 @@ export function UsageView(): React.ReactElement {
         <div className="stack">
           {limits && limits.budgets.length > 0 ? (
             <div className="stack">
-              {limits.budgets.map((budget) => (
-                <article key={budget.id} className="ui-card">
-                  <div className="ui-card__header">
-                    <div>
-                      <h3 className="ui-card__title">
-                        <FormattedMessage
-                          id="usage.budgetScopeHeading"
-                          defaultMessage="{scope} ({period})"
-                          values={{ scope: budget.scope, period: budget.period }}
-                        />
-                      </h3>
-                      {budget.scope_id ? (
-                        <p className="ui-card__description">{budget.scope_id}</p>
-                      ) : null}
-                      <BudgetLevelBanner budget={budget} />
+              {limits.budgets.map((budget) => {
+                const cap = budget.cap_micro_eur;
+                const spentPct = cap > 0 ? Math.min(100, (budget.spent_micro_eur / cap) * 100) : 0;
+                const reservedPct =
+                  cap > 0
+                    ? Math.min(Math.max(0, 100 - spentPct), (budget.reserved_micro_eur / cap) * 100)
+                    : 0;
+                const displayPct = Math.round(spentPct);
+                const level = spentPct >= 100 ? "danger" : spentPct >= 80 ? "warn" : "ok";
+                return (
+                  <article key={budget.id} className="ui-card usage-budget-card">
+                    <div className="ui-card__header">
+                      <div>
+                        <h3 className="ui-card__title">
+                          <FormattedMessage
+                            id="usage.budgetScopeHeading"
+                            defaultMessage="{scope} ({period})"
+                            values={{ scope: budget.scope, period: budget.period }}
+                          />
+                        </h3>
+                        {budget.scope_id ? (
+                          <p className="ui-card__description">{budget.scope_id}</p>
+                        ) : null}
+                        <BudgetLevelBanner budget={budget} />
+                      </div>
+                      <div className="cluster">
+                        <Badge variant="neutral">{budget.on_cap}</Badge>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            handleEditBudget(budget);
+                          }}
+                        >
+                          <FormattedMessage id="usage.editBudget" defaultMessage="Edit budget" />
+                        </Button>
+                      </div>
                     </div>
-                    <div className="cluster">
-                      <Badge variant="neutral">{budget.on_cap}</Badge>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => {
-                          handleEditBudget(budget);
-                        }}
+                    <div className="usage-budget-meter">
+                      <div className="usage-budget-meter__head">
+                        <span>
+                          <FormattedMessage
+                            id="usage.budgetProgressLabel"
+                            defaultMessage="Spend vs cap"
+                          />
+                        </span>
+                        <strong>{displayPct}%</strong>
+                      </div>
+                      <div
+                        className="usage-meter__track usage-meter__track--lg"
+                        role="progressbar"
+                        aria-label={intl.formatMessage({
+                          id: "usage.budgetProgressLabel",
+                          defaultMessage: "Spend vs cap",
+                        })}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={displayPct}
                       >
-                        <FormattedMessage id="usage.editBudget" defaultMessage="Edit budget" />
-                      </Button>
+                        <span
+                          className="usage-meter__fill"
+                          data-level={level}
+                          style={{ width: `${String(spentPct)}%` }}
+                        />
+                        {reservedPct > 0 ? (
+                          <span
+                            className="usage-meter__reserved"
+                            style={{ width: `${String(reservedPct)}%` }}
+                          />
+                        ) : null}
+                      </div>
                     </div>
-                  </div>
-                  <div className="stack">
-                    <ProvenanceFigure
-                      label={intl.formatMessage({
-                        id: "usage.budgetSpentLabel",
-                        defaultMessage: "Spent",
-                      })}
-                      valueText={formatMicroEur(budget.spent_micro_eur, intl.locale)}
-                      kind={budget.spent_figure_kind}
-                    />
-                    <ProvenanceFigure
-                      label={intl.formatMessage({
-                        id: "usage.budgetReservedLabel",
-                        defaultMessage: "Reserved",
-                      })}
-                      valueText={formatMicroEur(budget.reserved_micro_eur, intl.locale)}
-                      kind="computed"
-                    />
-                    <ProvenanceFigure
-                      label={intl.formatMessage({
-                        id: "usage.budgetRemainingLabel",
-                        defaultMessage: "Remaining",
-                      })}
-                      valueText={formatMicroEur(budget.remaining_micro_eur, intl.locale)}
-                      kind="computed"
-                    />
-                    <ProvenanceFigure
-                      label={intl.formatMessage({
-                        id: "usage.budgetCapLabel",
-                        defaultMessage: "Cap",
-                      })}
-                      valueText={formatMicroEur(budget.cap_micro_eur, intl.locale)}
-                      kind={budget.cap_figure_kind}
-                    />
-                  </div>
-                </article>
-              ))}
+                    <div className="usage-budget-metrics">
+                      <ProvenanceFigure
+                        label={intl.formatMessage({
+                          id: "usage.budgetSpentLabel",
+                          defaultMessage: "Spent",
+                        })}
+                        valueText={formatMicroEur(budget.spent_micro_eur, intl.locale)}
+                        kind={budget.spent_figure_kind}
+                      />
+                      <ProvenanceFigure
+                        label={intl.formatMessage({
+                          id: "usage.budgetReservedLabel",
+                          defaultMessage: "Reserved",
+                        })}
+                        valueText={formatMicroEur(budget.reserved_micro_eur, intl.locale)}
+                        kind="computed"
+                      />
+                      <ProvenanceFigure
+                        label={intl.formatMessage({
+                          id: "usage.budgetRemainingLabel",
+                          defaultMessage: "Remaining",
+                        })}
+                        valueText={formatMicroEur(budget.remaining_micro_eur, intl.locale)}
+                        kind="computed"
+                      />
+                      <ProvenanceFigure
+                        label={intl.formatMessage({
+                          id: "usage.budgetCapLabel",
+                          defaultMessage: "Cap",
+                        })}
+                        valueText={formatMicroEur(budget.cap_micro_eur, intl.locale)}
+                        kind={budget.cap_figure_kind}
+                      />
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           ) : (
             <p>
@@ -848,60 +971,127 @@ export function UsageView(): React.ReactElement {
           </p>
         ) : (
           <div className="stack">
-            <table
+            {unpricedCount > 0 ? (
+              <Banner variant="info" role="status">
+                <FormattedMessage
+                  id="usage.unpricedNotice"
+                  defaultMessage="{count} recent requests have token counts without a EUR cost figure because the server's price table does not list their exact model ID (for example deepseek-reasoner)."
+                  values={{ count: intl.formatNumber(unpricedCount) }}
+                />
+              </Banner>
+            ) : null}
+            <div
+              className="usage-chart"
               aria-label={intl.formatMessage({
-                id: "usage.byModelTitle",
-                defaultMessage: "By model",
+                id: "usage.distributionLabel",
+                defaultMessage: "Token distribution by model",
               })}
-              style={{ width: "100%", borderCollapse: "collapse" }}
             >
-              <thead>
-                <tr style={{ textAlign: "start" }}>
-                  <th scope="col">
-                    <FormattedMessage id="usage.modelColumn" defaultMessage="Model" />
-                  </th>
-                  <th scope="col">
-                    <FormattedMessage id="usage.requestsLabel" defaultMessage="Requests" />
-                  </th>
-                  <th scope="col">
-                    <FormattedMessage id="usage.tokensLabel" defaultMessage="Tokens" />
-                  </th>
-                  <th scope="col">
-                    <FormattedMessage id="usage.costLabel" defaultMessage="Cost" />
-                  </th>
-                  <th scope="col">
-                    <FormattedMessage id="usage.sourceColumn" defaultMessage="Source" />
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {modelRows.map((row) => (
-                  <tr key={`${row.provider}/${row.model}`}>
-                    <td>
-                      {row.provider} / {row.model}
-                    </td>
-                    <td>{intl.formatNumber(row.requests)}</td>
-                    <td
-                      title={intl.formatMessage(
-                        { id: "usage.tokenSplit", defaultMessage: "{input} in, {output} out" },
-                        {
-                          input: intl.formatNumber(row.inputTokens),
-                          output: intl.formatNumber(row.outputTokens),
-                        },
-                      )}
-                    >
-                      {intl.formatNumber(row.inputTokens + row.outputTokens, {
-                        notation: "compact",
-                      })}
-                    </td>
-                    <td>{formatMicroEur(row.costMicroEur, intl.locale)}</td>
-                    <td>
-                      <Badge variant={badgeVariantForFigureKind(row.kind)}>{row.kind}</Badge>
-                    </td>
+              {modelRows.map((row) => {
+                const rowTokens = row.inputTokens + row.outputTokens;
+                const widthPct =
+                  totalTokens > 0 ? Math.max(2, Math.round((rowTokens / maxModelTokens) * 100)) : 0;
+                const inRatio = rowTokens > 0 ? Math.round((row.inputTokens / rowTokens) * 100) : 0;
+                const allUnpriced = row.pricedRequests === 0 && row.unpricedRequests > 0;
+                return (
+                  <div key={`bar-${row.provider}/${row.model}`} className="usage-chart__row">
+                    <div className="usage-chart__meta">
+                      <span className="usage-chart__model">
+                        {row.provider} / {row.model}
+                      </span>
+                      <span className="usage-chart__stats">
+                        {intl.formatNumber(rowTokens, { notation: "compact" })} ·{" "}
+                        {allUnpriced ? (
+                          <FormattedMessage id="usage.unpricedTag" defaultMessage="No price rate" />
+                        ) : (
+                          formatMicroEur(row.costMicroEur, intl.locale)
+                        )}
+                      </span>
+                    </div>
+                    <div className="usage-meter__track">
+                      <span
+                        className="usage-meter__group"
+                        style={{ width: `${String(widthPct)}%` }}
+                      >
+                        <span
+                          className="usage-meter__fill"
+                          style={{ width: `${String(inRatio)}%` }}
+                        />
+                        <span
+                          className="usage-meter__secondary"
+                          style={{ width: `${String(100 - inRatio)}%` }}
+                        />
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="usage-table-wrap">
+              <table
+                className="usage-table"
+                aria-label={intl.formatMessage({
+                  id: "usage.byModelTitle",
+                  defaultMessage: "By model",
+                })}
+              >
+                <thead>
+                  <tr>
+                    <th scope="col">
+                      <FormattedMessage id="usage.modelColumn" defaultMessage="Model" />
+                    </th>
+                    <th scope="col">
+                      <FormattedMessage id="usage.requestsLabel" defaultMessage="Requests" />
+                    </th>
+                    <th scope="col">
+                      <FormattedMessage id="usage.tokensLabel" defaultMessage="Tokens" />
+                    </th>
+                    <th scope="col">
+                      <FormattedMessage id="usage.costLabel" defaultMessage="Cost" />
+                    </th>
+                    <th scope="col">
+                      <FormattedMessage id="usage.sourceColumn" defaultMessage="Source" />
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {modelRows.map((row) => {
+                    const allUnpriced = row.pricedRequests === 0 && row.unpricedRequests > 0;
+                    return (
+                      <tr key={`${row.provider}/${row.model}`}>
+                        <td>
+                          {row.provider} / {row.model}
+                        </td>
+                        <td>{intl.formatNumber(row.requests)}</td>
+                        <td
+                          title={intl.formatMessage(
+                            { id: "usage.tokenSplit", defaultMessage: "{input} in, {output} out" },
+                            {
+                              input: intl.formatNumber(row.inputTokens),
+                              output: intl.formatNumber(row.outputTokens),
+                            },
+                          )}
+                        >
+                          {intl.formatNumber(row.inputTokens + row.outputTokens, {
+                            notation: "compact",
+                          })}
+                        </td>
+                        <td>
+                          {allUnpriced ? (
+                            <FormattedMessage id="usage.unavailable" defaultMessage="N/A" />
+                          ) : (
+                            formatMicroEur(row.costMicroEur, intl.locale)
+                          )}
+                        </td>
+                        <td>
+                          <Badge variant={badgeVariantForFigureKind(row.kind)}>{row.kind}</Badge>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
             <details>
               <summary>
                 <FormattedMessage id="usage.recentRequests" defaultMessage="Recent requests" />
