@@ -94,9 +94,10 @@ impl<'de> Deserialize<'de> for ScreenBytes {
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// Version 2 added the desktop frame messages. An older guest image would drop the channel on a
-/// message it cannot decode, so it is refused at `Hello` with a clear error instead.
-pub const PROTO_VERSION: u16 = 2;
+/// Version 2 added the desktop frame messages; version 3 added [`Message::CdpActWithin`] and
+/// [`Message::BrowserLogs`]. An older guest image would drop the channel on a message it cannot
+/// decode, so it is refused at `Hello` with a clear error instead.
+pub const PROTO_VERSION: u16 = 3;
 pub const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_EXEC_OUTPUT_BYTES: usize = 1024 * 1024;
 pub const FILE_CHUNK_SIZE: usize = 256 * 1024;
@@ -226,6 +227,23 @@ pub enum Message {
         ok: bool,
         message: String,
     },
+    /// [`Message::CdpAct`] with a cap on how long the guest waits for the element to be ready
+    /// (attached, visible, enabled, stable and, for a click, not covered). `None` is the
+    /// guest's default; the guest caps any value. Answered with [`Message::CdpActResult`].
+    /// Added in version 3.
+    CdpActWithin {
+        element_ref: crate::cdp::ElementRef,
+        action: crate::cdp::CdpActionKind,
+        wait_ms: Option<u32>,
+    },
+    /// Reads the page's problem log (console warnings and errors, uncaught exceptions, failed
+    /// requests) after sequence number `since`. Added in version 3.
+    BrowserLogs {
+        since: u64,
+        max: u32,
+        min_level: crate::browser_logs::BrowserLogLevel,
+    },
+    BrowserLogsResult(crate::browser_logs::BrowserLogsOutput),
     CdpSetOrigin {
         page_id: String,
         origin: String,
@@ -474,6 +492,61 @@ mod tests {
             decode_frame_bytes(&[0, 0, 0, 2, 0xff, 0xff]),
             Err(ProtocolError::InvalidCbor(_))
         ));
+    }
+
+    #[test]
+    fn the_qa_messages_of_version_3_round_trip() {
+        use crate::browser_logs::{
+            BrowserLogEntry, BrowserLogKind, BrowserLogLevel, BrowserLogsOutput,
+        };
+        let element_ref = crate::cdp::ElementRef {
+            page_id: "p".into(),
+            frame_id: "f".into(),
+            backend_node_id: 5,
+            snapshot_version: 2,
+            role: "button".into(),
+            name: "Save".into(),
+        };
+        let messages = [
+            Message::CdpActWithin {
+                element_ref: element_ref.clone(),
+                action: crate::cdp::CdpActionKind::Click,
+                wait_ms: Some(2500),
+            },
+            Message::CdpActWithin {
+                element_ref,
+                action: crate::cdp::CdpActionKind::Focus,
+                wait_ms: None,
+            },
+            Message::BrowserLogs {
+                since: 4,
+                max: 50,
+                min_level: BrowserLogLevel::Error,
+            },
+            Message::BrowserLogsResult(BrowserLogsOutput {
+                entries: vec![BrowserLogEntry {
+                    seq: 5,
+                    kind: BrowserLogKind::Network,
+                    level: BrowserLogLevel::Error,
+                    text: "GET failed".into(),
+                    url: "https://a.example/x".into(),
+                    line: None,
+                    status: Some(503),
+                }],
+                next_since: 5,
+                missed: 1,
+            }),
+        ];
+        for (id, message) in messages.into_iter().enumerate() {
+            let frame = Frame {
+                id: id as u64,
+                message,
+            };
+            assert_eq!(
+                decode_frame_bytes(&encode_frame(&frame).unwrap()).unwrap(),
+                frame
+            );
+        }
     }
 
     #[test]

@@ -286,6 +286,10 @@ impl LocalBrowserManager {
                     w.next_offset.map(|n| n as u64),
                 )
             }
+            "browser_logs" => {
+                let q = crate::sandbox::parse_logs_args(args)?;
+                crate::sandbox::render_logs(&rt.read_logs(q.since, q.max, q.min_level))
+            }
             "browser_snapshot" => {
                 let page_id = args.get("page_id").and_then(Value::as_str).unwrap_or("");
                 let snap = rt.snapshot(page_id).await.map_err(|e| e.to_string())?;
@@ -316,7 +320,11 @@ impl LocalBrowserManager {
                             .to_string(),
                     }
                 };
-                let out = rt.act(&el, &kind).await.map_err(|e| e.to_string())?;
+                let wait = crate::sandbox::wait_arg(args)?.map(u64::from);
+                let out = rt
+                    .act_with_wait(&el, &kind, wait)
+                    .await
+                    .map_err(|e| e.to_string())?;
                 // A click can navigate. Check where the page ended up.
                 let page = rt.sync_chromium_page().await?;
                 Self::verify_page(rt, &page.url, policy, self.resolver.as_ref()).await?;

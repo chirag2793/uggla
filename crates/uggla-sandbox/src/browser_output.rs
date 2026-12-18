@@ -19,3 +19,7 @@ pub struct BrowserOpenOutput {
     pub title: String,
     pub message: String,
 }
+
+pub use crate::browser_logs::{
+    BrowserLogEntry, BrowserLogKind, BrowserLogLevel, BrowserLogsOutput, MAX_BROWSER_LOGS_PER_READ,
+};

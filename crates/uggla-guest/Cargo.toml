@@ -28,7 +28,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 # DevTools is plain `ws://` on loopback, so no TLS stack is pulled into the guest image.
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "fs", "time", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "fs", "time", "signal", "sync"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 zeroize.workspace = true

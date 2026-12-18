@@ -51,6 +51,10 @@ pub enum CdpError {
     /// The browser itself failed to carry out a validated action.
     #[error("browser action failed: {0}")]
     Browser(String),
+    /// The element never became ready for the action within the wait (detached, hidden,
+    /// disabled, moving or covered). The message says which, in words a bot can act on.
+    #[error("{0}")]
+    NotActionable(String),
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
