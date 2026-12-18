@@ -39,7 +39,7 @@ An audit found that the first implementation was largely simulated: it never lau
 
 - Chromium 136 in the hardened container (`cap_drop ALL`, `no-new-privileges`, read-only root, `network=none`), with its own sandbox on. Renderers run in their own user and pid namespaces under seccomp; no process has `--no-sandbox`.
 - Real HTTPS browsing through the host egress tunnel; accessibility snapshots from the browser; true 1280×800 renders; validated click/type/back; take-control pointer, key and scroll.
-- Egress policy: off-allowlist domains, loopback (including the browser's own DevTools port), and non-web schemes (`file:`, `view-source:`, `javascript:`) are refused; decisions are logged; a rule changed at runtime applies to the next connection; a computer is never created before its bot's rules are loaded.
+- Egress policy: off-allowlist domains, loopback, and non-web schemes (`file:`, `view-source:`, `javascript:`) are refused; decisions are logged; a rule changed at runtime applies to the next connection; a computer is never created before its bot's rules are loaded.
 - Origin-bound secret fill refuses the wrong origin and never echoes the secret; typed values never appear in snapshots.
 - Profile seal as a real directory tree; crash dumps kept off the persistent workspace.
 - SC-003 measured: input-to-screen p95 ≈ 135 ms (budget 300 ms).
@@ -52,6 +52,7 @@ An audit found that the first implementation was largely simulated: it never lau
 - One tab; popups are blocked. The viewport is fixed at 1280×800.
 - HTTPS is tunnelled (`CONNECT`): policy is by host name, and page content is not inspected. Each new connection, including redirect targets, is re-validated.
 - Chromium's network service runs outside its own sandbox (upstream default on Linux).
+- DevTools runs over a private pipe (`--remote-debugging-pipe`), not a loopback port the bot's shell could reach. The live probe for it in `browser_live_013` was added with that change and has not yet been run.
 - The host kernel must allow unprivileged user namespaces; if not, the browser will not start and the guest reports why.
 - The guest image is not pinned by digest (T002), and downloads are configured to land in `/workspace/downloads` but were not verified live.
 - Cookie persistence across computers is not verified. Fill is verified against one public form only.

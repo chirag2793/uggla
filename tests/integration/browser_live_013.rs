@@ -222,10 +222,16 @@ async fn real_chromium_browses_acts_and_is_confined_013() {
                    for p in /proc/[0-9]*; do
                      c=$(tr '\0' ' ' < $p/cmdline 2>/dev/null)
                      case "$c" in *--no-"sandbox"*) echo NOSANDBOX;; esac
+                     case "$c" in *--remote-debugging-"port"*) echo DEVTOOLSPORT;; esac
+                     case "$c" in "/usr/lib/chromium/chromium "*--remote-debugging-"pipe"*)
+                       echo DEVTOOLSPIPE;; esac
                      case "$c" in "/usr/lib/chromium/chromium "*--type=renderer*)
                        echo "renderer $(readlink $p/ns/user) $(grep '^Seccomp:' $p/status | tr -d '\t ')";;
                      esac
-                   done"#
+                   done
+                   # Nothing listens on the old DevTools port (9222 is 240E in hex).
+                   grep -h ' 0A ' /proc/net/tcp /proc/net/tcp6 2>/dev/null \
+                     | awk '{print $2}' | grep -qi ':240E$' && echo LISTEN9222"#
                     .to_string(),
             ],
             std::collections::BTreeMap::new(),
@@ -239,6 +245,20 @@ async fn real_chromium_browses_acts_and_is_confined_013() {
     assert!(
         !out.contains("NOSANDBOX"),
         "a process runs without its sandbox:\n{out}"
+    );
+    // DevTools is reachable only over sandboxd's private pipe, never a port the bot's own
+    // shell (same user, same network namespace) could connect to.
+    assert!(
+        out.contains("DEVTOOLSPIPE"),
+        "browser not on a DevTools pipe:\n{out}"
+    );
+    assert!(
+        !out.contains("DEVTOOLSPORT"),
+        "browser opened a DevTools port:\n{out}"
+    );
+    assert!(
+        !out.contains("LISTEN9222"),
+        "something listens on 9222:\n{out}"
     );
     let init_ns = out
         .lines()

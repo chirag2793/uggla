@@ -2,7 +2,6 @@
 pub struct ChromiumLaunchConfig {
     pub proxy_url: String,
     pub profile_dir: String,
-    pub devtools_port: u16,
     /// `true` shows the browser on the computer's desktop (`DISPLAY=:99`) instead of running it
     /// headless. Everything else, the process sandbox and the proxy included, is the same.
     pub on_desktop: bool,
@@ -38,10 +37,12 @@ pub fn build_chromium_args(cfg: &ChromiumLaunchConfig) -> Vec<String> {
         "--disable-dev-shm-usage".into(),
         "--no-first-run".into(),
         "--no-default-browser-check".into(),
-        // DevTools is for this process only: loopback, no cross-origin websocket access.
-        "--remote-debugging-address=127.0.0.1".into(),
-        // Every destination, loopback included, goes through the egress proxy. Without this,
-        // Chromium would reach its own DevTools port directly from page content.
+        // DevTools runs over a private pipe held only by sandboxd, never a TCP port. A port,
+        // even on loopback, is reachable from the bot's own shell in the same network
+        // namespace, and DevTools has no authentication.
+        "--remote-debugging-pipe".into(),
+        // Every destination, loopback included, goes through the egress proxy, so page content
+        // cannot reach services listening on the computer's loopback.
         "--proxy-bypass-list=<-loopback>".into(),
         // One tab; popups would open targets nobody is watching.
         "--block-new-web-contents".into(),
@@ -57,7 +58,6 @@ pub fn build_chromium_args(cfg: &ChromiumLaunchConfig) -> Vec<String> {
         "--window-size=1280,800".into(),
         format!("--proxy-server={}", cfg.proxy_url),
         format!("--user-data-dir={}", cfg.profile_dir),
-        format!("--remote-debugging-port={}", cfg.devtools_port),
         "about:blank".into(),
     ]);
     args
@@ -125,7 +125,6 @@ mod guest_tests {
         ChromiumLaunchConfig {
             proxy_url: "http://127.0.0.1:8888".into(),
             profile_dir: "/workspace/.chrome-profile".into(),
-            devtools_port: 9222,
             on_desktop,
         }
     }
@@ -153,17 +152,19 @@ mod guest_tests {
     }
 
     #[test]
-    fn both_modes_keep_the_sandbox_proxy_and_loopback_devtools() {
+    fn both_modes_keep_the_sandbox_proxy_and_a_private_devtools_pipe() {
         for on_desktop in [false, true] {
             let args = build_chromium_args(&cfg(on_desktop));
             let joined = args.join(" ");
             assert!(!joined.contains("no-sandbox"), "{joined}");
             assert!(!joined.contains("remote-allow-origins"), "{joined}");
+            // No DevTools port at all: nothing in the computer can connect to the browser.
+            assert!(!joined.contains("remote-debugging-port"), "{joined}");
+            assert!(!joined.contains("remote-debugging-address"), "{joined}");
             for flag in [
                 "--proxy-server=http://127.0.0.1:8888",
                 "--proxy-bypass-list=<-loopback>",
-                "--remote-debugging-address=127.0.0.1",
-                "--remote-debugging-port=9222",
+                "--remote-debugging-pipe",
                 "--block-new-web-contents",
                 "--disable-extensions",
                 "--crash-dumps-dir=/tmp/crashpad",

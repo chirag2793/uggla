@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use uggla_sandbox::browser_logs::{BrowserLogLevel, BrowserLogsOutput};
 use uggla_sandbox::cdp::{AxSnapshot, CdpActionKind, CdpBridge, CdpError, ElementRef};
 
-use self::chromium::{ChromiumSession, downloads_dir};
+use self::chromium::{ChromiumSession, DevtoolsLink, downloads_dir};
 use self::launch::ChromiumLaunchConfig;
 use self::logs::LogBuffer;
 
@@ -39,6 +39,8 @@ pub struct ChromiumSettings {
     pub bin: PathBuf,
     /// The in-guest loopback proxy (`host:port`) that tunnels over the host channel.
     pub proxy_addr: String,
+    /// DevTools port for the local browser on the user's own machine only. A computer's
+    /// browser never listens on a port; it is driven over a private pipe.
     pub devtools_port: u16,
     /// `Some` runs the browser on the user's own machine instead of inside a computer.
     pub local: Option<LocalBrowserSettings>,
@@ -141,8 +143,14 @@ impl GuestBrowserRuntime {
                     headless: local.headless,
                     window_name: local.window_name.clone(),
                 });
-                self.launch_chromium(&settings, args, &profile_dir, None)
-                    .await?
+                self.launch_chromium(
+                    &settings,
+                    args,
+                    &profile_dir,
+                    DevtoolsLink::Port(settings.devtools_port),
+                    None,
+                )
+                .await?
             } else {
                 self.launch_guest_chromium(&settings).await?
             };
@@ -168,7 +176,6 @@ impl GuestBrowserRuntime {
         let config = |on_desktop| ChromiumLaunchConfig {
             proxy_url: format!("http://{}", settings.proxy_addr),
             profile_dir: profile_dir.clone(),
-            devtools_port: settings.devtools_port,
             on_desktop,
         };
         if settings.on_desktop && !self.desktop_failed {
@@ -179,6 +186,7 @@ impl GuestBrowserRuntime {
                         settings,
                         args,
                         &profile_dir,
+                        DevtoolsLink::Pipe,
                         Some(crate::desktop::DESKTOP_DISPLAY),
                     )
                     .await
@@ -202,7 +210,7 @@ impl GuestBrowserRuntime {
         }
         self.shown_on_desktop = false;
         let args = launch::build_chromium_args(&config(false));
-        self.launch_chromium(settings, args, &profile_dir, None)
+        self.launch_chromium(settings, args, &profile_dir, DevtoolsLink::Pipe, None)
             .await
     }
 
@@ -211,13 +219,14 @@ impl GuestBrowserRuntime {
         settings: &ChromiumSettings,
         args: Vec<String>,
         profile_dir: &str,
+        link: DevtoolsLink,
         display: Option<&str>,
     ) -> Result<ChromiumSession, String> {
         ChromiumSession::launch(
             &settings.bin,
             args,
             profile_dir,
-            settings.devtools_port,
+            link,
             &downloads_dir(&self.workspace_root),
             display,
             Arc::clone(&self.logs),

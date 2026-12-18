@@ -1,14 +1,20 @@
 //! A real Chromium driven over the DevTools protocol (013, FR-001..FR-006).
 //!
 //! This is the production engine. It launches the browser with its own process sandbox
-//! enabled, talks to it over the loopback DevTools websocket, and turns what the browser
+//! enabled, talks to it over DevTools, and turns what the browser
 //! reports into the filtered snapshots the host-side [`uggla_sandbox::cdp::CdpBridge`]
 //! validates. Page content is untrusted: names are length-capped, ignored nodes are dropped,
 //! and navigation is limited to `http`/`https`.
 //!
 //! Network access never leaves through this process directly: Chromium is pointed at the
 //! in-guest loopback proxy, which tunnels over the authenticated host channel, and loopback
-//! destinations are *not* exempt from the proxy, so a page cannot reach the DevTools port.
+//! destinations are *not* exempt from the proxy.
+//!
+//! In a computer, DevTools runs over a pipe ([`DevtoolsLink::Pipe`]), not a TCP port. A port on
+//! loopback would be reachable from the bot's own shell, which runs in the same network
+//! namespace, and DevTools has no authentication: anything that connects can read every page,
+//! cookie and typed value, including a secret that secret fill just typed. A pipe is held only
+//! by this process and the browser it started.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -21,9 +27,9 @@ use base64::Engine as _;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
-use tokio::process::{Child, Command};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
@@ -58,6 +64,107 @@ const STDERR_TAIL_BYTES: usize = 4096;
 type WsSink = SplitSink<WebSocketStream<TcpStream>, WsMessage>;
 type Reply = Result<Value, String>;
 
+/// Largest DevTools message read from the pipe. A screenshot is the biggest thing the browser
+/// sends; anything past this closes the connection rather than growing without bound.
+const MAX_PIPE_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Runs the browser with the two ends of its DevTools pipe on descriptors 3 (commands in) and
+/// 4 (replies out), where `--remote-debugging-pipe` expects them. The shell moves this
+/// process's stdin and stdout pipes there, points stdin and stdout at /dev/null, and replaces
+/// itself with the browser (`$0` is the browser binary, `$@` its arguments). Doing it in the
+/// shell keeps this crate free of `unsafe` descriptor juggling.
+const PIPE_SHIM: &str = r#"exec "$0" "$@" 3<&0 4>&1 0</dev/null 1>/dev/null"#;
+
+/// How this process reaches the browser's DevTools.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DevtoolsLink {
+    /// A private pipe (`--remote-debugging-pipe`). Nothing else on the machine can connect.
+    /// Used in every computer.
+    Pipe,
+    /// The loopback port (`--remote-debugging-port`). Used only for the local browser on the
+    /// user's own machine, which is never given saved secrets.
+    Port(u16),
+}
+
+/// The write half of the DevTools connection.
+enum Outbound {
+    Ws(WsSink),
+    Pipe(ChildStdin),
+}
+
+impl Outbound {
+    async fn send(&mut self, text: &str) -> Result<(), String> {
+        match self {
+            Self::Ws(sink) => sink
+                .send(WsMessage::text(text))
+                .await
+                .map_err(|e| e.to_string()),
+            Self::Pipe(pipe) => {
+                pipe.write_all(text.as_bytes())
+                    .await
+                    .map_err(|e| e.to_string())?;
+                pipe.write_all(&[0]).await.map_err(|e| e.to_string())?;
+                pipe.flush().await.map_err(|e| e.to_string())
+            }
+        }
+    }
+}
+
+/// The read half of the DevTools connection.
+enum Inbound {
+    Ws(SplitStream<WebSocketStream<TcpStream>>),
+    Pipe(BufReader<ChildStdout>),
+}
+
+impl Inbound {
+    /// The next message, or `None` once the connection is closed or misbehaves.
+    async fn next(&mut self) -> Option<String> {
+        match self {
+            Self::Ws(stream) => loop {
+                match stream.next().await {
+                    Some(Ok(WsMessage::Text(t))) => return Some(t.as_str().to_string()),
+                    Some(Ok(WsMessage::Close(_)) | Err(_)) | None => return None,
+                    Some(Ok(_)) => {}
+                }
+            },
+            Self::Pipe(pipe) => read_pipe_message(pipe, MAX_PIPE_MESSAGE_BYTES).await,
+        }
+    }
+}
+
+/// Reads one NUL-terminated DevTools message from the pipe, refusing one over `max` bytes.
+async fn read_pipe_message<R>(pipe: &mut R, max: usize) -> Option<String>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+{
+    let mut message = Vec::new();
+    loop {
+        let (found, used) = {
+            let chunk = pipe.fill_buf().await.ok()?;
+            if chunk.is_empty() {
+                return None;
+            }
+            match chunk.iter().position(|b| *b == 0) {
+                Some(end) => {
+                    message.extend_from_slice(&chunk[..end]);
+                    (true, end + 1)
+                }
+                None => {
+                    message.extend_from_slice(chunk);
+                    (false, chunk.len())
+                }
+            }
+        };
+        pipe.consume(used);
+        if message.len() > max {
+            return None;
+        }
+        if found {
+            return String::from_utf8(message).ok();
+        }
+    }
+}
+
 /// The problem log shared between the browser's event reader and whoever reads it. It lives
 /// in the runtime, so it survives a browser restart and the bot's cursor stays valid.
 pub type SharedLogs = Arc<Mutex<LogBuffer>>;
@@ -70,17 +177,72 @@ struct Shared {
     /// Counts main-frame load events, so a navigation can wait for the next one.
     loads: watch::Sender<u64>,
     logs: SharedLogs,
+    /// Over a pipe, the browser-level connection reaches the page through a session; page
+    /// commands carry its id and only its load events count. `None` over a page websocket.
+    page_session: Mutex<Option<String>>,
 }
 
 impl Shared {
     fn take_id(&self) -> u64 {
         self.next_id.fetch_add(1, Ordering::SeqCst)
     }
+
+    fn page_session(&self) -> Option<String> {
+        self.page_session.lock().ok().and_then(|s| s.clone())
+    }
+
+    /// Whether an event with this `sessionId` belongs to the page being driven.
+    fn is_page_event(&self, session: Option<&str>) -> bool {
+        match (self.page_session().as_deref(), session) {
+            (None, _) => true,
+            (Some(page), Some(s)) => page == s,
+            (Some(_), None) => false,
+        }
+    }
+}
+
+/// A command that runs `bin` with DevTools descriptors 3 and 4 joined to this process's
+/// stdin and stdout pipes (see [`PIPE_SHIM`]).
+fn piped_command(bin: &Path, args: &[String]) -> Command {
+    let mut c = Command::new("/bin/sh");
+    c.arg("-c")
+        .arg(PIPE_SHIM)
+        .arg(bin)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
+    c
+}
+
+/// Refuses a launch whose flags do not match how this process will reach DevTools. Over a
+/// pipe the browser must not also open a port, which anything in the computer could reach.
+fn check_devtools_flags(link: DevtoolsLink, args: &[String]) -> Result<(), String> {
+    let has = |flag: &str| {
+        args.iter()
+            .any(|a| a == flag || a.starts_with(&format!("{flag}=")))
+    };
+    match link {
+        DevtoolsLink::Pipe if has("--remote-debugging-port") => {
+            Err("refusing to start: a piped browser must not open a DevTools port".into())
+        }
+        DevtoolsLink::Pipe if !has("--remote-debugging-pipe") => {
+            Err("refusing to start: the browser flags lack --remote-debugging-pipe".into())
+        }
+        DevtoolsLink::Port(_) if has("--remote-debugging-pipe") => {
+            Err("refusing to start: a port browser was given --remote-debugging-pipe".into())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Browser-wide commands are sent on the connection itself, never to a page session.
+fn is_browser_command(method: &str) -> bool {
+    method.starts_with("Browser.") || method.starts_with("Target.")
 }
 
 pub struct ChromiumSession {
     child: Child,
-    sink: Arc<tokio::sync::Mutex<WsSink>>,
+    sink: Arc<tokio::sync::Mutex<Outbound>>,
     shared: Arc<Shared>,
     reader: JoinHandle<()>,
     main_frame_id: String,
@@ -153,7 +315,7 @@ impl ChromiumSession {
         bin: &Path,
         args: Vec<String>,
         profile_dir: &str,
-        devtools_port: u16,
+        link: DevtoolsLink,
         downloads_dir: &Path,
         display: Option<&str>,
         logs: SharedLogs,
@@ -166,13 +328,16 @@ impl ChromiumSession {
         let _ = std::fs::create_dir_all(profile_dir);
         let _ = std::fs::create_dir_all(downloads_dir);
 
-        let mut command = Command::new(bin);
-        command
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
+        check_devtools_flags(link, &args)?;
+        let mut command = match link {
+            DevtoolsLink::Pipe => piped_command(bin, &args),
+            DevtoolsLink::Port(_) => {
+                let mut c = Command::new(bin);
+                c.args(&args).stdin(Stdio::null()).stdout(Stdio::null());
+                c
+            }
+        };
+        command.stderr(Stdio::piped()).kill_on_drop(true);
         // The computer's desktop, for a browser shown there. Otherwise the environment is
         // left as it is: the local browser on the user's own machine uses their display.
         if let Some(display) = display {
@@ -207,42 +372,41 @@ impl ChromiumSession {
             format!("{why}; browser log tail: {}", log.trim())
         };
 
-        let ws_url = tokio::select! {
-            found = tokio::time::timeout(LAUNCH_TIMEOUT, wait_for_page_target(devtools_port)) => {
-                match found {
-                    Ok(Ok(url)) => url,
-                    Ok(Err(e)) => return Err(explain(&e)),
-                    Err(_) => return Err(explain("browser did not expose a DevTools page in time")),
-                }
-            }
-            status = child.wait() => {
-                let why = match status {
-                    Ok(st) => format!("browser exited during start ({st})"),
-                    Err(e) => format!("browser failed during start: {e}"),
-                };
-                // Give the log reader a moment to drain what the process wrote before dying.
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                return Err(explain(&why));
-            }
-        };
-
-        let tcp = TcpStream::connect(("127.0.0.1", devtools_port))
-            .await
-            .map_err(|e| format!("connect devtools: {e}"))?;
-        let (ws, _) = client_async(ws_url, tcp)
-            .await
-            .map_err(|e| format!("devtools handshake: {e}"))?;
-
-        let (sink, stream) = ws.split();
-        let sink = Arc::new(tokio::sync::Mutex::new(sink));
         let shared = Arc::new(Shared {
             pending: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
             closed: AtomicBool::new(false),
             loads: watch::channel(0).0,
             logs,
+            page_session: Mutex::new(None),
         });
-        let reader = tokio::spawn(read_loop(stream, Arc::clone(&sink), Arc::clone(&shared)));
+        let connect = async {
+            match link {
+                DevtoolsLink::Pipe => {
+                    let to = child.stdin.take().ok_or("browser pipe missing")?;
+                    let from = child.stdout.take().ok_or("browser pipe missing")?;
+                    Ok::<_, String>((Outbound::Pipe(to), Inbound::Pipe(BufReader::new(from))))
+                }
+                DevtoolsLink::Port(port) => {
+                    let ws_url = wait_for_page_target(port).await?;
+                    let tcp = TcpStream::connect(("127.0.0.1", port))
+                        .await
+                        .map_err(|e| format!("connect devtools: {e}"))?;
+                    let (ws, _) = client_async(ws_url, tcp)
+                        .await
+                        .map_err(|e| format!("devtools handshake: {e}"))?;
+                    let (sink, stream) = ws.split();
+                    Ok((Outbound::Ws(sink), Inbound::Ws(stream)))
+                }
+            }
+        };
+        let (outbound, inbound) = match tokio::time::timeout(LAUNCH_TIMEOUT, connect).await {
+            Ok(Ok(halves)) => halves,
+            Ok(Err(e)) => return Err(explain(&e)),
+            Err(_) => return Err(explain("browser did not expose DevTools in time")),
+        };
+        let sink = Arc::new(tokio::sync::Mutex::new(outbound));
+        let reader = tokio::spawn(read_loop(inbound, Arc::clone(&sink), Arc::clone(&shared)));
         let mut session = Self {
             child,
             sink,
@@ -250,6 +414,17 @@ impl ChromiumSession {
             reader,
             main_frame_id: "main-frame".into(),
         };
+        if link == DevtoolsLink::Pipe {
+            // If the browser dies, its end of the pipe closes and the attach fails at once.
+            let attached = tokio::time::timeout(LAUNCH_TIMEOUT, session.attach_first_page())
+                .await
+                .unwrap_or_else(|_| Err("browser did not open a page in time".into()));
+            if let Err(e) = attached {
+                // Let the log reader drain what the browser wrote before it stopped.
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                return Err(explain(&e));
+            }
+        }
         for domain in [
             "Page.enable",
             "DOM.enable",
@@ -317,11 +492,52 @@ impl ChromiumSession {
     /// as they arrive, whether or not a command is waiting (see [`read_loop`]).
     pub async fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
         let id = self.shared.take_id();
-        let text = json!({ "id": id, "method": method, "params": params }).to_string();
-        self.send_and_wait(id, method, WsMessage::text(text)).await
+        let mut request = json!({ "id": id, "method": method, "params": params });
+        if !is_browser_command(method)
+            && let Some(session) = self.shared.page_session()
+        {
+            request["sessionId"] = Value::String(session);
+        }
+        self.send_and_wait(id, method, &request.to_string()).await
     }
 
-    async fn send_and_wait(&self, id: u64, method: &str, msg: WsMessage) -> Result<Value, String> {
+    /// Over a pipe, finds the browser's first page and attaches to it. Retries while the
+    /// browser is still creating it.
+    async fn attach_first_page(&mut self) -> Result<(), String> {
+        loop {
+            let targets = self.call("Target.getTargets", json!({})).await?;
+            let page = targets
+                .get("targetInfos")
+                .and_then(Value::as_array)
+                .and_then(|list| {
+                    list.iter()
+                        .find(|t| t.get("type").and_then(Value::as_str) == Some("page"))
+                })
+                .and_then(|t| t.get("targetId"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            if let Some(target) = page {
+                let attached = self
+                    .call(
+                        "Target.attachToTarget",
+                        json!({ "targetId": target, "flatten": true }),
+                    )
+                    .await?;
+                let session = attached
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .ok_or("the browser gave no page session")?
+                    .to_string();
+                if let Ok(mut s) = self.shared.page_session.lock() {
+                    *s = Some(session);
+                }
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    async fn send_and_wait(&self, id: u64, method: &str, text: &str) -> Result<Value, String> {
         let closed = || format!("{method}: browser connection closed");
         let (tx, rx) = oneshot::channel();
         if let Ok(mut p) = self.shared.pending.lock() {
@@ -333,7 +549,7 @@ impl ChromiumSession {
             self.forget(id);
             return Err(closed());
         }
-        if let Err(e) = self.sink.lock().await.send(msg).await {
+        if let Err(e) = self.sink.lock().await.send(text).await {
             self.forget(id);
             return Err(format!("{method}: {e}"));
         }
@@ -404,13 +620,16 @@ impl ChromiumSession {
         let id = self.shared.take_id();
         let encoded =
             Zeroizing::new(serde_json::to_string(secret_text).map_err(|e| e.to_string())?);
+        let session = match self.shared.page_session() {
+            Some(s) => format!(r#","sessionId":{}"#, Value::String(s)),
+            None => String::new(),
+        };
         let text = Zeroizing::new(format!(
-            r#"{{"id":{id},"method":"{method}","params":{{"text":{}}}}}"#,
+            r#"{{"id":{id},"method":"{method}","params":{{"text":{}}}{session}}}"#,
             encoded.as_str()
         ));
         // Never put the text into an error: only the method name is reported.
-        self.send_and_wait(id, method, WsMessage::text(text.as_str()))
-            .await
+        self.send_and_wait(id, method, text.as_str()).await
     }
 
     /// Navigates and waits for the load event. Only `http`/`https` are allowed: `file:`,
@@ -899,17 +1118,12 @@ impl ChromiumSession {
 /// wedge the browser; console, exception and network events go to the problem log. Nothing
 /// read here is logged.
 async fn read_loop(
-    mut stream: SplitStream<WebSocketStream<TcpStream>>,
-    sink: Arc<tokio::sync::Mutex<WsSink>>,
+    mut inbound: Inbound,
+    sink: Arc<tokio::sync::Mutex<Outbound>>,
     shared: Arc<Shared>,
 ) {
-    loop {
-        let text = match stream.next().await {
-            Some(Ok(WsMessage::Text(t))) => t,
-            Some(Ok(WsMessage::Close(_)) | Err(_)) | None => break,
-            Some(Ok(_)) => continue,
-        };
-        let Ok(msg) = serde_json::from_str::<Value>(text.as_str()) else {
+    while let Some(text) = inbound.next().await {
+        let Ok(msg) = serde_json::from_str::<Value>(&text) else {
             continue;
         };
         if let Some(id) = msg.get("id").and_then(Value::as_u64) {
@@ -930,18 +1144,25 @@ async fn read_loop(
         let Some(method) = msg.get("method").and_then(Value::as_str) else {
             continue;
         };
+        let session = msg.get("sessionId").and_then(Value::as_str);
         let params = msg.get("params").unwrap_or(&Value::Null);
         match method {
-            "Page.loadEventFired" => shared.loads.send_modify(|n| *n += 1),
+            "Page.loadEventFired" => {
+                if shared.is_page_event(session) {
+                    shared.loads.send_modify(|n| *n += 1);
+                }
+            }
             "Page.javascriptDialogOpening" => {
                 // Dialogs block the page until answered; refuse them (the reply is ignored).
-                let dismiss = json!({
+                let mut dismiss = json!({
                     "id": shared.take_id(),
                     "method": "Page.handleJavaScriptDialog",
                     "params": { "accept": false },
-                })
-                .to_string();
-                let _ = sink.lock().await.send(WsMessage::text(dismiss)).await;
+                });
+                if let Some(s) = session {
+                    dismiss["sessionId"] = Value::String(s.to_string());
+                }
+                let _ = sink.lock().await.send(&dismiss.to_string()).await;
             }
             _ => {
                 if let Ok(mut logs) = shared.logs.lock() {
@@ -1326,5 +1547,112 @@ mod tests {
         });
         let err = http_get_local(port, "/json/list").await.unwrap_err();
         assert!(err.contains("too large"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn pipe_messages_are_split_on_nul_even_across_reads() {
+        let data: &[u8] = b"{\"id\":1}\0{\"method\":\"Page.loadEventFired\"}\0tail";
+        // A tiny buffer makes every message span several reads.
+        let mut pipe = BufReader::with_capacity(3, data);
+        assert_eq!(
+            read_pipe_message(&mut pipe, 1024).await.as_deref(),
+            Some("{\"id\":1}")
+        );
+        assert_eq!(
+            read_pipe_message(&mut pipe, 1024).await.as_deref(),
+            Some("{\"method\":\"Page.loadEventFired\"}")
+        );
+        // An unterminated message at the end of the stream is not a message.
+        assert_eq!(read_pipe_message(&mut pipe, 1024).await, None);
+    }
+
+    #[tokio::test]
+    async fn an_oversized_pipe_message_closes_the_connection() {
+        let mut data = vec![b'a'; 64];
+        data.push(0);
+        let mut pipe = BufReader::with_capacity(8, data.as_slice());
+        assert_eq!(read_pipe_message(&mut pipe, 32).await, None);
+        let mut pipe = BufReader::with_capacity(8, data.as_slice());
+        assert_eq!(
+            read_pipe_message(&mut pipe, 64).await.map(|m| m.len()),
+            Some(64)
+        );
+    }
+
+    #[test]
+    fn only_browser_and_target_commands_skip_the_page_session() {
+        for m in [
+            "Browser.getVersion",
+            "Target.getTargets",
+            "Target.attachToTarget",
+        ] {
+            assert!(is_browser_command(m), "{m}");
+        }
+        for m in [
+            "Page.navigate",
+            "DOM.getDocument",
+            "Runtime.evaluate",
+            "Input.insertText",
+        ] {
+            assert!(!is_browser_command(m), "{m}");
+        }
+    }
+
+    #[test]
+    fn page_events_are_matched_by_session() {
+        let shared = Shared {
+            pending: Mutex::new(HashMap::new()),
+            next_id: AtomicU64::new(1),
+            closed: AtomicBool::new(false),
+            loads: watch::channel(0).0,
+            logs: Arc::new(Mutex::new(crate::browser::logs::LogBuffer::default())),
+            page_session: Mutex::new(None),
+        };
+        // Over a page websocket there are no sessions: every event is the page's.
+        assert!(shared.is_page_event(None));
+        *shared.page_session.lock().unwrap() = Some("S1".into());
+        assert!(shared.is_page_event(Some("S1")));
+        assert!(!shared.is_page_event(Some("S2")));
+        assert!(!shared.is_page_event(None));
+    }
+
+    #[test]
+    fn launch_flags_must_match_the_devtools_link() {
+        let args = |list: &[&str]| list.iter().map(|a| (*a).to_string()).collect::<Vec<_>>();
+        assert!(
+            check_devtools_flags(DevtoolsLink::Pipe, &args(&["--remote-debugging-pipe"])).is_ok()
+        );
+        let both = args(&["--remote-debugging-pipe", "--remote-debugging-port=9222"]);
+        assert!(check_devtools_flags(DevtoolsLink::Pipe, &both).is_err());
+        assert!(check_devtools_flags(DevtoolsLink::Pipe, &args(&["--headless=new"])).is_err());
+        let port = args(&["--remote-debugging-port=9333"]);
+        assert!(check_devtools_flags(DevtoolsLink::Port(9333), &port).is_ok());
+        assert!(check_devtools_flags(DevtoolsLink::Port(9333), &both).is_err());
+    }
+
+    /// The shim really hands the child descriptor 3 for reading and 4 for writing, and keeps
+    /// the child's own stdout off the DevTools pipe. The stand-in "browser" echoes five bytes
+    /// from fd 3 to fd 4 as one NUL-terminated message and prints noise on stdout.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_pipe_shim_wires_descriptors_three_and_four() {
+        let script = "echo noise; dd bs=1 count=5 <&3 2>/dev/null >&4; printf '\\000' >&4";
+        let mut child = piped_command(
+            Path::new("/bin/sh"),
+            &["-c".to_string(), script.to_string()],
+        )
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+        let mut to = child.stdin.take().unwrap();
+        let mut from = BufReader::new(child.stdout.take().unwrap());
+        to.write_all(b"hello").await.unwrap();
+        to.flush().await.unwrap();
+        let got = tokio::time::timeout(Duration::from_secs(10), read_pipe_message(&mut from, 1024))
+            .await
+            .unwrap();
+        assert_eq!(got.as_deref(), Some("hello"));
+        let _ = child.wait().await;
     }
 }
