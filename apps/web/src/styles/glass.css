@@ -82,6 +82,26 @@
   pointer-events: none;
 }
 
+@keyframes orc-wallpaper-drift {
+  0% {
+    transform: scale(1.05) translate3d(-1.2%, -0.8%, 0);
+  }
+
+  100% {
+    transform: scale(1.07) translate3d(1.2%, 0.8%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-theme^="glass"][data-lg-quality="high"]:not([data-lg-reduce-motion="1"]):not(
+      [data-lg-reduce-transparency="1"]
+    )
+    :is(body, .signin)::before {
+    will-change: transform;
+    animation: orc-wallpaper-drift 36s ease-in-out infinite alternate;
+  }
+}
+
 [data-theme^="glass"] .app-main {
   background-color: transparent;
 }
@@ -132,9 +152,49 @@
   border-color: var(--glass-edge);
 }
 
-/* The active sidebar link carries the brand's amber as a thin marker. */
+/* The active sidebar link carries the brand's amber as a thin marker. When the sliding
+   indicator is ready on an expanded rail, the indicator carries the marker and glides. */
 [data-theme^="glass"] .app-nav__link[aria-current="page"] {
   box-shadow: inset 3px 0 0 var(--glass-highlight);
+}
+
+[data-theme^="glass"]
+  .app-shell:not([data-nav="collapsed"])
+  .app-nav__links[data-lg-indicator="ready"]:has(.app-nav__indicator:not([data-lg-empty]))
+  .app-nav__link[aria-current="page"] {
+  box-shadow: none;
+}
+
+[data-theme^="glass"] .app-nav__indicator {
+  box-shadow:
+    inset 3px 0 0 var(--glass-highlight),
+    inset 0 1px 0 var(--glass-edge);
+}
+
+[data-theme^="glass"] .settings__nav-indicator {
+  background: var(--glass-pane);
+  box-shadow:
+    inset 3px 0 0 var(--glass-highlight),
+    inset 0 1px 0 var(--glass-edge);
+}
+
+/* Cursor-reactive specular rim and soft wash on focal glass surfaces. */
+[data-theme^="glass"] .lg-glass-surface[data-sheen="active"]::after {
+  background:
+    radial-gradient(
+      18rem circle at var(--ug-sheen-x, 50%) var(--ug-sheen-y, 50%),
+      var(--glass-edge),
+      transparent 65%
+    ),
+    var(--lg-specular-ring);
+}
+
+[data-theme^="glass"] :is(.signin__card, .composer, .bot-card)[data-sheen="active"] {
+  background-image: radial-gradient(
+    22rem circle at var(--ug-sheen-x, 50%) var(--ug-sheen-y, 50%),
+    color-mix(in srgb, var(--glass-edge) 55%, transparent),
+    transparent 65%
+  );
 }
 
 /* Static view cards get a light frosted backdrop while keeping the tested legible pane tint;

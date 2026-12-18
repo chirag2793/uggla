@@ -2,6 +2,7 @@ import * as React from "react";
 import { useRouter } from "@tanstack/react-router";
 import type { SurfaceName } from "../../api/types";
 import { Cpu, Laptop, ShieldCheck, SlidersHorizontal, type LucideIcon } from "lucide-react";
+import { useLiquidIndicator } from "../../components/glassyui/lib/liquid-motion";
 import { FormattedMessage, useIntl } from "react-intl";
 import {
   Banner,
@@ -93,6 +94,13 @@ interface SettingsRouterLike {
 export function SettingsView(): React.ReactElement {
   const intl = useIntl();
   const router = useRouter({ warn: false }) as unknown as SettingsRouterLike | undefined;
+  const settingsNavRef = React.useRef<HTMLElement | null>(null);
+  const settingsIndicatorRef = React.useRef<HTMLSpanElement | null>(null);
+  useLiquidIndicator(settingsNavRef, settingsIndicatorRef, {
+    selected: '.settings__nav-item[aria-current="page"]',
+    item: ".settings__nav-item",
+    deformation: 0.65,
+  });
   const [notifyJobs, setNotifyJobs] = React.useState(jobNotificationsEnabled);
   const [section, setSection] = React.useState<SettingsSection>(readSectionFromUrl);
 
@@ -314,6 +322,7 @@ export function SettingsView(): React.ReactElement {
   return (
     <div className="settings">
       <nav
+        ref={settingsNavRef}
         className="settings__nav"
         aria-label={intl.formatMessage({
           id: "settings.sectionsLabel",
@@ -323,6 +332,7 @@ export function SettingsView(): React.ReactElement {
         <h1>
           <FormattedMessage id="nav.settings" />
         </h1>
+        <span ref={settingsIndicatorRef} className="settings__nav-indicator" aria-hidden="true" />
         {SECTIONS.map(({ id, icon: Icon }) => (
           <button
             key={id}
@@ -338,7 +348,7 @@ export function SettingsView(): React.ReactElement {
           </button>
         ))}
       </nav>
-      <div className="settings__body stack">
+      <div key={section} className="settings__body stack">
         {section === "computers" ? <ComputersSection /> : null}
         {section === "models" ? (
           <>

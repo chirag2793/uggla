@@ -466,6 +466,12 @@ export function useLiquidIndicator(
 
       const targetIndex = items.indexOf(target);
       const box = targetIndex < 0 ? boxWithin(target, frame) : boxes[targetIndex];
+      if (box.right - box.left <= 0 || box.bottom - box.top <= 0) {
+        indicator.setAttribute('data-lg-empty', '');
+        placed = false;
+
+        return;
+      }
       const jump = snap || !placed || motionReduced();
 
       indicator.removeAttribute('data-lg-empty');
@@ -637,7 +643,7 @@ export function useLiquidIndicator(
     }
     mutations.observe(root, {
       attributes: true,
-      attributeFilter: ['data-state', 'data-disabled'],
+      attributeFilter: ['data-state', 'data-disabled', 'open'],
       childList: true,
       subtree: true,
     });

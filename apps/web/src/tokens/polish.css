@@ -267,8 +267,31 @@ body {
 
   .composer {
     transition:
+      transform var(--dur-2) var(--ease-out),
       box-shadow var(--dur-2) ease,
       border-color var(--dur-2) ease;
+  }
+
+  .composer:focus-within {
+    transform: translateY(-1px);
+  }
+
+  .chat-stop-btn {
+    animation: orc-pop-in 240ms var(--ease-spring) both;
+  }
+
+  [data-computer="open"] > .chat-computer {
+    animation: orc-computer-in 260ms var(--ease-out) both;
+  }
+
+  ::view-transition {
+    pointer-events: none;
+  }
+
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 280ms;
+    animation-timing-function: var(--ease-out);
   }
 
   .chat-time {
@@ -277,6 +300,25 @@ body {
 
   .app-shell {
     transition: grid-template-columns var(--dur-3) var(--ease-out);
+  }
+}
+
+@keyframes orc-glass-card-in {
+  from {
+    translate: 0 14px;
+    scale: 0.988;
+  }
+}
+
+@keyframes orc-section-in {
+  from {
+    translate: 0 8px;
+  }
+}
+
+@keyframes orc-computer-in {
+  from {
+    translate: 1.25rem 0;
   }
 }
 
@@ -838,6 +880,35 @@ body {
     animation-delay: 210ms;
   }
 
+  /* Glass pages rise on translate/scale only (no opacity on the blurred surface, so frost stays crisp). */
+  [data-theme^="glass"]:not([data-lg-reduce-motion="1"])
+    .app-content:not(.app-content--chat)
+    .ui-card.lg-glass-surface {
+    animation: orc-glass-card-in 420ms var(--ease-out) both;
+  }
+
+  [data-theme^="glass"]:not([data-lg-reduce-motion="1"])
+    .app-content:not(.app-content--chat)
+    .ui-card.lg-glass-surface:nth-of-type(2) {
+    animation-delay: 70ms;
+  }
+
+  [data-theme^="glass"]:not([data-lg-reduce-motion="1"])
+    .app-content:not(.app-content--chat)
+    .ui-card.lg-glass-surface:nth-of-type(3) {
+    animation-delay: 140ms;
+  }
+
+  [data-theme^="glass"]:not([data-lg-reduce-motion="1"])
+    .app-content:not(.app-content--chat)
+    .ui-card.lg-glass-surface:nth-of-type(n + 4) {
+    animation-delay: 210ms;
+  }
+
+  .settings__body {
+    animation: orc-section-in 240ms var(--ease-out) both;
+  }
+
   /* Another bot or conversation: the transcript and the title fade in. */
   .chat-timeline .chat-column {
     animation: orc-fade-in 240ms ease both;
@@ -1020,13 +1091,34 @@ body {
   to {
     opacity: 0;
     transform: translateY(-6px);
+    max-height: 0;
+    margin-block: 0;
+    padding-block: 0;
+    overflow: hidden;
   }
 }
 
 @keyframes orc-approval-out {
-  to {
+  0% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+    max-height: 24rem;
+  }
+
+  55% {
     opacity: 0;
     transform: translateX(24px) scale(0.97);
+    max-height: 24rem;
+  }
+
+  100% {
+    opacity: 0;
+    transform: translateX(24px) scale(0.97);
+    max-height: 0;
+    margin-block: 0;
+    padding-block: 0;
+    border-block-width: 0;
+    overflow: hidden;
   }
 }
 

@@ -422,9 +422,34 @@ body {
 }
 
 .app-nav__links {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+
+.app-nav__indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: var(--radius-md);
+  background-color: var(--nav-active-bg);
+  transition: opacity 150ms ease;
+}
+
+.app-nav__indicator[data-lg-empty] {
+  opacity: 0;
+}
+
+.app-shell[data-nav="collapsed"] .app-nav__indicator {
+  display: none;
+}
+
+.app-nav__links .app-nav__link {
+  position: relative;
+  z-index: 1;
 }
 
 /* The links and footer keep their height so the menu scrolls; squeezed, the Manage links ended
@@ -465,6 +490,12 @@ body {
 .app-nav__link[aria-current="page"] {
   background-color: var(--nav-active-bg);
   color: var(--nav-active-text);
+}
+
+.app-shell:not([data-nav="collapsed"])
+  .app-nav__links[data-lg-indicator="ready"]:has(.app-nav__indicator:not([data-lg-empty]))
+  .app-nav__link[aria-current="page"]:not(:hover) {
+  background-color: transparent;
 }
 
 .side-search {

@@ -5,6 +5,7 @@ import type { PolicyLockState, UiSession } from "./api/types";
 import type { UgglaWsClient } from "./api/wsClient";
 import { createAppRouter } from "./routes/router";
 import { UgglaAppProvider } from "./state/sessionStore";
+import { installPointerSheen } from "./tokens/pointerSheen";
 
 export { AppShell, createAppRouter } from "./routes/router";
 
@@ -30,6 +31,8 @@ export function App({
       history ?? (typeof window !== "undefined" ? createBrowserHistory() : undefined);
     return createAppRouter(resolvedHistory);
   });
+
+  React.useEffect(() => installPointerSheen(), []);
 
   return (
     <UgglaAppProvider

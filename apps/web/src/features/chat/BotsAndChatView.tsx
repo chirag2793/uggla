@@ -1008,30 +1008,43 @@ function ChatScreen({
     // text (preferring the closest timestamp), so duplicate stored copies are hidden without
     // collapsing distinct replies that happen to have identical text.
     const matchedAssistantIds = new Set<string>();
-    for (const { turn, timestamp } of turns) {
-      if (turn.reply.length === 0) {
-        continue;
-      }
-      const runMs = Date.parse(timestamp);
-      let bestId: string | null = null;
-      let bestDiff = Number.POSITIVE_INFINITY;
+    const nonEmptyTurns = turns.filter((entry) => entry.turn.reply.length > 0);
+    if (nonEmptyTurns.length > 0) {
+      const candidatesByContent = new Map<string, MessageView[]>();
       for (const message of messages) {
-        if (
-          message.role !== "assistant" ||
-          matchedAssistantIds.has(message.id) ||
-          message.content !== turn.reply
-        ) {
+        if (message.role !== "assistant") {
           continue;
         }
-        const msgMs = Date.parse(getMessageTimestamp(message, capturedTimestampsRef.current));
-        const diff = Number.isFinite(msgMs) && Number.isFinite(runMs) ? Math.abs(msgMs - runMs) : 0;
-        if (diff < bestDiff) {
-          bestDiff = diff;
-          bestId = message.id;
+        const bucket = candidatesByContent.get(message.content);
+        if (bucket) {
+          bucket.push(message);
+        } else {
+          candidatesByContent.set(message.content, [message]);
         }
       }
-      if (bestId !== null) {
-        matchedAssistantIds.add(bestId);
+      for (const { turn, timestamp } of nonEmptyTurns) {
+        const candidates = candidatesByContent.get(turn.reply);
+        if (!candidates) {
+          continue;
+        }
+        const runMs = Date.parse(timestamp);
+        let bestId: string | null = null;
+        let bestDiff = Number.POSITIVE_INFINITY;
+        for (const message of candidates) {
+          if (matchedAssistantIds.has(message.id)) {
+            continue;
+          }
+          const msgMs = Date.parse(getMessageTimestamp(message, capturedTimestampsRef.current));
+          const diff =
+            Number.isFinite(msgMs) && Number.isFinite(runMs) ? Math.abs(msgMs - runMs) : 0;
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            bestId = message.id;
+          }
+        }
+        if (bestId !== null) {
+          matchedAssistantIds.add(bestId);
+        }
       }
     }
     const items: TimelineItem[] = messages
@@ -1791,7 +1804,7 @@ function ChatScreen({
                   >
                     <button
                       type="button"
-                      className="round-button"
+                      className="round-button chat-stop-btn"
                       aria-label={intl.formatMessage({
                         id: "chat.cancelRun",
                         defaultMessage: "Cancel run",

@@ -116,7 +116,10 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .composer {
-    transition: box-shadow 120ms ease;
+    transition:
+      transform var(--dur-2, 180ms) var(--ease-out, ease-out),
+      box-shadow var(--dur-2, 180ms) ease,
+      border-color var(--dur-2, 180ms) ease;
   }
 }
 

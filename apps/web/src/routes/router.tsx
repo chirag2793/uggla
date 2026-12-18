@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { Badge, Banner, Button, Card, SkipLink, TooltipProvider, Tooltip } from "../components/ui";
+import { useLiquidIndicator } from "../components/glassyui/lib/liquid-motion";
 import { BrandMark } from "../components/BrandMark";
 import { ThemeToggleButton } from "../components/ThemeToggle";
 import { CrashScreen } from "../components/ErrorBoundary";
@@ -267,6 +268,13 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
     }
   });
   const manageRef = React.useRef<HTMLDetailsElement | null>(null);
+  const navLinksRef = React.useRef<HTMLDivElement | null>(null);
+  const navIndicatorRef = React.useRef<HTMLSpanElement | null>(null);
+  useLiquidIndicator(navLinksRef, navIndicatorRef, {
+    selected: '.app-nav__link[aria-current="page"]',
+    item: ".app-nav__link",
+    deformation: 0.65,
+  });
   const toggleNavCollapsed = (): void => {
     setNavCollapsed((prev) => {
       const next = !prev;
@@ -523,7 +531,8 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
                   }}
                 />
                 {/* Scrolls on its own when the window is short, so the footer stays put. */}
-                <div className="app-nav__links">
+                <div ref={navLinksRef} className="app-nav__links">
+                  <span ref={navIndicatorRef} className="app-nav__indicator" aria-hidden="true" />
                   <ul className="app-nav__list">
                     {shown(WORK_ITEMS).map(renderNavItem)}
                     {loginEnabled ? renderNavItem(ACCOUNT_ITEM) : null}
