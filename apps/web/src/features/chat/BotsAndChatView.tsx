@@ -16,6 +16,7 @@ import { AnswerContext, RunSteps } from "../tasks/ActivityTimeline";
 import { RunResults, resultsOf } from "../tasks/RunResults";
 import { botTemplates } from "./botTemplates";
 import { useFreshText } from "./freshText";
+import { useSmoothedReply } from "./smoothReply";
 import {
   completeMention,
   leadingMention,
@@ -540,7 +541,10 @@ const TimelineRunRow = React.memo(function TimelineRunRow({
   // Only a reply that was seen being written moves when it finishes; history stays still.
   const [wasLive] = React.useState(active);
   const working = active && (run.state === "running" || run.state === "queued");
-  const replyRef = useFreshText(active);
+  // What has arrived is drawn a little at a time, so it flows instead of landing in lumps.
+  const reply = useSmoothedReply(run.reply, wasLive);
+  const writing = active || reply.length < run.reply.length;
+  const replyRef = useFreshText(writing);
   // A model can put nothing but line breaks between two tool calls; drawn, that is an empty
   // block with a divider under it.
   const steps = run.steps.filter((s) => s.kind !== "note" || (s.text ?? "").trim() !== "");
@@ -568,8 +572,8 @@ const TimelineRunRow = React.memo(function TimelineRunRow({
             </div>
           ) : null}
           {run.reply.length > 0 ? (
-            <div ref={replyRef} className={`turn__body${active ? " turn__body--streaming" : ""}`}>
-              <SafeMarkdown content={run.reply} />
+            <div ref={replyRef} className={`turn__body${writing ? " turn__body--streaming" : ""}`}>
+              <SafeMarkdown content={reply} />
             </div>
           ) : !active && run.state === "failed" && run.error === null ? (
             <p className="turn__empty">

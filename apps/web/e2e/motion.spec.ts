@@ -47,6 +47,51 @@ test.describe("Motion while a reply is written", () => {
     });
   }
 
+  /** The length of the newest reply as drawn, noted every frame while it is written. */
+  async function lengthsWhileReplying(page: Page): Promise<readonly number[]> {
+    await openApp(page);
+    await page.evaluate(() => {
+      const lengths: number[] = [];
+      Object.assign(window, { replyLengths: lengths });
+      const record = (): void => {
+        const body = [...document.querySelectorAll(".turn--assistant .turn__body")].at(-1);
+        const length = body?.textContent.length ?? 0;
+        if (length > 0 && lengths.at(-1) !== length) {
+          lengths.push(length);
+        }
+        requestAnimationFrame(record);
+      };
+      record();
+    });
+    const box = page.getByRole("textbox", { name: /message input/i });
+    await box.fill("write a long streamed answer");
+    await box.press("Enter");
+    await expect(page.getByText("Finalizing output.")).toBeVisible();
+    await page.waitForTimeout(500);
+    return page.evaluate(() => (window as unknown as { replyLengths: number[] }).replyLengths);
+  }
+
+  for (const theme of ["light", "glass-light", "glass-dark"]) {
+    test(`${theme}: the reply is drawn a little at a time, in order, and ends whole`, async ({
+      page,
+    }) => {
+      await page.addInitScript((name) => {
+        window.localStorage.setItem("uggla.theme", name);
+      }, theme);
+      const lengths = await lengthsWhileReplying(page);
+      // Only ever longer, never a jump back.
+      expect([...lengths].sort((a, b) => a - b)).toEqual(lengths);
+      const last = lengths.at(-1) ?? 0;
+      expect(last).toBeGreaterThanOrEqual("Finalizing output.".length);
+      // The server sends 7 pieces. Drawn as they arrive, the reply would grow in 7 steps; it
+      // grows in more. (How many more depends on how fast the browser draws frames.)
+      expect(lengths.length).toBeGreaterThan(9);
+      await expect(page.locator(".turn--assistant .turn__body").last()).toContainText(
+        "Finalizing output.",
+      );
+    });
+  }
+
   test("nothing of it moves when the person asked for less motion", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     const seen = await animationsWhileReplying(page);

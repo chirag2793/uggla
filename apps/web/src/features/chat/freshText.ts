@@ -1,7 +1,7 @@
 import * as React from "react";
 
 /** How long a new piece of a reply takes to fade in. Keep in step with `.fresh-text`. */
-export const FADE_MS = 450;
+export const FADE_MS = 750;
 
 /** Text from `from` (a character offset in the reply as drawn) that arrived at `at`. */
 export interface Arrival {

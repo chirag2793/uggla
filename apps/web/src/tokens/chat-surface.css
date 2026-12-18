@@ -875,9 +875,10 @@
     animation: ug-turn-settle 600ms var(--ease-out) 1;
   }
 
-  /* A new piece of the reply fades in. */
+  /* A new piece of the reply fades in out of a soft blur. The reply is drawn a few characters
+     at a time, so the fades overlap and a gradient trails the cursor. */
   .fresh-text {
-    animation: ug-fresh-in 450ms ease-out both;
+    animation: ug-fresh-in 750ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
   }
 
   /* A step slides in as it starts and draws its tick as it finishes. */
@@ -930,6 +931,7 @@
 @keyframes ug-fresh-in {
   from {
     opacity: 0;
+    filter: blur(6px);
   }
 }
 
