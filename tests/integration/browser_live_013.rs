@@ -1174,3 +1174,38 @@ async fn take_control_input_reaches_a_desktop_app_013() {
     let _ = before;
     b.driver.destroy(b.sbx).await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "needs docker, the 013 guest image built from this tree and outbound internet; run with --ignored"]
+async fn playwright_drives_the_image_chromium_with_its_sandbox_on_013() {
+    let b = boot(&["httpbin.org"]).await;
+    // Playwright's defaults ask for --no-sandbox; the smoke test fails if any Chromium process
+    // runs without its sandbox, and loads a page through the egress proxy.
+    let (code, out) = sh(
+        &b,
+        "cd /workspace && node /usr/local/share/uggla/playwright-smoke.mjs https://httpbin.org/html",
+    )
+    .await;
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("playwright smoke ok"), "{out}");
+    assert!(
+        out.contains("ignored --no-sandbox"),
+        "the wrapper did not see Playwright's flag: {out}"
+    );
+
+    // A page the bot's rules do not allow is still refused for a Playwright browser.
+    let script = r#"cd /workspace && cat > blocked.mjs <<'JS'
+import { chromium } from 'playwright-core';
+const b = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH });
+const p = await b.newPage();
+try { await p.goto('https://example.org/', { timeout: 15000 }); console.log('REACHED'); }
+catch (e) { console.log('REFUSED'); }
+await b.close();
+JS
+node blocked.mjs"#;
+    let (code, out) = sh(&b, script).await;
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("REFUSED") && !out.contains("REACHED"), "{out}");
+
+    b.driver.destroy(b.sbx).await.unwrap();
+}

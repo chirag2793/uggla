@@ -1,0 +1,46 @@
+#!/bin/sh
+# The Chromium that Playwright (or any script) in the bot computer should start
+# (013-bot-computer). It runs the image's own Chromium with its sandbox on.
+#
+# Playwright adds --no-sandbox to every Chromium launch unless the script sets
+# `chromiumSandbox: true`. This wrapper removes that flag and the others that switch
+# the sandbox off, so the renderers still run in their own namespaces under seccomp, as the
+# browser sandboxd starts does. It says on stderr what it removed.
+#
+# The container stays the outer boundary (no network interface, read-only root, no root
+# user, seccomp). A script that starts /usr/lib/chromium/chromium itself, by full path, does
+# not go through here; see docs/threat-models/013-bot-computer.md.
+#
+# The browser reaches the internet only through the egress proxy: when the caller names no
+# proxy, the one in HTTPS_PROXY is used. Local addresses (a dev server in this computer) are
+# reached directly, as Chromium does by default.
+set -eu
+
+real=/usr/lib/chromium/chromium
+have_proxy=0
+
+for arg do
+  shift
+  case "$arg" in
+    --no-sandbox | --no-sandbox=* | \
+    --disable-namespace-sandbox | --disable-namespace-sandbox=* | \
+    --disable-seccomp-filter-sandbox | --disable-seccomp-filter-sandbox=* | \
+    --disable-setuid-sandbox | --disable-setuid-sandbox=* | \
+    --no-zygote | --no-zygote=* | \
+    --single-process | --single-process=*)
+      printf 'uggla-chromium: ignored %s; Chromium keeps its sandbox on in this computer\n' "$arg" >&2
+      continue
+      ;;
+    --proxy-server | --proxy-server=* | --proxy-pac-url | --proxy-pac-url=* | --no-proxy-server)
+      have_proxy=1
+      ;;
+  esac
+  set -- "$@" "$arg"
+done
+
+proxy="${HTTPS_PROXY:-${https_proxy:-}}"
+if [ "$have_proxy" = 0 ] && [ -n "$proxy" ]; then
+  set -- "--proxy-server=$proxy" "$@"
+fi
+
+exec "$real" "$@"
