@@ -427,7 +427,7 @@ export function UsageView(): React.ReactElement {
                 defaultMessage: "Total cost",
               })}
             >
-              <div className="stack" style={{ gap: "var(--space-2)" }}>
+              <div className="stack stack--sm">
                 <ProvenanceFigure
                   valueText={formatMicroEur(limits.usage_summary.total_cost_micro_eur, intl.locale)}
                   kind={limits.usage_summary.cost_figure_kind}
@@ -448,7 +448,7 @@ export function UsageView(): React.ReactElement {
               className="usage-kpi"
               title={intl.formatMessage({ id: "usage.requestsLabel", defaultMessage: "Requests" })}
             >
-              <div className="stack" style={{ gap: "var(--space-2)" }}>
+              <div className="stack stack--sm">
                 <strong className="usage-kpi__value">
                   {intl.formatNumber(limits.usage_summary.total_records)}
                 </strong>
@@ -468,7 +468,7 @@ export function UsageView(): React.ReactElement {
               className="usage-kpi"
               title={intl.formatMessage({ id: "usage.tokensLabel", defaultMessage: "Tokens" })}
             >
-              <div className="stack" style={{ gap: "var(--space-2)" }}>
+              <div className="stack stack--sm">
                 <strong className="usage-kpi__value">
                   {intl.formatNumber(totalTokens, { notation: "compact" })}
                 </strong>
@@ -1120,19 +1120,14 @@ export function UsageView(): React.ReactElement {
                 <FormattedMessage id="usage.recentRequests" defaultMessage="Recent requests" />
               </summary>
               <ul
-                className="stack"
-                style={{ listStyle: "none", margin: 0, padding: 0 }}
+                className="stack clean-list"
                 aria-label={intl.formatMessage({
                   id: "usage.recentRequests",
                   defaultMessage: "Recent requests",
                 })}
               >
                 {recentRecords.map((record) => (
-                  <li
-                    key={record.id}
-                    className="cluster"
-                    style={{ justifyContent: "space-between" }}
-                  >
+                  <li key={record.id} className="cluster row-between">
                     <span>{formatExplicitTimestamp(record.created_at, timeZone, intl.locale)}</span>
                     <span>{record.model}</span>
                     <span>

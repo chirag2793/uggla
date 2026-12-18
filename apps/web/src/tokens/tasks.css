@@ -800,3 +800,120 @@ button.run-results__card:focus-visible {
 .work-note__msg {
   margin: 0;
 }
+
+/* Shared layout utilities replacing inline styles across Approvals, Routines, and Usage. */
+.row-between {
+  justify-content: space-between;
+}
+
+.clean-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.clean-list--sm {
+  gap: var(--space-2);
+}
+
+.clean-list--md {
+  gap: var(--space-3);
+}
+
+.stack--sm {
+  gap: var(--space-2);
+}
+
+.m-0 {
+  margin: 0;
+}
+
+.mt-1 {
+  margin-top: var(--space-1);
+}
+
+.mt-2 {
+  margin-top: var(--space-2);
+}
+
+.sub-heading {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.audit-ref {
+  margin: 0.25rem 0 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.bullet-list-sm {
+  margin: 0.25rem 0 0;
+  padding-inline-start: 1.25rem;
+}
+
+.kv-grid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  font-size: var(--text-sm);
+}
+
+.kv-grid--xs {
+  font-size: var(--text-xs);
+}
+
+.kv-grid dt {
+  font-weight: var(--font-semibold);
+}
+
+.kv-grid dd {
+  margin: 0;
+}
+
+.mono-xs {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.mono-break {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  word-break: break-all;
+}
+
+.break-all {
+  word-break: break-all;
+}
+
+.approvals-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.approval-item {
+  width: 100%;
+  text-align: start;
+  cursor: pointer;
+}
+
+.approval-item[aria-pressed="true"] {
+  border-color: var(--accent-primary);
+  background-color: var(--accent-subtle);
+}
+
+.approval-item__title {
+  font-weight: var(--font-semibold);
+  font-size: var(--text-sm);
+}
+
+.approval-item__badges {
+  gap: var(--space-1);
+}
+
+.routine-run-card {
+  padding: var(--space-3);
+}

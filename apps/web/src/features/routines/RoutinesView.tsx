@@ -12,6 +12,7 @@ import {
   Banner,
   Button,
   Card,
+  Skeleton,
   Switch,
   type BadgeVariant,
   ConfirmDialog,
@@ -558,8 +559,8 @@ export function RoutinesView(): React.ReactElement {
 
   return (
     <section aria-labelledby="routines-heading" className="stack">
-      <div className="cluster" style={{ justifyContent: "space-between" }}>
-        <h1 id="routines-heading" style={{ margin: 0 }}>
+      <div className="cluster row-between">
+        <h1 id="routines-heading" className="m-0">
           {titleText}
         </h1>
         <div className="cluster">
@@ -735,9 +736,13 @@ export function RoutinesView(): React.ReactElement {
           description={selectedRoutine.name}
         >
           {loadingRuns ? (
-            <p role="status">
-              {intl.formatMessage({ id: "common.loading", defaultMessage: "Loading..." })}
-            </p>
+            <div className="stack" role="status">
+              <span className="sr-only">
+                {intl.formatMessage({ id: "common.loading", defaultMessage: "Loading..." })}
+              </span>
+              <Skeleton height="3.5rem" />
+              <Skeleton height="3.5rem" />
+            </div>
           ) : runs.length === 0 ? (
             <p>
               {intl.formatMessage({
@@ -746,23 +751,16 @@ export function RoutinesView(): React.ReactElement {
               })}
             </p>
           ) : (
-            <ul
-              className="stack"
-              style={{ listStyle: "none", margin: 0, padding: 0, gap: "var(--space-3)" }}
-            >
+            <ul className="stack clean-list clean-list--md">
               {runs.map((run) => {
                 const active = isRunActive(run.state);
                 const runBusy = busyRunId === run.id;
                 return (
-                  <li key={run.id} className="ui-card" style={{ padding: "var(--space-3)" }}>
-                    <div className="cluster" style={{ justifyContent: "space-between" }}>
+                  <li key={run.id} className="ui-card routine-run-card">
+                    <div className="cluster row-between">
                       <div className="cluster">
                         <Badge variant={getRunStateBadgeVariant(run.state)}>{run.state}</Badge>
-                        <span
-                          style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)" }}
-                        >
-                          {run.run_id ?? run.id}
-                        </span>
+                        <span className="mono-xs">{run.run_id ?? run.id}</span>
                         <span className="ui-field__hint">
                           {intl.formatMessage(
                             { id: "routines.attemptLabel", defaultMessage: "Attempt #{attempt}" },
@@ -815,7 +813,7 @@ export function RoutinesView(): React.ReactElement {
                       </div>
                     </div>
 
-                    <div className="ui-field__hint" style={{ marginTop: "var(--space-2)" }}>
+                    <div className="ui-field__hint mt-2">
                       <span>
                         {intl.formatMessage(
                           { id: "routines.dueAtLabel", defaultMessage: "Due: {timestamp}" },
@@ -846,7 +844,7 @@ export function RoutinesView(): React.ReactElement {
                     </div>
 
                     {run.error ? (
-                      <div style={{ marginTop: "var(--space-2)" }}>
+                      <div className="mt-2">
                         <SafeMarkdown
                           content={run.error}
                           ariaLabel={intl.formatMessage({
@@ -899,7 +897,7 @@ export function RoutinesView(): React.ReactElement {
                     })
               }
             >
-              <p style={{ margin: 0 }}>
+              <p className="m-0">
                 {intl.formatMessage(
                   {
                     id: "error.auditRefLabel",
@@ -909,7 +907,7 @@ export function RoutinesView(): React.ReactElement {
                 )}
               </p>
               {verification.reasons.length > 0 ? (
-                <ul style={{ margin: "0.25rem 0 0", paddingInlineStart: "1.25rem" }}>
+                <ul className="bullet-list-sm">
                   {verification.reasons.map((reason) => (
                     <li key={reason}>{reason}</li>
                   ))}
@@ -917,52 +915,38 @@ export function RoutinesView(): React.ReactElement {
               ) : null}
             </Banner>
 
-            <dl
-              style={{
-                margin: 0,
-                display: "grid",
-                gridTemplateColumns: "auto 1fr",
-                gap: "var(--space-2) var(--space-4)",
-                fontSize: "var(--text-xs)",
-              }}
-            >
-              <dt style={{ fontWeight: "var(--font-semibold)" }}>
+            <dl className="kv-grid kv-grid--xs">
+              <dt>
                 {intl.formatMessage({
                   id: "routines.computedShaLabel",
                   defaultMessage: "Computed payload SHA-256",
                 })}
               </dt>
-              <dd style={{ margin: 0, fontFamily: "var(--font-mono)", wordBreak: "break-all" }}>
-                {verification.computedSha256}
-              </dd>
+              <dd className="mono-break">{verification.computedSha256}</dd>
 
-              <dt style={{ fontWeight: "var(--font-semibold)" }}>
+              <dt>
                 {intl.formatMessage({
                   id: "routines.algoLabel",
                   defaultMessage: "Signature algorithm",
                 })}
               </dt>
-              <dd style={{ margin: 0, fontFamily: "var(--font-mono)" }}>{verification.algo}</dd>
+              <dd className="mono-xs">{verification.algo}</dd>
 
-              <dt style={{ fontWeight: "var(--font-semibold)" }}>
+              <dt>
                 {intl.formatMessage({
                   id: "routines.publicKeyLabel",
                   defaultMessage: "Public key / key ID",
                 })}
               </dt>
-              <dd style={{ margin: 0, fontFamily: "var(--font-mono)", wordBreak: "break-all" }}>
-                {verification.publicKeyHex}
-              </dd>
+              <dd className="mono-break">{verification.publicKeyHex}</dd>
 
-              <dt style={{ fontWeight: "var(--font-semibold)" }}>
+              <dt>
                 {intl.formatMessage({
                   id: "routines.signatureLabel",
                   defaultMessage: "Signature",
                 })}
               </dt>
-              <dd style={{ margin: 0, fontFamily: "var(--font-mono)", wordBreak: "break-all" }}>
-                {verification.signatureHex}
-              </dd>
+              <dd className="mono-break">{verification.signatureHex}</dd>
             </dl>
           </div>
         </Card>
