@@ -334,7 +334,7 @@
 [data-theme^="glass"] .signin__brand {
   justify-self: start;
   padding: 0.4375rem 1.0625rem 0.4375rem 0.5625rem;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
 }
 
 [data-theme^="glass"] :is(.signin__intro, .signin__footer) {
@@ -347,7 +347,7 @@
 }
 
 [data-theme^="glass"] .signin__footer {
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   padding: 0.75rem 1.375rem;
 }
 
@@ -357,7 +357,7 @@
 }
 
 [data-theme^="glass"] .signin__submit.lg-button--prominent {
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   min-height: 3.25rem;
 }
 
@@ -391,7 +391,7 @@
   max-width: 100%;
   margin-inline: auto;
   padding: 0.5rem 1.125rem;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
 }
 
 /* The approval example and the point tiles are luminous glass chips inside the intro pane. */
@@ -412,7 +412,7 @@
 
 [data-theme^="glass"] .signin__queue-review,
 [data-theme^="glass"] .signin__queue-approve {
-  border-radius: 999px;
+  border-radius: var(--radius-full);
 }
 
 [data-theme^="glass"] .signin__queue-approve {
@@ -921,7 +921,7 @@
 
 [data-theme^="glass"] .side-action:not(.ui-button) {
   justify-content: center;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--glass-primary-fill);
   color: var(--glass-primary-ink);
   font-weight: var(--font-semibold);
@@ -934,7 +934,7 @@
 
 [data-theme^="glass"] .side-action.lg-button--prominent {
   width: 100%;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
 }
 
 [data-theme^="glass"] .crash-screen {

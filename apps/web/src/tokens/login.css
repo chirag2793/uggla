@@ -7,7 +7,7 @@
 /* Palette. Its contrast is checked by src/tokens/loginContrast.test.ts. */
 .signin {
   --login-bg: #f6f4ef;
-  --login-surface: #ffffff;
+  --login-surface: var(--palette-white);
   --login-subtle: #f7f8f9;
   --login-navy: #0f1b2d;
   --login-ink: #1f2a3a;
@@ -21,8 +21,8 @@
   /* Darker than the reference's #b9c3cc, which is only 1.8:1 on white (WCAG 1.4.11 asks 3:1). */
   --login-input-border: #848f9c;
   --login-button: #0f1b2d;
-  --login-button-text: #ffffff;
-  --login-on-teal: #ffffff;
+  --login-button-text: var(--palette-white);
+  --login-on-teal: var(--palette-white);
   --login-mint: #e8f4f1;
   --login-mint-border: #cbe5df;
   --login-mint-ink: #0b5e4f;
@@ -87,15 +87,15 @@
   --login-border: #d5e0ef;
   --login-divider: #dce6f4;
   --login-input-border: #768499;
-  --login-button: #1a56db;
-  --login-button-text: #ffffff;
-  --login-on-teal: #ffffff;
+  --login-button: var(--palette-blue);
+  --login-button-text: var(--palette-white);
+  --login-on-teal: var(--palette-white);
   --login-mint: #e8f1fc;
   --login-mint-border: #bdd3f5;
   --login-mint-ink: #123e9e;
   --login-eyebrow: #e6effc;
   --login-tile-border: #c5d6ed;
-  --login-field: #ffffff;
+  --login-field: var(--palette-white);
   --login-glow: transparent;
 }
 
