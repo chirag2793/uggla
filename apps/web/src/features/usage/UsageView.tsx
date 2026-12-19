@@ -378,6 +378,8 @@ export function UsageView(): React.ReactElement {
   const maxModelTokens = Math.max(1, ...modelRows.map((r) => r.inputTokens + r.outputTokens));
   const inputSharePct = totalTokens > 0 ? Math.round((totalInputTokens / totalTokens) * 100) : 0;
   const loadError = limitsQuery.error ?? usageQuery.error;
+  // The banner says why nothing is listed; "nothing recorded" would be a second, wrong answer.
+  const usageFailedWithNothing = usageQuery.isError && modelRows.length === 0;
 
   return (
     <section className="stack usage-page" aria-labelledby="usage-page-title">
@@ -990,10 +992,7 @@ export function UsageView(): React.ReactElement {
             <Skeleton height="4rem" />
             <Skeleton height="6rem" />
           </div>
-        ) : usageQuery.isError &&
-          modelRows.length ===
-            0 ? null : modelRows // The banner above says why; "nothing recorded" would be a second, wrong answer.
-          .length === 0 ? (
+        ) : usageFailedWithNothing ? null : modelRows.length === 0 ? (
           <EmptyState
             icon={BarChart3}
             title={intl.formatMessage({

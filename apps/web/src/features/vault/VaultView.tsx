@@ -215,6 +215,8 @@ export function VaultView(): React.ReactElement {
   const pendingFillApprovals = (approvalsQuery.data ?? []).filter(isPendingSecretFillApproval);
   const secrets = secretsQuery.data ?? [];
   const loadError = secretsQuery.error;
+  // The banner says why nothing is listed; "nothing stored" would be a second, wrong answer.
+  const failedWithNothing = Boolean(loadError) && secrets.length === 0;
 
   return (
     <section className="stack" aria-labelledby="vault-page-title">
@@ -373,10 +375,7 @@ export function VaultView(): React.ReactElement {
             <Skeleton height="5rem" />
             <Skeleton height="5rem" />
           </div>
-        ) : loadError &&
-          secrets.length ===
-            0 ? // The banner above says why; "nothing stored" would be a second, wrong answer.
-        null : secrets.length === 0 ? (
+        ) : failedWithNothing ? null : secrets.length === 0 ? (
           <EmptyState
             icon={KeyRound}
             title={intl.formatMessage({

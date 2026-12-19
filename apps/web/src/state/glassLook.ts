@@ -7,6 +7,7 @@ import {
   WALLPAPER_ATTRIBUTE,
   type WallpaperChoice,
 } from "../tokens/wallpapers";
+import { startThemeFade } from "../tokens/themes";
 import {
   checkPicture,
   indexedDbPictureStore,
@@ -44,6 +45,8 @@ export const DEFAULT_GLASS_STRENGTH = 0.75;
 export const GLASS_STRENGTH_VARIABLE = "--glass-strength";
 export const GLASS_MENUS_ATTRIBUTE = "data-glass-menus";
 export const WALLPAPER_DRIFT_ATTRIBUTE = "data-wallpaper-drift";
+/** "ready" on the root once the person's own picture is decoded; absent until then. */
+export const PICTURE_READY_ATTRIBUTE = "data-wallpaper-picture";
 
 const listeners = new Set<() => void>();
 let memoryWallpaper: WallpaperChoice | null = null;
@@ -54,6 +57,8 @@ let memoryLens: boolean | null = null;
 let memoryDrift: boolean | null = null;
 /** A blob: URL for the person's own picture, once it has been read from this browser. */
 let pictureUrl: string | null = null;
+/** True once the browser has decoded that picture, so it can be shown without a pop. */
+let pictureReady = false;
 
 function readStored(key: string): string | null {
   try {
@@ -167,6 +172,11 @@ export function applyGlassLook(element: HTMLElement | null = root()): void {
   element.setAttribute(GLASS_MENUS_ATTRIBUTE, readGlassMenus() ? "on" : "off");
   element.setAttribute(WALLPAPER_DRIFT_ATTRIBUTE, readWallpaperDrift() ? "on" : "off");
   element.style.setProperty(GLASS_STRENGTH_VARIABLE, String(readGlassStrength()));
+  if (pictureUrl !== null && pictureReady) {
+    element.setAttribute(PICTURE_READY_ATTRIBUTE, "ready");
+  } else {
+    element.removeAttribute(PICTURE_READY_ATTRIBUTE);
+  }
   if (pictureUrl === null) {
     element.style.removeProperty(CUSTOM_PICTURE_VARIABLE);
   } else {
@@ -175,6 +185,11 @@ export function applyGlassLook(element: HTMLElement | null = root()): void {
 }
 
 export function setLook(choice: LookId, { syncWallpaper = true } = {}): void {
+  const element = root();
+  if (element !== null && readLook() !== choice) {
+    // The accent, the panes and the sidebar colours all change with the look: ease across.
+    startThemeFade(element);
+  }
   memoryLook = choice;
   writeStored(LOOK_KEY, choice);
   if (syncWallpaper && readWallpaper() !== CUSTOM_WALLPAPER) {
@@ -220,13 +235,46 @@ export function setWallpaperDrift(on: boolean): void {
   notify();
 }
 
+/**
+ * Resolves once the browser has decoded the picture at `url`. Where it cannot be asked (no
+ * HTMLImageElement.decode), or the picture cannot be decoded, it resolves at once: the picture
+ * is then drawn as soon as it is ready, which is no worse than before.
+ */
+async function decoded(url: string): Promise<void> {
+  if (typeof Image === "undefined") {
+    return;
+  }
+  const image = new Image();
+  image.src = url;
+  if (typeof image.decode !== "function") {
+    return;
+  }
+  try {
+    await image.decode();
+  } catch {
+    // Shown as it is.
+  }
+}
+
 function showPicture(picture: Blob | null): void {
   if (pictureUrl !== null) {
     URL.revokeObjectURL(pictureUrl);
   }
   pictureUrl = picture === null ? null : URL.createObjectURL(picture);
+  pictureReady = false;
   applyGlassLook();
   notify();
+  // The picture fades in once it is decoded, instead of the plain scene showing first and then
+  // snapping to the picture (src/styles/glass.css, [data-wallpaper-picture]).
+  const url = pictureUrl;
+  if (url !== null) {
+    void decoded(url).then(() => {
+      if (pictureUrl === url) {
+        pictureReady = true;
+        applyGlassLook();
+      }
+    });
+  }
 }
 
 /**

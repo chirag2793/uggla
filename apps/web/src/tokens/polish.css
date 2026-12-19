@@ -1007,12 +1007,20 @@ body {
       .turn__card,
       .chat-approval,
       .computer-card,
-      .lg-glass-surface,
-      .lg-glass-surface::before
+      .lg-glass-surface
     ) {
     transition:
       background-color 300ms ease,
       color 300ms ease,
+      border-color 300ms ease,
+      box-shadow 300ms ease;
+  }
+
+  /* Card glass is painted on ::before. A pseudo-element is not allowed inside :is(), which drops
+     it, so it has its own rule; without it the card panes snapped while everything else eased. */
+  html.theme-fading .lg-glass-surface::before {
+    transition:
+      background-color 300ms ease,
       border-color 300ms ease,
       box-shadow 300ms ease;
   }

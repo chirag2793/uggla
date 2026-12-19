@@ -148,6 +148,23 @@ export function watchSystemTheme(onChange: () => void): () => void {
  */
 const fadeTimers = new WeakMap<HTMLElement, number>();
 
+/**
+ * Lets colours ease across for a moment instead of flipping, by putting `theme-fading` on the
+ * root for 350 ms. A change of theme does this, and so does a change of look.
+ */
+export function startThemeFade(root: HTMLElement): void {
+  const prev = fadeTimers.get(root);
+  if (prev !== undefined) {
+    window.clearTimeout(prev);
+  }
+  root.classList.add("theme-fading");
+  const timer = window.setTimeout(() => {
+    fadeTimers.delete(root);
+    root.classList.remove("theme-fading");
+  }, 350);
+  fadeTimers.set(root, timer);
+}
+
 export function applyTheme(theme: ThemeName, target?: HTMLElement): void {
   const root = target ?? (typeof document !== "undefined" ? document.documentElement : undefined);
   if (!root) {
@@ -156,17 +173,7 @@ export function applyTheme(theme: ThemeName, target?: HTMLElement): void {
   const changing =
     root.getAttribute(THEME_ATTRIBUTE) !== null && root.getAttribute(THEME_ATTRIBUTE) !== theme;
   if (changing) {
-    const prev = fadeTimers.get(root);
-    if (prev !== undefined) {
-      window.clearTimeout(prev);
-    }
-    // Colours ease across for a moment instead of flipping.
-    root.classList.add("theme-fading");
-    const timer = window.setTimeout(() => {
-      fadeTimers.delete(root);
-      root.classList.remove("theme-fading");
-    }, 350);
-    fadeTimers.set(root, timer);
+    startThemeFade(root);
   }
   root.setAttribute(THEME_ATTRIBUTE, theme);
   root.setAttribute(GLASS_THEME_ATTRIBUTE, glassToneOf(theme));

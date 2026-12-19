@@ -82,6 +82,19 @@
   pointer-events: none;
 }
 
+/* The person's own picture is read from IndexedDB a moment after first paint. Until it is decoded
+   the layer stays clear, over the page's plain base, and then the picture fades in: before, the
+   theme's own scene showed first and snapped to the picture. */
+:root[data-theme^="glass"][data-wallpaper="custom"] :is(body, .signin)::before {
+  opacity: 0;
+  transition: opacity 450ms ease;
+}
+
+:root[data-theme^="glass"][data-wallpaper="custom"][data-wallpaper-picture="ready"]
+  :is(body, .signin)::before {
+  opacity: 1;
+}
+
 @keyframes orc-wallpaper-drift {
   0% {
     transform: scale(1.05) translate3d(-1.2%, -0.8%, 0);
