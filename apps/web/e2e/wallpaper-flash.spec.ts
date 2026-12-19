@@ -56,8 +56,25 @@ test("a custom wallpaper does not show the plain scene before the picture", asyn
   const samples = await page.evaluate(
     () => (window as unknown as { samples: Array<[boolean, string | null, string]> }).samples,
   );
+  // Whether a frame lands before the picture is ready depends on how fast the browser is (WebKit
+  // can decode it before the first frame), so this only checks the frames there are: every one
+  // before the picture was ready had a clear layer, not the plain scene.
   const before = samples.filter(([ready, wallpaper]) => !ready && wallpaper === "custom");
-  expect(before.length).toBeGreaterThan(0);
-  // Every frame before the picture was ready had a clear layer, not the plain scene.
   expect(before.filter(([, , opacity]) => opacity !== "0")).toEqual([]);
+
+  // The same rule without depending on timing: with the picture not ready the layer is clear,
+  // and it shows once the picture is ready.
+  await page.addStyleTag({ content: "body::before { transition: none !important; }" });
+  const opacityWith = (ready: boolean): Promise<string> =>
+    page.evaluate((isReady) => {
+      const root = document.documentElement;
+      if (isReady) {
+        root.setAttribute("data-wallpaper-picture", "ready");
+      } else {
+        root.removeAttribute("data-wallpaper-picture");
+      }
+      return getComputedStyle(document.body, "::before").opacity;
+    }, ready);
+  expect(await opacityWith(false)).toBe("0");
+  expect(await opacityWith(true)).toBe("1");
 });
