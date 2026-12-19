@@ -29,10 +29,15 @@ test.describe("Idle glass", () => {
       );
       await page.evaluate(() => document.fonts.ready);
 
+      // The drift runs only at the high quality tier; a device the app rates lower (such as the
+      // phone profile) keeps the wallpaper still even with the switch on.
+      const quality = await page.locator("html").getAttribute("data-lg-quality");
+      const drifts = drift !== null && quality === "high";
+
       const animationName = await page.evaluate(
         () => getComputedStyle(document.body, "::before").animationName,
       );
-      expect(animationName).toBe(drift === null ? "none" : "orc-wallpaper-drift");
+      expect(animationName).toBe(drifts ? "orc-wallpaper-drift" : "none");
 
       // No animation of the page's own is still running on the fixed wallpaper layer.
       const running = await page.evaluate(() =>
@@ -41,7 +46,7 @@ test.describe("Idle glass", () => {
           .filter((a) => a.playState === "running")
           .map((a) => (a as CSSAnimation).animationName),
       );
-      expect(running.includes("orc-wallpaper-drift")).toBe(drift !== null);
+      expect(running.includes("orc-wallpaper-drift")).toBe(drifts);
     });
   }
 });
