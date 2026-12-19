@@ -213,8 +213,15 @@
   font-weight: var(--font-semibold);
 }
 
+/* The Alert softens its description with opacity. Opacity on the description also washes out the
+   actions inside it (white on blue fell to 4.41:1), so the softening sits on the text alone. */
+.ui-banner .lg-alert-description {
+  opacity: 1;
+}
+
 .ui-banner__body {
   font-size: var(--text-sm);
+  opacity: 0.82;
 }
 
 .ui-banner__actions {
