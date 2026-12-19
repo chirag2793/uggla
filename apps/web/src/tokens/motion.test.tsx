@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppIntlProvider } from "../i18n";
 import { LiveStep } from "../features/chat/LiveStep";
 import { installPointerSheen } from "./pointerSheen";
@@ -82,5 +82,86 @@ describe("motion hooks", () => {
     form.remove();
     rafSpy.mockRestore();
     vi.unstubAllGlobals();
+  });
+
+  describe("pointer sheen and accessibility modes", () => {
+    let rafCallbacks: FrameRequestCallback[] = [];
+    let stop: () => void = () => undefined;
+    let form: HTMLFormElement;
+    let matchMediaCalls = 0;
+
+    function setup(active: readonly string[]): void {
+      matchMediaCalls = 0;
+      vi.stubGlobal(
+        "matchMedia",
+        vi.fn().mockImplementation((q: string) => {
+          matchMediaCalls += 1;
+          return {
+            matches: q === "(hover: hover)" || active.includes(q),
+            media: q,
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+          };
+        }),
+      );
+      document.documentElement.setAttribute("data-theme", "glass-dark");
+      document.documentElement.setAttribute("data-lg-reduce-motion", "0");
+      document.documentElement.removeAttribute("data-lg-reduce-transparency");
+      rafCallbacks = [];
+      vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+        rafCallbacks.push(cb);
+        return rafCallbacks.length;
+      });
+      form = document.createElement("form");
+      form.className = "composer";
+      document.body.appendChild(form);
+      stop = installPointerSheen();
+    }
+
+    function move(): void {
+      form.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 5, clientY: 5 }));
+      for (const cb of rafCallbacks) {
+        cb(16);
+      }
+    }
+
+    afterEach(() => {
+      stop();
+      form.remove();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    it("moves the sheen when nothing is asked for", () => {
+      setup([]);
+      move();
+      expect(form.dataset.sheen).toBe("active");
+    });
+
+    it.each([
+      ["reduced motion", "(prefers-reduced-motion: reduce)"],
+      ["reduced transparency", "(prefers-reduced-transparency: reduce)"],
+      ["forced colours", "(forced-colors: active)"],
+    ])("holds the sheen back for %s", (_name, query) => {
+      setup([query]);
+      move();
+      expect(form.dataset.sheen).toBeUndefined();
+    });
+
+    it("holds the sheen back when Glassy UI's reduced transparency switch is on", () => {
+      setup([]);
+      document.documentElement.setAttribute("data-lg-reduce-transparency", "1");
+      move();
+      expect(form.dataset.sheen).toBeUndefined();
+    });
+
+    it("does not call matchMedia again on every pointer move", () => {
+      setup([]);
+      const afterInstall = matchMediaCalls;
+      for (let i = 0; i < 50; i += 1) {
+        move();
+      }
+      expect(matchMediaCalls).toBe(afterInstall);
+    });
   });
 });

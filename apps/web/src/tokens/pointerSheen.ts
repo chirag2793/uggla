@@ -1,11 +1,10 @@
-import { prefersReducedMotion } from "./themes";
-
 const SHEEN_SELECTOR =
   ".signin__card, .composer, .bot-card, .lg-dialog-content.palette, .app-content:not(.app-content--chat) .ui-card";
 
 /**
  * Tracks cursor position across focal glass surfaces via CSS custom properties without causing
- * React re-renders. Active only on hover-capable pointers when a glass theme and motion are on.
+ * React re-renders. Active only on hover-capable pointers when a glass theme is on and the person
+ * has not asked for less motion or less transparency (or forced colours).
  */
 export function installPointerSheen(): () => void {
   if (typeof window === "undefined" || typeof document === "undefined") {
@@ -16,6 +15,11 @@ export function installPointerSheen(): () => void {
   if (!canHover) {
     return () => {};
   }
+  // MediaQueryLists stay live, so they are made once here and only read on each pointer move,
+  // rather than asking matchMedia to parse and evaluate a query hundreds of times a second.
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const reduceTransparency = window.matchMedia("(prefers-reduced-transparency: reduce)");
+  const forcedColors = window.matchMedia("(forced-colors: active)");
 
   let activeEl: HTMLElement | null = null;
   let raf = 0;
@@ -52,9 +56,15 @@ export function installPointerSheen(): () => void {
   const onPointerMove = (event: PointerEvent): void => {
     const root = document.documentElement;
     const isGlass = root.getAttribute("data-theme")?.startsWith("glass") ?? false;
-    const reduceMotion =
-      root.getAttribute("data-lg-reduce-motion") === "1" || prefersReducedMotion();
-    if (!isGlass || reduceMotion || !(event.target instanceof Element)) {
+    // The sheen is a moving highlight on a translucent pane: it stays off when the system or
+    // Glassy UI asks for less motion or less transparency, and when forced colours are on.
+    const held =
+      reduceMotion.matches ||
+      reduceTransparency.matches ||
+      forcedColors.matches ||
+      root.getAttribute("data-lg-reduce-motion") === "1" ||
+      root.getAttribute("data-lg-reduce-transparency") === "1";
+    if (!isGlass || held || !(event.target instanceof Element)) {
       pendingTarget = null;
       if (activeEl) {
         clearActive();
