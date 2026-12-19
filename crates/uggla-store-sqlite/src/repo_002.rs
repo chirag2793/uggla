@@ -8,7 +8,7 @@ use uggla_store::{
     BotRecord, BotRepo, BotState, ControlLeaseRecord, LeaseRepo, MessageRecord, MessageRepo,
     MessageRole, ProviderConnectionRecord, ProviderConnectionRepo, RunRecord, RunRepo, RunState,
     RunStepRecord, SandboxRecord, SandboxRepo, SessionRecord, SessionRepo, StepRepo, StoreError,
-    UsageRecord, UsageRepo,
+    UsageRecord, UsageRepo, UsageTotals,
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -936,6 +936,21 @@ impl UsageRepo for SqliteOrgScope {
                 })
             })
             .collect()
+    }
+
+    async fn totals(&self) -> Result<UsageTotals, StoreError> {
+        let row = sqlx::query(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(cost_micro_eur), 0) AS cost
+             FROM usage_records WHERE org_id = ?1",
+        )
+        .bind(self.org_id.as_uuid().as_bytes().as_slice())
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(UsageTotals {
+            total_records: row.get("n"),
+            total_cost_micro_eur: row.get("cost"),
+        })
     }
 }
 

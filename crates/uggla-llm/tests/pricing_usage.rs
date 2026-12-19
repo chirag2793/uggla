@@ -170,3 +170,30 @@ fn an_unpriced_model_is_charged_its_providers_highest_price_for_budgets() {
         Some(0)
     );
 }
+
+/// DeepSeek's pricing page no longer lists deepseek-reasoner, so the table has no figure for it that
+/// can be checked against a source. Until it has one, a run on it is budgeted at DeepSeek's highest
+/// listed price instead of a guess that may be low.
+#[test]
+fn deepseek_reasoner_is_budgeted_at_the_providers_highest_price_not_a_guess() {
+    let table = PriceTable::embedded_v1();
+    let usage = TokenUsage {
+        input_tokens: 1_000,
+        output_tokens: 1_000,
+        cached_tokens: None,
+    };
+    assert!(
+        table
+            .estimate_cost_micro_eur(ProviderKind::DeepSeek, "deepseek-reasoner", &usage)
+            .is_none(),
+        "an unverified price must not be listed"
+    );
+    let worst = table
+        .worst_case_cost_micro_eur(ProviderKind::DeepSeek, &usage)
+        .expect("DeepSeek has listed prices");
+    let pro = table
+        .estimate_cost_micro_eur(ProviderKind::DeepSeek, "deepseek-v4-pro", &usage)
+        .expect("deepseek-v4-pro is listed")
+        .value;
+    assert!(worst >= pro);
+}

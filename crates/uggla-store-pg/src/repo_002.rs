@@ -8,7 +8,7 @@ use uggla_store::{
     BotRecord, BotRepo, BotState, ControlLeaseRecord, LeaseRepo, MessageRecord, MessageRepo,
     MessageRole, ProviderConnectionRecord, ProviderConnectionRepo, RunRecord, RunRepo, RunState,
     RunStepRecord, SandboxRecord, SandboxRepo, SessionRecord, SessionRepo, StepRepo, StoreError,
-    UsageRecord, UsageRepo,
+    UsageRecord, UsageRepo, UsageTotals,
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -857,6 +857,22 @@ impl UsageRepo for PgOrgScope {
                 created_at: audit::normalize_timestamp(r.get("created_at")),
             })
             .collect())
+    }
+
+    async fn totals(&self) -> Result<UsageTotals, StoreError> {
+        let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
+        let row = sqlx::query(
+            "SELECT COUNT(*)::bigint AS n, COALESCE(SUM(cost_micro_eur), 0)::bigint AS cost
+             FROM usage_records",
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(UsageTotals {
+            total_records: row.get("n"),
+            total_cost_micro_eur: row.get("cost"),
+        })
     }
 }
 

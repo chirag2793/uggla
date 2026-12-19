@@ -329,3 +329,92 @@ async fn rest_budgets_and_usage_limits_api_exposes_labelled_figures() {
         2
     );
 }
+
+/// The usage summary counts every record. It used to add up whatever a capped list returned, so an
+/// org with more records than the cap saw a total that was silently short.
+#[tokio::test]
+async fn usage_limits_totals_cover_every_record_past_the_list_cap() {
+    const RECORDS: i64 = 1_250;
+    const COST_EACH: i64 = 7;
+
+    let dir = tempdir().unwrap();
+    let store = Arc::new(
+        SqliteStore::open(SqliteStoreConfig {
+            db_path: dir.path().join("usage_totals.db"),
+            key_source: SqliteKeySource::RawKey(Zeroizing::new([0x3au8; 32])),
+            audit_kek: Some([0x77u8; 32]),
+            max_connections: 4,
+        })
+        .await
+        .unwrap(),
+    );
+    store.migrate().await.unwrap();
+    let scope = store.local_scope().await.unwrap();
+    let org_id = scope.org_id();
+    let now = Utc::now();
+    for n in 0..RECORDS {
+        scope
+            .usage()
+            .record(uggla_store::UsageRecord {
+                id: Uuid::new_v4(),
+                org_id,
+                run_id: None,
+                provider: "openai".into(),
+                model: "gpt-4o".into(),
+                input_tokens: Some(10),
+                output_tokens: Some(5),
+                figure_kind: "computed".into(),
+                cost_micro_eur: Some(COST_EACH),
+                price_table_version: Some("2026-12-06.v1".into()),
+                created_at: now + chrono::Duration::milliseconds(n),
+            })
+            .await
+            .unwrap();
+    }
+
+    let mut verifier = StaticTokenVerifier::new();
+    verifier.insert(
+        "tok-totals",
+        AuthPrincipal {
+            org_id,
+            subject_id: SubjectId::new(),
+            residency: OrgResidency::Eu,
+        },
+    );
+    let app = build_governed_api_router(
+        ApiState {
+            store: store.clone(),
+            edition: Edition::Local,
+            provider: Arc::new(FakeProvider::new(None)),
+            tools: Arc::new(NoopTools),
+            default_provider_kind: ProviderKind::Fake,
+            price_table: PriceTable::embedded_v1(),
+            auth: Arc::new(verifier),
+            allowed_origins: vec!["http://127.0.0.1".into()],
+            ws_hub: Arc::new(WsHub::default()),
+            run_cancels: Arc::new(Mutex::new(HashMap::new())),
+        },
+        Arc::new(GovernanceHandles::new(true)),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let client = uggla_llm::adapters::tls13_http_client().unwrap();
+    let limits: serde_json::Value = client
+        .get(format!("http://{addr}/v1/usage/limits"))
+        .bearer_auth("tok-totals")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(limits["usage_summary"]["total_records"], RECORDS);
+    assert_eq!(
+        limits["usage_summary"]["total_cost_micro_eur"],
+        RECORDS * COST_EACH
+    );
+}
