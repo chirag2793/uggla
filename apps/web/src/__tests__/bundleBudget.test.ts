@@ -8,8 +8,10 @@ import { BUDGETS, checkBundle, entryFiles } from "../../scripts/check-bundle-siz
 
 const roots: string[] = [];
 
+const FIXTURES = path.join(__dirname, "fixtures", "bundle");
+
 /** A dist whose files gzip to about the sizes given (random bytes do not compress). */
-function fakeDist(files: Record<string, number>, html?: string): string {
+function fakeDist(files: Record<string, number>, page = "index.html"): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "uggla-dist-"));
   roots.push(root);
   const assets = path.join(root, "assets");
@@ -17,16 +19,7 @@ function fakeDist(files: Record<string, number>, html?: string): string {
   for (const [name, kb] of Object.entries(files)) {
     fs.writeFileSync(path.join(assets, name), randomBytes(Math.round(kb * 1024)));
   }
-  fs.writeFileSync(
-    path.join(root, "index.html"),
-    html ??
-      `<html><head>
-        <script src="/theme-boot.js"></script>
-        <script type="module" crossorigin src="/assets/index-AAAAAAAA.js"></script>
-        <link rel="modulepreload" crossorigin href="/assets/vendor-react-BBBBBBBB.js">
-        <link rel="stylesheet" crossorigin href="/assets/index-CCCCCCCC.css">
-      </head></html>`,
-  );
+  fs.copyFileSync(path.join(FIXTURES, page), path.join(root, "index.html"));
   return root;
 }
 
@@ -50,11 +43,7 @@ describe("bundle budgets", () => {
 
   it("finds the entry in index.html, not by a file called index-*.js", () => {
     // A lazy chunk that happens to be called index-*.js must not be taken for the entry.
-    const dist = fakeDist(
-      { ...OK, "index-ZZZZZZZZ.js": 1 },
-      `<script type="module" src="/assets/index-AAAAAAAA.js"></script>
-       <link rel="stylesheet" href="/assets/index-CCCCCCCC.css">`,
-    );
+    const dist = fakeDist({ ...OK, "index-ZZZZZZZZ.js": 1 }, "lookalike.html");
     expect(entryFiles(dist)).toEqual({ js: "index-AAAAAAAA.js", css: "index-CCCCCCCC.css" });
     expect(checkBundle(dist).lines.some((l) => l.startsWith("lazy index-ZZZZZZZZ.js"))).toBe(true);
   });
@@ -64,7 +53,7 @@ describe("bundle budgets", () => {
   });
 
   it("fails when index.html has no entry", () => {
-    expect(() => entryFiles(fakeDist(OK, "<html></html>"))).toThrow(/entry/);
+    expect(() => entryFiles(fakeDist(OK, "no-entry.html"))).toThrow(/entry/);
   });
 
   it("fails a vendor chunk over its own budget", () => {
