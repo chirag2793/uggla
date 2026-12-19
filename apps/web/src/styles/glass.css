@@ -521,7 +521,9 @@
   content: none;
 }
 
-:root[data-theme^="glass"][data-lg-reduce-transparency="1"] * {
+:root[data-theme^="glass"][data-lg-reduce-transparency="1"] *,
+:root[data-theme^="glass"][data-lg-reduce-transparency="1"] *::before,
+:root[data-theme^="glass"][data-lg-reduce-transparency="1"] *::after {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
@@ -544,7 +546,9 @@
     content: none;
   }
 
-  :root[data-theme^="glass"] * {
+  :root[data-theme^="glass"] *,
+  :root[data-theme^="glass"] *::before,
+  :root[data-theme^="glass"] *::after {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
@@ -560,7 +564,9 @@
     content: none;
   }
 
-  [data-theme^="glass"] * {
+  [data-theme^="glass"] *,
+  [data-theme^="glass"] *::before,
+  [data-theme^="glass"] *::after {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
