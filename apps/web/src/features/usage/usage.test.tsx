@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { QueryClient } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -441,6 +442,39 @@ describe("usage summary by model", () => {
     expect(within(region).getByRole("table", { name: /by model/i })).toBeInTheDocument();
     region.focus();
     expect(region).toHaveFocus();
+  });
+
+  it("sizes the bars with a scale, never a width the browser has to animate", async () => {
+    const api = new UgglaApiClient({ csrfToken: "csrf-test" });
+    vi.spyOn(api, "getUsageLimits").mockResolvedValue(makeSampleUsageLimits());
+    vi.spyOn(api, "listUsage").mockResolvedValue([record({ id: "r1" })]);
+    const { container } = renderUsageView(api);
+    await screen.findAllByRole("progressbar", { name: /Spend vs cap/i });
+
+    const bars = container.querySelectorAll<HTMLElement>(
+      ".usage-meter__fill, .usage-meter__reserved, .usage-meter__group",
+    );
+    expect(bars.length).toBeGreaterThanOrEqual(3);
+    for (const el of bars) {
+      expect(el.style.width).toBe("");
+      const size = Number(el.style.getPropertyValue("--bar"));
+      expect(size).toBeGreaterThanOrEqual(0);
+      expect(size).toBeLessThanOrEqual(1);
+    }
+    // The spend bar of the 4.5 of 25 budget is 18% of its track.
+    const spend = screen.getAllByRole("progressbar", { name: /Spend vs cap/i })[0];
+    const fill = spend?.querySelector<HTMLElement>(".usage-meter__fill");
+    expect(Number(fill?.style.getPropertyValue("--bar"))).toBeCloseTo(0.18, 2);
+  });
+
+  it("animates the bars with transform properties in the stylesheet, not width", () => {
+    const css = readFileSync("src/tokens/tasks.css", "utf8");
+    const rules = css.match(/\.usage-meter__[^{]*\{[^}]*\}/g) ?? [];
+    expect(rules.length).toBeGreaterThan(5);
+    for (const rule of rules) {
+      expect(rule).not.toMatch(/transition:[^;]*\bwidth\b/);
+    }
+    expect(css).toMatch(/\.usage-meter__fill,[^{]*\{[^}]*transition:\s*scale/);
   });
 
   it("renders spend progressbars and flags unpriced models honestly instead of showing €0.00", async () => {

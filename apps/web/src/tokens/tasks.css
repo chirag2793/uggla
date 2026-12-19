@@ -653,7 +653,12 @@ button.run-results__card:focus-visible {
   gap: var(--space-2) var(--space-4);
 }
 
+/* The bars grow with transform, not width: a width transition lays the page out on every frame
+   (Usage has dozens of bars), a transform only moves a layer. Each bar is as wide as its track
+   and is scaled from its left end by --bar (0 to 1), then moved right by --from (a share of the
+   track) when it sits after another bar. */
 .usage-meter__track {
+  position: relative;
   display: flex;
   overflow: hidden;
   width: 100%;
@@ -668,15 +673,41 @@ button.run-results__card:focus-visible {
 
 .usage-meter__group {
   display: flex;
+  width: 100%;
   height: 100%;
-  min-width: 0.25rem;
+  transform-origin: left center;
+  scale: var(--bar, 0) 1;
+  transition: scale 260ms ease;
 }
 
-.usage-meter__fill {
+/* The two parts of one group keep their shares of it; the group is what grows. */
+.usage-meter__part {
   display: block;
   height: 100%;
   background-color: var(--accent-primary);
-  transition: width 260ms ease;
+}
+
+.usage-meter__part--secondary {
+  background-color: var(--status-info-border);
+}
+
+.usage-meter__fill,
+.usage-meter__reserved {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  display: block;
+  width: 100%;
+  transform-origin: left center;
+  translate: calc(var(--from, 0) * 100%) 0;
+  scale: var(--bar, 0) 1;
+  transition:
+    scale 260ms ease,
+    translate 260ms ease;
+}
+
+.usage-meter__fill {
+  background-color: var(--accent-primary);
 }
 
 .usage-meter__fill[data-level="warn"] {
@@ -689,17 +720,22 @@ button.run-results__card:focus-visible {
 
 .usage-meter__secondary {
   display: block;
+  width: 100%;
   height: 100%;
   background-color: var(--status-info-border);
-  transition: width 260ms ease;
 }
 
 .usage-meter__reserved {
-  display: block;
-  height: 100%;
   background-color: var(--status-warning-border);
   opacity: 0.65;
-  transition: width 260ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .usage-meter__group,
+  .usage-meter__fill,
+  .usage-meter__reserved {
+    transition: none;
+  }
 }
 
 .usage-chart {

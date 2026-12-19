@@ -136,6 +136,14 @@ const KIND_STRENGTH: Readonly<Record<FigureKind, number>> = {
 };
 
 /** One row per provider/model, most expensive first (with token tie-breaker). */
+/** A bar's size as the CSS variables the stylesheet scales it by (0 to 1). */
+function bar(percent: number, from = 0): React.CSSProperties {
+  const share = Math.min(Math.max(percent, 0), 100);
+  // A figure above zero always draws something you can see.
+  const shown = share > 0 && share < 1 ? 1 : share;
+  return { "--bar": shown / 100, "--from": from / 100 } as React.CSSProperties;
+}
+
 export function aggregateUsage(records: readonly UsageRecord[]): ModelUsage[] {
   const byModel = new Map<string, ModelUsage>();
   for (const r of records) {
@@ -498,14 +506,8 @@ export function UsageView(): React.ReactElement {
                         },
                       )}
                     >
-                      <span
-                        className="usage-meter__fill"
-                        style={{ width: `${String(inputSharePct)}%` }}
-                      />
-                      <span
-                        className="usage-meter__secondary"
-                        style={{ width: `${String(100 - inputSharePct)}%` }}
-                      />
+                      <span className="usage-meter__secondary" />
+                      <span className="usage-meter__fill" style={bar(inputSharePct)} />
                     </div>
                     <small className="usage-kpi__sub">
                       <FormattedMessage
@@ -602,12 +604,12 @@ export function UsageView(): React.ReactElement {
                         <span
                           className="usage-meter__fill"
                           data-level={level}
-                          style={{ width: `${String(spentPct)}%` }}
+                          style={bar(spentPct)}
                         />
                         {reservedPct > 0 ? (
                           <span
                             className="usage-meter__reserved"
-                            style={{ width: `${String(reservedPct)}%` }}
+                            style={bar(reservedPct, spentPct)}
                           />
                         ) : null}
                       </div>
@@ -1045,16 +1047,13 @@ export function UsageView(): React.ReactElement {
                       </span>
                     </div>
                     <div className="usage-meter__track">
-                      <span
-                        className="usage-meter__group"
-                        style={{ width: `${String(widthPct)}%` }}
-                      >
+                      <span className="usage-meter__group" style={bar(widthPct)}>
                         <span
-                          className="usage-meter__fill"
+                          className="usage-meter__part"
                           style={{ width: `${String(inRatio)}%` }}
                         />
                         <span
-                          className="usage-meter__secondary"
+                          className="usage-meter__part usage-meter__part--secondary"
                           style={{ width: `${String(100 - inRatio)}%` }}
                         />
                       </span>
