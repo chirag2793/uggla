@@ -144,6 +144,7 @@
   "usage.requestsLabel": "Anfragen",
   "usage.tokensLabel": "Tokens",
   "usage.byModelTitle": "Nach Modell",
+  "usage.tableRegion": "Nutzung nach Modell, scrollbare Tabelle",
   "usage.modelColumn": "Modell",
   "usage.sourceColumn": "Quelle",
   "usage.tokenSplit": "{input} Eingabe, {output} Ausgabe",

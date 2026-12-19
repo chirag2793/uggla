@@ -404,6 +404,20 @@ describe("usage summary by model", () => {
     expect(within(list).getAllByRole("listitem")).toHaveLength(20); // capped
   });
 
+  it("makes the table's scrolling area a named region a keyboard can focus", async () => {
+    const api = new UgglaApiClient({ csrfToken: "csrf-test" });
+    vi.spyOn(api, "getUsageLimits").mockResolvedValue(makeSampleUsageLimits());
+    vi.spyOn(api, "listUsage").mockResolvedValue([record({ id: "r1" })]);
+    renderUsageView(api);
+
+    // axe's scrollable-region-focusable: a box that scrolls on a narrow screen must take focus.
+    const region = await screen.findByRole("region", { name: /scrollable table/i });
+    expect(region).toHaveAttribute("tabindex", "0");
+    expect(within(region).getByRole("table", { name: /by model/i })).toBeInTheDocument();
+    region.focus();
+    expect(region).toHaveFocus();
+  });
+
   it("renders spend progressbars and flags unpriced models honestly instead of showing €0.00", async () => {
     const api = new UgglaApiClient({ csrfToken: "csrf-test" });
     vi.spyOn(api, "getUsageLimits").mockResolvedValue(makeSampleUsageLimits());

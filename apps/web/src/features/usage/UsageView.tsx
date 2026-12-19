@@ -1050,7 +1050,17 @@ export function UsageView(): React.ReactElement {
                 );
               })}
             </div>
-            <div className="usage-table-wrap">
+            <div
+              className="usage-table-wrap"
+              role="region"
+              // It scrolls sideways on a narrow screen, so a keyboard must be able to reach it.
+              // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+              tabIndex={0}
+              aria-label={intl.formatMessage({
+                id: "usage.tableRegion",
+                defaultMessage: "Usage by model, scrollable table",
+              })}
+            >
               <table
                 className="usage-table"
                 aria-label={intl.formatMessage({
