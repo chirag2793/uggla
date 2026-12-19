@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use serde_json::Value;
 use tokio::process::Command;
 
-use super::acp::{AcpClient, AcpError, AcpSpawnSpec};
-use super::{HarnessAdapter, HarnessDiscovery, HarnessStatus, find_on_path};
+use super::acp::{AcpAuthMethod, AcpError, AcpSpawnSpec};
+use super::{HarnessAdapter, HarnessDiscovery, HarnessStatus, discover_via_acp, find_on_path};
 
 pub const CLAUDE_ACP_BIN_ENV: &str = "UGGLA_CLAUDE_ACP_BIN";
 pub const CLAUDE_EXECUTABLE_ENV: &str = "CLAUDE_CODE_EXECUTABLE";
@@ -141,68 +141,35 @@ impl HarnessAdapter for ClaudeCodeAdapter {
     }
 
     async fn discover(&self, timeout: Duration) -> HarnessDiscovery {
-        let Ok(spec) = self.spawn_spec() else {
+        // Anthropic does not allow Claude subscription sign-in in third-party apps
+        // (docs/roadmap.md), so Claude Code runs here only with an Anthropic API key.
+        let install_hint = "Install `@agentclientprotocol/claude-agent-acp` and the `claude` CLI.";
+        if self.spawn_spec().is_err() {
+            return discover_via_acp(self.spawn_spec(), timeout, install_hint).await;
+        }
+        if !Self::api_key_present() {
             return HarnessDiscovery {
-                status: HarnessStatus::NotInstalled,
-                models: Vec::new(),
+                status: HarnessStatus::Unauthenticated,
                 error: None,
                 auth_hint: Some(
-                    "Install `@agentclientprotocol/claude-agent-acp` (and `claude` CLI).".into(),
+                    "Claude Code runs here with an Anthropic API key only. Set ANTHROPIC_API_KEY \
+                     for the Uggla server and restart it."
+                        .into(),
                 ),
             };
-        };
+        }
+        discover_via_acp(self.spawn_spec(), timeout, install_hint).await
+    }
 
-        let client = match AcpClient::spawn(&spec).await {
-            Ok(c) => c,
-            Err(err) => {
-                return HarnessDiscovery {
-                    status: HarnessStatus::Error,
-                    models: Vec::new(),
-                    error: Some(err.to_string()),
-                    auth_hint: None,
-                };
-            }
-        };
+    fn can_sign_in(&self) -> bool {
+        false
+    }
 
-        let result = match client.initialize(timeout).await {
-            Ok(info) => {
-                if info.authenticated || Self::api_key_present() {
-                    HarnessDiscovery {
-                        status: HarnessStatus::Ready,
-                        models: info.models,
-                        error: None,
-                        auth_hint: None,
-                    }
-                } else {
-                    HarnessDiscovery {
-                        status: HarnessStatus::Unauthenticated,
-                        models: info.models,
-                        error: None,
-                        auth_hint: Some("Sign in to Claude Code via `/login` or CLI auth.".into()),
-                    }
-                }
-            }
-            Err(AcpError::Rpc { message, .. })
-                if message.to_ascii_lowercase().contains("auth")
-                    || message.to_ascii_lowercase().contains("sign in")
-                    || message.to_ascii_lowercase().contains("login") =>
-            {
-                HarnessDiscovery {
-                    status: HarnessStatus::Unauthenticated,
-                    models: Vec::new(),
-                    error: None,
-                    auth_hint: Some("Sign in to Claude Code via `/login` or CLI auth.".into()),
-                }
-            }
-            Err(err) => HarnessDiscovery {
-                status: HarnessStatus::Error,
-                models: Vec::new(),
-                error: Some(err.to_string()),
-                auth_hint: None,
-            },
-        };
-
-        client.shutdown().await;
-        result
+    fn sign_in_method(&self, _shared: bool, _offered: &[AcpAuthMethod]) -> Result<String, String> {
+        Err(
+            "Claude Code uses an Anthropic API key here, not a Claude account sign-in. \
+             Set ANTHROPIC_API_KEY for the Uggla server."
+                .into(),
+        )
     }
 }

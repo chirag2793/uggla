@@ -265,6 +265,10 @@ export interface HarnessInfo {
   readonly install_command: string;
   readonly api_key_env: string;
   readonly api_key_configured: boolean;
+  /** False when Uggla never starts this harness's sign-in (Claude Code: API key only). */
+  readonly can_sign_in: boolean;
+  /** The plan the harness reported at the last sign-in, such as "Google AI Pro". */
+  readonly account?: string;
 }
 
 export interface HarnessesView {

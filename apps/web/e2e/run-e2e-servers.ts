@@ -2313,29 +2313,33 @@ async function handleApiRequest(
 
   // Harnesses (ACP selector)
   if (pathname === "/v1/settings/harnesses" && method === "GET") {
+    // As a fresh local server reports them: Antigravity installed but signed out, and Claude
+    // Code waiting for an API key (it never signs in with a Claude account here).
     sendJson(res, 200, {
       shared_server_mode: false,
-      active_id: "antigravity",
       harnesses: [
         {
           id: "antigravity",
           name: "Antigravity",
-          status: "in_use",
-          models: [{ id: "gemini-pro", name: "Gemini Pro" }],
+          status: "unauthenticated",
+          models: [],
+          auth_hint: "Sign in to Antigravity to use it.",
           install_command: "curl -fsSL https://antigravity.google/install.sh | sh",
           api_key_env: "GEMINI_API_KEY",
           api_key_configured: false,
+          can_sign_in: true,
         },
         {
           id: "claude-code",
           name: "Claude Code",
           status: "unauthenticated",
           models: [],
-          auth_hint: "Sign in to Claude Code.",
+          auth_hint: "Claude Code runs here with an Anthropic API key only.",
           install_command:
             "npm install -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp",
           api_key_env: "ANTHROPIC_API_KEY",
           api_key_configured: false,
+          can_sign_in: false,
         },
       ],
     });
@@ -2354,6 +2358,7 @@ async function handleApiRequest(
           install_command: "curl -fsSL https://antigravity.google/install.sh | sh",
           api_key_env: "GEMINI_API_KEY",
           api_key_configured: false,
+          can_sign_in: true,
         },
         {
           id: "claude-code",
@@ -2364,6 +2369,7 @@ async function handleApiRequest(
             "npm install -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp",
           api_key_env: "ANTHROPIC_API_KEY",
           api_key_configured: false,
+          can_sign_in: false,
         },
       ],
     });
@@ -2374,7 +2380,7 @@ async function handleApiRequest(
     sendJson(res, 200, {
       ok: true,
       id: harnessLoginMatch[1],
-      message: "Sign-in flow started. Complete login in your browser.",
+      message: "Signed in (Google AI Pro · Trial).",
     });
     return true;
   }

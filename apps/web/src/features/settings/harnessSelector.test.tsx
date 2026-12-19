@@ -16,6 +16,8 @@ const AGY_HARNESS: HarnessInfo = {
   install_command: "curl -fsSL https://antigravity.google/install.sh | sh",
   api_key_env: "GEMINI_API_KEY",
   api_key_configured: false,
+  can_sign_in: true,
+  account: "Google AI Pro · Trial",
 };
 
 const CLAUDE_HARNESS: HarnessInfo = {
@@ -23,10 +25,23 @@ const CLAUDE_HARNESS: HarnessInfo = {
   name: "Claude Code",
   status: "unauthenticated",
   models: [],
-  auth_hint: "Sign in to Claude Code.",
+  auth_hint: "Claude Code runs here with an Anthropic API key only.",
   install_command: "npm install -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp",
   api_key_env: "ANTHROPIC_API_KEY",
   api_key_configured: false,
+  can_sign_in: false,
+};
+
+// Antigravity before any sign-in: no plan known yet.
+const SIGNED_OUT_AGY: HarnessInfo = {
+  id: AGY_HARNESS.id,
+  name: AGY_HARNESS.name,
+  status: "unauthenticated",
+  models: [],
+  install_command: AGY_HARNESS.install_command,
+  api_key_env: AGY_HARNESS.api_key_env,
+  api_key_configured: false,
+  can_sign_in: true,
 };
 
 const BASE_VIEW: HarnessesView = {
@@ -46,16 +61,18 @@ function mount(api: ReturnType<typeof createApiClient>) {
 }
 
 describe("HarnessSelector", () => {
-  it("renders In use and Sign in states cleanly and passes axe", async () => {
+  it("shows the signed-in plan, and offers no Claude sign-in, only an API key", async () => {
     const api = createApiClient();
     vi.spyOn(api, "listHarnesses").mockResolvedValue(BASE_VIEW);
     const { container } = mount(api);
 
     expect(await screen.findByText("Antigravity")).toBeInTheDocument();
     expect(screen.getByText("In use")).toBeInTheDocument();
+    expect(screen.getByText("Google AI Pro · Trial")).toBeInTheDocument();
     expect(screen.getByText("Claude Code")).toBeInTheDocument();
-    expect(screen.getByText("Signed out")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.getByText("Needs ANTHROPIC_API_KEY")).toBeInTheDocument();
+    // Anthropic does not allow Claude subscription sign-in in third-party apps.
+    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
 
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
@@ -106,23 +123,45 @@ describe("HarnessSelector", () => {
     expect(screen.getByText(/antigravity\.google\/install\.sh/)).toBeInTheDocument();
   });
 
-  it("calls loginHarness when Sign in is clicked and displays returned auth link", async () => {
+  it("signs in to a signed-out Antigravity and reloads the cards", async () => {
     const user = userEvent.setup();
     const api = createApiClient();
-    vi.spyOn(api, "listHarnesses").mockResolvedValue(BASE_VIEW);
+    const listSpy = vi.spyOn(api, "listHarnesses").mockResolvedValue({
+      shared_server_mode: false,
+      harnesses: [SIGNED_OUT_AGY, CLAUDE_HARNESS],
+    });
     const loginSpy = vi.spyOn(api, "loginHarness").mockResolvedValue({
       ok: true,
-      id: "claude-code",
-      message: "Complete login in browser.",
-      url: "https://console.anthropic.com/login",
+      id: "antigravity",
+      message: "Signed in (Google AI Pro · Trial).",
+    });
+    mount(api);
+
+    expect(await screen.findByText("Signed out")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => {
+      expect(loginSpy).toHaveBeenCalledWith("antigravity");
+    });
+    expect(await screen.findByText("Signed in (Google AI Pro · Trial).")).toBeInTheDocument();
+    expect(listSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("reloads the cards after a failed sign-in too", async () => {
+    const user = userEvent.setup();
+    const api = createApiClient();
+    const listSpy = vi.spyOn(api, "listHarnesses").mockResolvedValue({
+      ...BASE_VIEW,
+      harnesses: [{ ...AGY_HARNESS, status: "unauthenticated" }],
+    });
+    vi.spyOn(api, "loginHarness").mockResolvedValue({
+      ok: false,
+      id: "antigravity",
+      message: "Authentication required",
     });
     mount(api);
 
     await user.click(await screen.findByRole("button", { name: "Sign in" }));
-    await waitFor(() => {
-      expect(loginSpy).toHaveBeenCalledWith("claude-code");
-    });
-    expect(await screen.findByText("Complete login in browser.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "https://console.anthropic.com/login" })).toBeVisible();
+    expect(await screen.findByText("Authentication required")).toBeInTheDocument();
+    expect(listSpy).toHaveBeenCalledTimes(2);
   });
 });

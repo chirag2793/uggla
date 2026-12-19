@@ -1,88 +1,358 @@
-//! Integration tests for the ACP stdio runtime and HarnessManager lifecycle
-//! using a real mock ACP subprocess over stdin/stdout JSON-RPC 2.0.
+//! Integration tests for the ACP stdio client and the harness manager.
+//!
+//! The mock agent is this test binary itself, started again in "mock agent" mode, so the tests
+//! run the same on Linux, macOS and Windows. It answers with the message shapes recorded from
+//! the real Antigravity CLI (`agy acp`, v1.6.1), including its errors for a string protocol
+//! version and for unknown methods, so a client that drifts from the real protocol fails here.
+//!
+//! `real_agy_speaks_acp` talks to the installed `agy` when `UGGLA_TEST_REAL_AGY=1` is set. It
+//! only runs the handshake: no session (agy saves each one to the person's history) and no
+//! sign-in.
 
-use std::path::PathBuf;
+use std::io::{BufRead, Write};
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use uggla_agent::harness::acp::{AcpClient, AcpError, AcpEvent, AcpSpawnSpec, HarnessModel};
-use uggla_agent::harness::{HarnessAdapter, HarnessDiscovery, HarnessManager, HarnessStatus};
+use serde_json::{Value, json};
+use uggla_agent::harness::acp::{AcpAuthMethod, AcpClient, AcpError, AcpEvent, AcpSpawnSpec};
+use uggla_agent::harness::antigravity::AntigravityAdapter;
+use uggla_agent::harness::{
+    HarnessAdapter, HarnessDiscovery, HarnessManager, HarnessStatus, discover_via_acp,
+};
 
-#[cfg(unix)]
-fn write_mock_acp_script(dir: &std::path::Path, authenticated: bool, model_id: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
+const MOCK_MODE_ENV: &str = "UGGLA_ACP_MOCK_MODE";
+const MOCK_ENTRY: &str = "mock_acp_agent_entry";
+const TIMEOUT: Duration = Duration::from_secs(10);
 
-    let script = dir.join("mock_acp.py");
-    let auth_str = if authenticated { "True" } else { "False" };
-    let body = format!(
-        r#"#!/usr/bin/env python3
-import json, sys
+// ---------------------------------------------------------------------------------------------
+// The mock agent
+// ---------------------------------------------------------------------------------------------
 
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    req = json.loads(line)
-    rid = req.get("id")
-    method = req.get("method")
-    if method == "initialize":
-        sys.stderr.write("diagnostic log only - never on stdout\n")
-        sys.stderr.flush()
-        resp = {{
-            "jsonrpc": "2.0",
-            "id": rid,
-            "result": {{
-                "protocolVersion": "1",
-                "authenticated": {auth_str},
-                "models": [{{"id": "{model_id}", "name": "Mock Model"}}],
-                "capabilities": {{"streaming": True}},
-            }},
-        }}
-        sys.stdout.write(json.dumps(resp) + "\n")
-        sys.stdout.flush()
-    elif method == "session/new":
-        resp = {{"jsonrpc": "2.0", "id": rid, "result": {{"sessionId": "sess-1"}}}}
-        sys.stdout.write(json.dumps(resp) + "\n")
-        sys.stdout.flush()
-    elif method == "session/prompt":
-        note = {{
-            "jsonrpc": "2.0",
-            "method": "session/update",
-            "params": {{
-                "update": {{
-                    "sessionUpdate": "agent_message_chunk",
-                    "content": {{"text": "hello from mock acp"}},
-                }}
-            }},
-        }}
-        sys.stdout.write(json.dumps(note) + "\n")
-        sys.stdout.flush()
-        resp = {{"jsonrpc": "2.0", "id": rid, "result": {{"stopReason": "end_turn"}}}}
-        sys.stdout.write(json.dumps(resp) + "\n")
-        sys.stdout.flush()
-    elif method == "auth/login":
-        resp = {{
-            "jsonrpc": "2.0",
-            "id": rid,
-            "result": {{"message": "Login started", "url": "https://example.invalid/login"}},
-        }}
-        sys.stdout.write(json.dumps(resp) + "\n")
-        sys.stdout.flush()
-"#
-    );
-    std::fs::write(&script, body).expect("write mock acp script");
-    let mut perms = std::fs::metadata(&script).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&script, perms).unwrap();
-    script
+/// Not a test of its own: when started with `UGGLA_ACP_MOCK_MODE` set, it becomes the mock ACP
+/// agent on stdin/stdout and exits. Run normally, it returns at once.
+#[test]
+fn mock_acp_agent_entry() {
+    let Ok(mode) = std::env::var(MOCK_MODE_ENV) else {
+        return;
+    };
+    run_mock_agent(mode == "signed-in");
+    std::process::exit(0);
 }
 
-#[derive(Clone)]
+fn send(out: &mut impl Write, frame: &Value) {
+    let _ = writeln!(out, "{frame}");
+    let _ = out.flush();
+}
+
+fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+fn update(session: &str, body: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "method": "session/update",
+            "params": { "sessionId": session, "update": body } })
+}
+
+fn run_mock_agent(signed_in: bool) {
+    let stdin = std::io::stdin();
+    let mut out = std::io::stdout();
+    // The test runner has printed "test mock_acp_agent_entry ... " without a line break; end
+    // that line so the first reply is a line of its own.
+    let _ = writeln!(out);
+    let mut lines = stdin.lock().lines();
+    while let Some(Ok(line)) = lines.next() {
+        let Ok(frame) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let id = frame.get("id").cloned().unwrap_or(Value::Null);
+        let params = frame.get("params").cloned().unwrap_or(Value::Null);
+        let method = frame.get("method").and_then(Value::as_str).unwrap_or("");
+        let reply = match method {
+            "initialize" => {
+                if !params["protocolVersion"].is_u64() {
+                    rpc_error(
+                        &id,
+                        -32602,
+                        "json: cannot unmarshal string into Go struct field \
+                        InitializeParams.protocolVersion of type int",
+                    )
+                } else {
+                    json!({ "jsonrpc": "2.0", "id": id, "result": {
+                        "protocolVersion": 1,
+                        "agentCapabilities": { "loadSession": true },
+                        "agentInfo": { "name": "Mock ACP Server", "version": "0.0.1" },
+                        "authMethods": [
+                            { "id": "oauth-personal", "name": "Continue with Google",
+                              "description": "Log in with your Google account" },
+                            { "id": "gemini-api-key", "name": "Gemini API key" },
+                        ],
+                    }})
+                }
+            }
+            "authenticate" => match params["methodId"].as_str() {
+                Some("oauth-personal" | "gemini-api-key") if signed_in => {
+                    json!({ "jsonrpc": "2.0", "id": id, "result": { "_meta": { "antigravity": {
+                        "tier": { "name": "Google AI Pro · Trial", "id": "g1-pro-tier" } } } } })
+                }
+                Some("oauth-personal" | "gemini-api-key") => {
+                    rpc_error(&id, -32000, "Authentication required")
+                }
+                other => rpc_error(
+                    &id,
+                    -32602,
+                    &format!("Unsupported auth method: \"{}\"", other.unwrap_or_default()),
+                ),
+            },
+            "session/new" => {
+                let cwd_ok = params["cwd"]
+                    .as_str()
+                    .is_some_and(|c| std::path::Path::new(c).is_absolute());
+                if !cwd_ok || !params["mcpServers"].is_array() {
+                    rpc_error(
+                        &id,
+                        -32602,
+                        "session/new needs an absolute cwd and mcpServers",
+                    )
+                } else if !signed_in {
+                    rpc_error(&id, -32000, "Authentication required")
+                } else {
+                    json!({ "jsonrpc": "2.0", "id": id, "result": {
+                        "sessionId": "sess-1",
+                        "models": {
+                            "availableModels": [
+                                { "modelId": "gemini-helium-high", "name": "Gemini Helium (High)" },
+                            ],
+                            "currentModelId": "gemini-helium-high",
+                        },
+                    }})
+                }
+            }
+            "session/prompt" => {
+                let s = params["sessionId"].as_str().unwrap_or("sess-1").to_string();
+                send(
+                    &mut out,
+                    &update(
+                        &s,
+                        json!({ "sessionUpdate": "available_commands_update",
+                    "availableCommands": [] }),
+                    ),
+                );
+                send(
+                    &mut out,
+                    &update(
+                        &s,
+                        json!({ "sessionUpdate": "agent_message_chunk",
+                    "content": { "type": "text", "text": "Hello " } }),
+                    ),
+                );
+                send(
+                    &mut out,
+                    &update(
+                        &s,
+                        json!({ "sessionUpdate": "tool_call",
+                    "toolCallId": "call-1", "name": "write_file", "title": "File hello.txt",
+                    "kind": "edit", "status": "pending", "args": { "Path": "hello.txt" } }),
+                    ),
+                );
+                // Ask the client for permission, with a string id the client never used.
+                send(
+                    &mut out,
+                    &json!({ "jsonrpc": "2.0", "id": "perm-1",
+                    "method": "session/request_permission",
+                    "params": { "sessionId": s, "toolCall": { "toolCallId": "call-1",
+                        "title": "File hello.txt" },
+                        "options": [{ "optionId": "allow", "name": "Allow", "kind": "allow_once" }] } }),
+                );
+                let outcome = lines
+                    .next()
+                    .and_then(Result::ok)
+                    .and_then(|l| serde_json::from_str::<Value>(&l).ok())
+                    .filter(|f| f["id"] == "perm-1")
+                    .and_then(|f| {
+                        f["result"]["outcome"]["outcome"]
+                            .as_str()
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_else(|| "no answer".into());
+                send(
+                    &mut out,
+                    &update(
+                        &s,
+                        json!({ "sessionUpdate": "agent_message_chunk",
+                    "content": { "type": "text", "text": format!("permission: {outcome}") } }),
+                    ),
+                );
+                send(
+                    &mut out,
+                    &update(
+                        &s,
+                        json!({ "sessionUpdate": "usage_update",
+                    "used": 10, "size": 100 }),
+                    ),
+                );
+                json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } })
+            }
+            _ => rpc_error(&id, -32601, &format!("Method not found: {method}")),
+        };
+        send(&mut out, &reply);
+    }
+}
+
+fn mock_spec(signed_in: bool) -> AcpSpawnSpec {
+    AcpSpawnSpec {
+        program: std::env::current_exe().expect("test binary path"),
+        args: vec![
+            "--exact".into(),
+            MOCK_ENTRY.into(),
+            "--nocapture".into(),
+            "--test-threads=1".into(),
+        ],
+        env: vec![(
+            MOCK_MODE_ENV.into(),
+            if signed_in { "signed-in" } else { "signed-out" }.into(),
+        )],
+        cwd: None,
+    }
+}
+
+async fn next_event(events: &mut tokio::sync::mpsc::Receiver<AcpEvent>) -> AcpEvent {
+    tokio::time::timeout(TIMEOUT, events.recv())
+        .await
+        .expect("event in time")
+        .expect("event channel open")
+}
+
+// ---------------------------------------------------------------------------------------------
+// The ACP client
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn acp_client_speaks_the_protocol_agy_speaks() {
+    let client = AcpClient::spawn(&mock_spec(true)).await.unwrap();
+    let mut events = client.take_events().await.unwrap();
+
+    let init = client.initialize(TIMEOUT).await.unwrap();
+    assert_eq!(init.protocol_version, Some(1));
+    assert_eq!(init.agent_name.as_deref(), Some("Mock ACP Server"));
+    let methods: Vec<&str> = init.auth_methods.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(methods, ["oauth-personal", "gemini-api-key"]);
+
+    let workspace = tempfile::tempdir().unwrap();
+    let session = client.new_session(workspace.path(), TIMEOUT).await.unwrap();
+    assert_eq!(session.session_id, "sess-1");
+    assert_eq!(session.models.len(), 1);
+    assert_eq!(session.models[0].id, "gemini-helium-high");
+    assert_eq!(
+        session.current_model_id.as_deref(),
+        Some("gemini-helium-high")
+    );
+
+    let res = client.prompt("sess-1", "hi", TIMEOUT).await.unwrap();
+    assert_eq!(res["stopReason"], "end_turn");
+
+    assert_eq!(
+        next_event(&mut events).await,
+        AcpEvent::TextDelta {
+            text: "Hello ".into()
+        }
+    );
+    assert_eq!(
+        next_event(&mut events).await,
+        AcpEvent::ToolCall {
+            name: "File hello.txt".into(),
+            input: json!({ "Path": "hello.txt" })
+        }
+    );
+    // The agent's permission request is declined, and the agent receives that answer.
+    assert_eq!(
+        next_event(&mut events).await,
+        AcpEvent::PermissionDeclined {
+            title: "File hello.txt".into()
+        }
+    );
+    assert_eq!(
+        next_event(&mut events).await,
+        AcpEvent::TextDelta {
+            text: "permission: cancelled".into()
+        }
+    );
+    assert_eq!(
+        next_event(&mut events).await,
+        AcpEvent::Done {
+            stop_reason: Some("end_turn".into())
+        }
+    );
+
+    let signed = client
+        .authenticate("oauth-personal", TIMEOUT)
+        .await
+        .unwrap();
+    assert_eq!(
+        signed["_meta"]["antigravity"]["tier"]["name"],
+        "Google AI Pro · Trial"
+    );
+    let bad = client
+        .authenticate("no-such-method", TIMEOUT)
+        .await
+        .unwrap_err();
+    assert!(matches!(bad, AcpError::Rpc { code: -32602, .. }), "{bad}");
+
+    client.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_signed_out_agent_is_reported_as_needing_sign_in() {
+    let client = AcpClient::spawn(&mock_spec(false)).await.unwrap();
+    client.initialize(TIMEOUT).await.unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let err = client
+        .new_session(workspace.path(), TIMEOUT)
+        .await
+        .unwrap_err();
+    assert!(err.is_auth_required(), "{err}");
+    client.shutdown().await;
+}
+
+#[tokio::test]
+async fn antigravity_starts_agy_with_the_acp_subcommand() {
+    // `agy --acp` exits with "flags provided but not defined"; ACP is the `acp` subcommand.
+    let any_file = std::env::current_exe().unwrap();
+    let spec = AntigravityAdapter::new(Some(any_file))
+        .spawn_spec()
+        .unwrap();
+    assert_eq!(spec.args, ["acp"]);
+}
+
+/// Talks to the installed `agy`. Off unless `UGGLA_TEST_REAL_AGY=1`.
+#[tokio::test]
+async fn real_agy_speaks_acp() {
+    if std::env::var("UGGLA_TEST_REAL_AGY").as_deref() != Ok("1") {
+        return;
+    }
+    let adapter = AntigravityAdapter::new(None);
+    let spec = adapter.spawn_spec().expect("agy on PATH");
+    let client = AcpClient::spawn(&spec).await.unwrap();
+    let init = client.initialize(TIMEOUT).await.unwrap();
+    client.shutdown().await;
+    assert_eq!(init.protocol_version, Some(1));
+    assert!(
+        init.auth_methods.iter().any(|m| m.id == "oauth-personal"),
+        "{init:?}"
+    );
+    let disc = adapter.discover(TIMEOUT).await;
+    assert_eq!(disc.status, HarnessStatus::Ready, "{disc:?}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// The manager
+// ---------------------------------------------------------------------------------------------
+
 struct MockAdapter {
     id: &'static str,
-    name: &'static str,
-    script: PathBuf,
+    signed_in: bool,
     api_key: bool,
+    can_sign_in: bool,
 }
 
 #[async_trait]
@@ -91,10 +361,10 @@ impl HarnessAdapter for MockAdapter {
         self.id
     }
     fn name(&self) -> &'static str {
-        self.name
+        self.id
     }
     fn install_command(&self) -> &'static str {
-        "echo install"
+        "install the mock"
     }
     fn api_key_env_hint(&self) -> &'static str {
         "MOCK_API_KEY"
@@ -103,165 +373,125 @@ impl HarnessAdapter for MockAdapter {
         self.api_key
     }
     fn spawn_spec(&self) -> Result<AcpSpawnSpec, AcpError> {
-        Ok(AcpSpawnSpec {
-            program: self.script.clone(),
-            args: Vec::new(),
-            env: Vec::new(),
-            cwd: None,
-        })
+        Ok(mock_spec(self.signed_in))
     }
     async fn discover(&self, timeout: Duration) -> HarnessDiscovery {
-        let client = AcpClient::spawn(&self.spawn_spec().unwrap()).await.unwrap();
-        let res = match client.initialize(timeout).await {
-            Ok(info) => HarnessDiscovery {
-                status: if info.authenticated {
-                    HarnessStatus::Ready
-                } else {
-                    HarnessStatus::Unauthenticated
-                },
-                models: info.models,
-                error: None,
-                auth_hint: None,
-            },
-            Err(err) => HarnessDiscovery {
-                status: HarnessStatus::Error,
-                models: Vec::new(),
-                error: Some(err.to_string()),
-                auth_hint: None,
-            },
-        };
-        client.shutdown().await;
-        res
+        discover_via_acp(self.spawn_spec(), timeout, "install the mock").await
+    }
+    fn can_sign_in(&self) -> bool {
+        self.can_sign_in
+    }
+    fn sign_in_method(&self, _shared: bool, offered: &[AcpAuthMethod]) -> Result<String, String> {
+        if !self.can_sign_in {
+            return Err("uses an API key only".into());
+        }
+        offered
+            .first()
+            .map(|m| m.id.clone())
+            .ok_or_else(|| "no sign-in offered".into())
     }
 }
 
-#[cfg(unix)]
-#[tokio::test]
-async fn acp_handshake_stream_and_cleanup() {
-    let dir = tempfile::tempdir().unwrap();
-    let script = write_mock_acp_script(dir.path(), true, "mock-model-v1");
-    let spec = AcpSpawnSpec {
-        program: script,
-        args: Vec::new(),
-        env: Vec::new(),
-        cwd: None,
-    };
-
-    let client = AcpClient::spawn(&spec).await.unwrap();
-    let mut events = client.take_events().await.unwrap();
-
-    let init = client.initialize(Duration::from_secs(5)).await.unwrap();
-    assert!(init.authenticated);
-    assert_eq!(
-        init.models,
-        vec![HarnessModel {
-            id: "mock-model-v1".into(),
-            name: Some("Mock Model".into()),
-        }]
-    );
-
-    let session_id = client
-        .new_session(None, Duration::from_secs(5))
-        .await
-        .unwrap();
-    assert_eq!(session_id, "sess-1");
-
-    let prompt_res = client
-        .prompt(&session_id, "hi", Duration::from_secs(5))
-        .await
-        .unwrap();
-    assert_eq!(prompt_res["stopReason"], "end_turn");
-
-    let first = tokio::time::timeout(Duration::from_secs(2), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        first,
-        AcpEvent::TextDelta {
-            text: "hello from mock acp".into(),
-        }
-    );
-
-    let done = tokio::time::timeout(Duration::from_secs(2), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        done,
-        AcpEvent::Done {
-            stop_reason: Some("end_turn".into()),
-        }
-    );
-
-    client.shutdown().await;
+fn status_of(view: &uggla_agent::harness::HarnessesView, id: &str) -> HarnessStatus {
+    view.harnesses.iter().find(|h| h.id == id).unwrap().status
 }
 
-#[cfg(unix)]
 #[tokio::test]
-async fn manager_handles_auth_states_switching_prewarm_reap_and_shared_guardrail() {
-    let dir = tempfile::tempdir().unwrap();
-    let agy_script = write_mock_acp_script(dir.path(), true, "agy-model");
-    let sub_dir = dir.path().join("claude");
-    std::fs::create_dir_all(&sub_dir).unwrap();
-    let claude_ready = write_mock_acp_script(&sub_dir, true, "claude-model");
-    let unauth_dir = dir.path().join("unauth");
-    std::fs::create_dir_all(&unauth_dir).unwrap();
-    let unauth_script = write_mock_acp_script(&unauth_dir, false, "unauth-model");
-
+async fn manager_lists_without_side_effects_and_learns_sign_in() {
     let mgr = HarnessManager::with_timeouts(
         vec![
-            std::sync::Arc::new(MockAdapter {
+            Arc::new(MockAdapter {
                 id: "antigravity",
-                name: "Antigravity",
-                script: agy_script,
+                signed_in: true,
                 api_key: false,
+                can_sign_in: true,
             }),
-            std::sync::Arc::new(MockAdapter {
+            Arc::new(MockAdapter {
                 id: "claude-code",
-                name: "Claude Code",
-                script: claude_ready,
+                signed_in: true,
                 api_key: true,
+                can_sign_in: false,
             }),
-            std::sync::Arc::new(MockAdapter {
-                id: "unauth-harness",
-                name: "Unauth Harness",
-                script: unauth_script,
+            Arc::new(MockAdapter {
+                id: "signed-out",
+                signed_in: false,
                 api_key: false,
+                can_sign_in: true,
             }),
         ],
-        Duration::from_secs(5),
+        TIMEOUT,
         Duration::from_millis(20),
     );
 
+    // Listing picks nothing and cannot know sign-in yet: every installed harness is Ready.
     let view = mgr.list(false).await;
-    assert_eq!(view.active_id.as_deref(), Some("antigravity"));
-    assert_eq!(view.harnesses[0].status, HarnessStatus::InUse);
-    assert_eq!(view.harnesses[1].status, HarnessStatus::Ready);
-    assert_eq!(view.harnesses[2].status, HarnessStatus::Unauthenticated);
+    assert_eq!(view.active_id, None);
+    for id in ["antigravity", "claude-code", "signed-out"] {
+        assert_eq!(status_of(&view, id), HarnessStatus::Ready, "{id}");
+    }
+    assert!(
+        view.harnesses
+            .iter()
+            .find(|h| h.id == "antigravity")
+            .unwrap()
+            .can_sign_in
+    );
+    assert!(
+        !view
+            .harnesses
+            .iter()
+            .find(|h| h.id == "claude-code")
+            .unwrap()
+            .can_sign_in
+    );
 
-    // Prewarm and reuse the same session process.
+    // Signing in records the account; a failed sign-in marks the harness as needing one.
+    let plan = mgr.sign_in("antigravity", false).await.unwrap();
+    assert_eq!(plan.as_deref(), Some("Google AI Pro · Trial"));
+    assert!(mgr.sign_in("signed-out", false).await.is_err());
+    let err = mgr.sign_in("claude-code", false).await.unwrap_err();
+    assert!(err.contains("API key"), "{err}");
+    let view = mgr.list(false).await;
+    let agy = view
+        .harnesses
+        .iter()
+        .find(|h| h.id == "antigravity")
+        .unwrap();
+    assert_eq!(agy.account.as_deref(), Some("Google AI Pro · Trial"));
+    assert_eq!(
+        status_of(&view, "signed-out"),
+        HarnessStatus::Unauthenticated
+    );
+
+    // A session that fails for want of sign-in is remembered the same way.
+    let Err(err) = mgr.prewarm("conv-x", "signed-out", None).await else {
+        panic!("a signed-out harness must not open a session");
+    };
+    assert!(err.is_auth_required(), "{err}");
+
+    // Sessions are reused per conversation, and report the agent's models.
     let (c1, s1) = mgr.prewarm("conv-1", "antigravity", None).await.unwrap();
     let (c2, s2) = mgr.prewarm("conv-1", "antigravity", None).await.unwrap();
     assert_eq!(s1, s2);
-    assert!(std::sync::Arc::ptr_eq(&c1, &c2));
+    assert!(Arc::ptr_eq(&c1, &c2));
+    let view = mgr.list(false).await;
+    let agy = view
+        .harnesses
+        .iter()
+        .find(|h| h.id == "antigravity")
+        .unwrap();
+    assert_eq!(agy.models[0].id, "gemini-helium-high");
 
-    // Shared server mode blocks switching to a harness without an API key.
+    // A shared server only switches to a harness that has an API key.
     let err = mgr.select("antigravity", true).await.unwrap_err();
-    assert!(err.contains("MOCK_API_KEY"));
-
-    // Switching to claude-code (has API key) succeeds and cleans up old session.
+    assert!(err.contains("MOCK_API_KEY"), "{err}");
     let switched = mgr.select("claude-code", true).await.unwrap();
     assert_eq!(switched.active_id.as_deref(), Some("claude-code"));
+    assert_eq!(status_of(&switched, "claude-code"), HarnessStatus::InUse);
 
-    // Triggering login on unauthenticated harness succeeds via ACP auth/login.
-    let login = mgr.trigger_login("unauth-harness").await.unwrap();
-    assert_eq!(login["message"], "Login started");
-
-    // Idle reaping cleans up pooled sessions after timeout.
+    // Idle sessions are reaped, and shutdown leaves nothing running.
     let _ = mgr.prewarm("conv-2", "claude-code", None).await.unwrap();
     tokio::time::sleep(Duration::from_millis(40)).await;
-    assert_eq!(mgr.reap_idle().await, 1);
-
+    assert!(mgr.reap_idle().await >= 1);
     mgr.shutdown_all().await;
 }

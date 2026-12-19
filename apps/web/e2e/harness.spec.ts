@@ -6,22 +6,21 @@ test.describe("Harness selector in Settings", () => {
     await resetE2eServer(request);
   });
 
-  test("renders Antigravity and Claude Code cards, switches active harness, and passes axe", async ({
-    page,
-  }) => {
+  test("signs in to Antigravity, offers no Claude sign-in, and passes axe", async ({ page }) => {
     await openApp(page);
     await page.goto("/settings?section=models");
     const selector = page.getByTestId("harness-selector");
     await expect(selector).toBeVisible();
     await expect(selector.getByText("Antigravity")).toBeVisible();
     await expect(selector.getByText("Claude Code")).toBeVisible();
-    await expect(selector.getByText("In use")).toBeVisible();
+    await expect(selector.getByText("Needs ANTHROPIC_API_KEY")).toBeVisible();
 
     await runAxeAudit(page, "settings-harness");
 
+    // Only Antigravity has a Sign in button: Claude Code runs with an API key only.
     const signInBtn = selector.getByRole("button", { name: "Sign in" });
-    await expect(signInBtn).toBeVisible();
+    await expect(signInBtn).toHaveCount(1);
     await signInBtn.click();
-    await expect(selector.getByText(/Sign-in flow started|Complete login/i)).toBeVisible();
+    await expect(selector.getByText("Signed in (Google AI Pro · Trial).")).toBeVisible();
   });
 });

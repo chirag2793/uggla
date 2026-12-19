@@ -106,8 +106,9 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
     try {
       const resp = await api.loginHarness(harness.id);
       setLoginInfo(resp);
+      // A failed sign-in also changes the card (to "Signed out"), so reload either way.
+      await load();
       if (resp.ok) {
-        await load();
         onChanged?.();
       }
     } catch (err: unknown) {
@@ -252,10 +253,18 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
                       <span className="harness-card__name">{harness.name}</span>
                       {harness.status === "unauthenticated" ? (
                         <span className="harness-card__status-text harness-card__status-text--warn">
-                          <FormattedMessage
-                            id="settings.harness.signedOut"
-                            defaultMessage="Signed out"
-                          />
+                          {harness.can_sign_in ? (
+                            <FormattedMessage
+                              id="settings.harness.signedOut"
+                              defaultMessage="Signed out"
+                            />
+                          ) : (
+                            <FormattedMessage
+                              id="settings.harness.needsApiKey"
+                              defaultMessage="Needs {env}"
+                              values={{ env: harness.api_key_env }}
+                            />
+                          )}
                         </span>
                       ) : harness.status === "error" ? (
                         <span className="harness-card__status-text harness-card__status-text--error">
@@ -265,6 +274,8 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
                               defaultMessage: "Unavailable",
                             })}
                         </span>
+                      ) : harness.account !== undefined ? (
+                        <span className="harness-card__status-text">{harness.account}</span>
                       ) : harness.models.length > 0 ? (
                         <span className="harness-card__status-text">
                           <FormattedMessage
@@ -294,7 +305,7 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
                       >
                         <FormattedMessage id="settings.harness.use" defaultMessage="Use" />
                       </Button>
-                    ) : harness.status === "unauthenticated" ? (
+                    ) : harness.status === "unauthenticated" && harness.can_sign_in ? (
                       <Button
                         variant="primary"
                         size="sm"

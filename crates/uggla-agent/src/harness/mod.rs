@@ -22,12 +22,16 @@ use tokio::sync::Mutex;
 use uggla_core::Edition;
 
 use crate::api::{ApiError, ApiState, GovernanceHandles, authenticate};
-use acp::{AcpClient, AcpError, AcpSpawnSpec, HarnessModel};
+use acp::{AcpAuthMethod, AcpClient, AcpError, AcpSpawnSpec, HarnessModel};
 use antigravity::AntigravityAdapter;
 use claude_code::ClaudeCodeAdapter;
 
 const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+/// `session/new` loads the person's settings and models, which takes a few seconds.
+const SESSION_TIMEOUT: Duration = Duration::from_secs(30);
+/// A first sign-in waits for the person to finish in the browser.
+const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Live status of a harness runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,10 +45,13 @@ pub enum HarnessStatus {
 }
 
 /// Discovery output for one harness adapter.
+///
+/// Discovery only runs the ACP handshake. It never opens a session (Antigravity saves every
+/// session to the person's history) and never starts a sign-in, so `Ready` means "installed and
+/// speaks ACP", not "signed in". Sign-in state is learned from an explicit sign-in or a session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HarnessDiscovery {
     pub status: HarnessStatus,
-    pub models: Vec<HarnessModel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -65,6 +72,12 @@ pub struct HarnessInfo {
     pub install_command: String,
     pub api_key_env: String,
     pub api_key_configured: bool,
+    /// Whether Uggla can start this harness's own sign-in. False for Claude Code, which runs
+    /// here with an API key only.
+    pub can_sign_in: bool,
+    /// The account plan the harness reported at the last sign-in, such as "Google AI Pro".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 /// Response payload for `GET /v1/settings/harnesses`.
@@ -86,6 +99,75 @@ pub trait HarnessAdapter: Send + Sync {
     fn has_api_key(&self) -> bool;
     fn spawn_spec(&self) -> Result<AcpSpawnSpec, AcpError>;
     async fn discover(&self, timeout: Duration) -> HarnessDiscovery;
+    /// Whether Uggla may start this harness's own sign-in at all.
+    fn can_sign_in(&self) -> bool {
+        true
+    }
+    /// Which advertised ACP sign-in method to use, or why Uggla will not start a sign-in.
+    fn sign_in_method(&self, shared: bool, offered: &[AcpAuthMethod]) -> Result<String, String>;
+}
+
+/// Discovery shared by the adapters: start the program, run the ACP handshake, stop it.
+pub async fn discover_via_acp(
+    spec: Result<AcpSpawnSpec, AcpError>,
+    timeout: Duration,
+    install_hint: &str,
+) -> HarnessDiscovery {
+    let Ok(spec) = spec else {
+        return HarnessDiscovery {
+            status: HarnessStatus::NotInstalled,
+            error: None,
+            auth_hint: Some(install_hint.to_string()),
+        };
+    };
+    let client = match AcpClient::spawn(&spec).await {
+        Ok(c) => c,
+        Err(err) => {
+            return HarnessDiscovery {
+                status: HarnessStatus::Error,
+                error: Some(err.to_string()),
+                auth_hint: None,
+            };
+        }
+    };
+    let result = match client.initialize(timeout).await {
+        Ok(_) => HarnessDiscovery {
+            status: HarnessStatus::Ready,
+            error: None,
+            auth_hint: None,
+        },
+        Err(err) => HarnessDiscovery {
+            status: HarnessStatus::Error,
+            error: Some(err.to_string()),
+            auth_hint: None,
+        },
+    };
+    client.shutdown().await;
+    result
+}
+
+/// What Uggla last learned about a harness from a sign-in or a session.
+#[derive(Debug, Clone, Default)]
+struct KnownState {
+    signed_in: Option<bool>,
+    account: Option<String>,
+    models: Vec<HarnessModel>,
+}
+
+/// The folder a harness session works in when the caller names none: an empty folder of
+/// Uggla's own, so the harness never starts in the server's working directory.
+fn default_workspace() -> std::io::Result<PathBuf> {
+    let dir = std::env::temp_dir().join("uggla-harness-workspace");
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// The plan name Antigravity puts in `_meta.antigravity.tier.name`, if any.
+fn account_label(reply: &serde_json::Value) -> Option<String> {
+    reply
+        .pointer("/_meta/antigravity/tier/name")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
 }
 
 /// Locate an executable on `PATH` (cross-platform without unsafe code).
@@ -123,6 +205,7 @@ pub struct HarnessManager {
     adapters: Vec<Arc<dyn HarnessAdapter>>,
     active_id: Mutex<Option<String>>,
     sessions: Mutex<HashMap<String, PooledSession>>,
+    known: Mutex<HashMap<String, KnownState>>,
     handshake_timeout: Duration,
     idle_timeout: Duration,
 }
@@ -142,6 +225,7 @@ impl HarnessManager {
             adapters,
             active_id: Mutex::new(None),
             sessions: Mutex::new(HashMap::new()),
+            known: Mutex::new(HashMap::new()),
             handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
         })
@@ -157,6 +241,7 @@ impl HarnessManager {
             adapters,
             active_id: Mutex::new(None),
             sessions: Mutex::new(HashMap::new()),
+            known: Mutex::new(HashMap::new()),
             handshake_timeout,
             idle_timeout,
         })
@@ -171,31 +256,37 @@ impl HarnessManager {
     }
 
     /// Discover all registered harnesses and mark the active one as `in_use` when ready.
+    ///
+    /// Listing changes nothing: it does not pick a harness, open a session or start a sign-in.
     pub async fn list(&self, shared_server_mode: bool) -> HarnessesView {
-        let mut active = self.active_id.lock().await.clone();
+        let active = self.active_id.lock().await.clone();
+        let known = self.known.lock().await.clone();
         let mut out = Vec::with_capacity(self.adapters.len());
         for adapter in &self.adapters {
             let disc = adapter.discover(self.handshake_timeout).await;
+            let state = known.get(adapter.id()).cloned().unwrap_or_default();
             let mut status = disc.status;
-            if status == HarnessStatus::Ready {
-                if active.is_none() {
-                    active = Some(adapter.id().to_string());
-                    *self.active_id.lock().await = active.clone();
-                }
-                if active.as_deref() == Some(adapter.id()) {
-                    status = HarnessStatus::InUse;
-                }
+            let mut auth_hint = disc.auth_hint;
+            if status == HarnessStatus::Ready && state.signed_in == Some(false) {
+                status = HarnessStatus::Unauthenticated;
+                auth_hint
+                    .get_or_insert_with(|| format!("Sign in to {} to use it.", adapter.name()));
+            }
+            if status == HarnessStatus::Ready && active.as_deref() == Some(adapter.id()) {
+                status = HarnessStatus::InUse;
             }
             out.push(HarnessInfo {
                 id: adapter.id().to_string(),
                 name: adapter.name().to_string(),
                 status,
-                models: disc.models,
+                models: state.models,
                 error: disc.error,
-                auth_hint: disc.auth_hint,
+                auth_hint,
                 install_command: adapter.install_command().to_string(),
                 api_key_env: adapter.api_key_env_hint().to_string(),
                 api_key_configured: adapter.has_api_key(),
+                can_sign_in: adapter.can_sign_in(),
+                account: state.account,
             });
         }
         HarnessesView {
@@ -275,19 +366,34 @@ impl HarnessManager {
                 format!("unknown harness: {harness_id}"),
             ))
         })?;
+        let workspace = match cwd {
+            Some(path) => PathBuf::from(path),
+            None => default_workspace().map_err(AcpError::Io)?,
+        };
         let spec = adapter.spawn_spec()?;
         let client = AcpClient::spawn(&spec).await?;
         if let Err(err) = client.initialize(self.handshake_timeout).await {
             client.shutdown().await;
             return Err(err);
         }
-        let session_id = match client.new_session(cwd, self.handshake_timeout).await {
-            Ok(id) => id,
+        let session = match client.new_session(&workspace, SESSION_TIMEOUT).await {
+            Ok(s) => s,
             Err(err) => {
+                if err.is_auth_required() {
+                    self.remember(harness_id, |k| k.signed_in = Some(false))
+                        .await;
+                }
                 client.shutdown().await;
                 return Err(err);
             }
         };
+        let models = session.models.clone();
+        self.remember(harness_id, |k| {
+            k.signed_in = Some(true);
+            k.models = models;
+        })
+        .await;
+        let session_id = session.session_id;
 
         let old = {
             let mut map = self.sessions.lock().await;
@@ -350,19 +456,55 @@ impl HarnessManager {
         }
     }
 
-    /// Trigger the built-in login flow for a harness.
-    pub async fn trigger_login(&self, id: &str) -> Result<serde_json::Value, AcpError> {
-        let adapter = self.adapter(id).ok_or_else(|| {
-            AcpError::Spawn(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                format!("unknown harness: {id}"),
-            ))
-        })?;
-        let spec = adapter.spawn_spec()?;
-        let client = AcpClient::spawn(&spec).await?;
-        let res = client.trigger_login(Duration::from_secs(30)).await;
+    async fn remember(&self, harness_id: &str, f: impl FnOnce(&mut KnownState)) {
+        let mut known = self.known.lock().await;
+        f(known.entry(harness_id.to_string()).or_default());
+    }
+
+    /// Sign in with the harness's own ACP sign-in. The harness handles the account itself and
+    /// Uggla never sees a token; when already signed in, Antigravity answers at once.
+    pub async fn sign_in(&self, id: &str, shared: bool) -> Result<Option<String>, String> {
+        let adapter = self
+            .adapter(id)
+            .ok_or_else(|| format!("unknown harness: {id}"))?;
+        // Refuse before starting anything when the adapter never signs in (Claude Code).
+        if !adapter.can_sign_in() {
+            return Err(adapter
+                .sign_in_method(shared, &[])
+                .err()
+                .unwrap_or_else(|| format!("{} does not sign in through Uggla.", adapter.name())));
+        }
+        let spec = adapter.spawn_spec().map_err(|e| e.to_string())?;
+        let client = AcpClient::spawn(&spec).await.map_err(|e| e.to_string())?;
+        let outcome = async {
+            let info = client
+                .initialize(self.handshake_timeout)
+                .await
+                .map_err(|e| e.to_string())?;
+            let method = adapter.sign_in_method(shared, &info.auth_methods)?;
+            client
+                .authenticate(&method, SIGN_IN_TIMEOUT)
+                .await
+                .map_err(|e| e.to_string())
+        }
+        .await;
         client.shutdown().await;
-        res
+        match outcome {
+            Ok(reply) => {
+                let account = account_label(&reply);
+                let label = account.clone();
+                self.remember(id, |k| {
+                    k.signed_in = Some(true);
+                    k.account = label;
+                })
+                .await;
+                Ok(account)
+            }
+            Err(message) => {
+                self.remember(id, |k| k.signed_in = Some(false)).await;
+                Err(message)
+            }
+        }
     }
 }
 
@@ -423,23 +565,21 @@ pub(crate) async fn login_harness(
     Path(id): Path<String>,
 ) -> Result<Json<HarnessLoginResp>, ApiError> {
     let (_principal, _scope) = authenticate(&state, &headers).await?;
-    match gov.harnesses.trigger_login(&id).await {
-        Ok(val) => Ok(Json(HarnessLoginResp {
+    let shared = state.edition == Edition::Hosted;
+    match gov.harnesses.sign_in(&id, shared).await {
+        Ok(account) => Ok(Json(HarnessLoginResp {
             ok: true,
             id,
-            message: val
-                .get("message")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string),
-            url: val
-                .get("url")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string),
+            message: Some(match account {
+                Some(plan) => format!("Signed in ({plan})."),
+                None => "Signed in.".to_string(),
+            }),
+            url: None,
         })),
-        Err(err) => Ok(Json(HarnessLoginResp {
+        Err(message) => Ok(Json(HarnessLoginResp {
             ok: false,
             id,
-            message: Some(err.to_string()),
+            message: Some(message),
             url: None,
         })),
     }

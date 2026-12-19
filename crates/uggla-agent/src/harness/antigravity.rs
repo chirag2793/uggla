@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use super::acp::{AcpClient, AcpError, AcpSpawnSpec};
-use super::{HarnessAdapter, HarnessDiscovery, HarnessStatus, find_on_path};
+use super::acp::{AcpAuthMethod, AcpError, AcpSpawnSpec};
+use super::{HarnessAdapter, HarnessDiscovery, discover_via_acp, find_on_path};
 
 pub const AGY_BINARY_ENV: &str = "UGGLA_AGY_BIN";
 
@@ -79,73 +79,36 @@ impl HarnessAdapter for AntigravityAdapter {
         };
         Ok(AcpSpawnSpec {
             program,
-            args: vec!["--acp".into()],
+            // ACP is a subcommand of `agy`, not a flag: `agy --acp` exits with an error.
+            args: vec!["acp".into()],
             env: Vec::new(),
             cwd: None,
         })
     }
 
     async fn discover(&self, timeout: Duration) -> HarnessDiscovery {
-        let Ok(spec) = self.spawn_spec() else {
-            return HarnessDiscovery {
-                status: HarnessStatus::NotInstalled,
-                models: Vec::new(),
-                error: None,
-                auth_hint: Some("Install Antigravity CLI (`agy`) and ensure it is on PATH.".into()),
-            };
-        };
+        discover_via_acp(
+            self.spawn_spec(),
+            timeout,
+            "Install the Antigravity CLI (`agy`) and make sure it is on PATH.",
+        )
+        .await
+    }
 
-        let client = match AcpClient::spawn(&spec).await {
-            Ok(c) => c,
-            Err(err) => {
-                return HarnessDiscovery {
-                    status: HarnessStatus::Error,
-                    models: Vec::new(),
-                    error: Some(err.to_string()),
-                    auth_hint: None,
-                };
-            }
+    fn sign_in_method(&self, shared: bool, offered: &[AcpAuthMethod]) -> Result<String, String> {
+        // On a shared server everyone must use the server's own key, never one person's Google
+        // account. Locally, each person signs in with their own Google account inside `agy`.
+        let wanted = if shared || Self::api_key_present() {
+            "gemini-api-key"
+        } else {
+            "oauth-personal"
         };
-
-        let result = match client.initialize(timeout).await {
-            Ok(info) => {
-                if info.authenticated || Self::api_key_present() {
-                    HarnessDiscovery {
-                        status: HarnessStatus::Ready,
-                        models: info.models,
-                        error: None,
-                        auth_hint: None,
-                    }
-                } else {
-                    HarnessDiscovery {
-                        status: HarnessStatus::Unauthenticated,
-                        models: info.models,
-                        error: None,
-                        auth_hint: Some("Sign in with your Google account via `agy`.".into()),
-                    }
-                }
-            }
-            Err(AcpError::Rpc { message, .. })
-                if message.to_ascii_lowercase().contains("auth")
-                    || message.to_ascii_lowercase().contains("sign in")
-                    || message.to_ascii_lowercase().contains("login") =>
-            {
-                HarnessDiscovery {
-                    status: HarnessStatus::Unauthenticated,
-                    models: Vec::new(),
-                    error: None,
-                    auth_hint: Some("Sign in with your Google account via `agy`.".into()),
-                }
-            }
-            Err(err) => HarnessDiscovery {
-                status: HarnessStatus::Error,
-                models: Vec::new(),
-                error: Some(err.to_string()),
-                auth_hint: None,
-            },
-        };
-
-        client.shutdown().await;
-        result
+        if offered.iter().any(|m| m.id == wanted) {
+            Ok(wanted.to_string())
+        } else {
+            Err(format!(
+                "This version of agy does not offer the `{wanted}` sign-in."
+            ))
+        }
     }
 }

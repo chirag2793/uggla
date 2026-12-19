@@ -35,24 +35,64 @@ pub struct HarnessModel {
     pub name: Option<String>,
 }
 
+/// The ACP protocol version this client speaks. Agents reply with the version they accept.
+pub const ACP_PROTOCOL_VERSION: u64 = 1;
+
+/// One way of signing in that the agent offers (`authMethods` in the `initialize` result).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcpAuthMethod {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
 /// Result of an ACP `initialize` handshake.
+///
+/// The handshake does not say whether the person is signed in: ACP has no such field. That is
+/// learned from `authenticate` or from whether `session/new` succeeds.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AcpInitInfo {
-    pub protocol_version: Option<String>,
-    pub authenticated: bool,
-    pub models: Vec<HarnessModel>,
+    pub protocol_version: Option<u64>,
+    pub agent_name: Option<String>,
+    pub agent_version: Option<String>,
+    pub auth_methods: Vec<AcpAuthMethod>,
     pub capabilities: Value,
+}
+
+/// Result of `session/new`: the session id and the models the agent offers for it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AcpNewSession {
+    pub session_id: String,
+    pub models: Vec<HarnessModel>,
+    pub current_model_id: Option<String>,
 }
 
 /// Streaming event emitted by an ACP session turn.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AcpEvent {
-    TextDelta { text: String },
-    ToolCall { name: String, input: Value },
-    Status { message: String },
-    Done { stop_reason: Option<String> },
-    Error { message: String },
+    TextDelta {
+        text: String,
+    },
+    ToolCall {
+        name: String,
+        input: Value,
+    },
+    Status {
+        message: String,
+    },
+    /// The agent asked to run a tool and Uggla declined. Approvals for harness tools are not
+    /// wired yet, so every request is refused rather than allowed unseen.
+    PermissionDeclined {
+        title: String,
+    },
+    Done {
+        stop_reason: Option<String>,
+    },
+    Error {
+        message: String,
+    },
 }
 
 /// Errors produced by the ACP stdio transport.
@@ -72,6 +112,27 @@ pub enum AcpError {
     Closed,
     #[error("ACP serialization error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("ACP agent reply was missing `{0}`")]
+    BadReply(&'static str),
+}
+
+impl AcpError {
+    /// True when the agent refused because nobody is signed in. ACP reserves code -32000 for
+    /// "authentication required"; the message check covers agents that use a generic code.
+    #[must_use]
+    pub fn is_auth_required(&self) -> bool {
+        match self {
+            Self::Rpc { code, message } => {
+                let m = message.to_ascii_lowercase();
+                *code == -32000
+                    || m.contains("auth")
+                    || m.contains("sign in")
+                    || m.contains("log in")
+                    || m.contains("login")
+            }
+            _ => false,
+        }
+    }
 }
 
 type PendingMap = HashMap<u64, oneshot::Sender<Result<Value, AcpError>>>;
@@ -79,7 +140,7 @@ type PendingMap = HashMap<u64, oneshot::Sender<Result<Value, AcpError>>>;
 /// Live ACP subprocess connection reusable across turns in a session.
 pub struct AcpClient {
     child: Mutex<Child>,
-    stdin: Mutex<ChildStdin>,
+    stdin: Arc<Mutex<ChildStdin>>,
     next_id: AtomicU64,
     pending: Arc<Mutex<PendingMap>>,
     events_rx: Mutex<Option<mpsc::Receiver<AcpEvent>>>,
@@ -110,9 +171,10 @@ impl AcpClient {
         let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(HashMap::new()));
         let (events_tx, events_rx) = mpsc::channel(256);
 
+        let stdin = Arc::new(Mutex::new(stdin));
         let client = Arc::new(Self {
             child: Mutex::new(child),
-            stdin: Mutex::new(stdin),
+            stdin: Arc::clone(&stdin),
             next_id: AtomicU64::new(1),
             pending: Arc::clone(&pending),
             events_rx: Mutex::new(Some(events_rx)),
@@ -122,6 +184,7 @@ impl AcpClient {
         // Drain stdout strictly as JSON-RPC 2.0 frames.
         let pending_reader = Arc::clone(&pending);
         let events_reader = events_tx.clone();
+        let stdin_reader = Arc::clone(&stdin);
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -133,6 +196,26 @@ impl AcpClient {
                     tracing::debug!("ignoring non-JSON-RPC line from ACP stdout");
                     continue;
                 };
+                // A frame with both `method` and `id` is a request from the agent to us
+                // (for example `session/request_permission`). It must be answered, and its id
+                // belongs to the agent, so it must not be matched against our own requests.
+                if let (Some(method), Some(id)) = (
+                    frame.get("method").and_then(Value::as_str),
+                    frame.get("id").filter(|v| !v.is_null()),
+                ) {
+                    let params = frame.get("params").unwrap_or(&Value::Null);
+                    let (reply, event) = answer_agent_request(method, id, params);
+                    if let Some(event) = event {
+                        let _ = events_reader.try_send(event);
+                    }
+                    if let Ok(mut bytes) = serde_json::to_vec(&reply) {
+                        bytes.push(b'\n');
+                        let mut w = stdin_reader.lock().await;
+                        let _ = w.write_all(&bytes).await;
+                        let _ = w.flush().await;
+                    }
+                    continue;
+                }
                 if let Some(id) = frame.get("id").and_then(Value::as_u64) {
                     let tx = pending_reader.lock().await.remove(&id);
                     if let Some(sender) = tx {
@@ -231,81 +314,123 @@ impl AcpClient {
         }
     }
 
-    /// Perform the ACP `initialize` handshake and parse dynamic capabilities/models.
+    /// Perform the ACP `initialize` handshake: protocol version, agent identity, sign-in methods.
     pub async fn initialize(&self, timeout: Duration) -> Result<AcpInitInfo, AcpError> {
         let result = self
             .request(
                 "initialize",
                 json!({
-                    "protocolVersion": "1",
+                    "protocolVersion": ACP_PROTOCOL_VERSION,
+                    // Uggla does not let the agent read or write files or open terminals through
+                    // it: the agent uses its own tools, and asks permission for them.
+                    "clientCapabilities": {
+                        "fs": { "readTextFile": false, "writeTextFile": false },
+                        "terminal": false,
+                    },
                     "clientInfo": {
                         "name": "uggla",
                         "version": env!("CARGO_PKG_VERSION"),
                     },
-                    "capabilities": {},
                 }),
                 timeout,
             )
             .await?;
 
-        let protocol_version = result
-            .get("protocolVersion")
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        let authenticated = result
-            .get("authenticated")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
-        let models = result
-            .get("models")
+        let agent_info = result.get("agentInfo");
+        let text = |v: Option<&Value>, key: &str| {
+            v.and_then(|o| o.get(key))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        };
+        let auth_methods = result
+            .get("authMethods")
             .and_then(Value::as_array)
             .map(|items| {
                 items
                     .iter()
-                    .filter_map(|item| {
-                        if let Some(id) = item.as_str() {
-                            return Some(HarnessModel {
-                                id: id.to_string(),
-                                name: None,
-                            });
-                        }
-                        let id = item.get("id")?.as_str()?;
-                        let name = item.get("name").and_then(Value::as_str).map(str::to_string);
-                        Some(HarnessModel {
-                            id: id.to_string(),
-                            name,
+                    .filter_map(|m| {
+                        Some(AcpAuthMethod {
+                            id: m.get("id")?.as_str()?.to_string(),
+                            name: m
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string(),
+                            description: text(Some(m), "description"),
                         })
                     })
                     .collect()
             })
             .unwrap_or_default();
-        let capabilities = result.get("capabilities").cloned().unwrap_or(Value::Null);
 
         Ok(AcpInitInfo {
-            protocol_version,
-            authenticated,
-            models,
-            capabilities,
+            protocol_version: result.get("protocolVersion").and_then(Value::as_u64),
+            agent_name: text(agent_info, "name"),
+            agent_version: text(agent_info, "version"),
+            auth_methods,
+            capabilities: result
+                .get("agentCapabilities")
+                .cloned()
+                .unwrap_or(Value::Null),
         })
     }
 
-    /// Open a new ACP conversation session on the reused process.
+    /// Sign in with one of the methods the agent advertised in `initialize`.
+    ///
+    /// The agent runs the sign-in itself; Uggla never sees a token. The result is whatever the
+    /// agent returns (Antigravity returns the account's plan under `_meta`).
+    pub async fn authenticate(
+        &self,
+        method_id: &str,
+        timeout: Duration,
+    ) -> Result<Value, AcpError> {
+        self.request("authenticate", json!({ "methodId": method_id }), timeout)
+            .await
+    }
+
+    /// Open a new ACP session working in `cwd`, which must be an absolute path.
     pub async fn new_session(
         &self,
-        cwd: Option<&str>,
+        cwd: &std::path::Path,
         timeout: Duration,
-    ) -> Result<String, AcpError> {
-        let params = match cwd {
-            Some(path) => json!({ "cwd": path }),
-            None => json!({}),
-        };
-        let res = self.request("session/new", params, timeout).await?;
+    ) -> Result<AcpNewSession, AcpError> {
+        let res = self
+            .request(
+                "session/new",
+                json!({ "cwd": cwd.to_string_lossy(), "mcpServers": [] }),
+                timeout,
+            )
+            .await?;
         let session_id = res
             .get("sessionId")
             .and_then(Value::as_str)
-            .unwrap_or("default")
+            .ok_or(AcpError::BadReply("sessionId"))?
             .to_string();
-        Ok(session_id)
+        let models_obj = res.get("models");
+        let models = models_obj
+            .and_then(|m| m.get("availableModels"))
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|m| {
+                        Some(HarnessModel {
+                            id: m.get("modelId")?.as_str()?.to_string(),
+                            name: m.get("name").and_then(Value::as_str).map(str::to_string),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let current_model_id = models_obj
+            .and_then(|m| m.get("currentModelId"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        Ok(AcpNewSession {
+            session_id,
+            models,
+            current_model_id,
+        })
     }
 
     /// Send a prompt turn to an existing ACP session.
@@ -334,11 +459,6 @@ impl AcpClient {
         Ok(res)
     }
 
-    /// Trigger the harness's built-in interactive authentication flow.
-    pub async fn trigger_login(&self, timeout: Duration) -> Result<Value, AcpError> {
-        self.request("auth/login", json!({}), timeout).await
-    }
-
     /// Gracefully terminate the ACP child process so no orphans remain.
     pub async fn shutdown(&self) {
         let mut child = self.child.lock().await;
@@ -349,53 +469,64 @@ impl AcpClient {
     }
 }
 
-fn parse_notification(method: &str, params: &Value) -> Option<AcpEvent> {
+/// Answer a request the agent sent to us. Returns the JSON-RPC reply and an event to report.
+fn answer_agent_request(method: &str, id: &Value, params: &Value) -> (Value, Option<AcpEvent>) {
     match method {
-        "session/update" => {
-            let update = params.get("update").unwrap_or(params);
-            let kind = update
-                .get("sessionUpdate")
+        "session/request_permission" => {
+            let title = params
+                .get("toolCall")
+                .and_then(|t| t.get("title"))
                 .and_then(Value::as_str)
-                .unwrap_or("");
-            match kind {
-                "agent_message_chunk" | "text_delta" => update
-                    .get("content")
-                    .and_then(|c| c.get("text").or(Some(c)))
-                    .and_then(Value::as_str)
-                    .map(|t| AcpEvent::TextDelta {
-                        text: t.to_string(),
-                    }),
-                "tool_call" => Some(AcpEvent::ToolCall {
-                    name: update
-                        .get("title")
-                        .or_else(|| update.get("name"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("tool")
-                        .to_string(),
-                    input: update.get("rawInput").cloned().unwrap_or(Value::Null),
+                .unwrap_or("a tool")
+                .to_string();
+            (
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": { "outcome": { "outcome": "cancelled" } },
                 }),
-                _ => update
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .map(|t| AcpEvent::TextDelta {
-                        text: t.to_string(),
-                    }),
-            }
+                Some(AcpEvent::PermissionDeclined { title }),
+            )
         }
-        "session/status" => {
-            params
-                .get("message")
-                .and_then(Value::as_str)
-                .map(|m| AcpEvent::Status {
-                    message: m.to_string(),
-                })
-        }
-        "session/error" => params
-            .get("message")
-            .and_then(Value::as_str)
-            .map(|m| AcpEvent::Error {
-                message: m.to_string(),
+        // We advertised no file-system or terminal capability, so these are not ours to serve.
+        _ => (
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": { "code": -32601, "message": format!("Method not found: {method}") },
             }),
+            None,
+        ),
+    }
+}
+
+fn parse_notification(method: &str, params: &Value) -> Option<AcpEvent> {
+    if method != "session/update" {
+        return None;
+    }
+    let update = params.get("update")?;
+    match update.get("sessionUpdate").and_then(Value::as_str)? {
+        "agent_message_chunk" => update
+            .get("content")
+            .filter(|c| c.get("type").and_then(Value::as_str) == Some("text"))
+            .and_then(|c| c.get("text"))
+            .and_then(Value::as_str)
+            .map(|t| AcpEvent::TextDelta {
+                text: t.to_string(),
+            }),
+        "tool_call" => Some(AcpEvent::ToolCall {
+            name: update
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("tool")
+                .to_string(),
+            // The spec names the input `rawInput`; Antigravity sends `args`.
+            input: update
+                .get("rawInput")
+                .or_else(|| update.get("args"))
+                .cloned()
+                .unwrap_or(Value::Null),
+        }),
         _ => None,
     }
 }
