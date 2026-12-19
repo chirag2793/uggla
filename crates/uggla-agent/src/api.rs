@@ -2576,7 +2576,7 @@ async fn list_usage(
     headers: HeaderMap,
 ) -> Result<Json<Vec<UsageRecord>>, ApiError> {
     let (_principal, scope) = authenticate(&state, &headers).await?;
-    let rows = scope.usage().list_org(1000).await?;
+    let rows = scope.usage().list_org(200).await?;
     Ok(Json(rows))
 }
 
@@ -2712,7 +2712,7 @@ async fn get_usage_limits(
         .into_iter()
         .map(LabelledBudgetView::from)
         .collect();
-    let usage_rows = scope.usage().list_org(1000).await?;
+    let usage_rows = scope.usage().list_org(200).await?;
     let total_spent_micro_eur: i64 = usage_rows.iter().filter_map(|u| u.cost_micro_eur).sum();
     let fallback_chain = gov
         .fallback_chains

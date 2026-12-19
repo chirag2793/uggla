@@ -177,12 +177,6 @@
       "output_micro_eur_per_1k": 1000
     },
     {
-      "provider": "deepseek",
-      "model": "deepseek-reasoner",
-      "input_micro_eur_per_1k": 506,
-      "output_micro_eur_per_1k": 2015
-    },
-    {
       "provider": "openai_compat",
       "model": "local-model",
       "input_micro_eur_per_1k": 0,
