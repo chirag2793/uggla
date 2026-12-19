@@ -330,6 +330,14 @@ impl fmt::Debug for ProviderConnectionRecord {
     }
 }
 
+/// Every usage record of an org, summed in the database. Unlike `UsageRepo::list_org`, which is
+/// capped, this never leaves rows out, so a heavy org's total is the real one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageTotals {
+    pub total_records: i64,
+    pub total_cost_micro_eur: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageRecord {
     pub id: Uuid,

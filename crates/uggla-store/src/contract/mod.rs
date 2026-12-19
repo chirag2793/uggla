@@ -23,7 +23,7 @@ use crate::{
     SandboxDeviceRecord, SandboxHostRecord, SandboxRecord, SecretGrantRecord, SessionRecord,
     SkillVersionRecord, Store, StoreError, SttModelRecord, SubjectKeyRecord,
     SurfaceEnablementRecord, TeachRecordingRecord, TokenMapRecord, TrustRootRecord, UpdateChannel,
-    UpdateStateRecord, UsageRecord, audit,
+    UpdateStateRecord, UsageRecord, UsageTotals, audit,
 };
 use chrono::Duration as ChronoDuration;
 use secrecy::SecretString;
@@ -581,6 +581,43 @@ where
         vec![usage]
     );
     assert!(scope_b.usage().list_org(10).await.unwrap().is_empty());
+    assert_eq!(
+        scope_b.usage().totals().await.unwrap(),
+        UsageTotals {
+            total_records: 0,
+            total_cost_micro_eur: 0
+        }
+    );
+
+    // Totals cover every record even where a capped list leaves some out, and a record with no
+    // cost counts as a record but adds nothing.
+    for (cost, offset) in [(Some(100_i64), 1), (None, 2)] {
+        scope_a
+            .usage()
+            .record(UsageRecord {
+                id: Uuid::new_v4(),
+                org_id: org_a,
+                run_id: None,
+                provider: "openai".into(),
+                model: "gpt-4o".into(),
+                input_tokens: Some(1),
+                output_tokens: Some(1),
+                figure_kind: "computed".into(),
+                cost_micro_eur: cost,
+                price_table_version: Some("2026-12-06.v1".into()),
+                created_at: now + ChronoDuration::seconds(offset),
+            })
+            .await
+            .unwrap();
+    }
+    assert_eq!(scope_a.usage().list_org(2).await.unwrap().len(), 2);
+    assert_eq!(
+        scope_a.usage().totals().await.unwrap(),
+        UsageTotals {
+            total_records: 3,
+            total_cost_micro_eur: 790
+        }
+    );
 
     // 5. ControlLease exclusivity + heartbeat + release + expiry
     let u1 = SubjectId::new();
