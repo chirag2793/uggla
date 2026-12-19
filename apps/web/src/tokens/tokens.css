@@ -11,6 +11,11 @@
   /* The glow round a reply while it is being written matches the active accent look. */
   --brand-glow: color-mix(in srgb, var(--focus-ring-color) 55%, transparent);
   --palette-teal: #0e9aa7;
+  /* Arctic Glass blues: the plain accent, glass light's deeper accent, and the dark ones. */
+  --palette-blue: #1a56db;
+  --palette-blue-deep: #1749c2;
+  --palette-blue-vivid: #2563eb;
+  --palette-blue-bright: #60a5fa;
   --palette-cream: #f4f1ea;
   --palette-white: #ffffff;
   --palette-black: #000000;
@@ -1488,14 +1493,20 @@ body {
      the bot's screen included, so this keeps their text at 4.5:1 over any colour at all. */
   --glass-menu-alpha: 0.88;
   --glass-menu-frosted: rgb(var(--glass-tint) / var(--glass-menu-alpha));
-  --glass-highlight: #1a56db;
+  /* The one blue of glass light: text, focus ring, highlight and primary button. The plain light
+     theme's #1a56db reads 4.47:1 over the orchid wallpaper at the clearest glass, under the 4.5:1
+     the text needs, so glass light uses this slightly deeper blue for all of them. */
+  --accent-primary: var(--palette-blue-deep);
+  --accent-primary-hover: #123a9c;
+  --focus-ring-color: var(--palette-blue-deep);
+  --glass-highlight: var(--palette-blue-deep);
   --glass-prominent-shade: 11 34 57;
   --glass-prominent-glow: 214 236 239;
   --nav-bg: var(--glass-pane);
   --nav-active-bg: rgb(255 255 255 / 0.85);
-  --glass-primary-fill: #1a56db;
-  --glass-primary-ink: #ffffff;
-  --glass-user-bubble: color-mix(in srgb, #1a56db 12%, var(--palette-white));
+  --glass-primary-fill: var(--palette-blue-deep);
+  --glass-primary-ink: var(--palette-white);
+  --glass-user-bubble: color-mix(in srgb, var(--palette-blue-deep) 12%, var(--palette-white));
 }
 
 [data-theme="glass-dark"] {
@@ -1522,14 +1533,14 @@ body {
      the bot's screen included, so this keeps their text at 4.5:1 over any colour at all. */
   --glass-menu-alpha: 0.9;
   --glass-menu-frosted: rgb(var(--glass-tint) / var(--glass-menu-alpha));
-  --glass-highlight: #60a5fa;
+  --glass-highlight: var(--palette-blue-bright);
   --glass-prominent-shade: 3 12 22;
   --glass-prominent-glow: 210 232 240;
   --nav-bg: var(--glass-pane);
   --nav-active-bg: rgb(226 238 252 / 0.11);
-  --glass-primary-fill: #2563eb;
-  --glass-primary-ink: #ffffff;
-  --glass-user-bubble: color-mix(in srgb, #2563eb 26%, #0b172a);
+  --glass-primary-fill: var(--palette-blue-vivid);
+  --glass-primary-ink: var(--palette-white);
+  --glass-user-bubble: color-mix(in srgb, var(--palette-blue-vivid) 26%, #0b172a);
 }
 
 /* ------------------------------------------------------------------------------------------

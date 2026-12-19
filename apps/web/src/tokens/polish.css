@@ -21,22 +21,15 @@
   --text-muted: #556172;
   --border-subtle: #e2ddd2;
 
-  --accent-primary: #0b2239;
-  --accent-primary-hover: #061525;
-  --accent-primary-text: #ffffff;
-  --accent-subtle: #e7ecf2;
-  --accent-subtle-text: #0b2239;
+  /* Accent, focus ring and the active nav item are not set here: tokens.css (and its data-look
+     blocks) is their one source of truth. Setting them in this later file used to override it. */
 
-  --focus-ring-color: #0e7c86;
   /* A cool signal colour for live, "awake" surfaces such as the sign-in core. */
   --signal: #0e8f9b;
 
   --nav-bg: #f4f1ea;
   --nav-text: #0f1c2c;
   --nav-text-muted: #556172;
-  --nav-active-bg: #e6e2d8;
-  --nav-active-text: #0b2239;
-  --nav-accent: #0b2239;
 
   --shadow-sm: 0 1px 2px 0 rgb(11 34 57 / 0.06);
   --shadow-md: 0 6px 20px -6px rgb(11 34 57 / 0.14);
@@ -432,19 +425,12 @@ body {
   --border-default: #2f4560;
   --border-strong: #9aa6b4;
 
-  --accent-primary: #f4f1ea;
-  --accent-primary-hover: #ffffff;
-  --accent-primary-text: #0b2239;
-  --accent-subtle: #1a2c41;
-  --accent-subtle-text: #f4f1ea;
-
   --status-neutral-bg: #132335;
   --status-info-bg: #11283a;
   --status-info-border: #5cc3cc;
   --signal: #5cc3cc;
   --status-info-text: #d6f0f2;
 
-  --focus-ring-color: #2cc9d1;
   --focus-ring: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--focus-ring-color);
 
   --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.4);
@@ -454,9 +440,6 @@ body {
   --nav-bg: #07111b;
   --nav-text: #f4f1ea;
   --nav-text-muted: #9aa6b4;
-  --nav-active-bg: #172a3e;
-  --nav-active-text: #ffffff;
-  --nav-accent: #f4f1ea;
 }
 
 [data-theme="dark"],

@@ -144,12 +144,14 @@ describe("themes", () => {
     expect(THEMES.filter(isGlassTheme)).toEqual(["glass-light", "glass-dark"]);
   });
 
-  it("gives both glass themes unified primary actions and user bubbles from the palette", () => {
+  it("gives both glass themes a primary action and a user bubble from the shared palette", () => {
     const css = readFileSync("src/tokens/tokens.css", "utf8");
-    expect(css).toContain("--glass-primary-fill: #1a56db;");
-    expect(css).toContain("--glass-primary-fill: #2563eb;");
-    expect(css).toContain("--glass-primary-ink: #ffffff;");
-    expect(css.match(/--glass-user-bubble:/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(css).toContain("--glass-primary-fill: var(--palette-blue-deep);");
+    expect(css).toContain("--glass-primary-fill: var(--palette-blue-vivid);");
+    expect(css).toContain("--glass-primary-ink: var(--palette-white);");
+    // One bubble per glass theme, and one more for each of the three other looks in each
+    // (obsidian, fjord, iris): 2 + 2 × 3. A new look has to add its own, and this count with it.
+    expect(css.match(/--glass-user-bubble:/g)?.length).toBe(2 + 2 * 3);
   });
 
   it("handles missing document gracefully in applyTheme and getAppliedTheme", () => {
