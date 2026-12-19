@@ -427,6 +427,8 @@ jobs:
         run: pnpm --dir apps/web exec vitest run --coverage
       - name: Production Vite build
         run: pnpm --dir apps/web exec vite build
+      - name: Bundle size budgets (entry, vendor and lazy chunks)
+        run: pnpm --dir apps/web run check:bundle
       - name: Web benchmark & bundle size regression check (<=20%)
         working-directory: apps/web
         run: node scripts/bench-web.mjs
