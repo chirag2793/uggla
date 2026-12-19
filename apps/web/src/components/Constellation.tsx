@@ -138,6 +138,8 @@ export function Constellation({
     const start = performance.now();
     let colours = { line: "gray", dot: "black", accent: "teal" };
     let drawn = 0;
+    let onScreen = true;
+    const canRun = (): boolean => !still && onScreen && document.visibilityState === "visible";
 
     const draw = (now: number): void => {
       const t = (now - start) / 1000;
@@ -222,23 +224,37 @@ export function Constellation({
       }
       ctx.globalAlpha = 1;
 
-      if (!still && document.visibilityState === "visible") {
+      if (canRun()) {
         frame = requestAnimationFrame(draw);
       }
     };
 
     // A hidden tab stops drawing; coming back picks up where it was.
-    const onVisible = (): void => {
-      if (!still && document.visibilityState === "visible") {
-        cancelAnimationFrame(frame);
+    const resume = (): void => {
+      cancelAnimationFrame(frame);
+      if (canRun()) {
         frame = requestAnimationFrame(draw);
       }
     };
-    document.addEventListener("visibilitychange", onVisible);
+    document.addEventListener("visibilitychange", resume);
+    // The chat view stays mounted behind the other pages, and a canvas that is not on screen
+    // (display: none) has nobody watching it, so it stops drawing until it is shown again.
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver((entries) => {
+        const last = entries[entries.length - 1];
+        if (last !== undefined) {
+          onScreen = last.isIntersecting;
+          resume();
+        }
+      });
+      observer.observe(canvas);
+    }
     frame = requestAnimationFrame(draw);
     return () => {
       cancelAnimationFrame(frame);
-      document.removeEventListener("visibilitychange", onVisible);
+      document.removeEventListener("visibilitychange", resume);
+      observer?.disconnect();
     };
   }, [ring, size, spin, thickness]);
 
