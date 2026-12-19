@@ -444,4 +444,15 @@ describe("usage summary by model", () => {
     const table = screen.getByRole("table", { name: /by model/i });
     expect(within(table).getByText("N/A")).toBeInTheDocument();
   });
+
+  it("shows the error and not the empty states when usage and limits cannot be loaded", async () => {
+    const api = new UgglaApiClient({ csrfToken: "csrf-test" });
+    vi.spyOn(api, "getUsageLimits").mockRejectedValue(new Error("Usage service is down"));
+    vi.spyOn(api, "listUsage").mockRejectedValue(new Error("Usage service is down"));
+    renderUsageView(api);
+
+    expect((await screen.findAllByRole("alert"))[0]).toHaveTextContent("Usage service is down");
+    expect(screen.queryByText(/No usage records recorded yet/i)).toBeNull();
+    expect(screen.queryByText(/No budgets configured yet/i)).toBeNull();
+  });
 });

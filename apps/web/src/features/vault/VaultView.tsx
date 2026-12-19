@@ -373,7 +373,10 @@ export function VaultView(): React.ReactElement {
             <Skeleton height="5rem" />
             <Skeleton height="5rem" />
           </div>
-        ) : secrets.length === 0 ? (
+        ) : loadError &&
+          secrets.length ===
+            0 ? // The banner above says why; "nothing stored" would be a second, wrong answer.
+        null : secrets.length === 0 ? (
           <EmptyState
             icon={KeyRound}
             title={intl.formatMessage({

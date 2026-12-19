@@ -637,7 +637,7 @@ export function UsageView(): React.ReactElement {
                 );
               })}
             </div>
-          ) : (
+          ) : limitsQuery.isError && limits === undefined ? null : (
             <EmptyState
               icon={Wallet}
               title={intl.formatMessage({
@@ -979,7 +979,10 @@ export function UsageView(): React.ReactElement {
             <Skeleton height="4rem" />
             <Skeleton height="6rem" />
           </div>
-        ) : modelRows.length === 0 ? (
+        ) : usageQuery.isError &&
+          modelRows.length ===
+            0 ? // The banner above says why; "nothing recorded" would be a second, wrong answer.
+        null : modelRows.length === 0 ? (
           <EmptyState
             icon={BarChart3}
             title={intl.formatMessage({
