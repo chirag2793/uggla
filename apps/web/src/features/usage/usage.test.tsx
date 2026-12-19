@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { QueryClient } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -333,6 +334,31 @@ describe("UsageView", () => {
     });
   });
 
+  it("moves a fallback row instead of remounting it", async () => {
+    const api = new UgglaApiClient({ csrfToken: "csrf-test" });
+    vi.spyOn(api, "getUsageLimits").mockResolvedValue(makeSampleUsageLimits());
+    vi.spyOn(api, "listUsage").mockResolvedValue([]);
+    const user = userEvent.setup();
+    renderUsageView(api);
+
+    const row = (await screen.findByText("gpt-4o")).closest("li");
+    expect(row).not.toBeNull();
+    const buttons = screen.getAllByRole("button", { name: /Move up/i });
+    const second = buttons[1];
+    if (!second) {
+      throw new Error("Expected a second Move up button");
+    }
+    await user.click(second);
+
+    // Same element, new place: focus, hover and any text being typed survive a reorder.
+    const after = screen.getByText("gpt-4o").closest("li");
+    expect(after).toBe(row);
+    expect(row?.isConnected).toBe(true);
+    expect(
+      within(screen.getAllByRole("listitem")[0] ?? document.body).getByText("gpt-4o"),
+    ).toBeTruthy();
+  });
+
   it("saves the choice to try the cheapest approved model first", async () => {
     const api = new UgglaApiClient({ csrfToken: "csrf-test" });
     vi.spyOn(api, "getUsageLimits").mockResolvedValue(makeSampleUsageLimits());
@@ -402,5 +428,90 @@ describe("usage summary by model", () => {
     await userEvent.click(screen.getByText(/recent requests/i));
     const list = screen.getByRole("list", { name: /recent requests/i });
     expect(within(list).getAllByRole("listitem")).toHaveLength(20); // capped
+  });
+
+  it("makes the table's scrolling area a named region a keyboard can focus", async () => {
+    const api = new UgglaApiClient({ csrfToken: "csrf-test" });
+    vi.spyOn(api, "getUsageLimits").mockResolvedValue(makeSampleUsageLimits());
+    vi.spyOn(api, "listUsage").mockResolvedValue([record({ id: "r1" })]);
+    renderUsageView(api);
+
+    // axe's scrollable-region-focusable: a box that scrolls on a narrow screen must take focus.
+    const region = await screen.findByRole("region", { name: /scrollable table/i });
+    expect(region).toHaveAttribute("tabindex", "0");
+    expect(within(region).getByRole("table", { name: /by model/i })).toBeInTheDocument();
+    region.focus();
+    expect(region).toHaveFocus();
+  });
+
+  it("sizes the bars with a scale, never a width the browser has to animate", async () => {
+    const api = new UgglaApiClient({ csrfToken: "csrf-test" });
+    vi.spyOn(api, "getUsageLimits").mockResolvedValue(makeSampleUsageLimits());
+    vi.spyOn(api, "listUsage").mockResolvedValue([record({ id: "r1" })]);
+    const { container } = renderUsageView(api);
+    await screen.findAllByRole("progressbar", { name: /Spend vs cap/i });
+
+    const bars = container.querySelectorAll<HTMLElement>(
+      ".usage-meter__fill, .usage-meter__reserved, .usage-meter__group",
+    );
+    expect(bars.length).toBeGreaterThanOrEqual(3);
+    for (const el of bars) {
+      expect(el.style.width).toBe("");
+      const size = Number(el.style.getPropertyValue("--bar"));
+      expect(size).toBeGreaterThanOrEqual(0);
+      expect(size).toBeLessThanOrEqual(1);
+    }
+    // The spend bar of the 4.5 of 25 budget is 18% of its track.
+    const spend = screen.getAllByRole("progressbar", { name: /Spend vs cap/i })[0];
+    const fill = spend?.querySelector<HTMLElement>(".usage-meter__fill");
+    expect(Number(fill?.style.getPropertyValue("--bar"))).toBeCloseTo(0.18, 2);
+  });
+
+  it("animates the bars with transform properties in the stylesheet, not width", () => {
+    const css = readFileSync("src/tokens/tasks.css", "utf8");
+    const rules = css.match(/\.usage-meter__[^{]*\{[^}]*\}/g) ?? [];
+    expect(rules.length).toBeGreaterThan(5);
+    for (const rule of rules) {
+      expect(rule).not.toMatch(/transition:[^;]*\bwidth\b/);
+    }
+    expect(css).toMatch(/\.usage-meter__fill,[^{]*\{[^}]*transition:\s*scale/);
+  });
+
+  it("renders spend progressbars and flags unpriced models honestly instead of showing €0.00", async () => {
+    const api = new UgglaApiClient({ csrfToken: "csrf-test" });
+    vi.spyOn(api, "getUsageLimits").mockResolvedValue(makeSampleUsageLimits());
+    vi.spyOn(api, "listUsage").mockResolvedValue([
+      record({
+        id: "ds-1",
+        provider: "deepseek",
+        model: "deepseek-reasoner",
+        input_tokens: 120_000,
+        output_tokens: 80_000,
+        cost_micro_eur: null,
+        figure_kind: "computed",
+      }),
+    ]);
+    renderUsageView(api);
+
+    const bars = await screen.findAllByRole("progressbar", { name: /Spend vs cap/i });
+    expect(bars.length).toBeGreaterThanOrEqual(2);
+    expect(bars[0]).toHaveAttribute("aria-valuenow", "18");
+
+    expect(
+      await screen.findByText(/1 recent requests have token counts without a EUR cost/i),
+    ).toBeInTheDocument();
+    const table = screen.getByRole("table", { name: /by model/i });
+    expect(within(table).getByText("N/A")).toBeInTheDocument();
+  });
+
+  it("shows the error and not the empty states when usage and limits cannot be loaded", async () => {
+    const api = new UgglaApiClient({ csrfToken: "csrf-test" });
+    vi.spyOn(api, "getUsageLimits").mockRejectedValue(new Error("Usage service is down"));
+    vi.spyOn(api, "listUsage").mockRejectedValue(new Error("Usage service is down"));
+    renderUsageView(api);
+
+    expect((await screen.findAllByRole("alert"))[0]).toHaveTextContent("Usage service is down");
+    expect(screen.queryByText(/No usage records recorded yet/i)).toBeNull();
+    expect(screen.queryByText(/No budgets configured yet/i)).toBeNull();
   });
 });

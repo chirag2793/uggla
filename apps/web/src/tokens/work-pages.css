@@ -39,12 +39,44 @@
   gap: var(--space-2) var(--space-3);
 }
 
+.work-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+
+.work-form-grid--two {
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+}
+
+.field-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.field-row__main {
+  flex: 1 1 14rem;
+  max-width: 24rem;
+  min-width: 0;
+}
+
 .work-page__section {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
 }
 
+.work-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.work-section-head > h2,
 .work-page__section > h2 {
   margin: 0;
   font-size: var(--text-sm);
@@ -68,6 +100,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+  min-height: 2.375rem;
   padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-full);
@@ -76,6 +109,9 @@
   font: inherit;
   font-size: var(--text-sm);
   cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
 }
 
 .bot-switch__item:hover {
@@ -96,7 +132,8 @@
 
 /* A search box and a few filters. */
 .work-search {
-  min-width: 12rem;
+  min-width: 14rem;
+  max-width: 22rem;
 }
 
 .chip-row {
@@ -109,6 +146,9 @@
 }
 
 .chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.375rem;
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-full);
@@ -117,6 +157,10 @@
   font: inherit;
   font-size: var(--text-sm);
   cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
 }
 
 .chip:hover {
@@ -238,6 +282,9 @@
   border-color: var(--accent-primary);
   background-color: var(--nav-active-bg);
   color: var(--nav-active-text);
+  box-shadow:
+    inset 3px 0 0 var(--accent-primary),
+    var(--shadow-sm);
 }
 
 .work-card--button:focus-visible {
@@ -522,4 +569,22 @@
   color: var(--accent-subtle-text);
   font-size: var(--text-sm);
   font-weight: 500;
+}
+
+/* "What I did today" (features/coworker/DigestCard.tsx). */
+.digest__bot {
+  max-width: 22rem;
+}
+
+.digest__body {
+  gap: var(--space-2);
+}
+
+.digest__line {
+  margin: 0;
+}
+
+.digest__tasks {
+  margin: 0;
+  padding-inline-start: var(--space-4);
 }

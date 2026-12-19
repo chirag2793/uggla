@@ -213,8 +213,15 @@
   font-weight: var(--font-semibold);
 }
 
+/* The Alert softens its description with opacity. Opacity on the description also washes out the
+   actions inside it (white on blue fell to 4.41:1), so the softening sits on the text alone. */
+.ui-banner .lg-alert-description {
+  opacity: 1;
+}
+
 .ui-banner__body {
   font-size: var(--text-sm);
+  opacity: 0.82;
 }
 
 .ui-banner__actions {
@@ -283,16 +290,24 @@
 .ui-field__textarea:where(:root:not([data-theme^="glass"]) *, :not(.lg-input)),
 .ui-select-trigger:where(:root:not([data-theme^="glass"]) *, :not(.lg-select-trigger)) {
   width: 100%;
-  min-height: var(--touch-target-min);
+  min-height: 2.625rem;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   border: 1px solid var(--border-default);
   background-color: var(--bg-surface);
   color: var(--text-primary);
   font-family: inherit;
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   line-height: var(--leading-normal);
-  transition: border-color var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.ui-field__input.work-search:where(:root:not([data-theme^="glass"]) *, :not(.lg-input)) {
+  min-height: 2.375rem;
+  padding-inline: var(--space-4);
+  border-radius: var(--radius-full);
 }
 
 .ui-field__textarea:where(:root:not([data-theme^="glass"]) *, :not(.lg-input)) {
@@ -583,11 +598,17 @@
   overflow-wrap: anywhere;
 }
 
-.ui-markdown > :first-child {
+.ui-markdown__block {
+  display: contents;
+}
+
+.ui-markdown > :first-child,
+.ui-markdown > .ui-markdown__block:first-child > :first-child {
   margin-top: 0;
 }
 
-.ui-markdown > :last-child {
+.ui-markdown > :last-child,
+.ui-markdown > .ui-markdown__block:last-child > :last-child {
   margin-bottom: 0;
 }
 

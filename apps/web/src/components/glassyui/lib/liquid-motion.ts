@@ -435,7 +435,20 @@ export function useLiquidIndicator(
       }
     };
 
+    // Reading a computed style forces the browser to resolve styles, and this is asked on every
+    // sync and every mutation. The answer only changes with the theme (a different set of
+    // stylesheet rules) or the preference switches on the root, which the theme observer below
+    // watches, so it is kept until one of those changes.
+    let hiddenAnswer: boolean | null = null;
+    const indicatorHidden = () => {
+      hiddenAnswer ??=
+        typeof getComputedStyle === 'function' && getComputedStyle(indicator).display === 'none';
+
+      return hiddenAnswer;
+    };
+
     const sync = (snap: boolean) => {
+      if (indicatorHidden()) return;
       const frame = frameOf();
       const target = root.querySelector<HTMLElement>(selected);
 
@@ -462,6 +475,12 @@ export function useLiquidIndicator(
 
       const targetIndex = items.indexOf(target);
       const box = targetIndex < 0 ? boxWithin(target, frame) : boxes[targetIndex];
+      if (box.right - box.left <= 0 || box.bottom - box.top <= 0) {
+        indicator.setAttribute('data-lg-empty', '');
+        placed = false;
+
+        return;
+      }
       const jump = snap || !placed || motionReduced();
 
       indicator.removeAttribute('data-lg-empty');
@@ -532,6 +551,7 @@ export function useLiquidIndicator(
     };
 
     const onPointerDown = (event: PointerEvent) => {
+      if (indicatorHidden()) return;
       if (!event.isPrimary || event.button !== 0 || !(event.target instanceof Element)) return;
 
       const pressed = event.target.closest(item);
@@ -597,22 +617,49 @@ export function useLiquidIndicator(
 
     const observeSizes = () => {
       resizes.disconnect();
+      if (indicatorHidden()) return;
       resizes.observe(root);
       root.querySelectorAll<HTMLElement>(item).forEach((element) => resizes.observe(element));
     };
 
     const mutations = new MutationObserver((records) => {
+      if (indicatorHidden()) return;
       if (records.some((record) => record.type === 'childList')) observeSizes();
 
       sync(false);
     });
 
+    const themeObserver = new MutationObserver(() => {
+      hiddenAnswer = null;
+      if (indicatorHidden()) {
+        loop.stop();
+        resizes.disconnect();
+      } else {
+        observeSizes();
+        sync(true);
+      }
+    });
+
     root.setAttribute('data-lg-indicator', 'ready');
-    sync(true);
-    observeSizes();
+    if (!indicatorHidden()) {
+      sync(true);
+      observeSizes();
+    }
+    if (typeof document !== 'undefined') {
+      themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: [
+          'data-theme',
+          'data-lg-mode',
+          'data-lg-quality',
+          'data-lg-reduce-motion',
+          'data-lg-reduce-transparency',
+        ],
+      });
+    }
     mutations.observe(root, {
       attributes: true,
-      attributeFilter: ['data-state', 'data-disabled'],
+      attributeFilter: ['data-state', 'data-disabled', 'open'],
       childList: true,
       subtree: true,
     });
@@ -625,6 +672,7 @@ export function useLiquidIndicator(
     return () => {
       loop.stop();
       plane?.destroy();
+      themeObserver.disconnect();
       mutations.disconnect();
       resizes.disconnect();
       root.removeEventListener('pointerdown', onPointerDown);

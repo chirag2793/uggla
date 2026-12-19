@@ -345,7 +345,8 @@ test.describe("Glass themes", () => {
         await openApp(page);
         const expected = `glass-${scheme}`;
         await expect(page.locator("html")).toHaveAttribute("data-theme", expected);
-        await expect(page.locator("html")).toHaveAttribute("data-wallpaper", "lagoon");
+        await expect(page.locator("html")).toHaveAttribute("data-look", "arctic");
+        await expect(page.locator("html")).toHaveAttribute("data-wallpaper", "arctic");
         const seen = await themesSeen(page);
         // Set once, before <body> was parsed, and never anything else: no flash of the old theme.
         expect(seen.length).toBeGreaterThan(0);

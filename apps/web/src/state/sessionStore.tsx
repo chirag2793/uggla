@@ -1,4 +1,5 @@
 import * as React from "react";
+import { flushSync } from "react-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createApiClient, type UgglaApiClient } from "../api/client";
 import { UgglaWsClient, type WsConnectionState } from "../api/wsClient";
@@ -11,6 +12,7 @@ import {
   DEFAULT_THEME_CHOICE,
   followsSystem,
   isThemeChoice,
+  prefersReducedMotion,
   resolveThemeChoice,
   watchSystemTheme,
   type ThemeChoice,
@@ -330,12 +332,31 @@ export function UgglaAppProvider({
   }, [api, queryClient, session?.edition, ws]);
 
   const setThemeChoice = React.useCallback((next: ThemeChoice) => {
-    setThemeChoiceState(next);
-    safeWriteStorage(PREF_THEME_KEY, next);
-    applyTheme(resolveThemeChoice(next));
-    if (followsSystem(next)) {
-      setSystemTheme(resolveThemeChoice(next));
+    const commit = (): void => {
+      setThemeChoiceState(next);
+      safeWriteStorage(PREF_THEME_KEY, next);
+      applyTheme(resolveThemeChoice(next));
+      if (followsSystem(next)) {
+        setSystemTheme(resolveThemeChoice(next));
+      }
+    };
+    const doc =
+      typeof document !== "undefined"
+        ? (document as Document & { startViewTransition?: (cb: () => void) => unknown })
+        : null;
+    const motionDisabled =
+      doc?.documentElement.getAttribute("data-lg-reduce-motion") === "1" || prefersReducedMotion();
+    if (doc && typeof doc.startViewTransition === "function" && !motionDisabled) {
+      try {
+        doc.startViewTransition(() => {
+          flushSync(commit);
+        });
+        return;
+      } catch {
+        // Fallback synchronously if a transition cannot start.
+      }
     }
+    commit();
   }, []);
 
   const setTheme = React.useCallback(

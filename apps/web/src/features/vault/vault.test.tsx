@@ -266,4 +266,16 @@ describe("VaultView", () => {
     // Audit confirmation banner appears
     expect(await screen.findByText(/Secret grant revoked and audited/i)).toBeInTheDocument();
   });
+
+  it('shows the error and not "no secret handles" when the list cannot be loaded', async () => {
+    const api = new UgglaApiClient({ csrfToken: "csrf-test" });
+    vi.spyOn(api, "listSecrets").mockRejectedValue(new Error("Vault is unreachable"));
+    vi.spyOn(api, "listBots").mockResolvedValue(SAMPLE_BOTS);
+    vi.spyOn(api, "listApprovals").mockResolvedValue([]);
+
+    renderVaultView(api);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Vault is unreachable");
+    expect(screen.queryByText(/No secret handles/i)).toBeNull();
+  });
 });

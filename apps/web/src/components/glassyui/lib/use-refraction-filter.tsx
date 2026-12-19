@@ -683,6 +683,8 @@ export function useLensFilter(
     }
 
     let frame = 0;
+    let resizeTimer = 0;
+    let measuredOnce = false;
     let disposed = false;
 
     const measure = () => {
@@ -691,6 +693,8 @@ export function useLensFilter(
       if (disposed || generationRef.current !== generation) {
         return;
       }
+
+      measuredOnce = true;
 
       // The lens layer fills the padding box, so borders and scrollbars stay out of the map.
       const width = el.clientWidth;
@@ -740,19 +744,37 @@ export function useLensFilter(
       setState((previous) => (sameLens(previous, next) ? previous : next));
     };
 
-    const schedule = () => {
+    const scheduleFrame = () => {
       if (!frame) {
         frame = requestAnimationFrame(measure);
       }
     };
 
-    const observer = new ResizeObserver(schedule);
+    const scheduleResize = () => {
+      if (!measuredOnce) {
+        scheduleFrame();
+        return;
+      }
+      if (resizeTimer) {
+        window.clearTimeout(resizeTimer);
+      }
+      // Wait for CSS layout transitions (e.g. sidebar collapse) to settle before regenerating the PNG map.
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = 0;
+        scheduleFrame();
+      }, 150);
+    };
+
+    const observer = new ResizeObserver(scheduleResize);
     observer.observe(el);
-    schedule();
+    scheduleFrame();
 
     return () => {
       disposed = true;
       cancelAnimationFrame(frame);
+      if (resizeTimer) {
+        window.clearTimeout(resizeTimer);
+      }
       observer.disconnect();
     };
   }, [enabled, signature, surfaceRef]);

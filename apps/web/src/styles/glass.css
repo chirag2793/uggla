@@ -82,8 +82,44 @@
   pointer-events: none;
 }
 
+/* The person's own picture is read from IndexedDB a moment after first paint. Until it is decoded
+   the layer stays clear, over the page's plain base, and then the picture fades in: before, the
+   theme's own scene showed first and snapped to the picture. */
+:root[data-theme^="glass"][data-wallpaper="custom"] :is(body, .signin)::before {
+  opacity: 0;
+  transition: opacity 450ms ease;
+}
+
+:root[data-theme^="glass"][data-wallpaper="custom"][data-wallpaper-picture="ready"]
+  :is(body, .signin)::before {
+  opacity: 1;
+}
+
+@keyframes orc-wallpaper-drift {
+  0% {
+    transform: scale(1.05) translate3d(-1.2%, -0.8%, 0);
+  }
+
+  100% {
+    transform: scale(1.07) translate3d(1.2%, 0.8%, 0);
+  }
+}
+
+/* Opt-in (Settings > Moving wallpaper). Running it by default kept the compositor busy on an idle
+   page: the layer moves every frame, so every frosted pane over it is blurred again every frame. */
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-theme^="glass"][data-wallpaper-drift="on"][data-lg-quality="high"]:not(
+      [data-lg-reduce-motion="1"]
+    ):not([data-lg-reduce-transparency="1"])
+    :is(body, .signin)::before {
+    will-change: transform;
+    animation: orc-wallpaper-drift 36s ease-in-out infinite alternate;
+  }
+}
+
 [data-theme^="glass"] .app-main {
   background-color: transparent;
+  gap: 0.75rem;
 }
 
 /* Large, mostly still regions: frosted glass. */
@@ -132,13 +168,54 @@
   border-color: var(--glass-edge);
 }
 
-/* The active sidebar link carries the brand's amber as a thin marker. */
+/* The active sidebar link carries the brand's amber as a thin marker. When the sliding
+   indicator is ready on an expanded rail, the indicator carries the marker and glides. */
 [data-theme^="glass"] .app-nav__link[aria-current="page"] {
   box-shadow: inset 3px 0 0 var(--glass-highlight);
 }
 
-/* Cards, approval cards and rows: translucent, no blur (there can be many of them). Glassy
-   UI's card frosts on its ::before layer; here that layer is the tested pane colour instead. */
+[data-theme^="glass"]
+  .app-shell:not([data-nav="collapsed"])
+  .app-nav__links[data-lg-indicator="ready"]:has(.app-nav__indicator:not([data-lg-empty]))
+  .app-nav__link[aria-current="page"] {
+  box-shadow: none;
+}
+
+[data-theme^="glass"] .app-nav__indicator {
+  box-shadow:
+    inset 3px 0 0 var(--glass-highlight),
+    inset 0 1px 0 var(--glass-edge);
+}
+
+[data-theme^="glass"] .settings__nav-indicator {
+  background: var(--glass-pane);
+  box-shadow:
+    inset 3px 0 0 var(--glass-highlight),
+    inset 0 1px 0 var(--glass-edge);
+}
+
+/* Cursor-reactive specular rim and soft wash on focal glass surfaces. */
+[data-theme^="glass"] .lg-glass-surface[data-sheen="active"]::after {
+  background:
+    radial-gradient(
+      18rem circle at var(--ug-sheen-x, 50%) var(--ug-sheen-y, 50%),
+      var(--glass-edge),
+      transparent 65%
+    ),
+    var(--lg-specular-ring);
+}
+
+[data-theme^="glass"] :is(.signin__card, .composer, .bot-card)[data-sheen="active"] {
+  background-image: radial-gradient(
+    22rem circle at var(--ug-sheen-x, 50%) var(--ug-sheen-y, 50%),
+    color-mix(in srgb, var(--glass-edge) 55%, transparent),
+    transparent 65%
+  );
+}
+
+/* Cards, approval cards and rows: translucent, no blur (there can be many of them, and each
+   blurred card is another backdrop the browser has to read and redraw). Glassy UI's card frosts
+   on its ::before layer; here that layer is the tested pane colour instead. */
 [data-theme^="glass"] .lg-glass-surface.ui-card::before {
   background: var(--glass-pane-strong);
   -webkit-backdrop-filter: none;
@@ -150,12 +227,71 @@
 }
 
 [data-theme^="glass"]
-  :is(.ui-card:not(.lg-glass-surface), .bot-card, .turn__card, .chat-approval, .computer-card) {
+  :is(
+    .ui-card:not(.lg-glass-surface),
+    .bot-card,
+    .turn__card,
+    .chat-approval,
+    .computer-card,
+    .work-card,
+    .teach-row,
+    .file-panel,
+    .pages__item
+  ) {
   background-color: var(--glass-pane-strong);
   border-color: var(--glass-line);
   box-shadow:
     inset 0 1px 0 var(--glass-edge),
     var(--glass-shadow);
+}
+
+/* Unified form controls, search bars, filter chips, and bot-switch pills across all pages. */
+[data-theme^="glass"] :is(.ui-field__input.lg-input, .ui-select-trigger.lg-select-trigger) {
+  min-height: 2.625rem;
+  padding: 0.5rem 0.875rem;
+  border-radius: var(--radius-md);
+  border-color: var(--glass-line);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+[data-theme^="glass"] .ui-field__textarea.lg-input {
+  padding: 0.625rem 0.875rem;
+  border-radius: var(--radius-md);
+  border-color: var(--glass-line);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+[data-theme^="glass"] :is(.ui-field__input.work-search.lg-input, .connectors-search) {
+  min-height: 2.375rem;
+  height: auto;
+  padding: 0.375rem 1rem;
+  border-radius: var(--radius-full);
+  border-color: var(--glass-line);
+  background-color: var(--glass-pane-strong);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    var(--glass-shadow);
+}
+
+[data-theme^="glass"] :is(.chip, .bot-switch__item, .connectors-chip) {
+  border: 1px solid var(--glass-line);
+  background-color: var(--glass-pane-strong);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    var(--glass-shadow);
+}
+
+[data-theme^="glass"]
+  :is(
+    .chip[aria-pressed="true"],
+    .bot-switch__item[aria-current="true"],
+    .connectors-chip[aria-pressed="true"]
+  ) {
+  border-color: var(--accent-primary);
+  background-color: var(--accent-subtle);
+  color: var(--accent-subtle-text);
 }
 
 /* The bot's computer and its live desktop stream: solid, and nothing blurs on or over it. */
@@ -181,15 +317,15 @@
    sits on glass, never on the wallpaper itself, so its contrast holds over any wallpaper
    (src/tokens/loginContrast.test.ts). */
 [data-theme^="glass"] .signin {
-  background: var(--glass-scene-solid);
+  background: transparent;
 }
 
 [data-theme^="glass"]
   :is(.signin__brand, .signin__intro, .signin__footer, .signin__card, .signin__note) {
   border: 1px solid var(--glass-edge);
   background: var(--glass-pane);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
-  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) + 4px)) saturate(1.5);
+  backdrop-filter: blur(calc(var(--glass-blur) + 4px)) saturate(1.5);
   box-shadow:
     inset 0 1px 0 var(--glass-edge),
     var(--glass-shadow);
@@ -197,25 +333,55 @@
 
 [data-theme^="glass"] .signin__brand {
   justify-self: start;
-  padding: 0.375rem 1rem 0.375rem 0.5rem;
-  border-radius: 999px;
+  padding: 0.4375rem 1.0625rem 0.4375rem 0.5625rem;
+  border-radius: var(--radius-full);
 }
 
 [data-theme^="glass"] :is(.signin__intro, .signin__footer) {
   box-sizing: border-box;
-  border-radius: var(--lg-radius-lg);
+  border-radius: 24px;
 }
 
 [data-theme^="glass"] .signin__intro {
-  padding: clamp(1.25rem, 3vw, 2.5rem);
+  padding: clamp(1.5rem, 3.2vw, 2.75rem);
 }
 
 [data-theme^="glass"] .signin__footer {
-  padding: 0.75rem 1.25rem;
+  border-radius: var(--radius-full);
+  padding: 0.75rem 1.375rem;
 }
 
 [data-theme^="glass"] .signin__card {
+  border-radius: 24px;
   background: var(--glass-pane-strong);
+}
+
+[data-theme^="glass"] .signin__submit.lg-button--prominent {
+  border-radius: var(--radius-full);
+  min-height: 3.25rem;
+}
+
+[data-theme^="glass"] .signin__input {
+  border-radius: 12px;
+  border-color: var(--glass-line);
+  background: color-mix(in srgb, var(--login-field) 84%, transparent);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--text-primary) 5%, transparent);
+}
+
+[data-theme^="glass"] .signin__alt {
+  border-radius: 14px;
+  border-color: var(--glass-line);
+  background: color-mix(in srgb, var(--login-field) 66%, transparent);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    transform 140ms ease;
+}
+
+[data-theme^="glass"] .signin__alt:hover {
+  background: color-mix(in srgb, var(--login-field) 88%, transparent);
+  transform: translateY(-1px);
 }
 
 /* The note sits under the card, outside it, so it is a small pane of its own. */
@@ -224,13 +390,48 @@
   width: fit-content;
   max-width: 100%;
   margin-inline: auto;
-  padding: 0.5rem 1rem;
-  border-radius: var(--lg-radius-lg);
+  padding: 0.5rem 1.125rem;
+  border-radius: var(--radius-full);
 }
 
-/* The approval example and the point tiles are solid chips inside the intro pane. */
-[data-theme^="glass"] :is(.signin__queue, .signin__point-icon) {
-  background: var(--login-field);
+/* The approval example and the point tiles are luminous glass chips inside the intro pane. */
+[data-theme^="glass"] .signin__queue {
+  border-color: var(--glass-edge);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--login-field) 78%, transparent);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    var(--glass-shadow);
+}
+
+[data-theme^="glass"] .signin__point-icon {
+  border-color: var(--glass-line);
+  background: color-mix(in srgb, var(--login-field) 82%, transparent);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+
+[data-theme^="glass"] .signin__queue-review,
+[data-theme^="glass"] .signin__queue-approve {
+  border-radius: var(--radius-full);
+}
+
+[data-theme^="glass"] .signin__queue-approve {
+  background: var(--glass-primary-fill);
+  color: var(--glass-primary-ink);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+
+[data-theme^="glass"][data-look="obsidian"] .signin,
+[data-theme^="glass"][data-look="fjord"] .signin,
+[data-theme^="glass"][data-look="iris"] .signin {
+  --login-teal: var(--accent-primary);
+  --login-teal-ink: var(--accent-subtle-text);
+  --login-button: var(--glass-primary-fill);
+  --login-button-text: var(--glass-primary-ink);
+  --login-eyebrow: var(--accent-subtle);
+  --login-mint: var(--accent-subtle);
+  --login-mint-ink: var(--accent-subtle-text);
+  --login-mint-border: color-mix(in srgb, var(--accent-primary) 28%, transparent);
 }
 
 @media (min-width: 64rem) {
@@ -252,6 +453,7 @@
 /* Pages other than the chat: one pane under the whole page, so its headings, filters and empty
    states sit on glass rather than on the wallpaper. The chat brings its own panes. */
 [data-theme^="glass"] .app-shell:not(.app-shell--signed-out) .app-content:not(.app-content--chat) {
+  padding: var(--space-5) var(--space-6);
   border: 1px solid var(--glass-line);
   border-radius: var(--lg-radius-lg);
   background-color: var(--glass-pane);
@@ -260,6 +462,25 @@
   box-shadow:
     inset 0 1px 0 var(--glass-edge),
     var(--glass-shadow);
+}
+
+[data-theme^="glass"] .pages__item[aria-current="true"] {
+  border-color: color-mix(in srgb, var(--glass-highlight) 55%, var(--glass-line));
+  background-color: color-mix(in srgb, var(--glass-highlight) 18%, var(--glass-pane-solid));
+  color: var(--text-primary);
+  box-shadow:
+    inset 3px 0 0 var(--glass-highlight),
+    inset 0 1px 0 var(--glass-edge),
+    var(--glass-shadow);
+}
+
+[data-theme^="glass"] .pages__item:hover:not([aria-current="true"]) {
+  background-color: color-mix(in srgb, var(--glass-highlight) 10%, var(--glass-pane-solid));
+}
+
+[data-theme^="glass"] .pages__meta-pill {
+  background-color: color-mix(in srgb, var(--glass-highlight) 12%, var(--glass-pane-solid));
+  border: 1px solid var(--glass-line);
 }
 
 /* Menus, dropdowns and pickers (Glass menus in Settings). On, they are frosted slabs opaque
@@ -313,7 +534,9 @@
   content: none;
 }
 
-:root[data-theme^="glass"][data-lg-reduce-transparency="1"] * {
+:root[data-theme^="glass"][data-lg-reduce-transparency="1"] *,
+:root[data-theme^="glass"][data-lg-reduce-transparency="1"] *::before,
+:root[data-theme^="glass"][data-lg-reduce-transparency="1"] *::after {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
@@ -336,7 +559,9 @@
     content: none;
   }
 
-  :root[data-theme^="glass"] * {
+  :root[data-theme^="glass"] *,
+  :root[data-theme^="glass"] *::before,
+  :root[data-theme^="glass"] *::after {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
@@ -352,7 +577,9 @@
     content: none;
   }
 
-  [data-theme^="glass"] * {
+  [data-theme^="glass"] *,
+  [data-theme^="glass"] *::before,
+  [data-theme^="glass"] *::after {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
@@ -382,8 +609,33 @@
   background: var(--text-primary);
 }
 
+/* Glass tooltips and collapsed-nav CSS tooltips share one clean frosted pill look without
+   inheriting card-scale specular rims. */
+[data-theme^="glass"] .lg-glass-surface.ui-tooltip-content {
+  --lg-slab-tint: var(--glass-menu);
+  background: var(--glass-menu);
+  color: var(--text-primary);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-menu-filter);
+  backdrop-filter: var(--glass-menu-filter);
+}
+
+[data-theme^="glass"] .lg-glass-surface.ui-tooltip-content::after {
+  display: none;
+}
+
+[data-theme^="glass"] .app-shell[data-nav="collapsed"] .app-nav__link::after {
+  background: var(--glass-menu);
+  color: var(--text-primary);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-menu-filter);
+  backdrop-filter: var(--glass-menu-filter);
+}
+
 /* Glassy UI clips its panes; Uggla's cards hold focus rings and menus that must not be cut. */
-:root:not([data-theme^="glass"]) .lg-glass-surface.ui-card {
+.lg-glass-surface.ui-card {
   overflow: visible;
   contain: none;
 }
@@ -518,6 +770,20 @@
   display: none;
 }
 
+@keyframes orc-drawer-in {
+  from {
+    opacity: 0;
+    translate: 1.5rem 0;
+  }
+}
+
+@keyframes orc-drawer-out {
+  to {
+    opacity: 0;
+    translate: 1.5rem 0;
+  }
+}
+
 .lg-dialog-content:is(.bot-panel, .file-drawer) {
   translate: none;
   top: 0;
@@ -527,8 +793,16 @@
   max-height: none;
   height: auto;
   inset-inline-end: 0;
-  --lg-pop-x: 1rem;
-  --lg-pop-y: 0;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.lg-dialog-content:is(.bot-panel, .file-drawer)[data-state="open"] {
+  animation: orc-drawer-in 240ms var(--lg-ease-out);
+}
+
+.lg-dialog-content:is(.bot-panel, .file-drawer)[data-state="closed"] {
+  animation: orc-drawer-out 180ms ease-in forwards;
 }
 
 .lg-dialog-content.bot-panel {
@@ -599,8 +873,8 @@
 /* ------------------------------------------------------------------------------------------ */
 
 [data-theme^="glass"] .ui-button--primary.lg-button--prominent {
-  --lg-ink: var(--glass-amber-ink);
-  color: var(--glass-amber-ink);
+  --lg-ink: var(--glass-primary-ink);
+  color: var(--glass-primary-ink);
 }
 
 [data-theme^="glass"]
@@ -611,7 +885,7 @@
   .ui-button--primary.lg-button--prominent:not(:disabled, [aria-disabled="true"]):hover
   > .lg-button__layers
   > .lg-button__distortion {
-  background: var(--glass-amber-fill);
+  background: var(--glass-primary-fill);
 }
 
 [data-theme^="glass"] .ui-button--danger.lg-button--prominent {
@@ -645,17 +919,33 @@
   }
 }
 
-[data-theme^="glass"] .side-action {
+[data-theme^="glass"] .side-action:not(.ui-button) {
   justify-content: center;
-  border-radius: 999px;
-  background: var(--glass-amber-fill);
-  color: var(--glass-amber-ink);
+  border-radius: var(--radius-full);
+  background: var(--glass-primary-fill);
+  color: var(--glass-primary-ink);
   font-weight: var(--font-semibold);
 }
 
-[data-theme^="glass"] .side-action:hover {
-  background: var(--glass-amber-fill);
-  color: var(--glass-amber-ink);
+[data-theme^="glass"] .side-action:not(.ui-button):hover {
+  background: var(--glass-primary-fill);
+  color: var(--glass-primary-ink);
+}
+
+[data-theme^="glass"] .side-action.lg-button--prominent {
+  width: 100%;
+  border-radius: var(--radius-full);
+}
+
+[data-theme^="glass"] .crash-screen {
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--lg-radius-lg);
+  background-color: var(--glass-pane-strong);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    var(--glass-shadow);
 }
 
 [data-theme^="glass"] .side-section {
@@ -668,6 +958,27 @@
 
 [data-theme^="glass"] :is(.side-chat[aria-current="true"], .app-nav__link[aria-current="page"]) {
   background: color-mix(in srgb, var(--glass-highlight) 22%, transparent);
+}
+
+[data-theme^="glass"]
+  .side-list
+  > li:has(> .side-sessions)
+  > .side-bot
+  > .side-chat[aria-current="true"] {
+  background: color-mix(in srgb, var(--glass-highlight) 10%, transparent);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+
+[data-theme^="glass"]
+  .side-list
+  > li:has(> .side-sessions)
+  > .side-bot
+  > .side-chat[aria-current="true"]::before {
+  opacity: 0.45;
+}
+
+[data-theme^="glass"] .side-sessions {
+  border-inline-start-color: var(--glass-line);
 }
 
 [data-theme^="glass"] .chat-main {
@@ -717,18 +1028,52 @@
   }
 }
 
-[data-theme^="glass"] :is(.settings__nav, .work-page__section, .tasks__list, .connectors-section) {
+[data-theme^="glass"] .work-page__section {
+  border: 1px solid var(--glass-line);
+  border-radius: var(--lg-radius-lg);
+  background-color: var(--glass-pane);
+  padding: var(--space-4);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+
+[data-theme^="glass"] :is(.settings__nav, .tasks__list, .connectors-section) {
   border: 1px solid var(--glass-line);
   border-radius: var(--lg-radius-lg);
   background-color: var(--glass-pane-strong);
   box-shadow: inset 0 1px 0 var(--glass-edge);
+  padding: var(--space-3);
 }
 
-[data-theme^="glass"] .settings__nav,
-[data-theme^="glass"] .tasks__list,
-[data-theme^="glass"] .work-page__section,
-[data-theme^="glass"] .connectors-section {
-  padding: var(--space-3);
+[data-theme^="glass"] .work-card--button[aria-current="true"] {
+  border-color: color-mix(in srgb, var(--glass-highlight) 55%, var(--glass-line));
+  background-color: color-mix(in srgb, var(--glass-highlight) 18%, var(--glass-pane-solid));
+  color: var(--text-primary);
+  box-shadow:
+    inset 3px 0 0 var(--glass-highlight),
+    inset 0 1px 0 var(--glass-edge),
+    var(--glass-shadow);
+}
+
+[data-theme^="glass"] .work-card--button:hover:not([aria-current="true"]) {
+  background-color: color-mix(in srgb, var(--glass-highlight) 10%, var(--glass-pane-solid));
+}
+
+[data-theme^="glass"] .teach-row {
+  border-color: var(--glass-line);
+  background-color: var(--glass-pane-strong);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    var(--glass-shadow);
+}
+
+[data-theme^="glass"] .usage-chart {
+  border-color: var(--glass-line);
+  background-color: var(--glass-pane-strong);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+
+[data-theme^="glass"] .usage-meter__track {
+  background-color: color-mix(in srgb, var(--glass-highlight) 12%, var(--glass-pane-solid));
 }
 
 /* The selected section sits on an opaque tint. A translucent wash let the page show through
@@ -781,18 +1126,18 @@
    conversation starts below the header instead of scrolling under it. */
 [data-theme^="glass"] .chat-head + .chat-timeline {
   margin-top: 0;
-  padding-top: 0;
+  padding-top: 0.75rem;
   -webkit-mask-image: linear-gradient(
     to bottom,
     transparent,
-    var(--palette-black) 1rem,
+    var(--palette-black) 0.75rem,
     var(--palette-black) calc(100% - 1.5rem),
     transparent
   );
   mask-image: linear-gradient(
     to bottom,
     transparent,
-    var(--palette-black) 1rem,
+    var(--palette-black) 0.75rem,
     var(--palette-black) calc(100% - 1.5rem),
     transparent
   );

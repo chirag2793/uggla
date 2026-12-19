@@ -23,6 +23,7 @@
     "check:openapi-drift": "node scripts/check-openapi-drift.mjs",
     "check:licenses": "node scripts/check-licenses.mjs",
     "check:csp": "vitest run src/security/csp.test.ts",
+    "check:bundle": "node scripts/check-bundle-size.mjs",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
     "i18n:sync": "node scripts/i18n-sync.mjs",

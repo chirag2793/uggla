@@ -778,18 +778,31 @@ describe("BotsAndChatView", () => {
       sock.simulateOpen();
     });
 
-    const t0 = performance.now();
-    act(() => {
-      sock.simulateMessage({
-        event_seq: 1,
-        session_id: SESSION_1.id,
-        delta: { run_id: "run-perf", text: "Fast streaming token" },
+    // The full suite runs many test files in parallel, so one wall-clock sample can include a
+    // scheduling stall that has nothing to do with drawing. Time five updates in a row and gate
+    // on the fastest: a change that makes every update slow still fails the 100 ms limit.
+    const samplesMs: number[] = [];
+    for (let n = 1; n <= 5; n += 1) {
+      const t0 = performance.now();
+      act(() => {
+        sock.simulateMessage({
+          event_seq: n,
+          session_id: SESSION_1.id,
+          delta: {
+            run_id: "run-perf",
+            text: n === 1 ? "Fast streaming token" : ` token ${String(n)}`,
+          },
+        });
       });
-    });
-    const elapsedMs = performance.now() - t0;
+      samplesMs.push(performance.now() - t0);
+    }
+    const elapsedMs = Math.min(...samplesMs);
 
     expect(screen.getByText(/Fast streaming token/)).toBeInTheDocument();
-    expect(elapsedMs).toBeLessThan(100);
+    expect(
+      elapsedMs,
+      `update times (ms): ${samplesMs.map((s) => s.toFixed(1)).join(", ")}`,
+    ).toBeLessThan(100);
 
     // Scrolling up does not redraw anything: the rows stay put and earlier ones come from the button.
     fireEvent.scroll(timeline, { target: { scrollTop: 0 } });
@@ -1134,5 +1147,73 @@ describe("BotsAndChatView", () => {
     const secondAt = order.findIndex((text) => text.includes("Also write it in C"));
     expect(firstAt).toBeLessThan(runAt);
     expect(runAt).toBeLessThan(secondAt);
+  });
+
+  it("does not hide an earlier identical assistant reply when a later run outputs the same text", async () => {
+    const harness = createTestHarness({
+      messages: [
+        {
+          id: "m1",
+          seq: 1,
+          role: "user",
+          content: "Check step 1",
+          tainted: false,
+          created_at: "2026-12-07T09:00:00Z",
+        },
+        {
+          id: "m2",
+          seq: 2,
+          role: "assistant",
+          content: "Done.",
+          tainted: false,
+          created_at: "2026-12-07T09:00:05Z",
+        },
+        {
+          id: "m3",
+          seq: 3,
+          role: "user",
+          content: "Check step 2",
+          tainted: false,
+          created_at: "2026-12-07T10:00:00Z",
+        },
+        {
+          id: "m4",
+          seq: 4,
+          role: "assistant",
+          content: "Done.",
+          tainted: false,
+          created_at: "2026-12-07T10:00:05Z",
+        },
+      ],
+    });
+    vi.spyOn(harness.api, "listSessionRuns").mockResolvedValue([
+      {
+        run_id: "run-2",
+        state: "completed",
+        tainted: false,
+        created_at: "2026-12-07T10:00:01Z",
+        finished_at: "2026-12-07T10:00:05Z",
+        steps: [
+          {
+            kind: "tool",
+            call_id: "c1",
+            tool: "shell_exec",
+            status: "completed",
+            args_redacted: "{}",
+          },
+        ],
+        reply: "Done.",
+        outputs: [],
+        links: [],
+      },
+    ]);
+
+    renderChatView(harness, {
+      initialBotId: BOT_1.id,
+      initialSessionId: SESSION_1.id,
+    });
+
+    const matches = await screen.findAllByText("Done.");
+    expect(matches).toHaveLength(2);
   });
 });

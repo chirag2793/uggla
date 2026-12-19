@@ -8,9 +8,12 @@ import { MESSAGES } from "../../i18n";
 import {
   GLASS_MENUS_KEY,
   GLASS_STRENGTH_KEY,
+  WALLPAPER_DRIFT_KEY,
   readGlassStrength,
+  readWallpaperDrift,
   setGlassMenus,
   setGlassStrength,
+  setWallpaperDrift,
 } from "../../state/glassLook";
 import { GlassControls } from "./GlassControls";
 
@@ -33,6 +36,7 @@ describe("GlassControls", () => {
 
   afterEach(() => {
     root.removeAttribute("data-glass-menus");
+    root.removeAttribute("data-wallpaper-drift");
     root.removeAttribute("data-wallpaper");
     root.style.removeProperty("--glass-strength");
   });
@@ -65,6 +69,21 @@ describe("GlassControls", () => {
     expect(localStorage.getItem(GLASS_MENUS_KEY)).toBe("off");
   });
 
+  it("keeps the wallpaper still until Moving wallpaper is turned on", async () => {
+    const user = userEvent.setup();
+    expect(readWallpaperDrift()).toBe(false);
+    renderControls();
+    const toggle = screen.getByRole("switch", { name: "Moving wallpaper" });
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    expect(toggle).toBeChecked();
+    expect(root).toHaveAttribute("data-wallpaper-drift", "on");
+    expect(localStorage.getItem(WALLPAPER_DRIFT_KEY)).toBe("on");
+    await user.click(toggle);
+    expect(root).toHaveAttribute("data-wallpaper-drift", "off");
+    setWallpaperDrift(false);
+  });
+
   it("keeps a stored strength between 0 and 1", () => {
     localStorage.setItem(GLASS_STRENGTH_KEY, "7");
     expect(readGlassStrength()).toBe(1);
@@ -93,5 +112,31 @@ describe("reduced transparency", () => {
     }
     expect(rules).toContain("--glass-menu-filter: none;");
     expect(block).toMatch(/backdrop-filter: none !important;/);
+  });
+});
+
+describe("idle cost of the glass", () => {
+  const glass = readFileSync("src/styles/glass.css", "utf8");
+
+  it("runs the wallpaper drift only when the person turned it on", () => {
+    const rule = glass.slice(glass.indexOf("animation: orc-wallpaper-drift"));
+    const selector = glass.slice(
+      glass.lastIndexOf("@media (prefers-reduced-motion: no-preference)", glass.indexOf(rule)),
+      glass.indexOf(rule),
+    );
+    expect(selector).toContain('[data-wallpaper-drift="on"]');
+    // Exactly one place starts it.
+    expect(glass.match(/animation: orc-wallpaper-drift/g)).toHaveLength(1);
+  });
+
+  it("does not blur every card: each blurred card is a backdrop the browser redraws", () => {
+    const rule = /\.lg-glass-surface\.ui-card::before\s*\{([^}]*)\}/.exec(glass)?.[1] ?? "";
+    expect(rule).toContain("backdrop-filter: none;");
+    expect(rule).not.toMatch(/blur\(/);
+  });
+
+  it("boots with the drift off unless it was stored", () => {
+    const boot = readFileSync("public/theme-boot.js", "utf8");
+    expect(boot).toContain('read("uggla.wallpaper-drift") === "on"');
   });
 });

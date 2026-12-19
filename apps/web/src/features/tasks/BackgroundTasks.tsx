@@ -20,6 +20,7 @@ import { FormattedMessage, useIntl } from "react-intl";
 import type { BackgroundTask, RunActivity, RunState } from "../../api/types";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
 import { Badge, Banner, Button } from "../../components/ui";
+import { startVisibleInterval } from "../../state/polling";
 import { useUgglaApp } from "../../state/sessionStore";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { notifyJob } from "./notify";
@@ -212,7 +213,7 @@ function TaskDialog({
 
   React.useEffect(() => {
     let stopped = false;
-    const load = (): void => {
+    const load = (): Promise<boolean> =>
       api
         .getRunActivity(task.run_id)
         .then((next) => {
@@ -220,20 +221,19 @@ function TaskDialog({
             setActivity(next);
             setError(null);
           }
+          return true;
         })
         .catch((err: unknown) => {
           if (!stopped) {
             setError(err instanceof Error ? err.message : String(err));
           }
+          return false;
         });
-    };
-    load();
-    const timer = active ? window.setInterval(load, TASK_POLL_MS) : null;
+    void load();
+    const stopPolling = active ? startVisibleInterval(load, TASK_POLL_MS, true) : null;
     return () => {
       stopped = true;
-      if (timer !== null) {
-        window.clearInterval(timer);
-      }
+      stopPolling?.();
     };
   }, [active, api, task.run_id]);
 
@@ -382,12 +382,16 @@ export function BackgroundTasks({
   });
   // Which tasks were already waiting for approval, so each asks for attention once.
   const askingRef = React.useRef<Set<string>>(new Set());
+  const prevTaskKeyRef = React.useRef<string>("");
+  const prevBusyKeyRef = React.useRef<string>("");
 
   React.useEffect(() => {
     setTasks([]);
     setOpen(false);
     setSelectedId(null);
     setError(null);
+    prevTaskKeyRef.current = "";
+    prevBusyKeyRef.current = "";
   }, [sessionId]);
 
   React.useEffect(() => {
@@ -416,9 +420,21 @@ export function BackgroundTasks({
           session: sessionId,
           ids: new Set(next.filter((t) => isTaskActive(t.state)).map((t) => t.run_id)),
         };
-        setTasks(next);
-        onTasks(next.map((t) => t.run_id));
-        onBusyBots?.([...new Set(next.filter((t) => isTaskActive(t.state)).map((t) => t.bot_id))]);
+        setTasks((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+        const ids = next.map((t) => t.run_id);
+        const taskKey = ids.join("\0");
+        if (taskKey !== prevTaskKeyRef.current) {
+          prevTaskKeyRef.current = taskKey;
+          onTasks(ids);
+        }
+        const busyIds = [
+          ...new Set(next.filter((t) => isTaskActive(t.state)).map((t) => t.bot_id)),
+        ];
+        const busyKey = busyIds.join("\0");
+        if (busyKey !== prevBusyKeyRef.current) {
+          prevBusyKeyRef.current = busyKey;
+          onBusyBots?.(busyIds);
+        }
         if (ended) {
           setPulsing(true);
           window.setTimeout(() => {
@@ -441,12 +457,13 @@ export function BackgroundTasks({
     if (running === 0) {
       return;
     }
-    const timer = window.setInterval(() => {
-      setTick((n) => n + 1);
-    }, TASK_POLL_MS);
-    return () => {
-      window.clearInterval(timer);
-    };
+    return startVisibleInterval(
+      () => {
+        setTick((n) => n + 1);
+      },
+      TASK_POLL_MS,
+      true,
+    );
   }, [running]);
 
   const act = (work: Promise<unknown>): void => {

@@ -8,7 +8,9 @@ import type {
   SecretGrantRecord,
   SecretMetadataRecord,
 } from "../../api/types";
+import { EmptyState } from "../../components/EmptyState";
 import {
+  AppLink,
   Badge,
   Banner,
   Button,
@@ -16,6 +18,7 @@ import {
   ConfirmDialog,
   Input,
   Select,
+  Skeleton,
   type SelectOption,
 } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
@@ -212,6 +215,8 @@ export function VaultView(): React.ReactElement {
   const pendingFillApprovals = (approvalsQuery.data ?? []).filter(isPendingSecretFillApproval);
   const secrets = secretsQuery.data ?? [];
   const loadError = secretsQuery.error;
+  // The banner says why nothing is listed; "nothing stored" would be a second, wrong answer.
+  const failedWithNothing = Boolean(loadError) && secrets.length === 0;
 
   return (
     <section className="stack" aria-labelledby="vault-page-title">
@@ -237,12 +242,12 @@ export function VaultView(): React.ReactElement {
           })}
           actions={
             <Button asChild variant="secondary" size="sm">
-              <a href="/approvals">
+              <AppLink to="/approvals">
                 <FormattedMessage
                   id="vault.reviewFillApprovals"
                   defaultMessage="Review fill approvals"
                 />
-              </a>
+              </AppLink>
             </Button>
           }
         >
@@ -294,7 +299,7 @@ export function VaultView(): React.ReactElement {
         })}
       >
         <form onSubmit={handlePutSecretSubmit} className="stack">
-          <div className="cluster">
+          <div className="work-form-grid">
             <Input
               label={intl.formatMessage({
                 id: "vault.handleInputLabel",
@@ -363,16 +368,26 @@ export function VaultView(): React.ReactElement {
         })}
       >
         {secretsQuery.isLoading ? (
-          <p>
-            <FormattedMessage id="common.loading" defaultMessage="Loading..." />
-          </p>
-        ) : secrets.length === 0 ? (
-          <p>
+          <div className="stack" role="status">
+            <span className="sr-only">
+              <FormattedMessage id="common.loading" defaultMessage="Loading..." />
+            </span>
+            <Skeleton height="5rem" />
+            <Skeleton height="5rem" />
+          </div>
+        ) : failedWithNothing ? null : secrets.length === 0 ? (
+          <EmptyState
+            icon={KeyRound}
+            title={intl.formatMessage({
+              id: "vault.emptyTitle",
+              defaultMessage: "No secret handles yet",
+            })}
+          >
             <FormattedMessage
               id="vault.emptyHandles"
               defaultMessage="No secret handles stored yet."
             />
-          </p>
+          </EmptyState>
         ) : (
           <div className="stack">
             {secrets.map((secret) => {
@@ -421,39 +436,41 @@ export function VaultView(): React.ReactElement {
                       </span>
                     </div>
 
-                    <div className="cluster">
-                      {botOptions.length > 0 ? (
-                        <Select
-                          label={intl.formatMessage({
-                            id: "vault.targetBotLabel",
-                            defaultMessage: "Target bot",
-                          })}
-                          options={botOptions}
-                          value={selectedBotId}
-                          onValueChange={(nextBotId) => {
-                            setSelectedBotBySecret((prev) => ({
-                              ...prev,
-                              [secret.id]: nextBotId,
-                            }));
-                          }}
-                        />
-                      ) : (
-                        <Input
-                          label={intl.formatMessage({
-                            id: "vault.targetBotIdLabel",
-                            defaultMessage: "Target bot ID",
-                          })}
-                          value={manualBotId}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setManualBotIdBySecret((prev) => ({
-                              ...prev,
-                              [secret.id]: val,
-                            }));
-                          }}
-                          placeholder="UUID"
-                        />
-                      )}
+                    <div className="field-row">
+                      <div className="field-row__main">
+                        {botOptions.length > 0 ? (
+                          <Select
+                            label={intl.formatMessage({
+                              id: "vault.targetBotLabel",
+                              defaultMessage: "Target bot",
+                            })}
+                            options={botOptions}
+                            value={selectedBotId}
+                            onValueChange={(nextBotId) => {
+                              setSelectedBotBySecret((prev) => ({
+                                ...prev,
+                                [secret.id]: nextBotId,
+                              }));
+                            }}
+                          />
+                        ) : (
+                          <Input
+                            label={intl.formatMessage({
+                              id: "vault.targetBotIdLabel",
+                              defaultMessage: "Target bot ID",
+                            })}
+                            value={manualBotId}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setManualBotIdBySecret((prev) => ({
+                                ...prev,
+                                [secret.id]: val,
+                              }));
+                            }}
+                            placeholder="UUID"
+                          />
+                        )}
+                      </div>
                       <Button
                         variant="secondary"
                         disabled={effectiveBotId.length === 0 || grantSecretMutation.isPending}

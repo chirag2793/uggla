@@ -334,4 +334,34 @@ describe("SettingsView (T018)", () => {
     expect(await screen.findByText("model-b")).toBeInTheDocument();
     expect(screen.getByText("Default")).toBeInTheDocument();
   });
+
+  it("lets the user choose among the 4 unified appearance looks in Display & localization preferences", async () => {
+    const user = userEvent.setup();
+    const api = createApiClient({
+      fetchImpl: () => Promise.resolve(new Response("{}", { status: 200 })),
+    });
+
+    render(
+      <UgglaAppProvider
+        apiClient={api}
+        wsClient={createStubWsClient()}
+        initialSession={AUTHENTICATED_SESSION}
+        initialPolicyLock={UNLOCKED_POLICY}
+      >
+        <SettingsView />
+      </UgglaAppProvider>,
+    );
+
+    const lookCombo = screen.getByRole("combobox", { name: /appearance look/i });
+    await user.click(lookCombo);
+    await user.click(await screen.findByRole("option", { name: /nordic fjord/i }));
+    expect(document.documentElement).toHaveAttribute("data-look", "fjord");
+    expect(document.documentElement).toHaveAttribute("data-wallpaper", "fjord");
+    expect(localStorage.getItem("uggla.look")).toBe("fjord");
+
+    await user.click(lookCombo);
+    await user.click(await screen.findByRole("option", { name: /obsidian pearl/i }));
+    expect(document.documentElement).toHaveAttribute("data-look", "obsidian");
+    expect(document.documentElement).toHaveAttribute("data-wallpaper", "obsidian");
+  });
 });

@@ -3,6 +3,7 @@ import { Monitor, Moon } from "lucide-react";
 import { FormattedMessage } from "react-intl";
 import { Button } from "../../components/ui";
 import type { ComputerStatus } from "../../api/types";
+import { startVisibleInterval } from "../../state/polling";
 import { useUgglaApp } from "../../state/sessionStore";
 
 const POLL_MS = 15_000;
@@ -31,23 +32,25 @@ export function ComputerCard({
 
   React.useEffect(() => {
     let cancelled = false;
-    const load = (): void => {
+    const load = (): Promise<boolean> =>
       api
         .getComputer(botId)
         .then((s) => {
           if (!cancelled) {
             setState(s.state);
           }
+          return true;
         })
         .catch(() => {
-          // The next check tries again; a card that cannot tell stays quiet.
+          // The next check tries again, later each time it fails; a card that cannot tell stays
+          // quiet.
+          return false;
         });
-    };
-    load();
-    const timer = window.setInterval(load, POLL_MS);
+    void load();
+    const stopPolling = startVisibleInterval(load, POLL_MS, true);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      stopPolling();
     };
   }, [api, botId]);
 

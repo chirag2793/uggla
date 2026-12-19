@@ -3,7 +3,7 @@ import { FormattedMessage, useIntl } from "react-intl";
 import type { Artifact, ArtifactKind, BotRecord } from "../../api/types";
 import { Files } from "lucide-react";
 import { EmptyState } from "../../components/EmptyState";
-import { Banner, Input } from "../../components/ui";
+import { Badge, Banner, Input, Skeleton } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
 import { BotPicker } from "../memory/BotPicker";
@@ -153,6 +153,18 @@ export function ArtifactsView({
           {error}
         </Banner>
       ) : null}
+      {bot !== null && files === null && error === null ? (
+        <div className="work-page__section" role="status">
+          <span className="sr-only">
+            <FormattedMessage id="common.loading" defaultMessage="Loading..." />
+          </span>
+          <div className="card-grid">
+            <Skeleton height="5.25rem" />
+            <Skeleton height="5.25rem" />
+            <Skeleton height="5.25rem" />
+          </div>
+        </div>
+      ) : null}
       {files !== null && files.length === 0 && bot !== null ? (
         <EmptyState
           bot={bot}
@@ -169,6 +181,12 @@ export function ArtifactsView({
       {files !== null && files.length > 0 ? (
         <div className="files-layout" data-open={selected !== null ? "true" : "false"}>
           <div className="work-page__section">
+            <div className="work-section-head">
+              <h2>
+                <FormattedMessage id="files.title" defaultMessage="Files" />
+              </h2>
+              <Badge variant="neutral">{shown.length}</Badge>
+            </div>
             <div className="work-page__tools">
               <ul className="chip-row" aria-label="Type">
                 <li>
