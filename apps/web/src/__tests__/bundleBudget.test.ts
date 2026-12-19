@@ -48,6 +48,11 @@ describe("bundle budgets", () => {
     expect(checkBundle(dist).lines.some((l) => l.startsWith("lazy index-ZZZZZZZZ.js"))).toBe(true);
   });
 
+  it("reads the entry whatever the case or quotes of its tags", () => {
+    const dist = fakeDist(OK, "uppercase.html");
+    expect(entryFiles(dist)).toEqual({ js: "index-AAAAAAAA.js", css: "index-CCCCCCCC.css" });
+  });
+
   it("fails when the entry names a file that is not there", () => {
     expect(() => checkBundle(fakeDist({ "index-CCCCCCCC.css": 1 }))).toThrow(/index-AAAAAAAA/);
   });

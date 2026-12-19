@@ -42,18 +42,18 @@ export function entryFiles(distDir) {
     throw new Error(`${htmlPath} not found; run \`pnpm build\` first.`);
   }
   const html = fs.readFileSync(htmlPath, "utf8");
-  const tags = html.match(/<(?:script|link)\b[^>]*>/g) ?? [];
+  const tags = html.match(/<(?:script|link)\b[^>]*>/gi) ?? [];
   let js = null;
   let css = null;
   for (const tag of tags) {
-    const url = /(?:src|href)="([^"]+)"/.exec(tag)?.[1];
+    const url = /(?:src|href)=["']([^"']+)["']/i.exec(tag)?.[1];
     if (!url || !url.includes("/assets/")) {
       continue;
     }
     const file = path.basename(url);
-    if (/^<script\b/.test(tag) && /type="module"/.test(tag)) {
+    if (/^<script\b/i.test(tag) && /type=["']module["']/i.test(tag)) {
       js = file;
-    } else if (/<link\b/.test(tag) && /rel="stylesheet"/.test(tag)) {
+    } else if (/^<link\b/i.test(tag) && /rel=["']stylesheet["']/i.test(tag)) {
       css = file;
     }
   }
