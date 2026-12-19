@@ -19,34 +19,69 @@ export function WorkView(): React.ReactElement {
   // Until the first answer arrives, an empty list does not mean there is nothing.
   const [loaded, setLoaded] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
+  // An action (mark read, mark done) that the server refused.
+  const [actionFailed, setActionFailed] = React.useState<string | null>(null);
+  // The newest request started. An answer from an older one that arrives late is dropped, so a
+  // slow poll cannot put old data over a refresh that has already landed.
+  const latest = React.useRef(0);
+  // True while the channels form holds edits that were not saved. A refresh must not replace them.
+  const unsaved = React.useRef(false);
 
-  const load = React.useCallback(async () => {
+  const load = React.useCallback(async (): Promise<boolean> => {
+    latest.current += 1;
+    const mine = latest.current;
     try {
       const [n, w, c] = await Promise.all([
         api.listNotifications(),
         api.listWorkItems(),
         api.getChannels(),
       ]);
+      if (mine !== latest.current) {
+        return true;
+      }
       setNotes(n);
       setItems(w);
-      setChannels(c);
+      if (!unsaved.current) {
+        setChannels(c);
+      }
       setLoaded(true);
       setFailed(false);
+      return true;
     } catch {
-      setFailed(true);
+      if (mine === latest.current) {
+        setFailed(true);
+      }
+      return false;
     }
   }, [api]);
 
   React.useEffect(() => {
     void load();
-    return startVisibleInterval(() => void load(), 15000, true);
+    return startVisibleInterval(load, 15000, true);
   }, [load]);
+
+  const failure = (e: unknown): string =>
+    e instanceof Error
+      ? e.message
+      : intl.formatMessage({
+          id: "work.actionFailed",
+          defaultMessage: "That did not go through. Try again.",
+        });
 
   const unread = notes.filter((n) => !n.read).length;
 
+  function editChannels(next: ChannelSettings): void {
+    unsaved.current = true;
+    setChannels(next);
+  }
+
   async function saveChannels(): Promise<void> {
     try {
-      setChannels(await api.putChannels(channels));
+      const saved = await api.putChannels(channels);
+      // A read that started before this save would bring back the old settings.
+      latest.current += 1;
+      unsaved.current = false;
+      setChannels(saved);
       setStatus(intl.formatMessage({ id: "work.saved", defaultMessage: "Saved." }));
     } catch (e) {
       setStatus(
@@ -58,19 +93,38 @@ export function WorkView(): React.ReactElement {
   }
 
   async function sendTest(): Promise<void> {
-    const res = await api.testNotification();
-    setStatus(
-      intl.formatMessage(
-        { id: "work.testSent", defaultMessage: "Test sent to: {targets}" },
-        { targets: res.delivered.join(", ") },
-      ),
-    );
-    await load();
+    try {
+      const res = await api.testNotification();
+      setStatus(
+        intl.formatMessage(
+          { id: "work.testSent", defaultMessage: "Test sent to: {targets}" },
+          { targets: res.delivered.join(", ") },
+        ),
+      );
+      await load();
+    } catch (e) {
+      setStatus(failure(e));
+    }
   }
 
   async function setItemStatus(id: string, next: string): Promise<void> {
-    await api.updateWorkItem(id, { status: next });
-    await load();
+    try {
+      await api.updateWorkItem(id, { status: next });
+      setActionFailed(null);
+      await load();
+    } catch (e) {
+      setActionFailed(failure(e));
+    }
+  }
+
+  async function markRead(id: string): Promise<void> {
+    try {
+      await api.markNotificationRead(id);
+      setActionFailed(null);
+      await load();
+    } catch (e) {
+      setActionFailed(failure(e));
+    }
   }
 
   const email = channels.email ?? { host: "", port: 25, from: "", to: "" };
@@ -108,6 +162,18 @@ export function WorkView(): React.ReactElement {
             id="work.loadFailed"
             defaultMessage="Could not load your work. Trying again shortly."
           />
+        </Banner>
+      ) : null}
+      {actionFailed !== null ? (
+        <Banner
+          variant="danger"
+          role="alert"
+          title={intl.formatMessage({
+            id: "error.genericTitle",
+            defaultMessage: "Something went wrong",
+          })}
+        >
+          {actionFailed}
         </Banner>
       ) : null}
       <Card
@@ -175,11 +241,7 @@ export function WorkView(): React.ReactElement {
                       />
                     </small>
                     {!n.read ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => void api.markNotificationRead(n.id).then(load)}
-                      >
+                      <Button size="sm" variant="ghost" onClick={() => void markRead(n.id)}>
                         <FormattedMessage id="work.markRead" defaultMessage="Mark read" />
                       </Button>
                     ) : null}
@@ -298,7 +360,7 @@ export function WorkView(): React.ReactElement {
             })}
             value={channels.slack_webhook_url ?? ""}
             onChange={(e) => {
-              setChannels({ ...channels, slack_webhook_url: e.target.value });
+              editChannels({ ...channels, slack_webhook_url: e.target.value });
             }}
             placeholder="https://hooks.slack.com/services/..."
           />
@@ -313,7 +375,7 @@ export function WorkView(): React.ReactElement {
                 type={field === "port" ? "number" : "text"}
                 value={String(email[field])}
                 onChange={(e) => {
-                  setChannels({
+                  editChannels({
                     ...channels,
                     email: {
                       ...email,

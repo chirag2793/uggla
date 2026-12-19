@@ -1028,6 +1028,7 @@
   "work.title": "Work",
   "work.saved": "Saved.",
   "work.saveFailed": "Could not save.",
+  "work.actionFailed": "That did not go through. Try again.",
   "work.testSent": "Test sent to: {targets}",
   "work.loadFailed": "Could not load your work. Trying again shortly.",
   "work.notificationsTitle": "Notifications",

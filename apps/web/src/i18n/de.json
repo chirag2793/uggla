@@ -1028,6 +1028,7 @@
   "work.title": "Arbeit",
   "work.saved": "Gespeichert.",
   "work.saveFailed": "Speichern fehlgeschlagen.",
+  "work.actionFailed": "Das hat nicht geklappt. Versuchen Sie es erneut.",
   "work.testSent": "Test gesendet an: {targets}",
   "work.loadFailed": "Ihre Aufgaben konnten nicht geladen werden. Neuer Versuch in Kürze.",
   "work.notificationsTitle": "Benachrichtigungen",
