@@ -15,28 +15,34 @@ export function usePendingApprovals(
   const enabled = Boolean(session?.authenticated) && hasRole(APPROVER_ROLES);
   const [pending, setPending] = React.useState<readonly ApprovalView[]>([]);
 
-  const refresh = React.useCallback(async (): Promise<void> => {
+  /** One read of the list; false when it failed, so the poller can back off. */
+  const fetchOnce = React.useCallback(async (): Promise<boolean> => {
     if (!enabled) {
       setPending([]);
-      return;
+      return true;
     }
     try {
       const list: unknown = await api.listApprovals();
       const items = Array.isArray(list) ? (list as ApprovalView[]) : [];
       setPending(items.filter((a) => a.state === "pending" && !isApprovalExpired(a)));
+      return true;
     } catch {
       // The inbox reports load errors; a failed background poll shows nothing.
       setPending([]);
+      return false;
     }
   }, [api, enabled]);
+  const refresh = React.useCallback(async (): Promise<void> => {
+    await fetchOnce();
+  }, [fetchOnce]);
 
   React.useEffect(() => {
-    void refresh();
+    void fetchOnce();
     if (!enabled) {
       return;
     }
-    return startVisibleInterval(() => void refresh(), intervalMs, true);
-  }, [enabled, intervalMs, refresh, refreshKey]);
+    return startVisibleInterval(fetchOnce, intervalMs, true);
+  }, [enabled, intervalMs, fetchOnce, refreshKey]);
 
   return { pending, refresh };
 }

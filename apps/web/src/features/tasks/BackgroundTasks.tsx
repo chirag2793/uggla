@@ -213,7 +213,7 @@ function TaskDialog({
 
   React.useEffect(() => {
     let stopped = false;
-    const load = (): void => {
+    const load = (): Promise<boolean> =>
       api
         .getRunActivity(task.run_id)
         .then((next) => {
@@ -221,14 +221,15 @@ function TaskDialog({
             setActivity(next);
             setError(null);
           }
+          return true;
         })
         .catch((err: unknown) => {
           if (!stopped) {
             setError(err instanceof Error ? err.message : String(err));
           }
+          return false;
         });
-    };
-    load();
+    void load();
     const stopPolling = active ? startVisibleInterval(load, TASK_POLL_MS, true) : null;
     return () => {
       stopped = true;

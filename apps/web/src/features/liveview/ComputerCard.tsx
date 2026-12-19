@@ -32,19 +32,21 @@ export function ComputerCard({
 
   React.useEffect(() => {
     let cancelled = false;
-    const load = (): void => {
+    const load = (): Promise<boolean> =>
       api
         .getComputer(botId)
         .then((s) => {
           if (!cancelled) {
             setState(s.state);
           }
+          return true;
         })
         .catch(() => {
-          // The next check tries again; a card that cannot tell stays quiet.
+          // The next check tries again, later each time it fails; a card that cannot tell stays
+          // quiet.
+          return false;
         });
-    };
-    load();
+    void load();
     const stopPolling = startVisibleInterval(load, POLL_MS, true);
     return () => {
       cancelled = true;

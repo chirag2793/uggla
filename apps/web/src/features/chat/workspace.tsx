@@ -204,25 +204,27 @@ export function WorkspaceProvider({
       return;
     }
     let cancelled = false;
-    const refresh = async (): Promise<void> => {
+    const refresh = async (): Promise<boolean> => {
       try {
         const list: unknown = await api.listBots();
         const nextBots = Array.isArray(list) ? (list as BotRecord[]) : [];
         const perBot = await Promise.all(nextBots.map((b) => api.listBotSessions(b.id)));
         const foundGroups = await api.listGroups().catch(() => [] as BotGroup[]);
         if (cancelled) {
-          return;
+          return true;
         }
         const nextSessions = perBot.flatMap((s) => (Array.isArray(s) ? s : []));
         const nextGroups = Array.isArray(foundGroups) ? foundGroups : [];
         setBots((prev) => (jsonEquals(prev, nextBots) ? prev : nextBots));
         setSessions((prev) => (jsonEquals(prev, nextSessions) ? prev : nextSessions));
         setGroups((prev) => (jsonEquals(prev, nextGroups) ? prev : nextGroups));
+        return true;
       } catch {
-        // Keep what is shown; the next tick tries again.
+        // Keep what is shown; the next tick tries again, later each time it fails.
+        return false;
       }
     };
-    const stopPolling = startVisibleInterval(() => void refresh(), 8000, true);
+    const stopPolling = startVisibleInterval(refresh, 8000, true);
     const onFocus = (): void => void refresh();
     window.addEventListener("focus", onFocus);
     return () => {
