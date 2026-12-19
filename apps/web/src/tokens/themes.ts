@@ -141,11 +141,6 @@ export function watchSystemTheme(onChange: () => void): () => void {
   };
 }
 
-/**
- * Applies the selected theme via `[data-theme="..."]` on the root element (`<html>` by default),
- * and keeps Glassy UI's `[data-lg-theme]` on the same element in step with it.
- * Theme preference is kept in memory / DOM attribute rather than browser storage.
- */
 const fadeTimers = new WeakMap<HTMLElement, number>();
 
 /**
@@ -165,6 +160,12 @@ export function startThemeFade(root: HTMLElement): void {
   fadeTimers.set(root, timer);
 }
 
+/**
+ * Applies the selected theme via `[data-theme="..."]` on the root element (`<html>` by default),
+ * and keeps Glassy UI's `[data-lg-theme]` on the same element in step with it.
+ * This only sets the attributes; the choice itself is kept in this browser's localStorage
+ 
+ */
 export function applyTheme(theme: ThemeName, target?: HTMLElement): void {
   const root = target ?? (typeof document !== "undefined" ? document.documentElement : undefined);
   if (!root) {

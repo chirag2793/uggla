@@ -789,8 +789,7 @@ describe("BotsAndChatView", () => {
     const elapsedMs = performance.now() - t0;
 
     expect(screen.getByText(/Fast streaming token/)).toBeInTheDocument();
-    // Generous ceiling to avoid flakes under heavy parallel jsdom CPU load while catching regressions.
-    expect(elapsedMs).toBeLessThan(250);
+    expect(elapsedMs).toBeLessThan(100);
 
     // Scrolling up does not redraw anything: the rows stay put and earlier ones come from the button.
     fireEvent.scroll(timeline, { target: { scrollTop: 0 } });
