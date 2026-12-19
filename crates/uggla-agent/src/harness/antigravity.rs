@@ -59,10 +59,7 @@ pub fn ensure_tool_permission(gemini_dir: &std::path::Path) -> std::io::Result<P
 
 /// `~/.gemini`, where `agy` resolves `--app-data-dir`.
 fn gemini_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .or_else(|| std::env::var_os("USERPROFILE").filter(|h| !h.is_empty()))?;
-    Some(PathBuf::from(home).join(".gemini"))
+    super::home_dir().map(|home| home.join(".gemini"))
 }
 
 #[derive(Debug, Default, Clone)]

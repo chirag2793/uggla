@@ -21,7 +21,7 @@ Uggla can start a local agent program and talk to it over **ACP** (the Agent Cli
   - Locally it uses `oauth-personal`, your own Google account. When you are already signed in, `agy` answers at once with your plan (for example "Google AI Pro · Trial"), and the card shows it.
   - On a shared server it uses `gemini-api-key`.
   - The flow for someone who is signed out has not been tested yet.
-- **Sessions:** `session/new` needs an absolute `cwd`. Without one, Uggla uses its own empty folder, `$TMPDIR/uggla-harness-workspace`, never the server's working directory. A session that fails with "authentication required" turns the card to **Signed out**.
+- **Sessions:** `session/new` needs an absolute `cwd`. Without one, Uggla uses its own folder, `~/.uggla/harness-workspace` (readable only by you), never the shared temp folder or the server's working directory. A session that fails with "authentication required" turns the card to **Signed out**.
 
 ### Tool permission
 

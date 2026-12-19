@@ -164,11 +164,31 @@ struct KnownState {
     models: Vec<HarnessModel>,
 }
 
-/// The folder a harness session works in when the caller names none: an empty folder of
-/// Uggla's own, so the harness never starts in the server's working directory.
+/// The person's home folder (`HOME`, or `USERPROFILE` on Windows).
+pub(crate) fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|h| !h.is_empty()))
+        .map(PathBuf::from)
+}
+
+/// The folder a harness session works in when the caller names none: a folder of Uggla's own
+/// in the person's home, so the harness never starts in the server's working directory. Not in
+/// the shared temp folder, where another user could create the folder first.
 fn default_workspace() -> std::io::Result<PathBuf> {
-    let dir = std::env::temp_dir().join("uggla-harness-workspace");
+    let home = home_dir().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "no home folder for the workspace",
+        )
+    })?;
+    let dir = home.join(".uggla").join("harness-workspace");
     std::fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    }
     Ok(dir)
 }
 
