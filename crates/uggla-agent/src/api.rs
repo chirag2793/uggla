@@ -2712,8 +2712,9 @@ async fn get_usage_limits(
         .into_iter()
         .map(LabelledBudgetView::from)
         .collect();
-    let usage_rows = scope.usage().list_org(200).await?;
-    let total_spent_micro_eur: i64 = usage_rows.iter().filter_map(|u| u.cost_micro_eur).sum();
+    // Summed by the store over every record. `list_org` is capped, so totals taken from it were
+    // silently short for an org with more rows than the cap.
+    let totals = scope.usage().totals().await?;
     let fallback_chain = gov
         .fallback_chains
         .lock()
@@ -2725,8 +2726,8 @@ async fn get_usage_limits(
     Ok(Json(json!({
         "budgets": budgets,
         "usage_summary": {
-            "total_records": usage_rows.len(),
-            "total_cost_micro_eur": total_spent_micro_eur,
+            "total_records": totals.total_records,
+            "total_cost_micro_eur": totals.total_cost_micro_eur,
             "cost_figure_kind": "estimated",
         },
         "fallback_chain": fallback_chain,

@@ -36,7 +36,8 @@ pub use models::{
     SandboxHostRecord, SandboxRecord, SecretGrantRecord, SecretMetadataRecord, SessionNoteKind,
     SessionNoteRecord, SessionRecord, SkillRecord, SkillVersionRecord, SttModelRecord,
     SubjectKeyRecord, SurfaceEnablementRecord, TeachRecordingRecord, TokenMapRecord,
-    TrustRootRecord, UpdateChannel, UpdateStateRecord, UsageRecord, WebhookDeliveryRecord,
+    TrustRootRecord, UpdateChannel, UpdateStateRecord, UsageRecord, UsageTotals,
+    WebhookDeliveryRecord,
 };
 
 pub const CORE_CRATE: &str = uggla_core::CRATE_NAME;
@@ -252,6 +253,9 @@ pub trait UsageRepo: Send + Sync {
     async fn record(&self, record: UsageRecord) -> Result<(), StoreError>;
     async fn list_by_run(&self, run_id: Uuid) -> Result<Vec<UsageRecord>, StoreError>;
     async fn list_org(&self, limit: u32) -> Result<Vec<UsageRecord>, StoreError>;
+    /// Count and cost of all the org's records, summed by the database rather than from a capped
+    /// `list_org`.
+    async fn totals(&self) -> Result<UsageTotals, StoreError>;
 }
 
 #[async_trait]
