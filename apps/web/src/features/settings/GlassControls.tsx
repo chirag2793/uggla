@@ -7,9 +7,11 @@ import {
   setGlassLens,
   setGlassMenus,
   setGlassStrength,
+  setWallpaperDrift,
   useGlassLens,
   useGlassMenus,
   useGlassStrength,
+  useWallpaperDrift,
 } from "../../state/glassLook";
 
 /**
@@ -24,8 +26,10 @@ export function GlassControls(): React.ReactElement {
   const strength = useGlassStrength();
   const menus = useGlassMenus();
   const lens = useGlassLens();
+  const drift = useWallpaperDrift();
   const { preferences } = useOptionalPreferences();
   const lensHeldOff = preferences.reduceMotion || preferences.reduceTransparency;
+  const driftHeldOff = preferences.reduceMotion || preferences.reduceTransparency;
   const sliderId = React.useId();
   const hintId = React.useId();
   const percent = Math.round(strength * 100);
@@ -85,6 +89,27 @@ export function GlassControls(): React.ReactElement {
         })}
         checked={menus}
         onCheckedChange={setGlassMenus}
+      />
+      <Switch
+        label={intl.formatMessage({
+          id: "settings.wallpaperDriftLabel",
+          defaultMessage: "Moving wallpaper",
+        })}
+        description={
+          driftHeldOff
+            ? intl.formatMessage({
+                id: "settings.wallpaperDriftHeldOff",
+                defaultMessage: "Off while your system asks for less motion or less transparency.",
+              })
+            : intl.formatMessage({
+                id: "settings.wallpaperDriftDescription",
+                defaultMessage:
+                  "Let the wallpaper drift slowly behind the glass. Uses graphics power even when you are not touching anything.",
+              })
+        }
+        checked={drift && !driftHeldOff}
+        disabled={driftHeldOff}
+        onCheckedChange={setWallpaperDrift}
       />
       {lensSupported() ? (
         <Switch

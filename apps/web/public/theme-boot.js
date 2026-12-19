@@ -64,6 +64,8 @@
   var menus = read("uggla.glass-menus");
   root.setAttribute("data-glass-menus", menus === "off" ? "off" : "on");
 
+  root.setAttribute("data-wallpaper-drift", read("uggla.wallpaper-drift") === "on" ? "on" : "off");
+
   var stored = read("uggla.glass-strength");
   var strength = stored === null ? NaN : Number(stored);
   strength = isFinite(strength) ? Math.min(Math.max(strength, 0), 1) : 0.75;

@@ -349,7 +349,9 @@ export type LensMapBuildResult = {
 
 const MAX_LENS_MAP_PIXELS = 420000;
 
-export const MAX_LENS_SURFACE_AREA = 4_000_000;
+// Each lens is an SVG filter inside a backdrop-filter, redrawn whenever what is behind it changes,
+// so a surface larger than about 1000 x 700 px goes without one.
+export const MAX_LENS_SURFACE_AREA = 720_000;
 
 // The rim reads the backdrop from no further than this share of its width, and
 // the point it reads from advances by at least a quarter of every pixel across

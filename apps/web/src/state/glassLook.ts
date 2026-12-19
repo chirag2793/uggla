@@ -25,6 +25,7 @@ export const LOOK_KEY = "uggla.look";
 export const GLASS_STRENGTH_KEY = "uggla.glass-strength";
 export const GLASS_MENUS_KEY = "uggla.glass-menus";
 export const GLASS_LENS_KEY = "uggla.glass-lens";
+export const WALLPAPER_DRIFT_KEY = "uggla.wallpaper-drift";
 
 export const LOOK_IDS = ["arctic", "obsidian", "fjord", "iris"] as const;
 export type LookId = (typeof LOOK_IDS)[number];
@@ -42,6 +43,7 @@ export function isLookId(value: unknown): value is LookId {
 export const DEFAULT_GLASS_STRENGTH = 0.75;
 export const GLASS_STRENGTH_VARIABLE = "--glass-strength";
 export const GLASS_MENUS_ATTRIBUTE = "data-glass-menus";
+export const WALLPAPER_DRIFT_ATTRIBUTE = "data-wallpaper-drift";
 
 const listeners = new Set<() => void>();
 let memoryWallpaper: WallpaperChoice | null = null;
@@ -49,6 +51,7 @@ let memoryLook: LookId | null = null;
 let memoryStrength: number | null = null;
 let memoryMenus: boolean | null = null;
 let memoryLens: boolean | null = null;
+let memoryDrift: boolean | null = null;
 /** A blob: URL for the person's own picture, once it has been read from this browser. */
 let pictureUrl: string | null = null;
 
@@ -126,6 +129,19 @@ export function readGlassLens(): boolean {
 }
 
 /**
+ * Whether the wallpaper drifts slowly. Off unless the person turns it on: the drift is a
+ * transform that never ends, so the browser re-blurs every frosted pane behind it on every frame,
+ * even while nobody touches the page.
+ */
+export function readWallpaperDrift(): boolean {
+  const stored = readStored(WALLPAPER_DRIFT_KEY);
+  if (stored === "on" || stored === "off") {
+    return stored === "on";
+  }
+  return memoryDrift ?? false;
+}
+
+/**
  * Whether this browser can draw the glass lens. The lens is an SVG filter inside backdrop-filter,
  * which only Chromium draws: WebKit and Gecko drop the whole declaration, and CSS.supports() says
  * yes in all three, so the engine is told apart by userAgentData, which only Chromium has (the
@@ -149,6 +165,7 @@ export function applyGlassLook(element: HTMLElement | null = root()): void {
   element.setAttribute(LOOK_ATTRIBUTE, readLook());
   element.setAttribute(WALLPAPER_ATTRIBUTE, readWallpaper());
   element.setAttribute(GLASS_MENUS_ATTRIBUTE, readGlassMenus() ? "on" : "off");
+  element.setAttribute(WALLPAPER_DRIFT_ATTRIBUTE, readWallpaperDrift() ? "on" : "off");
   element.style.setProperty(GLASS_STRENGTH_VARIABLE, String(readGlassStrength()));
   if (pictureUrl === null) {
     element.style.removeProperty(CUSTOM_PICTURE_VARIABLE);
@@ -193,6 +210,13 @@ export function setGlassMenus(on: boolean): void {
 export function setGlassLens(on: boolean): void {
   memoryLens = on;
   writeStored(GLASS_LENS_KEY, on ? "on" : "off");
+  notify();
+}
+
+export function setWallpaperDrift(on: boolean): void {
+  memoryDrift = on;
+  writeStored(WALLPAPER_DRIFT_KEY, on ? "on" : "off");
+  applyGlassLook();
   notify();
 }
 
@@ -288,4 +312,8 @@ export function useGlassMenus(): boolean {
 
 export function useGlassLens(): boolean {
   return React.useSyncExternalStore(subscribe, readGlassLens, () => false);
+}
+
+export function useWallpaperDrift(): boolean {
+  return React.useSyncExternalStore(subscribe, readWallpaperDrift, () => false);
 }
