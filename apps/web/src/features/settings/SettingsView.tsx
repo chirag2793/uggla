@@ -25,6 +25,7 @@ import { setInterfaceMode, useAdvancedMode } from "../../state/interfaceMode";
 import { useUgglaApp, type UiDensity } from "../../state/sessionStore";
 import { AboutCard } from "./AboutCard";
 import { ComputersSection } from "./ComputersSection";
+import { HarnessSelector } from "./HarnessSelector";
 import { ModelKeyCard } from "./ModelKeyCard";
 import { ModelsSection } from "./ModelsSection";
 import { GlassControls } from "./GlassControls";
@@ -380,6 +381,11 @@ export function SettingsView(): React.ReactElement {
         {section === "computers" ? <ComputersSection /> : null}
         {section === "models" ? (
           <>
+            <HarnessSelector
+              onChanged={() => {
+                setModelsEpoch((n) => n + 1);
+              }}
+            />
             <ModelKeyCard
               onChanged={() => {
                 setModelsEpoch((n) => n + 1);

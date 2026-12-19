@@ -2311,6 +2311,83 @@ async function handleApiRequest(
     return true;
   }
 
+  // Harnesses (ACP selector)
+  if (pathname === "/v1/settings/harnesses" && method === "GET") {
+    sendJson(res, 200, {
+      shared_server_mode: false,
+      active_id: "antigravity",
+      harnesses: [
+        {
+          id: "antigravity",
+          name: "Antigravity",
+          status: "in_use",
+          models: [{ id: "gemini-pro", name: "Gemini Pro" }],
+          install_command: "curl -fsSL https://antigravity.google/install.sh | sh",
+          api_key_env: "GEMINI_API_KEY",
+          api_key_configured: false,
+        },
+        {
+          id: "claude-code",
+          name: "Claude Code",
+          status: "unauthenticated",
+          models: [],
+          auth_hint: "Sign in to Claude Code.",
+          install_command:
+            "npm install -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp",
+          api_key_env: "ANTHROPIC_API_KEY",
+          api_key_configured: false,
+        },
+      ],
+    });
+    return true;
+  }
+  if (pathname === "/v1/settings/harnesses/select" && method === "POST") {
+    sendJson(res, 200, {
+      shared_server_mode: false,
+      active_id: "claude-code",
+      harnesses: [
+        {
+          id: "antigravity",
+          name: "Antigravity",
+          status: "ready",
+          models: [{ id: "gemini-pro", name: "Gemini Pro" }],
+          install_command: "curl -fsSL https://antigravity.google/install.sh | sh",
+          api_key_env: "GEMINI_API_KEY",
+          api_key_configured: false,
+        },
+        {
+          id: "claude-code",
+          name: "Claude Code",
+          status: "in_use",
+          models: [{ id: "claude-sonnet", name: "Claude Sonnet" }],
+          install_command:
+            "npm install -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp",
+          api_key_env: "ANTHROPIC_API_KEY",
+          api_key_configured: false,
+        },
+      ],
+    });
+    return true;
+  }
+  const harnessLoginMatch = /^\/v1\/settings\/harnesses\/([^/]+)\/login$/.exec(pathname);
+  if (harnessLoginMatch && method === "POST") {
+    sendJson(res, 200, {
+      ok: true,
+      id: harnessLoginMatch[1],
+      message: "Sign-in flow started. Complete login in your browser.",
+    });
+    return true;
+  }
+  const harnessPrewarmMatch = /^\/v1\/settings\/harnesses\/([^/]+)\/prewarm$/.exec(pathname);
+  if (harnessPrewarmMatch && method === "POST") {
+    sendJson(res, 200, {
+      ok: true,
+      id: harnessPrewarmMatch[1],
+      session_id: "mock-acp-session",
+    });
+    return true;
+  }
+
   // Policy Lock
   if (pathname === "/v1/policy/lock" && method === "GET") {
     sendJson(res, 200, state.policyLock);

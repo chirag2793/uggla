@@ -248,6 +248,38 @@ export type SaveModelReq = Schemas["SaveModelReq"];
 export type SaveModelResult = Schemas["SaveModelResult"];
 export type ComputerStatus = Schemas["ComputerStatus"];
 
+export type HarnessStatus = "not_installed" | "unauthenticated" | "ready" | "in_use" | "error";
+
+export interface HarnessModel {
+  readonly id: string;
+  readonly name?: string;
+}
+
+export interface HarnessInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly status: HarnessStatus;
+  readonly models: readonly HarnessModel[];
+  readonly error?: string;
+  readonly auth_hint?: string;
+  readonly install_command: string;
+  readonly api_key_env: string;
+  readonly api_key_configured: boolean;
+}
+
+export interface HarnessesView {
+  readonly shared_server_mode: boolean;
+  readonly active_id?: string;
+  readonly harnesses: readonly HarnessInfo[];
+}
+
+export interface HarnessLoginResp {
+  readonly ok: boolean;
+  readonly id: string;
+  readonly message?: string;
+  readonly url?: string;
+}
+
 /** A folder on the person's own computer shared with one bot (spec 011). */
 export type LocalPcGrantMode = "read" | "read_write";
 

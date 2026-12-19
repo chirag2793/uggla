@@ -157,6 +157,8 @@ pub struct GovernanceHandles {
     pub local_files: Arc<crate::local_files::LocalFiles>,
     /// Tells the person when a newer release exists. Off unless turned on.
     pub updates: Arc<crate::update_check::UpdateChecker>,
+    /// Pluggable ACP harnesses (Antigravity, Claude Code, etc.) and session pool.
+    pub harnesses: Arc<crate::harness::HarnessManager>,
 }
 
 impl GovernanceHandles {
@@ -191,6 +193,7 @@ impl GovernanceHandles {
             model_cache: Arc::new(Mutex::new(None)),
             local_files: Arc::new(crate::local_files::LocalFiles::new()),
             updates: Arc::new(crate::update_check::UpdateChecker::disabled()),
+            harnesses: crate::harness::HarnessManager::with_defaults(),
         }
     }
 
@@ -858,6 +861,22 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
             "/v1/settings/model/residency-waiver",
             put(crate::model_settings::put_residency_waiver)
                 .delete(crate::model_settings::delete_residency_waiver),
+        )
+        .route(
+            "/v1/settings/harnesses",
+            get(crate::harness::list_harnesses),
+        )
+        .route(
+            "/v1/settings/harnesses/select",
+            post(crate::harness::select_harness),
+        )
+        .route(
+            "/v1/settings/harnesses/{id}/login",
+            post(crate::harness::login_harness),
+        )
+        .route(
+            "/v1/settings/harnesses/{id}/prewarm",
+            post(crate::harness::prewarm_harness),
         )
         .route(
             "/v1/bots/{id}/computer",

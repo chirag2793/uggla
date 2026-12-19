@@ -12,6 +12,8 @@ import type {
   Artifact,
   ArtifactPreview,
   ArtifactVersion,
+  HarnessesView,
+  HarnessLoginResp,
   BotSkill,
   PublishedSkill,
   MemoryItem,
@@ -1158,6 +1160,33 @@ export class UgglaApiClient {
       "DELETE",
       `/v1/bots/${encodeSegment(botId)}/egress/${encodeSegment(suffix)}`,
     );
+  }
+
+  listHarnesses(): Promise<HarnessesView> {
+    return this.request<HarnessesView>("GET", "/v1/settings/harnesses");
+  }
+
+  selectHarness(id: string): Promise<HarnessesView> {
+    return this.request<HarnessesView>("POST", "/v1/settings/harnesses/select", {
+      body: { id },
+    });
+  }
+
+  loginHarness(id: string): Promise<HarnessLoginResp> {
+    return this.request<HarnessLoginResp>(
+      "POST",
+      `/v1/settings/harnesses/${encodeSegment(id)}/login`,
+      { body: {} },
+    );
+  }
+
+  prewarmHarness(
+    id: string,
+    conversationId = "",
+  ): Promise<{ readonly ok: boolean; readonly id: string; readonly session_id: string }> {
+    return this.request("POST", `/v1/settings/harnesses/${encodeSegment(id)}/prewarm`, {
+      body: { conversation_id: conversationId },
+    });
   }
 }
 
