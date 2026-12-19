@@ -12,6 +12,7 @@ import type {
   Artifact,
   ArtifactPreview,
   ArtifactVersion,
+  ActiveHarness,
   HarnessesView,
   HarnessLoginResp,
   BotSkill,
@@ -1170,6 +1171,14 @@ export class UgglaApiClient {
     return this.request<HarnessesView>("POST", "/v1/settings/harnesses/select", {
       body: { id },
     });
+  }
+
+  getActiveHarness(): Promise<ActiveHarness> {
+    return this.request<ActiveHarness>("GET", "/v1/settings/harnesses/active");
+  }
+
+  clearActiveHarness(): Promise<ActiveHarness> {
+    return this.request<ActiveHarness>("DELETE", "/v1/settings/harnesses/active");
   }
 
   loginHarness(id: string): Promise<HarnessLoginResp> {

@@ -1278,6 +1278,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/settings/harnesses/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which harness answers chat, if any; starts nothing */
+        get: operations["getActiveHarness"];
+        put?: never;
+        post?: never;
+        /** Stop using a harness; chat goes back to Uggla's own model */
+        delete: operations["clearActiveHarness"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/settings/harnesses/{id}/login": {
         parameters: {
             query?: never;
@@ -2438,6 +2456,10 @@ export interface components {
             can_sign_in: boolean;
             /** @description The plan the harness reported at the last sign-in. */
             account?: string;
+        };
+        ActiveHarness: {
+            active_id?: string;
+            name?: string;
         };
         HarnessesView: {
             shared_server_mode: boolean;
@@ -4442,6 +4464,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HarnessesView"];
+                };
+            };
+            default: components["responses"]["ApiError"];
+        };
+    };
+    getActiveHarness: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The active harness, or none */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveHarness"];
+                };
+            };
+            default: components["responses"]["ApiError"];
+        };
+    };
+    clearActiveHarness: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No harness is active now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveHarness"];
                 };
             };
             default: components["responses"]["ApiError"];

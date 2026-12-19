@@ -15,8 +15,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use uggla_agent::harness::acp::{AcpAuthMethod, AcpClient, AcpError, AcpEvent, AcpSpawnSpec};
-use uggla_agent::harness::antigravity::AntigravityAdapter;
+use uggla_agent::harness::acp::{
+    AcpAuthMethod, AcpClient, AcpError, AcpEvent, AcpSpawnSpec, PermissionAsk,
+};
+use uggla_agent::harness::antigravity::{AntigravityAdapter, ensure_tool_permission};
 use uggla_agent::harness::{
     HarnessAdapter, HarnessDiscovery, HarnessManager, HarnessStatus, discover_via_acp,
 };
@@ -161,18 +163,27 @@ fn run_mock_agent(signed_in: bool) {
                     &json!({ "jsonrpc": "2.0", "id": "perm-1",
                     "method": "session/request_permission",
                     "params": { "sessionId": s, "toolCall": { "toolCallId": "call-1",
-                        "title": "File hello.txt" },
-                        "options": [{ "optionId": "allow", "name": "Allow", "kind": "allow_once" }] } }),
+                        "title": "File hello.txt", "kind": "edit",
+                        "content": [{ "type": "diff", "path": "/w/hello.txt", "newText": "hi" }] },
+                        "options": [
+                            { "optionId": "always", "name": "Always", "kind": "allow_always" },
+                            { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
+                            { "optionId": "deny", "name": "Deny", "kind": "reject_once" },
+                        ] } }),
                 );
-                let outcome = lines
+                let answer = lines
                     .next()
                     .and_then(Result::ok)
                     .and_then(|l| serde_json::from_str::<Value>(&l).ok())
-                    .filter(|f| f["id"] == "perm-1")
-                    .and_then(|f| {
-                        f["result"]["outcome"]["outcome"]
-                            .as_str()
-                            .map(str::to_string)
+                    .filter(|f| f["id"] == "perm-1");
+                let outcome = answer
+                    .map(|f| {
+                        let o = &f["result"]["outcome"];
+                        match (o["outcome"].as_str(), o["optionId"].as_str()) {
+                            (Some("selected"), Some(option)) => format!("selected {option}"),
+                            (Some(other), _) => other.to_string(),
+                            _ => "bad answer".into(),
+                        }
                     })
                     .unwrap_or_else(|| "no answer".into());
                 send(
@@ -260,6 +271,7 @@ async fn acp_client_speaks_the_protocol_agy_speaks() {
     assert_eq!(
         next_event(&mut events).await,
         AcpEvent::ToolCall {
+            id: "call-1".into(),
             name: "File hello.txt".into(),
             input: json!({ "Path": "hello.txt" })
         }
@@ -321,7 +333,113 @@ async fn antigravity_starts_agy_with_the_acp_subcommand() {
     let spec = AntigravityAdapter::new(Some(any_file))
         .spawn_spec()
         .unwrap();
-    assert_eq!(spec.args, ["acp"]);
+    // Uggla's own data folder, whose settings make agy ask before every tool.
+    assert_eq!(spec.args, ["acp", "--app-data-dir", "uggla-agy"]);
+}
+
+#[test]
+fn uggla_agy_settings_ask_before_every_tool_and_keep_other_keys() {
+    let home = tempfile::tempdir().unwrap();
+    let path = ensure_tool_permission(home.path()).unwrap();
+    assert_eq!(path, home.path().join("uggla-agy").join("settings.json"));
+    let read = || serde_json::from_str::<Value>(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(read(), json!({ "toolPermission": "strict" }));
+
+    // A setting that lets agy act on its own is put back; other settings stay.
+    std::fs::write(
+        &path,
+        r#"{"toolPermission":"always-proceed","theme":"dark"}"#,
+    )
+    .unwrap();
+    ensure_tool_permission(home.path()).unwrap();
+    assert_eq!(
+        read(),
+        json!({ "toolPermission": "strict", "theme": "dark" })
+    );
+
+    // A file Uggla cannot read safely stops agy from starting, and is left as it was.
+    std::fs::write(&path, "not json").unwrap();
+    assert!(ensure_tool_permission(home.path()).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
+}
+
+/// Answers every permission request with `allow`, or drops it unanswered with `None`.
+fn answer_permissions(
+    client: &AcpClient,
+    allow: Option<bool>,
+) -> tokio::task::JoinHandle<Vec<PermissionAsk>> {
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<PermissionAsk>(4);
+    client.set_permission_handler(Some(tx));
+    tokio::spawn(async move {
+        let mut seen = Vec::new();
+        while let Some(ask) = rx.recv().await {
+            let (reply, rest) = (
+                ask.reply,
+                PermissionAsk {
+                    title: ask.title,
+                    kind: ask.kind,
+                    tool_call: ask.tool_call,
+                    reply: tokio::sync::oneshot::channel().0,
+                },
+            );
+            if let Some(allow) = allow {
+                let _ = reply.send(allow);
+            }
+            seen.push(rest);
+        }
+        seen
+    })
+}
+
+async fn reply_text(events: &mut tokio::sync::mpsc::Receiver<AcpEvent>) -> String {
+    let mut text = String::new();
+    loop {
+        match next_event(events).await {
+            AcpEvent::TextDelta { text: t } => text.push_str(&t),
+            AcpEvent::Done { .. } => return text,
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn permission_requests_go_to_the_person_and_only_ever_allow_once() {
+    let client = AcpClient::spawn(&mock_spec(true)).await.unwrap();
+    let mut events = client.take_events().await.unwrap();
+    client.initialize(TIMEOUT).await.unwrap();
+
+    // Allowed: the agent's own "allow once" option, never "allow always".
+    let asked = answer_permissions(&client, Some(true));
+    client.prompt("sess-1", "hi", TIMEOUT).await.unwrap();
+    assert_eq!(
+        reply_text(&mut events).await,
+        "Hello permission: selected allow"
+    );
+    client.set_permission_handler(None);
+    let asked = asked.await.unwrap();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].title, "File hello.txt");
+    assert_eq!(asked[0].kind.as_deref(), Some("edit"));
+    assert_eq!(asked[0].tool_call["content"][0]["path"], "/w/hello.txt");
+
+    // Refused.
+    let asked = answer_permissions(&client, Some(false));
+    client.prompt("sess-1", "hi", TIMEOUT).await.unwrap();
+    assert_eq!(
+        reply_text(&mut events).await,
+        "Hello permission: selected deny"
+    );
+    client.set_permission_handler(None);
+    asked.await.unwrap();
+
+    // Nobody answers: the request is cancelled, never allowed.
+    let asked = answer_permissions(&client, None);
+    client.prompt("sess-1", "hi", TIMEOUT).await.unwrap();
+    assert_eq!(reply_text(&mut events).await, "Hello permission: cancelled");
+    client.set_permission_handler(None);
+    asked.await.unwrap();
+
+    client.shutdown().await;
 }
 
 /// Talks to the installed `agy`. Off unless `UGGLA_TEST_REAL_AGY=1`.

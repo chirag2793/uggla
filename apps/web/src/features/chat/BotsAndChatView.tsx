@@ -662,6 +662,7 @@ function ChatScreen({
     setError,
     createSession,
     modelOf,
+    harness,
     sessions,
     selectSession,
     adoptSession,
@@ -912,7 +913,8 @@ function ChatScreen({
       }
       const resp = await api.postMessage(sessionId, {
         content: trimmed,
-        model: modelOf(selectedBot),
+        // A harness answers whatever model is named; a bot with none still needs a name.
+        model: modelOf(selectedBot) || (harness?.active_id ? `harness:${harness.active_id}` : ""),
       });
       const nowIso = new Date().toISOString();
       capturedTimestampsRef.current.set(resp.message_id, nowIso);
@@ -1744,7 +1746,23 @@ function ChatScreen({
             />
             <div className="composer__row">
               <div className="composer__to">
-                {selectedBot ? (
+                {selectedBot && harness?.name ? (
+                  <AppLink
+                    to="/settings?section=models"
+                    className="composer__chip"
+                    data-testid="composer-harness"
+                    aria-label={intl.formatMessage(
+                      {
+                        id: "chat.harnessAnswers",
+                        defaultMessage: "{name} answers here. Change it in Settings",
+                      },
+                      { name: harness.name },
+                    )}
+                  >
+                    <span>{harness.name}</span>
+                    <ChevronDown size={12} aria-hidden="true" />
+                  </AppLink>
+                ) : selectedBot ? (
                   <button
                     type="button"
                     className="composer__chip"

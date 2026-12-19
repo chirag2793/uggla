@@ -1,6 +1,12 @@
 import * as React from "react";
 import { useIntl } from "react-intl";
-import type { BotGroup, BotRecord, ModelsView, SessionRecord } from "../../api/types";
+import type {
+  ActiveHarness,
+  BotGroup,
+  BotRecord,
+  ModelsView,
+  SessionRecord,
+} from "../../api/types";
 import type { BotLook } from "../../avatars/botLook";
 import { formatExplicitTimestamp } from "../../i18n";
 import { MODELS_CHANGED_EVENT } from "../../state/modelsChanged";
@@ -31,6 +37,8 @@ export interface Workspace {
   readonly models: ModelsView;
   /** The model a bot will use: its own, else the provider's default. */
   readonly modelOf: (bot: BotRecord | null) => string;
+  /** The harness (such as Antigravity) answering chat in place of the model, if one is chosen. */
+  readonly harness: ActiveHarness | null;
   readonly sessions: readonly SessionRecord[];
   /** Bots that work together in one conversation. */
   readonly groups: readonly BotGroup[];
@@ -99,6 +107,7 @@ export function WorkspaceProvider({
 
   const [bots, setBots] = React.useState<readonly BotRecord[]>([]);
   const [models, setModels] = React.useState<ModelsView>(NO_MODELS);
+  const [harness, setHarness] = React.useState<ActiveHarness | null>(null);
   const [sessions, setSessions] = React.useState<readonly SessionRecord[]>([]);
   const [groups, setGroups] = React.useState<readonly BotGroup[]>([]);
   const [botId, setBotId] = React.useState<string | null>(initialBotId ?? null);
@@ -187,6 +196,16 @@ export function WorkspaceProvider({
         .catch(() => {
           // Without a list the picker falls back to typing a model id.
         });
+      api
+        .getActiveHarness()
+        .then((found) => {
+          if (!cancelled) {
+            setHarness(found.active_id ? found : null);
+          }
+        })
+        .catch(() => {
+          // An older server has no harnesses: the model answers, as before.
+        });
     };
     load();
     // A provider chosen or detected again in Settings: ask for the new list.
@@ -250,6 +269,7 @@ export function WorkspaceProvider({
       bots,
       models,
       modelOf: (bot) => getBotModel(bot, models.default_model ?? ""),
+      harness,
       sessions,
       groups,
       openGroup,
@@ -440,6 +460,7 @@ export function WorkspaceProvider({
       intl,
       loading,
       models,
+      harness,
       openGroup,
       pushNotification,
       selectedBot,

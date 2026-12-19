@@ -2297,6 +2297,46 @@
         }
       }
     },
+    "/v1/settings/harnesses/active": {
+      "get": {
+        "operationId": "getActiveHarness",
+        "summary": "Which harness answers chat, if any; starts nothing",
+        "responses": {
+          "200": {
+            "description": "The active harness, or none",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveHarness"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "clearActiveHarness",
+        "summary": "Stop using a harness; chat goes back to Uggla's own model",
+        "responses": {
+          "200": {
+            "description": "No harness is active now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveHarness"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
     "/v1/settings/harnesses/{id}/login": {
       "post": {
         "operationId": "loginHarness",
@@ -5295,6 +5335,17 @@
           "account": {
             "type": "string",
             "description": "The plan the harness reported at the last sign-in."
+          }
+        }
+      },
+      "ActiveHarness": {
+        "type": "object",
+        "properties": {
+          "active_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },

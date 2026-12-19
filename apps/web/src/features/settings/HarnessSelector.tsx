@@ -10,6 +10,7 @@ import {
   GlassDialogTitle,
 } from "../../components/glassyui/glass-dialog";
 import { Banner, Button, Card, Skeleton, Tooltip } from "../../components/ui";
+import { announceModelsChanged } from "../../state/modelsChanged";
 import { useUgglaApp } from "../../state/sessionStore";
 
 interface HarnessVisual {
@@ -92,6 +93,24 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
       const next = await api.selectHarness(harness.id);
       setView(next);
       onChanged?.();
+      // The chat shows which harness answers.
+      announceModelsChanged();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  // Chat goes back to the model chosen below.
+  const handleStop = async (harness: HarnessInfo): Promise<void> => {
+    setBusyId(harness.id);
+    setError(null);
+    try {
+      await api.clearActiveHarness();
+      await load();
+      onChanged?.();
+      announceModelsChanged();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -290,10 +309,26 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
 
                   <div className="harness-card__footer">
                     {active ? (
-                      <span className="harness-pill harness-pill--active">
-                        <span className="harness-pill__dot" aria-hidden="true" />
-                        <FormattedMessage id="settings.harness.inUse" defaultMessage="In use" />
-                      </span>
+                      <>
+                        <span className="harness-pill harness-pill--active">
+                          <span className="harness-pill__dot" aria-hidden="true" />
+                          <FormattedMessage id="settings.harness.inUse" defaultMessage="In use" />
+                        </span>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={busy}
+                          data-testid="harness-stop"
+                          onClick={() => {
+                            void handleStop(harness);
+                          }}
+                        >
+                          <FormattedMessage
+                            id="settings.harness.stopUsing"
+                            defaultMessage="Stop using"
+                          />
+                        </Button>
+                      </>
                     ) : selectable ? (
                       <Button
                         variant="secondary"

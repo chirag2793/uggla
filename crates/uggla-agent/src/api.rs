@@ -871,6 +871,10 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
             post(crate::harness::select_harness),
         )
         .route(
+            "/v1/settings/harnesses/active",
+            get(crate::harness::get_active_harness).delete(crate::harness::clear_active_harness),
+        )
+        .route(
             "/v1/settings/harnesses/{id}/login",
             post(crate::harness::login_harness),
         )
@@ -1770,6 +1774,17 @@ pub(crate) async fn spawn_run_execution(
         let _ = scope
             .runs()
             .update_state(run_id, RunState::Failed, false, Some(Utc::now()))
+            .await;
+        return;
+    }
+    // With a harness chosen in Settings, a chat turn goes to it whole. Background tasks and
+    // routines keep Uggla's own loop: they depend on Uggla's tools.
+    if let Some(harness_id) = gov.harnesses.active_id().await
+        && let Ok(scope) = state.store.scope(principal.org_id).await
+        && !matches!(scope.background_tasks().get(run_id).await, Ok(Some(_)))
+        && !matches!(scope.routines().get_fire_by_run(run_id).await, Ok(Some(_)))
+    {
+        crate::harness::chat::spawn_turn(state, gov, principal, session_id, run_id, harness_id)
             .await;
         return;
     }
@@ -2911,8 +2926,10 @@ async fn decide_approval(
         other => ApiError::internal(other.to_string()),
     })?;
 
+    // A harness waiting on this decision reads it and carries on with its own turn.
     if let Some(run) = scope.runs().get(decided.run_id).await?
         && run.state == RunState::SuspendedApproval
+        && !gov.harnesses.owns_run(run.id)
     {
         if req.approve {
             let Some(model) = run_model(&gov, &*scope, &run).await else {

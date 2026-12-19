@@ -277,6 +277,12 @@ export interface HarnessesView {
   readonly harnesses: readonly HarnessInfo[];
 }
 
+/** Which harness answers chat in place of Uggla's own model, if any. */
+export interface ActiveHarness {
+  readonly active_id?: string;
+  readonly name?: string;
+}
+
 export interface HarnessLoginResp {
   readonly ok: boolean;
   readonly id: string;

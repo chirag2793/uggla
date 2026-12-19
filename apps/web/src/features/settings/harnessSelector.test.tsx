@@ -164,4 +164,29 @@ describe("HarnessSelector", () => {
     expect(await screen.findByText("Authentication required")).toBeInTheDocument();
     expect(listSpy).toHaveBeenCalledTimes(2);
   });
+
+  it("stops using the harness, so chat goes back to the model", async () => {
+    const api = createApiClient();
+    const ready: HarnessInfo = { ...AGY_HARNESS, status: "ready" };
+    const list = vi
+      .spyOn(api, "listHarnesses")
+      .mockResolvedValueOnce(BASE_VIEW)
+      .mockResolvedValue({ shared_server_mode: false, harnesses: [ready, CLAUDE_HARNESS] });
+    const clear = vi.spyOn(api, "clearActiveHarness").mockResolvedValue({});
+    const announced = vi.fn();
+    window.addEventListener("uggla:models-changed", announced);
+    mount(api);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Stop using" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Use" })).toBeInTheDocument();
+    });
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("In use")).toBeNull();
+    // The open chat hears of it and stops showing the harness.
+    expect(announced).toHaveBeenCalled();
+    window.removeEventListener("uggla:models-changed", announced);
+  });
 });

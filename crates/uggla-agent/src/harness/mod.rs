@@ -6,9 +6,10 @@
 
 pub mod acp;
 pub mod antigravity;
+pub(crate) mod chat;
 pub mod claude_code;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -87,6 +88,15 @@ pub struct HarnessesView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_id: Option<String>,
     pub harnesses: Vec<HarnessInfo>,
+}
+
+/// Response payload for `GET`/`DELETE /v1/settings/harnesses/active`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActiveHarness {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// Common interface implemented by Antigravity, Claude Code, and future harnesses (Pi, Codex).
@@ -206,6 +216,9 @@ pub struct HarnessManager {
     active_id: Mutex<Option<String>>,
     sessions: Mutex<HashMap<String, PooledSession>>,
     known: Mutex<HashMap<String, KnownState>>,
+    /// Runs whose turn a harness is answering right now. Approving or refusing one of their
+    /// requests answers the harness; it must not restart the run on Uggla's own model.
+    runs: std::sync::Mutex<HashSet<uuid::Uuid>>,
     handshake_timeout: Duration,
     idle_timeout: Duration,
 }
@@ -226,6 +239,7 @@ impl HarnessManager {
             active_id: Mutex::new(None),
             sessions: Mutex::new(HashMap::new()),
             known: Mutex::new(HashMap::new()),
+            runs: std::sync::Mutex::new(HashSet::new()),
             handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
         })
@@ -242,6 +256,7 @@ impl HarnessManager {
             active_id: Mutex::new(None),
             sessions: Mutex::new(HashMap::new()),
             known: Mutex::new(HashMap::new()),
+            runs: std::sync::Mutex::new(HashSet::new()),
             handshake_timeout,
             idle_timeout,
         })
@@ -343,6 +358,53 @@ impl HarnessManager {
         Ok(self.list(shared_server_mode).await)
     }
 
+    /// Whether a harness is answering `run_id` right now.
+    #[must_use]
+    pub fn owns_run(&self, run_id: uuid::Uuid) -> bool {
+        self.runs.lock().is_ok_and(|r| r.contains(&run_id))
+    }
+
+    pub(crate) fn claim_run(&self, run_id: uuid::Uuid) {
+        if let Ok(mut r) = self.runs.lock() {
+            r.insert(run_id);
+        }
+    }
+
+    pub(crate) fn release_run(&self, run_id: uuid::Uuid) {
+        if let Ok(mut r) = self.runs.lock() {
+            r.remove(&run_id);
+        }
+    }
+
+    /// Stop using any harness: chat goes back to Uggla's own model, and the harness's
+    /// processes are stopped. A turn already running carries on until it ends.
+    pub async fn clear_active(&self) {
+        *self.active_id.lock().await = None;
+        let idle: Vec<Arc<AcpClient>> = {
+            let mut map = self.sessions.lock().await;
+            map.drain().map(|(_, s)| s.client).collect()
+        };
+        for client in idle {
+            // Shared with a running turn: that turn holds its own handle and ends normally.
+            if Arc::strong_count(&client) == 1 {
+                client.shutdown().await;
+            }
+        }
+    }
+
+    /// The active harness's id and display name, without probing anything.
+    pub async fn active(&self) -> ActiveHarness {
+        let id = self.active_id.lock().await.clone();
+        let name = id
+            .as_deref()
+            .and_then(|i| self.adapter(i))
+            .map(|a| a.name().to_string());
+        ActiveHarness {
+            active_id: id,
+            name,
+        }
+    }
+
     /// Prewarm or reuse a live ACP subprocess for `conversation_id`.
     pub async fn prewarm(
         &self,
@@ -350,13 +412,26 @@ impl HarnessManager {
         harness_id: &str,
         cwd: Option<&str>,
     ) -> Result<(Arc<AcpClient>, String), AcpError> {
+        self.session_for(conversation_id, harness_id, cwd)
+            .await
+            .map(|(client, id, _)| (client, id))
+    }
+
+    /// Like [`Self::prewarm`], and also says whether the session was just opened, so a
+    /// caller can bring the harness up to date with a conversation it has not seen.
+    pub(crate) async fn session_for(
+        &self,
+        conversation_id: &str,
+        harness_id: &str,
+        cwd: Option<&str>,
+    ) -> Result<(Arc<AcpClient>, String, bool), AcpError> {
         {
             let mut map = self.sessions.lock().await;
             if let Some(entry) = map.get_mut(conversation_id)
                 && entry.harness_id == harness_id
             {
                 entry.last_used = Instant::now();
-                return Ok((Arc::clone(&entry.client), entry.session_id.clone()));
+                return Ok((Arc::clone(&entry.client), entry.session_id.clone(), false));
             }
         }
 
@@ -410,7 +485,7 @@ impl HarnessManager {
         if let Some(prev) = old {
             prev.client.shutdown().await;
         }
-        Ok((client, session_id))
+        Ok((client, session_id, true))
     }
 
     /// Reap pooled ACP subprocesses that have been idle longer than `idle_timeout`.
@@ -555,6 +630,27 @@ pub(crate) async fn select_harness(
         .await
         .map_err(ApiError::bad_request)?;
     Ok(Json(view))
+}
+
+/// `GET /v1/settings/harnesses/active`: which harness answers chat, if any. Starts nothing.
+pub(crate) async fn get_active_harness(
+    State(state): State<ApiState>,
+    Extension(gov): Extension<Arc<GovernanceHandles>>,
+    headers: HeaderMap,
+) -> Result<Json<ActiveHarness>, ApiError> {
+    let (_principal, _scope) = authenticate(&state, &headers).await?;
+    Ok(Json(gov.harnesses.active().await))
+}
+
+/// `DELETE /v1/settings/harnesses/active`: chat goes back to Uggla's own model.
+pub(crate) async fn clear_active_harness(
+    State(state): State<ApiState>,
+    Extension(gov): Extension<Arc<GovernanceHandles>>,
+    headers: HeaderMap,
+) -> Result<Json<ActiveHarness>, ApiError> {
+    let (_principal, _scope) = authenticate(&state, &headers).await?;
+    gov.harnesses.clear_active().await;
+    Ok(Json(gov.harnesses.active().await))
 }
 
 /// `POST /v1/settings/harnesses/{id}/login`
