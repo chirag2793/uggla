@@ -197,6 +197,17 @@ export function UsageView(): React.ReactElement {
   const [newModel, setNewModel] = React.useState<string>("");
   const [fallbackError, setFallbackError] = React.useState<string | null>(null);
   const [confirmFallbackOpen, setConfirmFallbackOpen] = React.useState<boolean>(false);
+  // A row keeps its key when it moves: the entry itself (and which copy of it, should the same
+  // provider and model be listed twice), never its place in the list.
+  const chainKeys = React.useMemo(() => {
+    const seen = new Map<string, number>();
+    return chain.map((entry) => {
+      const base = `${entry.provider}/${entry.model}`;
+      const nth = (seen.get(base) ?? 0) + 1;
+      seen.set(base, nth);
+      return `${base}#${String(nth)}`;
+    });
+  }, [chain]);
 
   React.useEffect(() => {
     if (limitsQuery.data && !chainDirty) {
@@ -768,7 +779,7 @@ export function UsageView(): React.ReactElement {
           {chain.length > 0 ? (
             <ol className="stack">
               {chain.map((entry, index) => (
-                <li key={`${entry.provider}-${entry.model}-${String(index)}`} className="cluster">
+                <li key={chainKeys[index] ?? String(index)} className="cluster">
                   <Badge variant="neutral">
                     {intl.formatMessage(
                       {
@@ -981,8 +992,8 @@ export function UsageView(): React.ReactElement {
           </div>
         ) : usageQuery.isError &&
           modelRows.length ===
-            0 ? // The banner above says why; "nothing recorded" would be a second, wrong answer.
-        null : modelRows.length === 0 ? (
+            0 ? null : modelRows // The banner above says why; "nothing recorded" would be a second, wrong answer.
+          .length === 0 ? (
           <EmptyState
             icon={BarChart3}
             title={intl.formatMessage({

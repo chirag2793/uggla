@@ -333,6 +333,31 @@ describe("UsageView", () => {
     });
   });
 
+  it("moves a fallback row instead of remounting it", async () => {
+    const api = new UgglaApiClient({ csrfToken: "csrf-test" });
+    vi.spyOn(api, "getUsageLimits").mockResolvedValue(makeSampleUsageLimits());
+    vi.spyOn(api, "listUsage").mockResolvedValue([]);
+    const user = userEvent.setup();
+    renderUsageView(api);
+
+    const row = (await screen.findByText("gpt-4o")).closest("li");
+    expect(row).not.toBeNull();
+    const buttons = screen.getAllByRole("button", { name: /Move up/i });
+    const second = buttons[1];
+    if (!second) {
+      throw new Error("Expected a second Move up button");
+    }
+    await user.click(second);
+
+    // Same element, new place: focus, hover and any text being typed survive a reorder.
+    const after = screen.getByText("gpt-4o").closest("li");
+    expect(after).toBe(row);
+    expect(row?.isConnected).toBe(true);
+    expect(
+      within(screen.getAllByRole("listitem")[0] ?? document.body).getByText("gpt-4o"),
+    ).toBeTruthy();
+  });
+
   it("saves the choice to try the cheapest approved model first", async () => {
     const api = new UgglaApiClient({ csrfToken: "csrf-test" });
     vi.spyOn(api, "getUsageLimits").mockResolvedValue(makeSampleUsageLimits());
