@@ -570,3 +570,21 @@
   font-size: var(--text-sm);
   font-weight: 500;
 }
+
+/* "What I did today" (features/coworker/DigestCard.tsx). */
+.digest__bot {
+  max-width: 22rem;
+}
+
+.digest__body {
+  gap: var(--space-2);
+}
+
+.digest__line {
+  margin: 0;
+}
+
+.digest__tasks {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+}

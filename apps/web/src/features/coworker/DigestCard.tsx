@@ -1,12 +1,18 @@
 import * as React from "react";
+import { FormattedMessage, useIntl } from "react-intl";
 import type { BotDigest } from "../../api/client";
 import type { BotRecord } from "../../api/types";
 import { Button, Card, Select } from "../../components/ui";
 import { useUgglaApp } from "../../state/sessionStore";
 
+const strong = (chunks: React.ReactNode[]): React.ReactElement => (
+  <strong>{React.Children.toArray(chunks)}</strong>
+);
+
 /** "What I did today" for one bot, sent to your channels on request. */
 export function DigestCard(): React.ReactElement {
   const { api } = useUgglaApp();
+  const intl = useIntl();
   const [bots, setBots] = React.useState<readonly BotRecord[]>([]);
   const [botId, setBotId] = React.useState("");
   const [digest, setDigest] = React.useState<BotDigest | null>(null);
@@ -31,39 +37,70 @@ export function DigestCard(): React.ReactElement {
   }, [api, botId]);
 
   return (
-    <Card as="section" title="What I did today">
+    <Card
+      as="section"
+      title={intl.formatMessage({ id: "digest.title", defaultMessage: "What I did today" })}
+    >
       <div className="stack">
-        <div style={{ maxWidth: "22rem" }}>
+        <div className="digest__bot">
           <Select
-            label="Bot"
+            label={intl.formatMessage({ id: "digest.botLabel", defaultMessage: "Bot" })}
             options={bots.map((b) => ({ value: b.id, label: b.name }))}
             value={botId}
             onValueChange={setBotId}
           />
         </div>
         {digest ? (
-          <div className="stack" style={{ gap: "var(--space-2)" }} data-testid="digest">
-            <p style={{ margin: 0 }}>
-              <strong>{digest.runs}</strong> runs ({digest.runs_succeeded} finished,{" "}
-              {digest.runs_failed} failed), <strong>{digest.tool_calls}</strong> tool calls, spend
-              EUR {(digest.cost_micro_eur / 1_000_000).toFixed(2)} in the last 24 hours.
+          <div className="stack digest__body" data-testid="digest">
+            <p className="digest__line">
+              <FormattedMessage
+                id="digest.summary"
+                defaultMessage="<strong>{runs, plural, one {# run} other {# runs}}</strong> ({succeeded} finished, {failed} failed), <strong>{toolCalls, plural, one {# tool call} other {# tool calls}}</strong>, spend EUR {cost} in the last 24 hours."
+                values={{
+                  strong,
+                  runs: digest.runs,
+                  succeeded: digest.runs_succeeded,
+                  failed: digest.runs_failed,
+                  toolCalls: digest.tool_calls,
+                  cost: (digest.cost_micro_eur / 1_000_000).toFixed(2),
+                }}
+              />
             </p>
             {digest.conversations.length > 0 ? (
-              <p style={{ margin: 0 }}>Chats: {digest.conversations.slice(0, 8).join("; ")}</p>
+              <p className="digest__line">
+                <FormattedMessage
+                  id="digest.chats"
+                  defaultMessage="Chats: {chats}"
+                  values={{ chats: digest.conversations.slice(0, 8).join("; ") }}
+                />
+              </p>
             ) : null}
             {digest.tasks.length > 0 ? (
-              <ul style={{ margin: 0, paddingInlineStart: "var(--space-4)" }}>
+              <ul className="digest__tasks">
                 {digest.tasks.map((t) => (
                   <li key={t.title}>
-                    Task "{t.title}": {t.status}
-                    {t.waiting_on ? " (waiting on " + t.waiting_on + ")" : ""}
+                    {t.waiting_on ? (
+                      <FormattedMessage
+                        id="digest.taskWaiting"
+                        defaultMessage={'Task "{title}": {status} (waiting on {waitingOn})'}
+                        values={{ title: t.title, status: t.status, waitingOn: t.waiting_on }}
+                      />
+                    ) : (
+                      <FormattedMessage
+                        id="digest.task"
+                        defaultMessage={'Task "{title}": {status}'}
+                        values={{ title: t.title, status: t.status }}
+                      />
+                    )}
                   </li>
                 ))}
               </ul>
             ) : null}
             <p className="ui-field__hint">
-              File changes are listed on each run's steps with an Undo button that restores the file
-              as it was before the write.
+              <FormattedMessage
+                id="digest.undoHint"
+                defaultMessage="File changes are listed on each run's steps with an Undo button that restores the file as it was before the write."
+              />
             </p>
           </div>
         ) : null}
@@ -72,12 +109,29 @@ export function DigestCard(): React.ReactElement {
             variant="secondary"
             disabled={!botId}
             onClick={() => {
-              void api.sendBotDigest(botId).then((res) => {
-                setStatus("Digest sent to: " + res.delivered.join(", "));
-              });
+              void api
+                .sendBotDigest(botId)
+                .then((res) => {
+                  setStatus(
+                    intl.formatMessage(
+                      { id: "digest.sent", defaultMessage: "Digest sent to: {targets}" },
+                      { targets: res.delivered.join(", ") },
+                    ),
+                  );
+                })
+                .catch((e: unknown) => {
+                  setStatus(
+                    e instanceof Error
+                      ? e.message
+                      : intl.formatMessage({
+                          id: "digest.sendFailed",
+                          defaultMessage: "Could not send the digest.",
+                        }),
+                  );
+                });
             }}
           >
-            Send digest to my channels
+            <FormattedMessage id="digest.send" defaultMessage="Send digest to my channels" />
           </Button>
         </div>
         {status ? <p role="status">{status}</p> : null}

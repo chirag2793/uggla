@@ -35,6 +35,15 @@ const SAMPLE_ICU_VALUES: Readonly<
   Record<string, string | number | ((chunks: React.ReactNode[]) => React.ReactNode)>
 > = {
   link: (chunks) => chunks,
+  strong: (chunks) => chunks,
+  waitingOn: "Finance",
+  status: "waiting",
+  title: "Follow up",
+  chats: "Q4 report",
+  toolCalls: 9,
+  failed: 1,
+  succeeded: 2,
+  runs: 3,
   deviceId: "dev-01",
   addr: "127.0.0.1:8081",
   skill: "weekly-report",
