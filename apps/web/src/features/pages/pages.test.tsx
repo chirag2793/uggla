@@ -106,4 +106,93 @@ describe("pages", () => {
       expect(list).toHaveBeenCalledTimes(2);
     });
   });
+
+  it("does not leave the previous page on screen when the next one fails to load", async () => {
+    const api = createApiClient();
+    const first = summary({ id: "11111111-1111-4111-8111-111111111111", title: "First page" });
+    const second = summary({
+      id: "33333333-3333-4333-8333-333333333333",
+      title: "Second page",
+      updated_at: "2026-12-01T09:00:00Z",
+    });
+    vi.spyOn(api, "listPages").mockResolvedValue([first, second]);
+    vi.spyOn(api, "getPage").mockImplementation((id) =>
+      id === first.id
+        ? Promise.resolve({ ...first, content: "First body" })
+        : Promise.reject(new Error("Page is gone")),
+    );
+    mount(api);
+    expect(await screen.findByText("First body")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Second page/ }));
+    expect(await screen.findByText("Page is gone")).toBeTruthy();
+    // The reader no longer shows First page's body under Second page's selection.
+    expect(screen.queryByText("First body")).toBeNull();
+    expect(screen.getByRole("button", { name: /Second page/ }).getAttribute("aria-current")).toBe(
+      "true",
+    );
+  });
+
+  it("clears the error once a page loads", async () => {
+    const api = createApiClient();
+    const first = summary({ id: "11111111-1111-4111-8111-111111111111", title: "First page" });
+    const second = summary({
+      id: "33333333-3333-4333-8333-333333333333",
+      title: "Second page",
+      updated_at: "2026-12-01T09:00:00Z",
+    });
+    vi.spyOn(api, "listPages").mockResolvedValue([first, second]);
+    let secondTries = 0;
+    vi.spyOn(api, "getPage").mockImplementation((id) => {
+      if (id === first.id) {
+        return Promise.resolve({ ...first, content: "First body" });
+      }
+      secondTries += 1;
+      return secondTries === 1
+        ? Promise.reject(new Error("Try again later"))
+        : Promise.resolve({ ...second, content: "Second body" });
+    });
+    mount(api);
+    await screen.findByText("First body");
+    fireEvent.click(screen.getByRole("button", { name: /Second page/ }));
+    await screen.findByText("Try again later");
+
+    fireEvent.click(screen.getByRole("button", { name: /First page/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Second page/ }));
+    expect(await screen.findByText("Second body")).toBeTruthy();
+    expect(screen.queryByText("Try again later")).toBeNull();
+  });
+
+  it("moves the reader to the first match when a search hides the open page", async () => {
+    const api = createApiClient();
+    const newer = summary({
+      id: "33333333-3333-4333-8333-333333333333",
+      title: "Latest energy digest",
+      updated_at: "2026-12-10T09:00:00Z",
+    });
+    const older = summary({
+      id: "11111111-1111-4111-8111-111111111111",
+      title: "Older summary",
+      updated_at: "2026-12-01T09:00:00Z",
+    });
+    vi.spyOn(api, "listPages").mockResolvedValue([older, newer]);
+    vi.spyOn(api, "getPage").mockImplementation((id) =>
+      Promise.resolve({
+        ...(id === newer.id ? newer : older),
+        content: id === newer.id ? "Newest body" : "Older body",
+      }),
+    );
+    mount(api);
+    expect(await screen.findByText("Newest body")).toBeTruthy();
+
+    const search = screen.getByRole("searchbox", { name: /Search pages/ });
+    fireEvent.change(search, { target: { value: "Older" } });
+    expect(await screen.findByText("Older body")).toBeTruthy();
+    expect(screen.queryByText("Newest body")).toBeNull();
+
+    // Nothing matches: the reader empties instead of showing a page the list does not.
+    fireEvent.change(search, { target: { value: "zzz" } });
+    expect(await screen.findByText(/No pages match your search/)).toBeTruthy();
+    expect(screen.queryByText("Older body")).toBeNull();
+  });
 });

@@ -76,11 +76,15 @@ export function PagesView(): React.ReactElement {
       .then((page) => {
         if (!stopped) {
           setOpen(page);
+          setError(null);
           setLoadingPage(false);
         }
       })
       .catch((err: unknown) => {
         if (!stopped) {
+          // The page that was open belongs to another item; leaving it up would show it under
+          // the new item's name in the list.
+          setOpen(null);
           setError(err instanceof Error ? err.message : String(err));
           setLoadingPage(false);
         }
@@ -123,12 +127,27 @@ export function PagesView(): React.ReactElement {
   };
 
   const needle = query.trim().toLowerCase();
-  const shown = (pages ?? []).filter(
-    (p) =>
-      needle === "" ||
-      p.title.toLowerCase().includes(needle) ||
-      p.bot_name.toLowerCase().includes(needle),
+  const shown = React.useMemo(
+    () =>
+      (pages ?? []).filter(
+        (p) =>
+          needle === "" ||
+          p.title.toLowerCase().includes(needle) ||
+          p.bot_name.toLowerCase().includes(needle),
+      ),
+    [pages, needle],
   );
+
+  // A search that hides the page being read moves the reader to the first match, or empties it
+  // when nothing matches, so the reader never shows a page the list does not.
+  React.useEffect(() => {
+    if (pages === null) {
+      return;
+    }
+    setSelectedId((prev) =>
+      prev !== null && shown.some((p) => p.id === prev) ? prev : (shown[0]?.id ?? null),
+    );
+  }, [pages, shown]);
 
   return (
     <section className="work-page pages-page" aria-labelledby="pages-title">
@@ -258,7 +277,7 @@ export function PagesView(): React.ReactElement {
                 <Skeleton height="1rem" />
                 <Skeleton width="78%" height="1rem" />
               </div>
-            ) : open ? (
+            ) : open !== null && open.id === selectedId ? (
               <>
                 <header className="pages__head">
                   <div className="pages__head-bar">
