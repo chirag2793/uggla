@@ -1,6 +1,8 @@
 import * as React from "react";
+import { useRouter } from "@tanstack/react-router";
 import type { SurfaceName } from "../../api/types";
 import { Cpu, Laptop, ShieldCheck, SlidersHorizontal, type LucideIcon } from "lucide-react";
+import { useLiquidIndicator } from "../../components/glassyui/lib/liquid-motion";
 import { FormattedMessage, useIntl } from "react-intl";
 import {
   Banner,
@@ -18,6 +20,7 @@ import {
   saveLocale,
   SUPPORTED_LOCALES,
 } from "../../i18n";
+import { isLookId, LOOK_IDS, setLook, useLook, type LookId } from "../../state/glassLook";
 import { setInterfaceMode, useAdvancedMode } from "../../state/interfaceMode";
 import { useUgglaApp, type UiDensity } from "../../state/sessionStore";
 import { AboutCard } from "./AboutCard";
@@ -72,14 +75,58 @@ const SECTIONS: readonly { readonly id: SettingsSection; readonly icon: LucideIc
   { id: "surfaces", icon: ShieldCheck },
 ];
 
+function readSectionFromUrl(): SettingsSection {
+  if (typeof window === "undefined") {
+    return "general";
+  }
+  const wanted = new URLSearchParams(window.location.search).get("section");
+  return SECTIONS.find((s) => s.id === wanted)?.id ?? "general";
+}
+
+interface SettingsRouterLike {
+  subscribe?: (eventType: "onResolved", fn: () => void) => () => void;
+  navigate?: (opts: {
+    to: string;
+    search?: Record<string, string>;
+    replace?: boolean;
+  }) => Promise<void> | void;
+}
+
 export function SettingsView(): React.ReactElement {
   const intl = useIntl();
-  const [notifyJobs, setNotifyJobs] = React.useState(jobNotificationsEnabled);
-  const [section, setSection] = React.useState<SettingsSection>(() => {
-    // A link such as /settings?section=models opens that part directly.
-    const wanted = new URLSearchParams(window.location.search).get("section");
-    return SECTIONS.find((s) => s.id === wanted)?.id ?? "general";
+  const router = useRouter({ warn: false }) as unknown as SettingsRouterLike | undefined;
+  const settingsNavRef = React.useRef<HTMLElement | null>(null);
+  const settingsIndicatorRef = React.useRef<HTMLSpanElement | null>(null);
+  useLiquidIndicator(settingsNavRef, settingsIndicatorRef, {
+    selected: '.settings__nav-item[aria-current="page"]',
+    item: ".settings__nav-item",
+    deformation: 0.65,
   });
+  const [notifyJobs, setNotifyJobs] = React.useState(jobNotificationsEnabled);
+  const [section, setSection] = React.useState<SettingsSection>(readSectionFromUrl);
+
+  React.useEffect(() => {
+    const syncFromUrl = (): void => {
+      setSection(readSectionFromUrl());
+    };
+    window.addEventListener("popstate", syncFromUrl);
+    const unsub = router?.subscribe?.("onResolved", syncFromUrl);
+    return () => {
+      window.removeEventListener("popstate", syncFromUrl);
+      unsub?.();
+    };
+  }, [router]);
+
+  const selectSection = (next: SettingsSection): void => {
+    setSection(next);
+    if (typeof router?.navigate === "function") {
+      void router.navigate({
+        to: "/settings",
+        search: next === "general" ? {} : { section: next },
+        replace: true,
+      });
+    }
+  };
   const [modelsEpoch, setModelsEpoch] = React.useState(0);
   const {
     session,
@@ -158,6 +205,33 @@ export function SettingsView(): React.ReactElement {
           "glass-dark": intl.formatMessage({
             id: "common.themeGlassDark",
             defaultMessage: "Glass dark theme",
+          }),
+        }[id];
+        return { value: id, label };
+      }),
+    [intl],
+  );
+
+  const currentLook = useLook();
+  const lookOptions: readonly SelectOption[] = React.useMemo(
+    () =>
+      LOOK_IDS.map((id: LookId) => {
+        const label = {
+          arctic: intl.formatMessage({
+            id: "settings.look.arctic",
+            defaultMessage: "Arctic Glass (Glacier cobalt)",
+          }),
+          obsidian: intl.formatMessage({
+            id: "settings.look.obsidian",
+            defaultMessage: "Obsidian Pearl (Graphite & indigo)",
+          }),
+          fjord: intl.formatMessage({
+            id: "settings.look.fjord",
+            defaultMessage: "Nordic Fjord (Pine teal)",
+          }),
+          iris: intl.formatMessage({
+            id: "settings.look.iris",
+            defaultMessage: "Twilight Iris (Royal violet)",
           }),
         }[id];
         return { value: id, label };
@@ -276,6 +350,7 @@ export function SettingsView(): React.ReactElement {
   return (
     <div className="settings">
       <nav
+        ref={settingsNavRef}
         className="settings__nav"
         aria-label={intl.formatMessage({
           id: "settings.sectionsLabel",
@@ -285,6 +360,7 @@ export function SettingsView(): React.ReactElement {
         <h1>
           <FormattedMessage id="nav.settings" />
         </h1>
+        <span ref={settingsIndicatorRef} className="settings__nav-indicator" aria-hidden="true" />
         {SECTIONS.map(({ id, icon: Icon }) => (
           <button
             key={id}
@@ -292,7 +368,7 @@ export function SettingsView(): React.ReactElement {
             className="settings__nav-item"
             aria-current={section === id ? "page" : undefined}
             onClick={() => {
-              setSection(id);
+              selectSection(id);
             }}
           >
             <Icon size={16} aria-hidden="true" />
@@ -300,7 +376,7 @@ export function SettingsView(): React.ReactElement {
           </button>
         ))}
       </nav>
-      <div className="settings__body stack">
+      <div key={section} className="settings__body stack">
         {section === "computers" ? <ComputersSection /> : null}
         {section === "models" ? (
           <>
@@ -377,6 +453,26 @@ export function SettingsView(): React.ReactElement {
                   onValueChange={(nextValue) => {
                     if (isThemeName(nextValue)) {
                       setTheme(nextValue);
+                    }
+                  }}
+                />
+
+                <Select
+                  id="settings-look-select"
+                  label={intl.formatMessage({
+                    id: "settings.lookLabel",
+                    defaultMessage: "Appearance look",
+                  })}
+                  hint={intl.formatMessage({
+                    id: "settings.lookHint",
+                    defaultMessage:
+                      "Sets the unified palette for buttons, focus rings, highlights, and glass backdrop.",
+                  })}
+                  options={lookOptions}
+                  value={currentLook}
+                  onValueChange={(nextValue) => {
+                    if (isLookId(nextValue)) {
+                      setLook(nextValue);
                     }
                   }}
                 />

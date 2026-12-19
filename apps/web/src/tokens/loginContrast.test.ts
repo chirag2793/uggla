@@ -63,8 +63,19 @@ function loginToken(tone: GlassTone, name: string): string {
   }
 }
 
+/** `var(--palette-x)` becomes the hex it names in tokens.css, so the maths still runs on a colour. */
+function paletteHex(value: string): string {
+  const ref = /^var\((--palette-[a-z-]+)\)$/.exec(value);
+  if (!ref?.[1]) return value;
+  const at = tokens.indexOf(`  ${ref[1]}: `);
+  const found =
+    at < 0 ? undefined : /#[0-9a-f]{6}/i.exec(tokens.slice(at, tokens.indexOf(";", at)));
+  if (!found) throw new Error(`${ref[1]} is not defined in tokens.css`);
+  return found[0];
+}
+
 function hex(name: string, tone: GlassTone): string {
-  const value = loginToken(tone, name);
+  const value = paletteHex(loginToken(tone, name));
   expect(value, `${name} in glass ${tone}`).toMatch(/^#[0-9a-f]{6}$/i);
   return value;
 }

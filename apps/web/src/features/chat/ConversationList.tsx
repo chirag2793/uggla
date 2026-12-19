@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ConfirmDialog, Tooltip } from "../../components/ui";
+import { Button, ConfirmDialog, Tooltip } from "../../components/ui";
 import { ChevronDown, ChevronRight, Plus, Settings, SquarePen, Trash2, Users } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { SessionRecord } from "../../api/types";
@@ -48,8 +48,9 @@ export function ConversationList({ onOpen }: { readonly onOpen?: () => void }): 
   return (
     <div className="side-chats">
       <div className="side-actions">
-        <button
+        <Button
           type="button"
+          variant="primary"
           className="side-action"
           onClick={() => {
             startNewChat();
@@ -58,7 +59,7 @@ export function ConversationList({ onOpen }: { readonly onOpen?: () => void }): 
         >
           <SquarePen size={16} aria-hidden="true" />
           <FormattedMessage id="chat.newChat" defaultMessage="New chat" />
-        </button>
+        </Button>
       </div>
 
       <input

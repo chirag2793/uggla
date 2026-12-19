@@ -84,6 +84,7 @@
   border-radius: 999px;
   background-color: color-mix(in srgb, var(--bg-surface) 88%, transparent);
   box-shadow: var(--shadow-sm);
+  -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
 }
 
@@ -92,6 +93,7 @@
 }
 
 .chat-timeline {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5rem), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5rem), transparent);
 }
 
@@ -114,7 +116,10 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .composer {
-    transition: box-shadow 120ms ease;
+    transition:
+      transform var(--dur-2, 180ms) var(--ease-out, ease-out),
+      box-shadow var(--dur-2, 180ms) ease,
+      border-color var(--dur-2, 180ms) ease;
   }
 }
 

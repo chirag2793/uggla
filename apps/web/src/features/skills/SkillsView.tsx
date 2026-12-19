@@ -236,12 +236,15 @@ export function SkillsView({
         <>
           {loaded.proposals.length > 0 ? (
             <section className="work-page__section" aria-label="Learned">
-              <h2>
-                <FormattedMessage
-                  id="skills.proposalsTitle"
-                  defaultMessage="Learned by watching, needs your approval"
-                />
-              </h2>
+              <div className="work-section-head">
+                <h2>
+                  <FormattedMessage
+                    id="skills.proposalsTitle"
+                    defaultMessage="Learned by watching, needs your approval"
+                  />
+                </h2>
+                <Badge variant="warning">{loaded.proposals.length}</Badge>
+              </div>
               <ul className="card-grid">
                 {loaded.proposals.map((p) => (
                   <li key={p.id}>
@@ -315,6 +318,12 @@ export function SkillsView({
             </EmptyState>
           ) : (
             <section className="work-page__section" aria-label="Library">
+              <div className="work-section-head">
+                <h2>
+                  <FormattedMessage id="skills.title" defaultMessage="Skills" />
+                </h2>
+                <Badge variant="neutral">{shown.length}</Badge>
+              </div>
               <div className="work-page__tools">
                 <ul className="chip-row" aria-label="Filter">
                   <li>

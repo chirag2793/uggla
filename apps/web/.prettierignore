@@ -18,3 +18,5 @@ src/components/glassyui
 # Stryker mutation testing output
 .stryker-tmp
 reports
+# Upper-case tags and single quotes are the point of this fixture.
+src/__tests__/fixtures/bundle/uppercase.html

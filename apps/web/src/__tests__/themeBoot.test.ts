@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyGlassLook, GLASS_STRENGTH_VARIABLE } from "../state/glassLook";
+import { applyGlassLook, GLASS_STRENGTH_VARIABLE, LOOK_IDS } from "../state/glassLook";
 import {
   DEFAULT_THEME_CHOICE,
   glassToneOf,
@@ -59,7 +59,13 @@ function store(key: string, value: string | null): void {
 
 function clearRoot(): void {
   const root = document.documentElement;
-  for (const name of ["data-theme", "data-lg-theme", "data-wallpaper", "data-glass-menus"]) {
+  for (const name of [
+    "data-theme",
+    "data-lg-theme",
+    "data-look",
+    "data-wallpaper",
+    "data-glass-menus",
+  ]) {
     root.removeAttribute(name);
   }
   root.style.removeProperty(GLASS_STRENGTH_VARIABLE);
@@ -126,11 +132,22 @@ describe("theme-boot.js", () => {
     expect(document.documentElement.getAttribute("data-theme")).toBe("high-contrast");
   });
 
-  it("puts the same wallpaper, glass strength and menus on <html> as the app", () => {
+  it("puts the same look, wallpaper, glass strength and menus on <html> as the app", () => {
+    const looks = [null, ...LOOK_IDS, "nope"];
     const wallpapers = [null, ...WALLPAPER_IDS, "custom", "nope"];
     const strengths = [null, "0", "0.3", "1", "2", "-1", "abc", ""];
     const menus = [null, "on", "off", "maybe"];
     const app = document.createElement("div");
+    for (const look of looks) {
+      store("uggla.look", look);
+      clearRoot();
+      runBoot();
+      applyGlassLook(app);
+      expect(document.documentElement.getAttribute("data-look"), String(look)).toBe(
+        app.getAttribute("data-look"),
+      );
+    }
+    store("uggla.look", null);
     for (const wallpaper of wallpapers) {
       for (const strength of strengths) {
         for (const menu of menus) {
@@ -164,7 +181,8 @@ describe("theme-boot.js", () => {
     runBoot();
     spy.mockRestore();
     expect(document.documentElement.getAttribute("data-theme")).toBe("glass-light");
-    expect(document.documentElement.getAttribute("data-wallpaper")).toBe("lagoon");
+    expect(document.documentElement.getAttribute("data-look")).toBe("arctic");
+    expect(document.documentElement.getAttribute("data-wallpaper")).toBe("arctic");
   });
 
   it("is loaded from index.html as a blocking script in <head>, before the app", () => {
@@ -176,5 +194,21 @@ describe("theme-boot.js", () => {
     expect(INDEX.indexOf("/theme-boot.js")).toBeLessThan(INDEX.indexOf("/src/main.tsx"));
     // The CSP allows no inline script, so the file must not be inlined.
     expect(head).not.toMatch(/<script>(?!<\/script>)/);
+  });
+
+  it("initializes glassy-ui preference attributes before mount and dark boot-shell fallbacks", () => {
+    window.localStorage.setItem(
+      "glassy-ui-preferences",
+      JSON.stringify({ mode: "tinted", quality: "medium", reduceMotion: true }),
+    );
+    setMedia({ dark: true, more: false });
+    runBoot();
+    const root = document.documentElement;
+    expect(root.getAttribute("data-lg-mode")).toBe("tinted");
+    expect(root.getAttribute("data-lg-quality")).toBe("medium");
+    expect(root.getAttribute("data-lg-reduce-motion")).toBe("1");
+    expect(root.getAttribute("data-lg-reduce-transparency")).toBe("0");
+    expect(INDEX).toContain('html[data-theme="glass-dark"]');
+    expect(INDEX).toContain('html[data-theme="dark"] .boot-shell');
   });
 });

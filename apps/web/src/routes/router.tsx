@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { Badge, Banner, Button, Card, SkipLink, TooltipProvider, Tooltip } from "../components/ui";
+import { useLiquidIndicator } from "../components/glassyui/lib/liquid-motion";
 import { BrandMark } from "../components/BrandMark";
 import { ThemeToggleButton } from "../components/ThemeToggle";
 import { CrashScreen } from "../components/ErrorBoundary";
@@ -266,14 +267,26 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
       return false;
     }
   });
+  const manageRef = React.useRef<HTMLDetailsElement | null>(null);
+  const navLinksRef = React.useRef<HTMLDivElement | null>(null);
+  const navIndicatorRef = React.useRef<HTMLSpanElement | null>(null);
+  useLiquidIndicator(navLinksRef, navIndicatorRef, {
+    selected: '.app-nav__link[aria-current="page"]',
+    item: ".app-nav__link",
+    deformation: 0.65,
+  });
   const toggleNavCollapsed = (): void => {
     setNavCollapsed((prev) => {
+      const next = !prev;
+      if (next) {
+        manageRef.current?.removeAttribute("open");
+      }
       try {
-        globalThis.localStorage.setItem("uggla.nav-collapsed", prev ? "0" : "1");
+        globalThis.localStorage.setItem("uggla.nav-collapsed", next ? "1" : "0");
       } catch {
         // Not remembered; it still works for this visit.
       }
-      return !prev;
+      return next;
     });
   };
   const [notificationsOpen, setNotificationsOpen] = React.useState(false);
@@ -394,9 +407,8 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
   const closeMenu = (): void => {
     setMobileMenuOpen(false);
   };
-  const manageRef = React.useRef<HTMLDetailsElement | null>(null);
-  // Folded, picking a page (or folding the panel) closes the pop-out.
-  React.useEffect(() => {
+  // Folded, picking a page (or folding the panel) closes the pop-out before paint.
+  React.useLayoutEffect(() => {
     if (navCollapsed) {
       manageRef.current?.removeAttribute("open");
     }
@@ -519,7 +531,8 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
                   }}
                 />
                 {/* Scrolls on its own when the window is short, so the footer stays put. */}
-                <div className="app-nav__links">
+                <div ref={navLinksRef} className="app-nav__links">
+                  <span ref={navIndicatorRef} className="app-nav__indicator" aria-hidden="true" />
                   <ul className="app-nav__list">
                     {shown(WORK_ITEMS).map(renderNavItem)}
                     {loginEnabled ? renderNavItem(ACCOUNT_ITEM) : null}
@@ -587,8 +600,9 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
                     </button>
                   </Tooltip>
                   {loginEnabled && !isAuthRoute ? (
-                    <button
+                    <Button
                       type="button"
+                      variant="primary"
                       className="side-action"
                       data-testid="sign-out-button"
                       disabled={isSigningOut}
@@ -597,7 +611,7 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
                       }}
                     >
                       <FormattedMessage id="nav.signOut" />
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
               </nav>

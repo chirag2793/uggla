@@ -2,8 +2,18 @@ import * as React from "react";
 import { useIntl } from "react-intl";
 import { ApiError } from "../../api/client";
 import type { ApprovalView } from "../../api/types";
+import { ShieldCheck } from "lucide-react";
+import { EmptyState } from "../../components/EmptyState";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
-import { Badge, Banner, Button, Card, ConfirmDialog, type BadgeVariant } from "../../components/ui";
+import {
+  Badge,
+  Banner,
+  Button,
+  Card,
+  ConfirmDialog,
+  Skeleton,
+  type BadgeVariant,
+} from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
 import {
   buildSignedApprovalPayload,
@@ -54,7 +64,7 @@ function ChangePreview({ approval }: { approval: ApprovalView }): React.ReactEle
   }
   return (
     <div>
-      <h3 style={{ margin: "0 0 var(--space-1)", fontSize: "var(--text-sm)" }}>
+      <h3 className="sub-heading">
         {intl.formatMessage({
           id: "approvals.changePreview",
           defaultMessage: "What this would change",
@@ -367,9 +377,9 @@ export function ApprovalsView(): React.ReactElement {
 
   return (
     <section aria-labelledby="approvals-heading" className="stack">
-      <div className="cluster" style={{ justifyContent: "space-between" }}>
+      <div className="cluster row-between">
         <div>
-          <h1 id="approvals-heading" style={{ margin: 0 }}>
+          <h1 id="approvals-heading" className="m-0">
             {titleText}
           </h1>
           {listed ? <p className="ui-field__hint">{pendingSummary}</p> : null}
@@ -396,15 +406,9 @@ export function ApprovalsView(): React.ReactElement {
 
       {statusBanner ? (
         <Banner variant={statusBanner.variant} title={statusBanner.title}>
-          <p style={{ margin: 0 }}>{statusBanner.detail}</p>
+          <p className="m-0">{statusBanner.detail}</p>
           {statusBanner.auditRef ? (
-            <p
-              style={{
-                margin: "0.25rem 0 0",
-                fontFamily: "var(--font-mono)",
-                fontSize: "var(--text-xs)",
-              }}
-            >
+            <p className="audit-ref">
               {intl.formatMessage(
                 {
                   id: "error.auditRefLabel",
@@ -435,42 +439,36 @@ export function ApprovalsView(): React.ReactElement {
       ) : null}
 
       {loading && approvals.length === 0 ? (
-        <p role="status">
-          {intl.formatMessage({ id: "common.loading", defaultMessage: "Loading..." })}
-        </p>
+        <div className="stack" role="status">
+          <span className="sr-only">
+            {intl.formatMessage({ id: "common.loading", defaultMessage: "Loading..." })}
+          </span>
+          <Skeleton height="5rem" />
+          <Skeleton height="5rem" />
+        </div>
       ) : null}
 
       {!loading && approvals.length === 0 && !loadError ? (
         <Card title={titleText}>
-          <p>
-            {intl.formatMessage({
+          <EmptyState
+            icon={ShieldCheck}
+            title={intl.formatMessage({
               id: "approvals.emptyInbox",
               defaultMessage: "No pending approval requests.",
             })}
-          </p>
+          />
         </Card>
       ) : null}
 
       {approvals.length > 0 ? (
-        <div
-          className="stack"
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(18rem, 1fr))",
-            gap: "var(--space-4)",
-            alignItems: "start",
-          }}
-        >
+        <div className="approvals-grid">
           <Card
             title={intl.formatMessage({
               id: "approvals.queueTitle",
               defaultMessage: "Approval requests",
             })}
           >
-            <ul
-              className="stack"
-              style={{ listStyle: "none", margin: 0, padding: 0, gap: "var(--space-2)" }}
-            >
+            <ul className="stack clean-list clean-list--sm">
               {approvals.map((item, idx) => {
                 const effectiveState = getEffectiveState(item);
                 const isSelected = selectedApproval?.id === item.id;
@@ -489,19 +487,10 @@ export function ApprovalsView(): React.ReactElement {
                       onKeyDown={(e) => {
                         handleListKeyDown(idx, e);
                       }}
-                      className="ui-card"
-                      style={{
-                        width: "100%",
-                        textAlign: "start",
-                        cursor: "pointer",
-                        borderColor: isSelected ? "var(--accent-primary)" : undefined,
-                        backgroundColor: isSelected ? "var(--accent-subtle)" : undefined,
-                      }}
+                      className="ui-card approval-item"
                     >
-                      <div className="cluster" style={{ justifyContent: "space-between" }}>
-                        <span
-                          style={{ fontWeight: "var(--font-semibold)", fontSize: "var(--text-sm)" }}
-                        >
+                      <div className="cluster row-between">
+                        <span className="approval-item__title">
                           {item.bot_name
                             ? intl.formatMessage(
                                 {
@@ -518,7 +507,7 @@ export function ApprovalsView(): React.ReactElement {
                                 { runId: item.run_id, stepNo: item.step_no },
                               )}
                         </span>
-                        <div className="cluster" style={{ gap: "var(--space-1)" }}>
+                        <div className="cluster approval-item__badges">
                           <Badge variant={getStateBadgeVariant(effectiveState)}>
                             {effectiveState}
                           </Badge>
@@ -541,17 +530,8 @@ export function ApprovalsView(): React.ReactElement {
                           ) : null}
                         </div>
                       </div>
-                      <div
-                        style={{
-                          marginTop: "var(--space-2)",
-                          fontFamily: "var(--font-mono)",
-                          fontSize: "var(--text-xs)",
-                          wordBreak: "break-all",
-                        }}
-                      >
-                        {item.request_hash_hex}
-                      </div>
-                      <div className="ui-field__hint" style={{ marginTop: "var(--space-1)" }}>
+                      <div className="mt-2 mono-break">{item.request_hash_hex}</div>
+                      <div className="ui-field__hint mt-1">
                         {normalizedOrigin ??
                           intl.formatMessage({
                             id: "approvals.noOrigin",
@@ -632,7 +612,7 @@ export function ApprovalsView(): React.ReactElement {
                 ) : null}
 
                 <div>
-                  <h3 style={{ margin: "0 0 var(--space-1)", fontSize: "var(--text-sm)" }}>
+                  <h3 className="sub-heading">
                     {intl.formatMessage({
                       id: "approvals.actionSummaryLabel",
                       defaultMessage: "Action summary",
@@ -649,31 +629,23 @@ export function ApprovalsView(): React.ReactElement {
 
                 <ChangePreview approval={selectedApproval} />
 
-                <dl
-                  style={{
-                    margin: 0,
-                    display: "grid",
-                    gridTemplateColumns: "auto 1fr",
-                    gap: "var(--space-2) var(--space-4)",
-                    fontSize: "var(--text-sm)",
-                  }}
-                >
+                <dl className="kv-grid">
                   {selectedApproval.bot_name ? (
                     <>
-                      <dt style={{ fontWeight: "var(--font-semibold)" }}>
+                      <dt>
                         {intl.formatMessage({ id: "approvals.botLabel", defaultMessage: "Bot" })}
                       </dt>
-                      <dd style={{ margin: 0 }}>{selectedApproval.bot_name}</dd>
+                      <dd>{selectedApproval.bot_name}</dd>
                     </>
                   ) : null}
 
-                  <dt style={{ fontWeight: "var(--font-semibold)" }}>
+                  <dt>
                     {intl.formatMessage({
                       id: "approvals.originLabel",
                       defaultMessage: "Normalized origin",
                     })}
                   </dt>
-                  <dd style={{ margin: 0, wordBreak: "break-all" }}>
+                  <dd className="break-all">
                     {normalizeOrigin(selectedApproval.origin) ??
                       intl.formatMessage({
                         id: "approvals.noOrigin",
@@ -681,30 +653,21 @@ export function ApprovalsView(): React.ReactElement {
                       })}
                   </dd>
 
-                  <dt style={{ fontWeight: "var(--font-semibold)" }}>
+                  <dt>
                     {intl.formatMessage({
                       id: "approvals.requestHashLabel",
                       defaultMessage: "Request hash",
                     })}
                   </dt>
-                  <dd
-                    style={{
-                      margin: 0,
-                      fontFamily: "var(--font-mono)",
-                      fontSize: "var(--text-xs)",
-                      wordBreak: "break-all",
-                    }}
-                  >
-                    {selectedApproval.request_hash_hex}
-                  </dd>
+                  <dd className="mono-break">{selectedApproval.request_hash_hex}</dd>
 
-                  <dt style={{ fontWeight: "var(--font-semibold)" }}>
+                  <dt>
                     {intl.formatMessage({
                       id: "approvals.expiryLabel",
                       defaultMessage: "Expiry",
                     })}
                   </dt>
-                  <dd style={{ margin: 0 }}>
+                  <dd>
                     {intl.formatMessage(
                       {
                         id: "approvals.expiresAt",

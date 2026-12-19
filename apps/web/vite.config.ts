@@ -14,8 +14,33 @@ export default defineConfig({
   },
   build: {
     outDir: "dist",
-    sourcemap: true,
+    sourcemap: "hidden",
     target: "es2022",
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) {
+            return undefined;
+          }
+          if (id.includes("/react/") || id.includes("/react-dom/") || id.includes("/scheduler/")) {
+            return "vendor-react";
+          }
+          if (id.includes("/@radix-ui/")) {
+            return "vendor-radix";
+          }
+          if (id.includes("/@tanstack/")) {
+            return "vendor-tanstack";
+          }
+          if (id.includes("/react-intl/") || id.includes("/@formatjs/")) {
+            return "vendor-intl";
+          }
+          if (id.includes("/lucide-react/")) {
+            return "vendor-icons";
+          }
+          return undefined;
+        },
+      },
+    },
   },
   server: {
     port: 5173,

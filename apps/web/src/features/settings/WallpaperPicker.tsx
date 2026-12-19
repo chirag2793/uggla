@@ -19,8 +19,14 @@ import {
 
 function wallpaperName(intl: IntlShape, id: WallpaperChoice): string {
   switch (id) {
-    case "lagoon":
-      return intl.formatMessage({ id: "settings.wallpaper.lagoon", defaultMessage: "Lagoon" });
+    case "arctic":
+      return intl.formatMessage({ id: "settings.wallpaper.arctic", defaultMessage: "Arctic" });
+    case "obsidian":
+      return intl.formatMessage({ id: "settings.wallpaper.obsidian", defaultMessage: "Obsidian" });
+    case "fjord":
+      return intl.formatMessage({ id: "settings.wallpaper.fjord", defaultMessage: "Fjord" });
+    case "iris":
+      return intl.formatMessage({ id: "settings.wallpaper.iris", defaultMessage: "Iris" });
     case "daybreak":
       return intl.formatMessage({ id: "settings.wallpaper.daybreak", defaultMessage: "Daybreak" });
     case "meadow":

@@ -1,9 +1,16 @@
 import * as React from "react";
-import { ArtifactsView } from "../artifacts/ArtifactsView";
-import { MemoryView } from "../memory/MemoryView";
-import { SkillsView } from "../skills/SkillsView";
 import { useQuery } from "@tanstack/react-query";
 import { FormattedMessage, useIntl } from "react-intl";
+
+const LazyArtifactsView = React.lazy(() =>
+  import("../artifacts/ArtifactsView").then((m) => ({ default: m.ArtifactsView })),
+);
+const LazyMemoryView = React.lazy(() =>
+  import("../memory/MemoryView").then((m) => ({ default: m.MemoryView })),
+);
+const LazySkillsView = React.lazy(() =>
+  import("../skills/SkillsView").then((m) => ({ default: m.SkillsView })),
+);
 import {
   GlassDialog,
   GlassDialogContent,
@@ -11,6 +18,7 @@ import {
 } from "@/components/glassyui/glass-dialog";
 import { lookOf, type BotLook } from "../../avatars/botLook";
 import {
+  AppLink,
   Button,
   ConfirmDialog,
   Input,
@@ -302,10 +310,10 @@ function PagesTab(): React.ReactElement {
     <ul className="bot-panel__list">
       {mine.map((page) => (
         <li key={page.id}>
-          <a className="bot-panel__row" href="/pages">
+          <AppLink className="bot-panel__row" to="/pages">
             <span className="bot-panel__row-title">{page.title}</span>
             <span className="bot-panel__row-meta">{page.slug}</span>
-          </a>
+          </AppLink>
         </li>
       ))}
     </ul>
@@ -395,13 +403,43 @@ export function BotDialogs(): React.ReactElement {
                 {selectedBot ? <FoldersTab botId={selectedBot.id} /> : null}
               </TabsContent>
               <TabsContent value="memory">
-                {selectedBot ? <MemoryView bot={selectedBot} /> : null}
+                {selectedBot ? (
+                  <React.Suspense
+                    fallback={
+                      <p role="status">
+                        <FormattedMessage id="common.loading" defaultMessage="Loading..." />
+                      </p>
+                    }
+                  >
+                    <LazyMemoryView bot={selectedBot} />
+                  </React.Suspense>
+                ) : null}
               </TabsContent>
               <TabsContent value="skills">
-                {selectedBot ? <SkillsView bot={selectedBot} /> : null}
+                {selectedBot ? (
+                  <React.Suspense
+                    fallback={
+                      <p role="status">
+                        <FormattedMessage id="common.loading" defaultMessage="Loading..." />
+                      </p>
+                    }
+                  >
+                    <LazySkillsView bot={selectedBot} />
+                  </React.Suspense>
+                ) : null}
               </TabsContent>
               <TabsContent value="files">
-                {selectedBot ? <ArtifactsView bot={selectedBot} /> : null}
+                {selectedBot ? (
+                  <React.Suspense
+                    fallback={
+                      <p role="status">
+                        <FormattedMessage id="common.loading" defaultMessage="Loading..." />
+                      </p>
+                    }
+                  >
+                    <LazyArtifactsView bot={selectedBot} />
+                  </React.Suspense>
+                ) : null}
               </TabsContent>
             </Tabs>
           ) : formMode ? (

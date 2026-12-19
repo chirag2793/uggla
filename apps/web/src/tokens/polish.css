@@ -21,22 +21,15 @@
   --text-muted: #556172;
   --border-subtle: #e2ddd2;
 
-  --accent-primary: #0b2239;
-  --accent-primary-hover: #061525;
-  --accent-primary-text: #ffffff;
-  --accent-subtle: #e7ecf2;
-  --accent-subtle-text: #0b2239;
+  /* Accent, focus ring and the active nav item are not set here: tokens.css (and its data-look
+     blocks) is their one source of truth. Setting them in this later file used to override it. */
 
-  --focus-ring-color: #0e7c86;
   /* A cool signal colour for live, "awake" surfaces such as the sign-in core. */
   --signal: #0e8f9b;
 
   --nav-bg: #f4f1ea;
   --nav-text: #0f1c2c;
   --nav-text-muted: #556172;
-  --nav-active-bg: #e6e2d8;
-  --nav-active-text: #0b2239;
-  --nav-accent: #0b2239;
 
   --shadow-sm: 0 1px 2px 0 rgb(11 34 57 / 0.06);
   --shadow-md: 0 6px 20px -6px rgb(11 34 57 / 0.14);
@@ -267,8 +260,31 @@ body {
 
   .composer {
     transition:
+      transform var(--dur-2) var(--ease-out),
       box-shadow var(--dur-2) ease,
       border-color var(--dur-2) ease;
+  }
+
+  .composer:focus-within {
+    transform: translateY(-1px);
+  }
+
+  .chat-stop-btn {
+    animation: orc-pop-in 240ms var(--ease-spring) both;
+  }
+
+  [data-computer="open"] > .chat-computer {
+    animation: orc-computer-in 260ms var(--ease-out) both;
+  }
+
+  ::view-transition {
+    pointer-events: none;
+  }
+
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 280ms;
+    animation-timing-function: var(--ease-out);
   }
 
   .chat-time {
@@ -277,6 +293,25 @@ body {
 
   .app-shell {
     transition: grid-template-columns var(--dur-3) var(--ease-out);
+  }
+}
+
+@keyframes orc-glass-card-in {
+  from {
+    translate: 0 14px;
+    scale: 0.988;
+  }
+}
+
+@keyframes orc-section-in {
+  from {
+    translate: 0 8px;
+  }
+}
+
+@keyframes orc-computer-in {
+  from {
+    translate: 1.25rem 0;
   }
 }
 
@@ -390,19 +425,12 @@ body {
   --border-default: #2f4560;
   --border-strong: #9aa6b4;
 
-  --accent-primary: #f4f1ea;
-  --accent-primary-hover: #ffffff;
-  --accent-primary-text: #0b2239;
-  --accent-subtle: #1a2c41;
-  --accent-subtle-text: #f4f1ea;
-
   --status-neutral-bg: #132335;
   --status-info-bg: #11283a;
   --status-info-border: #5cc3cc;
   --signal: #5cc3cc;
   --status-info-text: #d6f0f2;
 
-  --focus-ring-color: #2cc9d1;
   --focus-ring: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--focus-ring-color);
 
   --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.4);
@@ -412,9 +440,6 @@ body {
   --nav-bg: #07111b;
   --nav-text: #f4f1ea;
   --nav-text-muted: #9aa6b4;
-  --nav-active-bg: #172a3e;
-  --nav-active-text: #ffffff;
-  --nav-accent: #f4f1ea;
 }
 
 [data-theme="dark"],
@@ -511,9 +536,12 @@ body {
 /* Ctrl/Cmd+K */
 .palette {
   top: 18%;
-  transform: translateX(-50%);
   width: min(calc(100vw - 2rem), 34rem);
   padding: var(--space-2);
+}
+
+.palette:not(.lg-dialog-content) {
+  transform: translateX(-50%);
 }
 
 .palette__input {
@@ -561,7 +589,7 @@ body {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .palette[data-state="open"] {
+  .palette:not(.lg-dialog-content)[data-state="open"] {
     animation: orc-palette-in 240ms var(--ease-out) both;
   }
 }
@@ -809,8 +837,9 @@ body {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* Pages fade in. Opacity only, so fixed children (toasts, sheets) never shift. */
-  .app-content > * {
+  /* Pages fade in on opaque themes. Opacity is skipped in glass themes so nested backdrop-filter
+     panes never lose their blur while entering. */
+  :root:not([data-theme^="glass"]) .app-content > * {
     animation: orc-fade-in 320ms ease both;
   }
 
@@ -832,6 +861,35 @@ body {
   .app-content:not(.app-content--chat)
     .ui-card:where(:root:not([data-theme^="glass"]) *, :not(.lg-glass-surface)):nth-of-type(n + 4) {
     animation-delay: 210ms;
+  }
+
+  /* Glass pages rise on translate/scale only (no opacity on the blurred surface, so frost stays crisp). */
+  [data-theme^="glass"]:not([data-lg-reduce-motion="1"])
+    .app-content:not(.app-content--chat)
+    .ui-card.lg-glass-surface {
+    animation: orc-glass-card-in 420ms var(--ease-out) both;
+  }
+
+  [data-theme^="glass"]:not([data-lg-reduce-motion="1"])
+    .app-content:not(.app-content--chat)
+    .ui-card.lg-glass-surface:nth-of-type(2) {
+    animation-delay: 70ms;
+  }
+
+  [data-theme^="glass"]:not([data-lg-reduce-motion="1"])
+    .app-content:not(.app-content--chat)
+    .ui-card.lg-glass-surface:nth-of-type(3) {
+    animation-delay: 140ms;
+  }
+
+  [data-theme^="glass"]:not([data-lg-reduce-motion="1"])
+    .app-content:not(.app-content--chat)
+    .ui-card.lg-glass-surface:nth-of-type(n + 4) {
+    animation-delay: 210ms;
+  }
+
+  .settings__body {
+    animation: orc-section-in 240ms var(--ease-out) both;
   }
 
   /* Another bot or conversation: the transcript and the title fade in. */
@@ -932,17 +990,39 @@ body {
     animation: orc-pop-in 600ms var(--ease-spring) both;
   }
 
-  /* Light and dark ease across instead of flipping. */
-  html.theme-fading,
-  html.theme-fading *,
-  html.theme-fading *::before,
-  html.theme-fading *::after {
+  /* Theme colours ease across on the app shell and card surfaces without stomping interactive
+     glass springs or forcing transitions across every descendant node. */
+  html.theme-fading body,
+  html.theme-fading
+    :is(
+      .app-nav,
+      .app-main,
+      .chat-main,
+      .chat-head__title,
+      .chat-head__actions,
+      .composer,
+      .signin,
+      .ui-card,
+      .bot-card,
+      .turn__card,
+      .chat-approval,
+      .computer-card,
+      .lg-glass-surface
+    ) {
     transition:
       background-color 300ms ease,
       color 300ms ease,
       border-color 300ms ease,
-      fill 300ms ease,
-      box-shadow 300ms ease !important;
+      box-shadow 300ms ease;
+  }
+
+  /* Card glass is painted on ::before. A pseudo-element is not allowed inside :is(), which drops
+     it, so it has its own rule; without it the card panes snapped while everything else eased. */
+  html.theme-fading .lg-glass-surface::before {
+    transition:
+      background-color 300ms ease,
+      border-color 300ms ease,
+      box-shadow 300ms ease;
   }
 }
 
@@ -1002,13 +1082,34 @@ body {
   to {
     opacity: 0;
     transform: translateY(-6px);
+    max-height: 0;
+    margin-block: 0;
+    padding-block: 0;
+    overflow: hidden;
   }
 }
 
 @keyframes orc-approval-out {
-  to {
+  0% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+    max-height: 24rem;
+  }
+
+  55% {
     opacity: 0;
     transform: translateX(24px) scale(0.97);
+    max-height: 24rem;
+  }
+
+  100% {
+    opacity: 0;
+    transform: translateX(24px) scale(0.97);
+    max-height: 0;
+    margin-block: 0;
+    padding-block: 0;
+    border-block-width: 0;
+    overflow: hidden;
   }
 }
 

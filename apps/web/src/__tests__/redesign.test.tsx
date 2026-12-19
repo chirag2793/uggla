@@ -109,6 +109,16 @@ describe("Uggla palette tokens (FR-011)", () => {
         Array.from(blocks.matchAll(new RegExp(`${name}:\\s*([^;]+);`, "g")))
           .at(-1)?.[1]
           ?.trim() ?? "";
+      // A value, or the palette colour it points at: `--glass-highlight: var(--palette-blue-deep)`.
+      const colourOf = (name: string): string | undefined => {
+        const value = raw(name);
+        const ref = /^var\((--palette-[\w-]+)\)$/.exec(value)?.[1];
+        const resolved =
+          ref === undefined
+            ? value
+            : (new RegExp(`${ref}:\\s*(#[0-9a-fA-F]{6})\\s*;`).exec(css)?.[1] ?? "");
+        return /^#[0-9a-fA-F]{6}$/.test(resolved) ? resolved : undefined;
+      };
       const tint = `#${raw("--glass-tint")
         .split(/\s+/)
         .map((v) => Number(v).toString(16).padStart(2, "0"))
@@ -124,7 +134,7 @@ describe("Uggla palette tokens (FR-011)", () => {
       const navActive = /rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/.exec(raw("--nav-active-bg"));
       expect(navActive).not.toBeNull();
       const navActiveColour = `#${[1, 2, 3].map((i) => Number(navActive?.[i]).toString(16).padStart(2, "0")).join("")}`;
-      const highlight = raw("--glass-highlight");
+      const highlight = colourOf("--glass-highlight") ?? raw("--glass-highlight");
 
       // Every built-in wallpaper at the theme's panes, and a picture of the person's own, which may
       // hold any colour at all, at the panes the stylesheet gives it.
@@ -166,7 +176,8 @@ describe("Uggla palette tokens (FR-011)", () => {
           ["--nav-text", "the current item", through(highlight, 0.22, nav)],
         ];
         return checks.flatMap(([fg, name, backdrop]) => {
-          const colour = base.get(fg);
+          // What the glass theme itself sets wins over its tone's value.
+          const colour = colourOf(fg) ?? base.get(fg);
           if (!colour) {
             return [`${fg}: missing`];
           }

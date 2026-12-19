@@ -1,6 +1,6 @@
 import * as React from "react";
 import { FormattedMessage } from "react-intl";
-import { Banner } from "../../components/ui";
+import { AppLink, Banner } from "../../components/ui";
 import { useUgglaApp } from "../../state/sessionStore";
 
 /** Shown in the chat until a model provider and key have been chosen, which a fresh install has
@@ -39,7 +39,7 @@ export function ModelKeyNudge(): React.ReactElement | null {
         id="chat.addModelKey"
         defaultMessage="Your bots need a model before they can answer. <link>Add your API key</link>"
         values={{
-          link: (chunks) => <a href="/settings?section=models">{chunks}</a>,
+          link: (chunks) => <AppLink to="/settings?section=models">{chunks}</AppLink>,
         }}
       />
     </Banner>

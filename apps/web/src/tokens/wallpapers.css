@@ -1,45 +1,149 @@
 /* Generated from src/tokens/wallpapers.ts by `pnpm wallpapers:css`. Do not edit by hand. */
 
-:root[data-theme="glass-light"][data-wallpaper="lagoon"],
+:root[data-theme="glass-light"][data-wallpaper="arctic"],
 :root[data-theme="glass-light"]:not([data-wallpaper]) {
   --glass-scene:
-    radial-gradient(30rem 22rem at 38% 52%, rgb(255 255 255 / 0.5), transparent 70%),
-    radial-gradient(56rem 40rem at 8% 4%, rgb(63 210 201 / 0.55), transparent 64%),
-    radial-gradient(46rem 36rem at 94% 12%, rgb(255 191 87 / 0.5), transparent 60%),
-    radial-gradient(62rem 44rem at 62% 110%, rgb(110 174 252 / 0.45), transparent 62%),
-    linear-gradient(160deg, #e6fbf6 0%, #f2f8ff 55%, #fff4e0 100%);
-  --glass-scene-solid: #eef7f6;
+    radial-gradient(34rem 24rem at 38% 50%, rgb(255 255 255 / 0.55), transparent 70%),
+    radial-gradient(56rem 40rem at 10% 6%, rgb(125 211 252 / 0.44), transparent 64%),
+    radial-gradient(46rem 36rem at 92% 14%, rgb(147 197 253 / 0.38), transparent 62%),
+    radial-gradient(62rem 44rem at 64% 108%, rgb(199 210 254 / 0.36), transparent 62%),
+    linear-gradient(160deg, #eef4fa 0%, #f5f9fd 55%, #e7eff9 100%);
+  --glass-scene-solid: #eef4fa;
 }
 
-:root:not([data-theme="glass-dark"]) .wallpaper-swatch[data-swatch="lagoon"] {
+:root:not([data-theme="glass-dark"]) .wallpaper-swatch[data-swatch="arctic"] {
   background:
-    radial-gradient(33.33cqi 24.44cqi at 38% 52%, rgb(255 255 255 / 0.5), transparent 70%),
-    radial-gradient(62.22cqi 44.44cqi at 8% 4%, rgb(63 210 201 / 0.55), transparent 64%),
-    radial-gradient(51.11cqi 40cqi at 94% 12%, rgb(255 191 87 / 0.5), transparent 60%),
-    radial-gradient(68.89cqi 48.89cqi at 62% 110%, rgb(110 174 252 / 0.45), transparent 62%),
-    linear-gradient(160deg, #e6fbf6 0%, #f2f8ff 55%, #fff4e0 100%);
+    radial-gradient(37.78cqi 26.67cqi at 38% 50%, rgb(255 255 255 / 0.55), transparent 70%),
+    radial-gradient(62.22cqi 44.44cqi at 10% 6%, rgb(125 211 252 / 0.44), transparent 64%),
+    radial-gradient(51.11cqi 40cqi at 92% 14%, rgb(147 197 253 / 0.38), transparent 62%),
+    radial-gradient(68.89cqi 48.89cqi at 64% 108%, rgb(199 210 254 / 0.36), transparent 62%),
+    linear-gradient(160deg, #eef4fa 0%, #f5f9fd 55%, #e7eff9 100%);
 }
 
-:root[data-theme="glass-dark"][data-wallpaper="lagoon"],
+:root[data-theme="glass-dark"][data-wallpaper="arctic"],
 :root[data-theme="glass-dark"]:not([data-wallpaper]) {
   --glass-scene:
-    linear-gradient(rgb(8 24 42 / 0.66), rgb(8 24 42 / 0.66)),
-    radial-gradient(30rem 22rem at 38% 52%, rgb(255 255 255 / 0.5), transparent 70%),
-    radial-gradient(56rem 40rem at 8% 4%, rgb(63 210 201 / 0.55), transparent 64%),
-    radial-gradient(46rem 36rem at 94% 12%, rgb(255 191 87 / 0.5), transparent 60%),
-    radial-gradient(62rem 44rem at 62% 110%, rgb(110 174 252 / 0.45), transparent 62%),
-    linear-gradient(160deg, #e6fbf6 0%, #f2f8ff 55%, #fff4e0 100%);
-  --glass-scene-solid: #56646f;
+    radial-gradient(58rem 42rem at 8% 4%, rgb(29 78 216 / 0.34), transparent 64%),
+    radial-gradient(46rem 36rem at 92% 14%, rgb(2 132 199 / 0.28), transparent 60%),
+    radial-gradient(64rem 46rem at 56% 112%, rgb(59 130 246 / 0.2), transparent 62%),
+    linear-gradient(160deg, #08101d 0%, #0b1628 52%, #071222 100%);
+  --glass-scene-solid: #09111e;
 }
 
-:root[data-theme="glass-dark"] .wallpaper-swatch[data-swatch="lagoon"] {
+:root[data-theme="glass-dark"] .wallpaper-swatch[data-swatch="arctic"] {
   background:
-    linear-gradient(rgb(8 24 42 / 0.66), rgb(8 24 42 / 0.66)),
+    radial-gradient(64.44cqi 46.67cqi at 8% 4%, rgb(29 78 216 / 0.34), transparent 64%),
+    radial-gradient(51.11cqi 40cqi at 92% 14%, rgb(2 132 199 / 0.28), transparent 60%),
+    radial-gradient(71.11cqi 51.11cqi at 56% 112%, rgb(59 130 246 / 0.2), transparent 62%),
+    linear-gradient(160deg, #08101d 0%, #0b1628 52%, #071222 100%);
+}
+
+:root[data-theme="glass-light"][data-wallpaper="obsidian"] {
+  --glass-scene:
+    radial-gradient(32rem 24rem at 35% 48%, rgb(255 255 255 / 0.55), transparent 70%),
+    radial-gradient(52rem 38rem at 10% 8%, rgb(203 213 225 / 0.44), transparent 64%),
+    radial-gradient(44rem 34rem at 90% 16%, rgb(165 180 252 / 0.26), transparent 62%),
+    radial-gradient(60rem 42rem at 58% 108%, rgb(148 163 184 / 0.28), transparent 62%),
+    linear-gradient(165deg, #f4f5f8 0%, #f8f9fb 55%, #eceff4 100%);
+  --glass-scene-solid: #f2f4f7;
+}
+
+:root:not([data-theme="glass-dark"]) .wallpaper-swatch[data-swatch="obsidian"] {
+  background:
+    radial-gradient(35.56cqi 26.67cqi at 35% 48%, rgb(255 255 255 / 0.55), transparent 70%),
+    radial-gradient(57.78cqi 42.22cqi at 10% 8%, rgb(203 213 225 / 0.44), transparent 64%),
+    radial-gradient(48.89cqi 37.78cqi at 90% 16%, rgb(165 180 252 / 0.26), transparent 62%),
+    radial-gradient(66.67cqi 46.67cqi at 58% 108%, rgb(148 163 184 / 0.28), transparent 62%),
+    linear-gradient(165deg, #f4f5f8 0%, #f8f9fb 55%, #eceff4 100%);
+}
+
+:root[data-theme="glass-dark"][data-wallpaper="obsidian"] {
+  --glass-scene:
+    radial-gradient(58rem 42rem at 8% 6%, rgb(51 65 85 / 0.36), transparent 64%),
+    radial-gradient(44rem 34rem at 92% 14%, rgb(79 70 229 / 0.22), transparent 60%),
+    radial-gradient(64rem 46rem at 54% 112%, rgb(30 41 59 / 0.3), transparent 62%),
+    linear-gradient(165deg, #090c12 0%, #0f131b 52%, #080b10 100%);
+  --glass-scene-solid: #0b0e14;
+}
+
+:root[data-theme="glass-dark"] .wallpaper-swatch[data-swatch="obsidian"] {
+  background:
+    radial-gradient(64.44cqi 46.67cqi at 8% 6%, rgb(51 65 85 / 0.36), transparent 64%),
+    radial-gradient(48.89cqi 37.78cqi at 92% 14%, rgb(79 70 229 / 0.22), transparent 60%),
+    radial-gradient(71.11cqi 51.11cqi at 54% 112%, rgb(30 41 59 / 0.3), transparent 62%),
+    linear-gradient(165deg, #090c12 0%, #0f131b 52%, #080b10 100%);
+}
+
+:root[data-theme="glass-light"][data-wallpaper="fjord"] {
+  --glass-scene:
+    radial-gradient(30rem 22rem at 38% 52%, rgb(255 255 255 / 0.5), transparent 70%),
+    radial-gradient(56rem 40rem at 8% 4%, rgb(45 212 191 / 0.42), transparent 64%),
+    radial-gradient(46rem 36rem at 92% 14%, rgb(56 189 248 / 0.34), transparent 60%),
+    radial-gradient(62rem 44rem at 62% 110%, rgb(14 154 167 / 0.24), transparent 62%),
+    linear-gradient(160deg, #eaf5f4 0%, #f2f9f9 54%, #e6f2f6 100%);
+  --glass-scene-solid: #edf6f5;
+}
+
+:root:not([data-theme="glass-dark"]) .wallpaper-swatch[data-swatch="fjord"] {
+  background:
     radial-gradient(33.33cqi 24.44cqi at 38% 52%, rgb(255 255 255 / 0.5), transparent 70%),
-    radial-gradient(62.22cqi 44.44cqi at 8% 4%, rgb(63 210 201 / 0.55), transparent 64%),
-    radial-gradient(51.11cqi 40cqi at 94% 12%, rgb(255 191 87 / 0.5), transparent 60%),
-    radial-gradient(68.89cqi 48.89cqi at 62% 110%, rgb(110 174 252 / 0.45), transparent 62%),
-    linear-gradient(160deg, #e6fbf6 0%, #f2f8ff 55%, #fff4e0 100%);
+    radial-gradient(62.22cqi 44.44cqi at 8% 4%, rgb(45 212 191 / 0.42), transparent 64%),
+    radial-gradient(51.11cqi 40cqi at 92% 14%, rgb(56 189 248 / 0.34), transparent 60%),
+    radial-gradient(68.89cqi 48.89cqi at 62% 110%, rgb(14 154 167 / 0.24), transparent 62%),
+    linear-gradient(160deg, #eaf5f4 0%, #f2f9f9 54%, #e6f2f6 100%);
+}
+
+:root[data-theme="glass-dark"][data-wallpaper="fjord"] {
+  --glass-scene:
+    radial-gradient(58rem 42rem at 8% 4%, rgb(13 148 136 / 0.36), transparent 64%),
+    radial-gradient(46rem 36rem at 92% 12%, rgb(2 132 199 / 0.26), transparent 60%),
+    radial-gradient(64rem 46rem at 54% 114%, rgb(20 184 166 / 0.2), transparent 62%),
+    linear-gradient(160deg, #061519 0%, #091e24 52%, #06171e 100%);
+  --glass-scene-solid: #07171c;
+}
+
+:root[data-theme="glass-dark"] .wallpaper-swatch[data-swatch="fjord"] {
+  background:
+    radial-gradient(64.44cqi 46.67cqi at 8% 4%, rgb(13 148 136 / 0.36), transparent 64%),
+    radial-gradient(51.11cqi 40cqi at 92% 12%, rgb(2 132 199 / 0.26), transparent 60%),
+    radial-gradient(71.11cqi 51.11cqi at 54% 114%, rgb(20 184 166 / 0.2), transparent 62%),
+    linear-gradient(160deg, #061519 0%, #091e24 52%, #06171e 100%);
+}
+
+:root[data-theme="glass-light"][data-wallpaper="iris"] {
+  --glass-scene:
+    radial-gradient(32rem 22rem at 38% 50%, rgb(255 255 255 / 0.52), transparent 70%),
+    radial-gradient(54rem 40rem at 10% 6%, rgb(167 139 250 / 0.42), transparent 64%),
+    radial-gradient(44rem 34rem at 92% 16%, rgb(129 140 248 / 0.34), transparent 60%),
+    radial-gradient(60rem 44rem at 58% 110%, rgb(147 197 253 / 0.32), transparent 62%),
+    linear-gradient(158deg, #f3f1fc 0%, #f8f7fe 55%, #edf1ff 100%);
+  --glass-scene-solid: #f4f2fc;
+}
+
+:root:not([data-theme="glass-dark"]) .wallpaper-swatch[data-swatch="iris"] {
+  background:
+    radial-gradient(35.56cqi 24.44cqi at 38% 50%, rgb(255 255 255 / 0.52), transparent 70%),
+    radial-gradient(60cqi 44.44cqi at 10% 6%, rgb(167 139 250 / 0.42), transparent 64%),
+    radial-gradient(48.89cqi 37.78cqi at 92% 16%, rgb(129 140 248 / 0.34), transparent 60%),
+    radial-gradient(66.67cqi 48.89cqi at 58% 110%, rgb(147 197 253 / 0.32), transparent 62%),
+    linear-gradient(158deg, #f3f1fc 0%, #f8f7fe 55%, #edf1ff 100%);
+}
+
+:root[data-theme="glass-dark"][data-wallpaper="iris"] {
+  --glass-scene:
+    radial-gradient(58rem 42rem at 8% 4%, rgb(109 40 217 / 0.34), transparent 64%),
+    radial-gradient(46rem 36rem at 92% 14%, rgb(79 70 229 / 0.28), transparent 60%),
+    radial-gradient(64rem 46rem at 54% 114%, rgb(139 92 246 / 0.2), transparent 62%),
+    linear-gradient(158deg, #0c0d1c 0%, #121329 52%, #0b0e20 100%);
+  --glass-scene-solid: #0d0e1e;
+}
+
+:root[data-theme="glass-dark"] .wallpaper-swatch[data-swatch="iris"] {
+  background:
+    radial-gradient(64.44cqi 46.67cqi at 8% 4%, rgb(109 40 217 / 0.34), transparent 64%),
+    radial-gradient(51.11cqi 40cqi at 92% 14%, rgb(79 70 229 / 0.28), transparent 60%),
+    radial-gradient(71.11cqi 51.11cqi at 54% 114%, rgb(139 92 246 / 0.2), transparent 62%),
+    linear-gradient(158deg, #0c0d1c 0%, #121329 52%, #0b0e20 100%);
 }
 
 :root[data-theme="glass-light"][data-wallpaper="daybreak"] {

@@ -1135,4 +1135,72 @@ describe("BotsAndChatView", () => {
     expect(firstAt).toBeLessThan(runAt);
     expect(runAt).toBeLessThan(secondAt);
   });
+
+  it("does not hide an earlier identical assistant reply when a later run outputs the same text", async () => {
+    const harness = createTestHarness({
+      messages: [
+        {
+          id: "m1",
+          seq: 1,
+          role: "user",
+          content: "Check step 1",
+          tainted: false,
+          created_at: "2026-12-07T09:00:00Z",
+        },
+        {
+          id: "m2",
+          seq: 2,
+          role: "assistant",
+          content: "Done.",
+          tainted: false,
+          created_at: "2026-12-07T09:00:05Z",
+        },
+        {
+          id: "m3",
+          seq: 3,
+          role: "user",
+          content: "Check step 2",
+          tainted: false,
+          created_at: "2026-12-07T10:00:00Z",
+        },
+        {
+          id: "m4",
+          seq: 4,
+          role: "assistant",
+          content: "Done.",
+          tainted: false,
+          created_at: "2026-12-07T10:00:05Z",
+        },
+      ],
+    });
+    vi.spyOn(harness.api, "listSessionRuns").mockResolvedValue([
+      {
+        run_id: "run-2",
+        state: "completed",
+        tainted: false,
+        created_at: "2026-12-07T10:00:01Z",
+        finished_at: "2026-12-07T10:00:05Z",
+        steps: [
+          {
+            kind: "tool",
+            call_id: "c1",
+            tool: "shell_exec",
+            status: "completed",
+            args_redacted: "{}",
+          },
+        ],
+        reply: "Done.",
+        outputs: [],
+        links: [],
+      },
+    ]);
+
+    renderChatView(harness, {
+      initialBotId: BOT_1.id,
+      initialSessionId: SESSION_1.id,
+    });
+
+    const matches = await screen.findAllByText("Done.");
+    expect(matches).toHaveLength(2);
+  });
 });

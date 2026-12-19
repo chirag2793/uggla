@@ -9,6 +9,7 @@ import {
   Button,
   ConfirmDialog,
   Input,
+  Skeleton,
   Textarea,
   Tooltip,
 } from "../../components/ui";
@@ -305,6 +306,18 @@ export function MemoryView({
           </Button>
         </div>
       ) : null}
+      {bot !== null && items === null && error === null ? (
+        <div className="work-page__section" role="status">
+          <span className="sr-only">
+            <FormattedMessage id="common.loading" defaultMessage="Loading..." />
+          </span>
+          <div className="card-grid">
+            <Skeleton height="5.5rem" />
+            <Skeleton height="5.5rem" />
+            <Skeleton height="5.5rem" />
+          </div>
+        </div>
+      ) : null}
       {items !== null && items.length === 0 && bot !== null ? (
         <EmptyState
           bot={bot}
@@ -356,17 +369,23 @@ export function MemoryView({
       ) : null}
       {pending.length > 0 ? (
         <section className="work-page__section" aria-label="Pending">
-          <h2>
-            <FormattedMessage id="memory.pendingTitle" defaultMessage="Needs your approval" />
-          </h2>
+          <div className="work-section-head">
+            <h2>
+              <FormattedMessage id="memory.pendingTitle" defaultMessage="Needs your approval" />
+            </h2>
+            <Badge variant="warning">{pending.length}</Badge>
+          </div>
           <ul className="card-grid">{pending.map(card)}</ul>
         </section>
       ) : null}
       {active.length > 0 ? (
         <section className="work-page__section" aria-label="Remembered">
-          <h2>
-            <FormattedMessage id="memory.activeTitle" defaultMessage="Remembered" />
-          </h2>
+          <div className="work-section-head">
+            <h2>
+              <FormattedMessage id="memory.activeTitle" defaultMessage="Remembered" />
+            </h2>
+            <Badge variant="neutral">{active.length}</Badge>
+          </div>
           <ul className="card-grid">{active.map(card)}</ul>
         </section>
       ) : null}
