@@ -435,8 +435,17 @@ export function useLiquidIndicator(
       }
     };
 
-    const indicatorHidden = () =>
-      typeof getComputedStyle === 'function' && getComputedStyle(indicator).display === 'none';
+    // Reading a computed style forces the browser to resolve styles, and this is asked on every
+    // sync and every mutation. The answer only changes with the theme (a different set of
+    // stylesheet rules) or the preference switches on the root, which the theme observer below
+    // watches, so it is kept until one of those changes.
+    let hiddenAnswer: boolean | null = null;
+    const indicatorHidden = () => {
+      hiddenAnswer ??=
+        typeof getComputedStyle === 'function' && getComputedStyle(indicator).display === 'none';
+
+      return hiddenAnswer;
+    };
 
     const sync = (snap: boolean) => {
       if (indicatorHidden()) return;
@@ -621,6 +630,7 @@ export function useLiquidIndicator(
     });
 
     const themeObserver = new MutationObserver(() => {
+      hiddenAnswer = null;
       if (indicatorHidden()) {
         loop.stop();
         resizes.disconnect();
@@ -638,7 +648,13 @@ export function useLiquidIndicator(
     if (typeof document !== 'undefined') {
       themeObserver.observe(document.documentElement, {
         attributes: true,
-        attributeFilter: ['data-theme'],
+        attributeFilter: [
+          'data-theme',
+          'data-lg-mode',
+          'data-lg-quality',
+          'data-lg-reduce-motion',
+          'data-lg-reduce-transparency',
+        ],
       });
     }
     mutations.observe(root, {
