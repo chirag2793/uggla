@@ -94,13 +94,11 @@ To start over, stop the server and delete the folder.
 # What CI runs on Windows
 cargo test -p uggla-core -p uggla-llm -p uggla-vault -p uggla-store-sqlite
 
-# Most of the rest
-cargo test -j 3 --workspace --exclude sandboxd-host --exclude uggla-tests --no-fail-fast
-cargo test -j 3 -p uggla-tests --test contract --test props --test chaos_worker
+# Everything (add -j 3 if the compiler runs out of memory)
+cargo test -j 3 --workspace --no-fail-fast
 ```
 
-Not buildable on Windows yet (all are bot-computer code that uses Unix sockets, `host_channel`
-or the guest runtime):
-
-- `bins/sandboxd-host`
-- `uggla-tests`: the `security`, `integration` and `supplychain` targets
+The bot-computer tests that need Unix sockets, the guest runtime or the Linux container driver are
+compiled only on Unix (`#[cfg(unix)]`), so they do not run on Windows. `bins/sandboxd-host` builds
+on Windows but only prints that it is not available there yet. Both go away with the Docker Desktop
+phase.
