@@ -41,7 +41,19 @@
       "icons/icon.ico"
     ],
     "windows": {
-      "signCommand": "scripts/codesign-windows.sh %1"
+      "signCommand": "scripts/codesign-windows.sh %1",
+      "nsis": {
+        "installMode": "currentUser"
+      },
+      "wix": {
+        "version": "0.1.0.2"
+      }
+    },
+    "externalBin": [
+      "binaries/server-local"
+    ],
+    "resources": {
+      "../../web/dist/": "web/"
     }
   }
 }

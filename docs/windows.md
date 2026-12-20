@@ -194,3 +194,41 @@ What it does:
 The default build (without `--features tauri-native`) does not include any of this, so Linux builds
 are unchanged.
 
+## 8. Installers (NSIS and MSI)
+
+```powershell
+pwsh -File scripts\windows\build-installer.ps1
+```
+
+It builds the web app, the release server, and then both installers with the Tauri CLI. The first
+run downloads the NSIS and WiX tools Tauri uses (into `%LOCALAPPDATA%\tauri`). Output is in
+`target\release\bundle\nsis` and `target\release\bundle\msi`.
+
+**These local builds are not signed.** The script turns off the signing hook
+(`scripts/codesign-windows.sh`) because it needs release credentials. Do not hand an unsigned
+build to other people: Windows SmartScreen will warn, and nothing proves who made it.
+
+| | NSIS `Uggla_<version>_x64-setup.exe` | MSI `Uggla_<version>_x64_en-US.msi` |
+| --- | --- | --- |
+| Size (0.1.0-beta.2) | 19 MiB | 28 MiB |
+| Installs for | the current user, no admin rights | all users (`ALLUSERS=1`), admin rights |
+| Default folder | `%LOCALAPPDATA%\Uggla` | `Program Files\Uggla` |
+| Silent | `Uggla_..._x64-setup.exe /S` | `msiexec /i Uggla_....msi /qn` |
+| Uninstall | `%LOCALAPPDATA%\Uggla\uninstall.exe /S` | `msiexec /x` or Settings, Apps |
+
+Both carry `uggla-desktop.exe`, `server-local.exe` and the `web` folder. The MSI version is
+`0.1.0.2` because MSI cannot hold `-beta.2`.
+
+The NSIS installer's default folder is the same folder the server keeps its data in. Uninstalling
+removes the program files, shortcuts and the Apps entry and keeps `uggla.db` and the logs. If you
+would rather keep them apart, pick another folder in the installer.
+
+WebView2: the installers use Tauri's default, which downloads Microsoft's bootstrapper at install
+time when WebView2 is missing.
+
+### Updates
+
+The signed, anti-rollback update checks (`src-tauri/src/updater.rs`) are a library only. The
+desktop app does not check for updates yet: that needs the release verifying key, an update feed
+and the step that runs the new installer, all of which belong to the release process.
+
