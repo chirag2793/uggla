@@ -2245,6 +2245,170 @@
         }
       }
     },
+    "/v1/settings/harnesses": {
+      "get": {
+        "operationId": "listHarnesses",
+        "summary": "List the agent harnesses on this server (ACP handshake only: no session, no sign-in)",
+        "responses": {
+          "200": {
+            "description": "Harnesses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessesView"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/harnesses/select": {
+      "post": {
+        "operationId": "selectHarness",
+        "summary": "Make a ready harness the active one",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectHarnessReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Harnesses after the switch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessesView"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/harnesses/active": {
+      "get": {
+        "operationId": "getActiveHarness",
+        "summary": "Which harness answers chat, if any; starts nothing",
+        "responses": {
+          "200": {
+            "description": "The active harness, or none",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveHarness"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "clearActiveHarness",
+        "summary": "Stop using a harness; chat goes back to Uggla's own model",
+        "responses": {
+          "200": {
+            "description": "No harness is active now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveHarness"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/harnesses/{id}/login": {
+      "post": {
+        "operationId": "loginHarness",
+        "summary": "Start the harness's own ACP sign-in; Uggla never sees a token",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sign-in outcome",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessLoginResp"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/harnesses/{id}/prewarm": {
+      "post": {
+        "operationId": "prewarmHarness",
+        "summary": "Start or reuse a harness session for a conversation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrewarmHarnessReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessPrewarmResp"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
     "/v1/runs/{id}/pause": {
       "parameters": [
         {
@@ -5100,6 +5264,161 @@
         "properties": {
           "preview": {
             "type": ["string", "null"]
+          }
+        }
+      },
+      "HarnessStatus": {
+        "type": "string",
+        "enum": ["not_installed", "unauthenticated", "ready", "in_use", "error"]
+      },
+      "HarnessModel": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "HarnessInfo": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "status",
+          "models",
+          "install_command",
+          "api_key_env",
+          "api_key_configured",
+          "can_sign_in"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HarnessStatus"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HarnessModel"
+            }
+          },
+          "error": {
+            "type": "string"
+          },
+          "auth_hint": {
+            "type": "string"
+          },
+          "install_command": {
+            "type": "string"
+          },
+          "api_key_env": {
+            "type": "string"
+          },
+          "api_key_configured": {
+            "type": "boolean"
+          },
+          "can_sign_in": {
+            "type": "boolean",
+            "description": "False when Uggla never starts this harness's sign-in (Claude Code runs with an API key only)."
+          },
+          "account": {
+            "type": "string",
+            "description": "The plan the harness reported at the last sign-in."
+          }
+        }
+      },
+      "ActiveHarness": {
+        "type": "object",
+        "properties": {
+          "active_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "HarnessesView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["shared_server_mode", "harnesses"],
+        "properties": {
+          "shared_server_mode": {
+            "type": "boolean"
+          },
+          "active_id": {
+            "type": "string"
+          },
+          "harnesses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HarnessInfo"
+            }
+          }
+        }
+      },
+      "SelectHarnessReq": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "PrewarmHarnessReq": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "conversation_id": {
+            "type": "string"
+          }
+        }
+      },
+      "HarnessLoginResp": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ok", "id"],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "HarnessPrewarmResp": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ok", "id", "session_id"],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
           }
         }
       }

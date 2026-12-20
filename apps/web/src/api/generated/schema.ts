@@ -1244,6 +1244,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/settings/harnesses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the agent harnesses on this server (ACP handshake only: no session, no sign-in) */
+        get: operations["listHarnesses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/harnesses/select": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a ready harness the active one */
+        post: operations["selectHarness"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/harnesses/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which harness answers chat, if any; starts nothing */
+        get: operations["getActiveHarness"];
+        put?: never;
+        post?: never;
+        /** Stop using a harness; chat goes back to Uggla's own model */
+        delete: operations["clearActiveHarness"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/harnesses/{id}/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start the harness's own ACP sign-in; Uggla never sees a token */
+        post: operations["loginHarness"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/harnesses/{id}/prewarm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start or reuse a harness session for a conversation */
+        post: operations["prewarmHarness"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/runs/{id}/pause": {
         parameters: {
             query?: never;
@@ -2349,6 +2435,53 @@ export interface components {
         };
         ApprovalPreview: {
             preview: string | null;
+        };
+        /** @enum {string} */
+        HarnessStatus: "not_installed" | "unauthenticated" | "ready" | "in_use" | "error";
+        HarnessModel: {
+            id: string;
+            name?: string;
+        };
+        HarnessInfo: {
+            id: string;
+            name: string;
+            status: components["schemas"]["HarnessStatus"];
+            models: components["schemas"]["HarnessModel"][];
+            error?: string;
+            auth_hint?: string;
+            install_command: string;
+            api_key_env: string;
+            api_key_configured: boolean;
+            /** @description False when Uggla never starts this harness's sign-in (Claude Code runs with an API key only). */
+            can_sign_in: boolean;
+            /** @description The plan the harness reported at the last sign-in. */
+            account?: string;
+        };
+        ActiveHarness: {
+            active_id?: string;
+            name?: string;
+        };
+        HarnessesView: {
+            shared_server_mode: boolean;
+            active_id?: string;
+            harnesses: components["schemas"]["HarnessInfo"][];
+        };
+        SelectHarnessReq: {
+            id: string;
+        };
+        PrewarmHarnessReq: {
+            conversation_id?: string;
+        };
+        HarnessLoginResp: {
+            ok: boolean;
+            id: string;
+            message?: string;
+            url?: string;
+        };
+        HarnessPrewarmResp: {
+            ok: boolean;
+            id: string;
+            session_id: string;
         };
     };
     responses: {
@@ -4285,6 +4418,144 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelSettingsView"];
+                };
+            };
+            default: components["responses"]["ApiError"];
+        };
+    };
+    listHarnesses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Harnesses */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HarnessesView"];
+                };
+            };
+            default: components["responses"]["ApiError"];
+        };
+    };
+    selectHarness: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SelectHarnessReq"];
+            };
+        };
+        responses: {
+            /** @description Harnesses after the switch */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HarnessesView"];
+                };
+            };
+            default: components["responses"]["ApiError"];
+        };
+    };
+    getActiveHarness: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The active harness, or none */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveHarness"];
+                };
+            };
+            default: components["responses"]["ApiError"];
+        };
+    };
+    clearActiveHarness: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No harness is active now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveHarness"];
+                };
+            };
+            default: components["responses"]["ApiError"];
+        };
+    };
+    loginHarness: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sign-in outcome */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HarnessLoginResp"];
+                };
+            };
+            default: components["responses"]["ApiError"];
+        };
+    };
+    prewarmHarness: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrewarmHarnessReq"];
+            };
+        };
+        responses: {
+            /** @description Session ready */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HarnessPrewarmResp"];
                 };
             };
             default: components["responses"]["ApiError"];
