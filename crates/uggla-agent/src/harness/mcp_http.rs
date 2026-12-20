@@ -30,6 +30,17 @@ use crate::context::AgentEvent;
 /// The name Antigravity shows for this server.
 pub(crate) const SERVER_NAME: &str = "uggla";
 /// A token outlives its turn by a margin only; the turn's end revokes it sooner.
+/// The largest JSON-RPC message this endpoint reads.
+const MAX_MESSAGE_BYTES: usize = 256 * 1024;
+
+/// The part of a JSON-RPC message this endpoint looks at; anything else in it is ignored.
+#[derive(serde::Deserialize)]
+struct RpcMessage {
+    id: Option<Value>,
+    method: Option<String>,
+    params: Option<Value>,
+}
+
 const TOKEN_TTL: Duration = Duration::from_secs(45 * 60);
 
 /// What the endpoint needs to know about a run it serves.
@@ -140,19 +151,24 @@ pub(crate) async fn handle(
     if hub.tokens.resolve(&token).is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let Ok(msg) = serde_json::from_slice::<Value>(&body) else {
+    // Only a holder of a live run token gets this far, and its message is read into a fixed
+    // shape after a size cap, never into an arbitrary value.
+    if body.len() > MAX_MESSAGE_BYTES {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
+    let Ok(msg) = serde_json::from_slice::<RpcMessage>(&body) else {
         return rpc_err(&Value::Null, -32700, "not JSON");
     };
     // A notification has no id and gets no reply.
-    let Some(id) = msg.get("id").filter(|i| !i.is_null()).cloned() else {
+    let Some(id) = msg.id.filter(|i| !i.is_null()) else {
         return StatusCode::ACCEPTED.into_response();
     };
-    let params = msg.get("params").cloned().unwrap_or(Value::Null);
+    let params = msg.params.unwrap_or(Value::Null);
     let tools = LiveTools {
         store: Arc::clone(&state.store),
         gov: Arc::clone(&gov),
     };
-    match msg.get("method").and_then(Value::as_str) {
+    match msg.method.as_deref() {
         Some("initialize") => {
             let version = params
                 .get("protocolVersion")
