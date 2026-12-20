@@ -43,7 +43,10 @@
     "windows": {
       "signCommand": "scripts/codesign-windows.sh %1",
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "windows/header.bmp",
+        "sidebarImage": "windows/sidebar.bmp"
       },
       "wix": {
         "version": "0.1.0.2"
