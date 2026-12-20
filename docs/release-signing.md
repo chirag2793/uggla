@@ -10,6 +10,7 @@ install-tests everything without publishing.
 | --- | --- | --- |
 | `uggla_<version>_amd64.deb` | release key (`.sig`), SHA-256 (`.sha256`), build provenance | `openssl dgst`, `sha256sum -c`, `gh attestation verify` |
 | `uggla-local-<version>-linux-x86_64.tar.gz` | release key (`.sig`); inside, `SHA256SUMS` + `SHA256SUMS.sig` checked by `install.sh` | `openssl dgst`, `install.sh --pubkey` |
+| `Uggla_<version>_x64-setup.exe`, `Uggla_<version>_x64_en-US.msi` | Azure Trusted Signing when configured (see windows.md section 9); SHA-256 (`.sha256`), build provenance | `sha256sum -c`, `gh attestation verify`, Windows file properties |
 | `uggla-release.pub` | — | the public half of the release key |
 | `sbom.cdx.json`, `sbom.spdx.json` | build provenance | `gh attestation verify` |
 | Guest image `ghcr.io/<owner>/uggla-guest:<version>` | Sigstore Cosign, keyless | `cosign verify` |

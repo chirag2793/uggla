@@ -3,7 +3,7 @@
   Uninstalling the MSI keeps the person's Uggla data (database, bots, chats, settings in
   %LOCALAPPDATA%\Uggla) unless they ask for it to go:
 
-      msiexec /x Uggla_0.1.0-beta.2_x64_en-US.msi DELETEAPPDATA=1
+      msiexec /x Uggla_0.1.0-beta.3_x64_en-US.msi DELETEAPPDATA=1
 
   Never during an upgrade. The step runs as the person who started the uninstall, so it deletes
   that person's folder, not another user's.

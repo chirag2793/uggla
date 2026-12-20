@@ -210,14 +210,14 @@ build to other people: Windows SmartScreen will warn, and nothing proves who mad
 
 | | NSIS `Uggla_<version>_x64-setup.exe` | MSI `Uggla_<version>_x64_en-US.msi` |
 | --- | --- | --- |
-| Size (0.1.0-beta.2) | 19 MiB | 28 MiB |
+| Size (0.1.0-beta.3) | 19 MiB | 28 MiB |
 | Installs for | the current user, no admin rights | all users (`ALLUSERS=1`), admin rights |
 | Default folder | `%LOCALAPPDATA%\Uggla` | `Program Files\Uggla` |
 | Silent | `Uggla_..._x64-setup.exe /S` | `msiexec /i Uggla_....msi /qn` |
 | Uninstall | `%LOCALAPPDATA%\Uggla\uninstall.exe /S` | `msiexec /x` or Settings, Apps |
 
 Both carry `uggla-desktop.exe`, `server-local.exe` and the `web` folder. The MSI version is
-`0.1.0.2` because MSI cannot hold `-beta.2`.
+`0.1.0.3` because MSI cannot hold `-beta.3`.
 
 The NSIS installer's default folder is the same folder the server keeps its data in. Uninstalling
 removes the program files, shortcuts and the Apps entry and keeps `uggla.db` and the logs. If you
@@ -253,3 +253,24 @@ needs administrator rights, a licence acceptance and possibly a restart. The bot
   installed" page. Choosing "Uninstall before installing" removes the old copy and then goes on
   to install, which is why an install follows. To only remove Uggla, use Settings > Apps or
   `uninstall.exe`.
+
+## 9. Releasing the Windows installers
+
+The `windows-installers` job in `.github/workflows/release.yml` builds both installers on a clean
+`windows-latest` runner, then runs `scripts/windows/smoke-test.ps1` on it: install (NSIS silent,
+then MSI silent), start the installed server, check `/healthz` shows the release version, sign in
+with the install token, uninstall (data kept), reinstall, uninstall with "delete my data"
+(`/DELETEAPPDATA`, `DELETEAPPDATA=1`) and check `%LOCALAPPDATA%\Uggla` is gone. A tag build
+attaches the installers, their `.sha256` files and a build attestation to the release.
+
+- **Signing is fail-closed.** With the Azure Trusted Signing secrets (`AZURE_TENANT_ID`,
+  `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_CODE_SIGNING_ENDPOINT`, `AZURE_CERT_PROFILE`)
+  the installers are signed through `scripts/codesign-windows.sh`. Without them a tag build stops,
+  unless the repository variable `UGGLA_ALLOW_UNSIGNED_WINDOWS` is `true`; the release notes then
+  say the installers are unsigned. The live signing call in that script is still a placeholder
+  (`signtool sign` with no certificate arguments) and needs the owner's signing setup.
+- **Bot computers:** the build bakes in the release's digest-pinned guest image
+  (`UGGLA_RELEASE_GUEST_IMAGE`), which the app downloads on first use.
+- **Not covered by CI:** the window itself (tray, WebView2 dialog) and Docker bot computers
+  (Windows runners cannot run Linux containers). Those were run by hand; see the release notes
+  of the PR that added them.

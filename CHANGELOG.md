@@ -7,6 +7,8 @@ All notable changes to Uggla are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0-beta.3] - 2026-12-20
+
 ### Fixed
 
 - **The browser in a bot computer no longer crashes since the move to Alpine 3.25.** Alpine 3.25's
@@ -17,6 +19,18 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Added
 
+- **Uggla for Windows (beta).** A desktop app with a window, a tray icon and its own local server
+  (`Uggla_0.1.0-beta.3_x64-setup.exe` for one user, no admin rights, or the `.msi` for all users).
+  It signs itself in, keeps your data in `%LOCALAPPDATA%\Uggla`, and ends its server when you quit.
+  The installers are not code-signed yet, so Windows SmartScreen will warn. See
+  [docs/windows.md](docs/windows.md).
+- **Bot computers on Windows through Docker Desktop.** The bot computer's channel to Uggla now
+  runs over the container's own input and output instead of a shared Unix socket, which Docker
+  Desktop cannot share. The container is as locked down as on Linux: no network, no capabilities,
+  read-only files, filtered outbound access. The app turns bot computers on when Docker Desktop is
+  running, and offers Docker's download page when it is not (it never installs Docker itself).
+- **Uninstall can remove your data.** The NSIS uninstaller's "Delete the application data" box
+  and `msiexec /x ... DELETEAPPDATA=1` remove `%LOCALAPPDATA%\Uggla`. Without them your data stays.
 - **Bots know about the vault.** A bot with a computer has a new read-only tool,
   `list_vault_handles`, that lists the saved logins granted to it: handle, kind and allowed
   origin, never the value. It needs no approval. Such bots are also told how to use a saved login

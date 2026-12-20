@@ -16,7 +16,10 @@
   pwsh -File scripts\windows\build-installer.ps1
 #>
 [CmdletBinding()]
-param()
+param(
+  # Keep the signing hook on (release pipeline: needs the Azure Trusted Signing variables).
+  [switch]$Signed
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -44,13 +47,17 @@ $bin = Join-Path $Root 'apps\desktop\src-tauri\binaries'
 New-Item -ItemType Directory -Force $bin | Out-Null
 Copy-Item (Join-Path $Root 'target\release\server-local.exe') (Join-Path $bin "server-local-$triple.exe") -Force
 
-Step 'Installers (unsigned)'
-# A file, not an inline string: Windows PowerShell 5.1 drops the quotes inside native arguments.
-$noSign = Join-Path ([System.IO.Path]::GetTempPath()) 'uggla-unsigned.conf.json'
-Set-Content -Path $noSign -Value '{"bundle":{"windows":{"signCommand":null}}}' -Encoding ascii
+Step ($(if ($Signed) { 'Installers (signed by scripts/codesign-windows.sh)' } else { 'Installers (unsigned)' }))
 Push-Location (Join-Path $Root 'apps\desktop\src-tauri')
 try {
-  Run { cargo tauri build --features tauri-native --bundles nsis,msi --config $noSign }
+  if ($Signed) {
+    Run { cargo tauri build --features tauri-native --bundles nsis,msi }
+  } else {
+    # A file, not an inline string: Windows PowerShell 5.1 drops the quotes inside native arguments.
+    $noSign = Join-Path ([System.IO.Path]::GetTempPath()) 'uggla-unsigned.conf.json'
+    Set-Content -Path $noSign -Value '{"bundle":{"windows":{"signCommand":null}}}' -Encoding ascii
+    Run { cargo tauri build --features tauri-native --bundles nsis,msi --config $noSign }
+  }
 } finally { Pop-Location }
 
 Step 'Done'
