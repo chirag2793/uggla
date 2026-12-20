@@ -8,6 +8,7 @@ pub mod acp;
 pub mod antigravity;
 pub(crate) mod chat;
 pub mod claude_code;
+pub mod mcp_server;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;

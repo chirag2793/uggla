@@ -76,7 +76,7 @@ The active harness is kept in memory for the whole server, like the model settin
 
 ## Design: Uggla's own tools for agy over MCP (proposal, not built)
 
-**Status: for review. Nothing here is implemented.**
+**Status: the core is built (`harness/mcp_server.rs`); the rest is not.** Built and tested with a fake backend over an in-memory stream: per-run tokens (only a hash is kept; scoped to run, bot and conversation; expire; end with the run), the `rmcp` server (`tools/list`, `tools/call`), and the rule that a write tool runs only after an approval, asked again on every call. **Not built:** the real memory/notes/tasks/pages tools, the real approval gate (it will reuse `ApprovalService` like `chat::decide`), the stdio sub-command, and passing the server in `session/new`'s `mcpServers`. **Nothing has been run against `agy`.**
 
 **Premise checked.** `grep -rn 'tools/list\|tools/call' crates/*/src` finds nothing: Uggla has no MCP *server*. `uggla-mcp` is a client for outside connectors; `uggla-mcp-kit` only has a mock server for tests. The workspace `rmcp` dependency already enables its `server` feature, so a server can be built on it.
 

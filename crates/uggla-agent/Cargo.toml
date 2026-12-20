@@ -16,6 +16,7 @@ microvm = ["uggla-sandbox/firecracker"]
 [dependencies]
 reqwest.workspace = true
 async-trait.workspace = true
+rmcp.workspace = true
 axum.workspace = true
 argon2.workspace = true
 base64.workspace = true
