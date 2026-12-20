@@ -6,6 +6,9 @@ pub mod ext_pairing;
 pub mod hotkeys;
 pub mod ipc;
 pub mod policy_lock;
+pub mod server_proc;
+#[cfg(feature = "tauri-native")]
+pub mod shell;
 pub mod tray;
 pub mod updater;
 

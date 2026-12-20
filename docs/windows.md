@@ -161,3 +161,36 @@ What the egress filter does for a computer (the filter runs on the host, not in 
 - `10.x`, `172.16.x`, `192.168.x`, `169.254.x` (cloud metadata) and `host.docker.internal` are
   refused (HTTP 403). `127.0.0.1` and `::1` do not connect.
 - Public sites load.
+
+## 7. The desktop app
+
+`apps/desktop` is a Tauri 2 window around the local server. Build the server and the web app first
+(sections 2 and 3), then:
+
+```powershell
+# From the repo root; the window app looks for server-local.exe next to itself and apps\web\dist above it.
+cargo build -p server-local
+cargo run -p uggla-desktop --features tauri-native
+# or, with the Tauri CLI (cargo install tauri-cli --version "^2" --locked):
+cd apps\desktop\src-tauri
+cargo tauri dev --features tauri-native
+```
+
+What it does:
+
+- Starts `server-local` as a child on a free `127.0.0.1` port with a new random install token each
+  launch, keeps your data in `%LOCALAPPDATA%\Uggla`, and opens a window once the server answers.
+- The window signs itself in with that token (only on the server's own address), so there is no
+  password prompt. The token never leaves the two processes.
+- Only one copy runs: starting it again brings the first window forward.
+- Closing the window hides it to the tray; **Quit Uggla** in the tray menu stops the server and
+  exits. If the app was killed without quitting, the next start stops the server it left behind.
+- It does not change settings: model provider, residency (fail-closed until you accept it in
+  Settings) and `UGGLA_SANDBOX` come from you, as for `server-local`.
+- It needs the Microsoft Edge WebView2 Runtime (already part of Windows 11 and most Windows 10
+  installs). If it is missing, Uggla says so and shows where to get it.
+- The server's log is `%LOCALAPPDATA%\Uggla\logs\desktop-server.log` (limited to your user).
+
+The default build (without `--features tauri-native`) does not include any of this, so Linux builds
+are unchanged.
+

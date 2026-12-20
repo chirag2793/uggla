@@ -1,0 +1,249 @@
+//! The desktop window: Tauri around the local server. Compiled only with `tauri-native`.
+//!
+//! Start-up, in order: check that WebView2 is present, make sure only one copy runs, start the
+//! server on a free loopback port with a fresh token, wait until it answers, then open a window
+//! on it that signs itself in. Closing the window hides it to the tray; "Quit" in the tray stops
+//! the server and exits.
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager as _, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_dialog::{DialogExt as _, MessageDialogKind};
+
+use crate::server_proc::{self, ServerLaunch};
+use crate::tray::{TrayController, TrayStatus};
+
+const WINDOW: &str = "main";
+const WEBVIEW2_URL: &str = "https://developer.microsoft.com/microsoft-edge/webview2/";
+
+/// The running server, so it can be stopped on exit.
+struct ServerChild(Mutex<Option<std::process::Child>>);
+
+impl ServerChild {
+    fn stop(&self) {
+        if let Ok(mut guard) = self.0.lock()
+            && let Some(mut child) = guard.take()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// `%LOCALAPPDATA%\Uggla` (Windows), the same folder the server keeps its data in.
+fn data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(dir).join("Uggla");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("uggla");
+    }
+    std::env::temp_dir().join("uggla")
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// A plain message the person can act on, then the app ends.
+fn fail(app: &AppHandle, message: &str) -> ! {
+    app.dialog()
+        .message(message)
+        .title("Uggla")
+        .kind(MessageDialogKind::Error)
+        .blocking_show();
+    std::process::exit(1);
+}
+
+/// Opens the window on the running server.
+fn open_window(app: &AppHandle, origin: &str, token: &str) -> tauri::Result<()> {
+    let url = origin
+        .parse()
+        .map_err(|_| tauri::Error::InvalidWebviewUrl("the server address is not a URL"))?;
+    let window = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(url))
+        .title("Uggla")
+        .inner_size(1100.0, 760.0)
+        .min_inner_size(640.0, 480.0)
+        .initialization_script(server_proc::sign_in_script(origin, token))
+        .build()?;
+    let hide = window.clone();
+    window.on_window_event(move |event| {
+        // Closing the window keeps Uggla (and its bots) running in the tray.
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let _ = hide.hide();
+        }
+    });
+    Ok(())
+}
+
+/// Starts the server, waits for it, and opens the window. Runs off the main thread.
+fn start_server_and_window(app: AppHandle, tray: TrayIconHandle) {
+    let own_exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(e) => fail(&app, &format!("Uggla could not find itself: {e}")),
+    };
+    let Some(exe) = server_proc::find_server_exe(&own_exe) else {
+        fail(
+            &app,
+            "The Uggla server program (server-local) is missing from the install folder. \
+             Reinstall Uggla.",
+        );
+    };
+    let web_dir = server_proc::find_web_dir(
+        &own_exe,
+        std::env::var_os("UGGLA_WEB_DIR").map(PathBuf::from),
+    );
+    let Some(web_dir) = web_dir else {
+        fail(
+            &app,
+            "The Uggla web app files are missing from the install folder. Reinstall Uggla.",
+        );
+    };
+    let port = match server_proc::free_loopback_port() {
+        Ok(p) => p,
+        Err(e) => fail(&app, &format!("Uggla could not open a local port: {e}")),
+    };
+    let addr: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
+    let token = server_proc::new_launch_token();
+    let dir = data_dir();
+    let log_file = dir.join("logs").join("desktop-server.log");
+    let pid_file = dir.join("desktop-server.pid");
+    server_proc::stop_leftover_server(&pid_file);
+
+    let launch = ServerLaunch {
+        exe,
+        web_dir,
+        addr,
+        token: token.clone(),
+        log_file: Some(log_file.clone()),
+    };
+    let child = match server_proc::spawn_server(&launch) {
+        Ok(c) => c,
+        Err(e) => fail(&app, &format!("Uggla could not start its server: {e}")),
+    };
+    server_proc::remember_server(&pid_file, child.id());
+    let state = app.state::<ServerChild>();
+    if let Ok(mut slot) = state.0.lock() {
+        *slot = Some(child);
+    }
+
+    let alive = || {
+        app.state::<ServerChild>()
+            .0
+            .lock()
+            .ok()
+            .and_then(|mut g| g.as_mut().map(|c| c.try_wait().ok().flatten().is_none()))
+            .unwrap_or(false)
+    };
+    if let Err(e) = server_proc::wait_until_healthy(addr, Duration::from_secs(60), alive) {
+        let tail = server_proc::log_tail(&log_file, 8);
+        fail(
+            &app,
+            &format!(
+                "{e}.\n\nThe server's log is {}.\n\n{tail}",
+                log_file.display()
+            ),
+        );
+    }
+
+    let origin = format!("http://{addr}");
+    let app2 = app.clone();
+    let result = app.run_on_main_thread(move || {
+        if let Err(e) = open_window(&app2, &origin, &token) {
+            fail(&app2, &format!("Uggla could not open its window: {e}"));
+        }
+        let mut status = TrayController::default();
+        status.set_status(TrayStatus::Running);
+        let _ = tray.set_tooltip(Some(status.tooltip()));
+    });
+    if let Err(e) = result {
+        fail(&app, &format!("Uggla could not open its window: {e}"));
+    }
+}
+
+type TrayIconHandle = tauri::tray::TrayIcon;
+
+fn build_tray(app: &AppHandle) -> tauri::Result<TrayIconHandle> {
+    let open = MenuItem::with_id(app, "open", "Open Uggla", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Uggla", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &quit])?;
+    let mut idle = TrayController::default();
+    idle.set_status(TrayStatus::Idle);
+    let mut builder = TrayIconBuilder::new()
+        .tooltip("Uggla: starting")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show_main(app),
+            "quit" => {
+                app.state::<ServerChild>().stop();
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)
+}
+
+/// Runs the desktop app until the person quits it.
+pub fn run() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            // A second launch brings the first window forward instead of starting another server.
+            show_main(app);
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .manage(ServerChild(Mutex::new(None)))
+        .setup(|app| {
+            let handle = app.handle().clone();
+            if tauri::webview_version().is_err() {
+                fail(
+                    &handle,
+                    &format!(
+                        "Uggla needs the Microsoft Edge WebView2 Runtime, which is not \
+                         installed on this computer.\n\nInstall it from\n{WEBVIEW2_URL}\nand \
+                         start Uggla again."
+                    ),
+                );
+            }
+            let tray = build_tray(&handle)?;
+            std::thread::spawn(move || start_server_and_window(handle, tray));
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("build the Uggla desktop app");
+
+    app.run(|app, event| match event {
+        // Hiding the window must not end the app: it lives on in the tray.
+        RunEvent::ExitRequested { api, code, .. } if code.is_none() => api.prevent_exit(),
+        RunEvent::Exit => {
+            app.state::<ServerChild>().stop();
+            let _ = std::fs::remove_file(data_dir().join("desktop-server.pid"));
+        }
+        _ => {}
+    });
+}
