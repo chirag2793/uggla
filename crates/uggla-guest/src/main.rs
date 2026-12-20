@@ -23,6 +23,7 @@ use uggla_guest::{ChannelEndpoint, GuestConfig, run_guest_on};
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `sandboxd relay` is the container's first process when the host reaches the guest through
     // Docker's attach stream. It must not print anything: stdout is the channel.
+    // nosemgrep: rust.lang.security.args.args -- picks the `relay` mode only; argv[0] is unused.
     if std::env::args().nth(1).as_deref() == Some("relay") {
         let sock = PathBuf::from(
             std::env::var("UGGLA_CHAN_SOCK")

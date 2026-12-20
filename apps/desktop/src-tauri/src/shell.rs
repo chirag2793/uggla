@@ -35,17 +35,17 @@ impl ServerChild {
 }
 
 /// `%LOCALAPPDATA%\Uggla` (Windows), the same folder the server keeps its data in.
-fn data_dir() -> PathBuf {
+fn data_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
-        return PathBuf::from(dir).join("Uggla");
+        return Some(PathBuf::from(dir).join("Uggla"));
     }
-    if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home)
+    // No shared temp folder fallback: a predictable name there could be taken over by another user.
+    std::env::var_os("HOME").map(|home| {
+        PathBuf::from(home)
             .join(".local")
             .join("share")
-            .join("uggla");
-    }
-    std::env::temp_dir().join("uggla")
+            .join("uggla")
+    })
 }
 
 fn show_main(app: &AppHandle) {
@@ -128,6 +128,7 @@ fn offer_docker(app: &AppHandle, dir: &std::path::Path) {
 
 /// Starts the server, waits for it, and opens the window. Runs off the main thread.
 fn start_server_and_window(app: AppHandle, tray: TrayIconHandle) {
+    // nosemgrep: rust.lang.security.current-exe.current-exe -- only finds the install folder's sibling files; no trust decision rests on it.
     let own_exe = match std::env::current_exe() {
         Ok(p) => p,
         Err(e) => fail(&app, &format!("Uggla could not find itself: {e}")),
@@ -155,7 +156,9 @@ fn start_server_and_window(app: AppHandle, tray: TrayIconHandle) {
     };
     let addr: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
     let token = server_proc::new_launch_token();
-    let dir = data_dir();
+    let Some(dir) = data_dir() else {
+        fail(&app, "Uggla could not find a folder to keep its data in.");
+    };
     let log_file = dir.join("logs").join("desktop-server.log");
     let pid_file = dir.join("desktop-server.pid");
     server_proc::stop_leftover_server(&pid_file);
@@ -282,7 +285,9 @@ pub fn run() {
         RunEvent::ExitRequested { api, code, .. } if code.is_none() => api.prevent_exit(),
         RunEvent::Exit => {
             app.state::<ServerChild>().stop();
-            let _ = std::fs::remove_file(data_dir().join("desktop-server.pid"));
+            if let Some(dir) = data_dir() {
+                let _ = std::fs::remove_file(dir.join("desktop-server.pid"));
+            }
         }
         _ => {}
     });

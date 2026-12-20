@@ -148,7 +148,10 @@ pub enum DockerState {
 pub fn docker_state() -> DockerState {
     #[cfg(windows)]
     {
-        if Path::new(r"\\.\pipe\docker_engine").exists() {
+        // Looking at a named pipe can answer "all pipe instances are busy" while the engine is
+        // serving someone else, so only a plain "not found" means the engine is down.
+        let pipe = std::fs::metadata(r"\\.\pipe\docker_engine");
+        if !matches!(&pipe, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
             return DockerState::Running;
         }
         let installed = ["ProgramFiles", "LOCALAPPDATA"].iter().any(|var| {
@@ -187,10 +190,10 @@ pub fn spawn_server(launch: &ServerLaunch) -> std::io::Result<Child> {
         .env("UGGLA_API_TOKEN", &launch.token)
         .env("UGGLA_WEB_DIR", &launch.web_dir)
         .stdin(Stdio::null());
-    if let Some(engine) = launch.sandbox {
-        if std::env::var_os("UGGLA_SANDBOX").is_none() {
-            command.env("UGGLA_SANDBOX", engine);
-        }
+    if let Some(engine) = launch.sandbox
+        && std::env::var_os("UGGLA_SANDBOX").is_none()
+    {
+        command.env("UGGLA_SANDBOX", engine);
     }
     match launch.log_file.as_deref().map(open_log) {
         Some(Ok((out, err))) => {

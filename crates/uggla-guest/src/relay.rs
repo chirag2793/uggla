@@ -23,6 +23,7 @@ pub async fn run_relay(socket: &Path) -> std::io::Result<i32> {
     // The guest logs to stdout by default; here that is the channel, so its output goes to our
     // stderr instead.
     let log = std::io::stderr().as_fd().try_clone_to_owned()?;
+    // nosemgrep: rust.lang.security.current-exe.current-exe -- re-runs this same guest binary as the child; nothing is trusted from the path.
     let mut guest = Command::new(std::env::current_exe()?)
         .stdin(Stdio::null())
         .stdout(Stdio::from(log))
