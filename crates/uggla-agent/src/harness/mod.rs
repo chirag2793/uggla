@@ -296,7 +296,7 @@ impl HarnessManager {
     pub async fn list(&self, shared_server_mode: bool) -> HarnessesView {
         let active = self.active_id.lock().await.clone();
         let known = self.known.lock().await.clone();
-        let mut out = Vec::with_capacity(self.adapters.len());
+        let mut out = Vec::new();
         for adapter in &self.adapters {
             let disc = adapter.discover(self.handshake_timeout).await;
             let state = known.get(adapter.id()).cloned().unwrap_or_default();
