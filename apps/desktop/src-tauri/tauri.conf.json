@@ -44,6 +44,7 @@
       "signCommand": "scripts/codesign-windows.sh %1",
       "nsis": {
         "installMode": "currentUser",
+        "installerHooks": "windows/hooks.nsh",
         "installerIcon": "icons/icon.ico",
         "headerImage": "windows/header.bmp",
         "sidebarImage": "windows/sidebar.bmp"

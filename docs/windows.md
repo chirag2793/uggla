@@ -241,3 +241,15 @@ installed it asks once whether to open Docker's download page. It does not insta
 needs administrator rights, a licence acceptance and possibly a restart. The bot computer image
 (`uggla/guest:013`) is not inside the installer; until a release pins one
 (`UGGLA_RELEASE_GUEST_IMAGE`), build it once with the steps in section 6.
+
+### Logging out, uninstalling and running the setup again
+
+- **Log out:** the launch token never reaches the person, so the window signs itself back in
+  within a couple of seconds of a log-out (it checks the session every 2 seconds).
+- **Uninstall:** the uninstaller's "Delete the application data" box also removes
+  `%LOCALAPPDATA%\Uggla` (database, bots, chats, settings). Unticked, or with a silent
+  uninstall, your data stays. `/DELETEAPPDATA` ticks the box for silent runs.
+- **Running the setup again on an installed copy:** Tauri's installer shows its "already
+  installed" page. Choosing "Uninstall before installing" removes the old copy and then goes on
+  to install, which is why an install follows. To only remove Uggla, use Settings > Apps or
+  `uninstall.exe`.

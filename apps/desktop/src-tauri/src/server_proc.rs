@@ -69,7 +69,9 @@ pub fn wait_until_healthy(
 }
 
 /// The script the window runs on every page load. It does something only on the server's own
-/// origin, and only when there is no session yet: it signs in with the launch token and reloads.
+/// origin, and only when there is no session: it signs in with the launch token and reloads.
+/// It looks again every couple of seconds, so after "Log out" the window signs back in by
+/// itself: the launch token never reaches the person, so there is nothing for them to type.
 #[must_use]
 pub fn sign_in_script(origin: &str, token: &str) -> String {
     // Both values are produced here (a loopback address and hex), never from outside, but they
@@ -77,14 +79,16 @@ pub fn sign_in_script(origin: &str, token: &str) -> String {
     let origin = serde_json::Value::String(origin.to_string());
     let token = serde_json::Value::String(token.to_string());
     format!(
-        "(function(){{if(location.origin!=={origin}){{return;}}\
+        "(function(){{if(location.origin!=={origin}){{return;}}var busy=false;\
+         function check(){{if(busy){{return;}}busy=true;\
          fetch('/auth/session',{{credentials:'same-origin'}})\
          .then(function(r){{return r.json();}})\
          .then(function(s){{if(s&&s.authenticated){{return;}}\
          return fetch('/auth/local/login',{{method:'POST',credentials:'same-origin',\
          headers:{{'content-type':'application/json'}},body:JSON.stringify({{token:{token}}})}})\
          .then(function(r){{if(r.ok){{location.reload();}}}});}})\
-         .catch(function(){{}});}})();"
+         .catch(function(){{}}).then(function(){{busy=false;}});}}\
+         check();setInterval(check,2000);}})();"
     )
 }
 
