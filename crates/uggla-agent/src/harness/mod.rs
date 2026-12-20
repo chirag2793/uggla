@@ -471,7 +471,7 @@ impl HarnessManager {
             client.shutdown().await;
             return Err(err);
         }
-        let session = match client.new_session(&workspace, SESSION_TIMEOUT).await {
+        let session = match client.new_session(&workspace, None, SESSION_TIMEOUT).await {
             Ok(s) => s,
             Err(err) => {
                 if err.is_auth_required() {

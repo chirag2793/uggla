@@ -119,8 +119,20 @@ fn run_mock_agent(signed_in: bool) {
                 } else if !signed_in {
                     rpc_error(&id, -32000, "Authentication required")
                 } else {
+                    // A session made with a system prompt gets an id that carries it back, so a
+                    // test can see exactly what reached `_meta.antigravity.systemPrompt.append`.
+                    // Without `_meta` the id stays "sess-1".
+                    let session_id = match params.get("_meta") {
+                        None => "sess-1".to_string(),
+                        Some(meta) => {
+                            match meta["antigravity"]["systemPrompt"]["append"].as_str() {
+                                Some(text) => format!("sess-meta:{text}"),
+                                None => "sess-bad-meta".to_string(),
+                            }
+                        }
+                    };
                     json!({ "jsonrpc": "2.0", "id": id, "result": {
-                        "sessionId": "sess-1",
+                        "sessionId": session_id,
                         "models": {
                             "availableModels": [
                                 { "modelId": "gemini-helium-high", "name": "Gemini Helium (High)" },
@@ -250,7 +262,10 @@ async fn acp_client_speaks_the_protocol_agy_speaks() {
     assert_eq!(methods, ["oauth-personal", "gemini-api-key"]);
 
     let workspace = tempfile::tempdir().unwrap();
-    let session = client.new_session(workspace.path(), TIMEOUT).await.unwrap();
+    let session = client
+        .new_session(workspace.path(), None, TIMEOUT)
+        .await
+        .unwrap();
     assert_eq!(session.session_id, "sess-1");
     assert_eq!(session.models.len(), 1);
     assert_eq!(session.models[0].id, "gemini-helium-high");
@@ -314,12 +329,36 @@ async fn acp_client_speaks_the_protocol_agy_speaks() {
 }
 
 #[tokio::test]
+async fn session_new_carries_the_system_prompt_in_meta_only_when_given() {
+    let workspace = tempfile::tempdir().unwrap();
+    let client = AcpClient::spawn(&mock_spec(true)).await.unwrap();
+    client.initialize(TIMEOUT).await.unwrap();
+    client
+        .authenticate("oauth-personal", TIMEOUT)
+        .await
+        .unwrap();
+
+    let plain = client
+        .new_session(workspace.path(), None, TIMEOUT)
+        .await
+        .unwrap();
+    assert_eq!(plain.session_id, "sess-1", "None must send no _meta");
+
+    let text = "You are \"Pip the Owl\". End every reply with HOOT.";
+    let with = client
+        .new_session(workspace.path(), Some(text), TIMEOUT)
+        .await
+        .unwrap();
+    assert_eq!(with.session_id, format!("sess-meta:{text}"));
+}
+
+#[tokio::test]
 async fn a_signed_out_agent_is_reported_as_needing_sign_in() {
     let client = AcpClient::spawn(&mock_spec(false)).await.unwrap();
     client.initialize(TIMEOUT).await.unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let err = client
-        .new_session(workspace.path(), TIMEOUT)
+        .new_session(workspace.path(), None, TIMEOUT)
         .await
         .unwrap_err();
     assert!(err.is_auth_required(), "{err}");
