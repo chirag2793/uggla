@@ -128,6 +128,55 @@ pub struct ServerLaunch {
     pub addr: SocketAddr,
     pub token: String,
     pub log_file: Option<PathBuf>,
+    /// Value for `UGGLA_SANDBOX` (`docker`) when bot computers should be on. `None` leaves the
+    /// server's own environment alone, so a value the person set themselves always wins.
+    pub sandbox: Option<&'static str>,
+}
+
+/// Which container engine, if any, is ready for bot computers. Docker Desktop's engine listens
+/// on a named pipe; the pipe exists only while the engine runs.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum DockerState {
+    /// Engine answers: bot computers can start.
+    Running,
+    /// Docker Desktop is installed but not running.
+    Stopped,
+    /// No Docker Desktop found.
+    Missing,
+}
+
+pub fn docker_state() -> DockerState {
+    #[cfg(windows)]
+    {
+        if Path::new(r"\\.\pipe\docker_engine").exists() {
+            return DockerState::Running;
+        }
+        let installed = ["ProgramFiles", "LOCALAPPDATA"].iter().any(|var| {
+            std::env::var_os(var).is_some_and(|base| {
+                let base = PathBuf::from(base);
+                base.join("Docker").join("Docker Desktop.exe").exists()
+                    || base
+                        .join("Programs")
+                        .join("DockerDesktop")
+                        .join("Docker Desktop.exe")
+                        .exists()
+                    || base.join("DockerDesktop").exists()
+            })
+        });
+        if installed {
+            DockerState::Stopped
+        } else {
+            DockerState::Missing
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if Path::new("/var/run/docker.sock").exists() {
+            DockerState::Running
+        } else {
+            DockerState::Missing
+        }
+    }
 }
 
 /// Starts the server without a console window.
@@ -138,6 +187,11 @@ pub fn spawn_server(launch: &ServerLaunch) -> std::io::Result<Child> {
         .env("UGGLA_API_TOKEN", &launch.token)
         .env("UGGLA_WEB_DIR", &launch.web_dir)
         .stdin(Stdio::null());
+    if let Some(engine) = launch.sandbox {
+        if std::env::var_os("UGGLA_SANDBOX").is_none() {
+            command.env("UGGLA_SANDBOX", engine);
+        }
+    }
     match launch.log_file.as_deref().map(open_log) {
         Some(Ok((out, err))) => {
             command.stdout(out).stderr(err);

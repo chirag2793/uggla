@@ -14,7 +14,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager as _, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::{DialogExt as _, MessageDialogKind};
 
-use crate::server_proc::{self, ServerLaunch};
+use crate::server_proc::{self, DockerState, ServerLaunch};
 use crate::tray::{TrayController, TrayStatus};
 
 const WINDOW: &str = "main";
@@ -88,6 +88,44 @@ fn open_window(app: &AppHandle, origin: &str, token: &str) -> tauri::Result<()> 
     Ok(())
 }
 
+const DOCKER_DOWNLOAD: &str = "https://www.docker.com/products/docker-desktop/";
+
+/// Bot computers need Docker Desktop. When it is missing, say so once and, only if the person
+/// agrees, open Docker's own download page. Uggla never installs Docker by itself: Docker
+/// Desktop needs administrator rights, a licence acceptance and sometimes a restart.
+fn offer_docker(app: &AppHandle, dir: &std::path::Path) {
+    if server_proc::docker_state() != DockerState::Missing {
+        return;
+    }
+    let marker = dir.join("docker-offer-shown");
+    if marker.exists() {
+        return;
+    }
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(&marker, b"1");
+    let yes = app
+        .dialog()
+        .message(
+            "Docker Desktop was not found. Uggla uses it to give each bot its own safe \
+             computer; without it, bots cannot run commands or open a browser.\n\n\
+             Open the Docker Desktop download page now? Installing it needs administrator \
+             rights, and Docker may ask you to restart Windows. Uggla works without it, and \
+             you can install Docker later and restart Uggla.",
+        )
+        .title("Uggla")
+        .kind(MessageDialogKind::Info)
+        .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
+            "Open download page".into(),
+            "Not now".into(),
+        ))
+        .blocking_show();
+    if yes {
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", DOCKER_DOWNLOAD])
+            .spawn();
+    }
+}
+
 /// Starts the server, waits for it, and opens the window. Runs off the main thread.
 fn start_server_and_window(app: AppHandle, tray: TrayIconHandle) {
     let own_exe = match std::env::current_exe() {
@@ -122,12 +160,14 @@ fn start_server_and_window(app: AppHandle, tray: TrayIconHandle) {
     let pid_file = dir.join("desktop-server.pid");
     server_proc::stop_leftover_server(&pid_file);
 
+    offer_docker(&app, &dir);
     let launch = ServerLaunch {
         exe,
         web_dir,
         addr,
         token: token.clone(),
         log_file: Some(log_file.clone()),
+        sandbox: (server_proc::docker_state() == DockerState::Running).then_some("docker"),
     };
     let child = match server_proc::spawn_server(&launch) {
         Ok(c) => c,

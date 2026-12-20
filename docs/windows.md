@@ -232,3 +232,12 @@ The signed, anti-rollback update checks (`src-tauri/src/updater.rs`) are a libra
 desktop app does not check for updates yet: that needs the release verifying key, an update feed
 and the step that runs the new installer, all of which belong to the release process.
 
+
+### Bot computers in the installed app
+
+The desktop app turns bot computers on by itself when Docker Desktop's engine is running
+(`UGGLA_SANDBOX=docker`; a value you set yourself is never overridden). If Docker Desktop is not
+installed it asks once whether to open Docker's download page. It does not install Docker: that
+needs administrator rights, a licence acceptance and possibly a restart. The bot computer image
+(`uggla/guest:013`) is not inside the installer; until a release pins one
+(`UGGLA_RELEASE_GUEST_IMAGE`), build it once with the steps in section 6.
