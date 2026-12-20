@@ -10,7 +10,7 @@ import {
   GlassDialogTitle,
 } from "../../components/glassyui/glass-dialog";
 import { Banner, Button, Card, Skeleton, Tooltip } from "../../components/ui";
-import { announceModelsChanged } from "../../state/modelsChanged";
+import { MODELS_CHANGED_EVENT, announceModelsChanged } from "../../state/modelsChanged";
 import { useUgglaApp } from "../../state/sessionStore";
 
 interface HarnessVisual {
@@ -73,6 +73,17 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
     void load();
   }, [load]);
 
+  // Antigravity can also be chosen or stopped in the provider list below; follow it there.
+  React.useEffect(() => {
+    const onChange = (): void => {
+      void load();
+    };
+    window.addEventListener(MODELS_CHANGED_EVENT, onChange);
+    return () => {
+      window.removeEventListener(MODELS_CHANGED_EVENT, onChange);
+    };
+  }, [load]);
+
   React.useEffect(() => {
     if (!copiedCmd) return;
     const timer = window.setTimeout(() => {
@@ -108,8 +119,8 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
     setError(null);
     try {
       await api.clearActiveHarness();
-      await load();
       onChanged?.();
+      // Reloads this card too, and tells the chat and the provider list.
       announceModelsChanged();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
