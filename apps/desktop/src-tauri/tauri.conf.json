@@ -50,7 +50,9 @@
         "sidebarImage": "windows/sidebar.bmp"
       },
       "wix": {
-        "version": "0.1.0.2"
+        "version": "0.1.0.2",
+        "fragmentPaths": ["windows/delete-data.wxs"],
+        "componentRefs": ["UgglaDataCleanup"]
       }
     },
     "externalBin": [
