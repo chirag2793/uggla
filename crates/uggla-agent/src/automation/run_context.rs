@@ -71,6 +71,39 @@ async fn skills_section(
     }))
 }
 
+/// A skill the owner allowed for a bot.
+pub(crate) struct AllowedSkill {
+    pub name: String,
+    pub version: i32,
+    pub description: String,
+    pub instructions: String,
+}
+
+/// The skills a bot may use, each checked against its pinned digest like the loop does. The
+/// instructions are untrusted text: they grant no tool, secret or permission.
+pub(crate) async fn allowed_skills(
+    scope: &dyn OrgScope,
+    bot_id: Uuid,
+) -> Result<Vec<AllowedSkill>, AgentError> {
+    let mut out = Vec::new();
+    for allow in scope.skills().list_bot_allowed_skills(bot_id).await? {
+        let version = scope
+            .skills()
+            .get_version(allow.pinned_version_id)
+            .await?
+            .ok_or_else(|| AgentError::PolicyDenied("pinned skill version is missing".into()))?;
+        let bundle = stored_bundle(&version)
+            .map_err(|e| AgentError::PolicyDenied(format!("skill could not be loaded: {e}")))?;
+        out.push(AllowedSkill {
+            name: bundle.manifest.name,
+            version: version.version,
+            description: bundle.manifest.description,
+            instructions: bundle.instructions,
+        });
+    }
+    Ok(out)
+}
+
 /// The checks declared by the skills this run may use (spec 018): the bot's allowed skills,
 /// narrowed to the routine's when the run is a routine's. A skill that no longer loads adds none;
 /// it already stopped the run in [`prepare`].

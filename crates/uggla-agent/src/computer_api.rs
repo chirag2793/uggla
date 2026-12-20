@@ -442,7 +442,7 @@ pub(crate) async fn upsert_bot_egress_rule(
 
 /// Applies the bot's stored rules to its running computer, so a change takes effect on the next
 /// connection instead of the next restart.
-async fn apply_egress_rules(
+pub(crate) async fn apply_egress_rules(
     gov: &GovernanceHandles,
     scope: &dyn uggla_store::OrgScope,
     bot_id: Uuid,

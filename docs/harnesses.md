@@ -84,7 +84,22 @@ The active harness is kept in memory for the whole server, like the model settin
 
 agy runs its own loop and tools. Uggla only offers it extra tools, served from the Uggla server itself over HTTP (`harness/mcp_http.rs`, route `POST /v1/harness/mcp`). No second process, so there is nothing to call back into.
 
-**What is offered.** `memory_recall` (a read) and `memory_remember` (a write), for the conversation's bot. They run the same functions Uggla's own loop uses (`automation::run_context::recall_memories` and `save_memory`), so a fact from a conversation that holds anything untrusted still waits for the owner. Notes, tasks and pages are **not** offered: notes and pages have no single store to wrap yet, and tasks were not wired.
+**What is offered** (`harness/mcp_tools.rs`). Each tool calls what Uggla already does (the same functions the web API and Uggla's own loop use):
+
+| Tool | Does | Needs a card |
+|---|---|---|
+| `bots_list`, `groups_list` | what bots and groups exist | no |
+| `skills_list`, `skill_read` | the skills the owner allowed for this bot (checked against their pinned digest). The text is outside content, so reading it marks the run tainted | no |
+| `memory_recall` | what the bot remembers | no |
+| `memory_remember` | saves a fact (a fact from a tainted run still waits for the owner) | **yes** |
+| `bot_create` | a new bot owned by the person | **yes** |
+| `group_create` | a group of existing bots (by name or id, lead first) | **yes** |
+| `computer_read_file` | a file in the bot's own computer | no |
+| `computer_write_file`, `computer_shell` | write a file or run a command there | **yes** (a command is held to the `irreversible` class) |
+
+The bot's computer is the sandbox Uggla's loop uses, with the bot's own limits on where it may connect. Its output is outside content: it comes back wrapped as untrusted and marks the run tainted. Where the server has no sandbox, the computer tools answer that it is not enabled. Nothing is offered for grants, policy, secrets or sign-in, and `agy` cannot change who may do what. Every action is done as the person the run is for. Notes, tasks and pages are **not** offered.
+
+A write is checked before it asks: a group with a bot that does not exist, or a call without its required argument, is refused with no card.
 
 **Tested against agy 1.6.1** (throwaway server and the real `agy`, not mocks):
 - `mcpCapabilities.http` is true, and agy connects to an HTTP MCP server given in `session/new`'s `mcpServers` (`{"type":"http","name","url","headers":[{"name","value"}]}`).
@@ -95,10 +110,10 @@ agy runs its own loop and tools. Uggla only offers it extra tools, served from t
 
 **Per-run token.** A session lives across a conversation's turns, but each turn is a new run. At the start of every turn Uggla mints a token for that run (`RunTokens`: only a hash is kept; scoped to run, bot and conversation; 45 minutes at most), then `session/resume`s the agy session with the endpoint and that token. The token is revoked when the turn ends, however it ends, and is checked again on every call. The web app's token does not open this endpoint, and this endpoint's tokens open nothing else. If the resume fails the turn goes on without the tools.
 
-**Approvals.** A write is held in `mcp_server::dispatch` until a person approves it, asked again on every call, through the same signed-approval path `chat::decide` uses (`chat::request_decision`). The card shows the fact. agy's own permission request for these two tools is let through without a second card, because the server enforces the rule itself; a request for any other server or tool still asks. A refused, expired or stopped approval returns a tool error and the tool never runs.
+**Approvals.** A write is held in `mcp_server::dispatch` until a person approves it, asked again on every call, through the same signed-approval path `chat::decide` uses (`chat::request_decision`). The card shows exactly what would happen (the fact, the bot and its instructions, the group's members, the command, or the file path and content). agy's own permission request for these tools is let through without a second card, because the server enforces the rule itself; a request for any other server or tool still asks. A refused, expired or stopped approval returns a tool error and the tool never runs.
 
-**Tests.** `tests/harness_mcp_http.rs` (real router): no token, a made-up token and the web token get 401; a run's token stops working when the run ends; `initialize`, `tools/list`, unknown tool; a read runs; a write opens an approval card, saves nothing while it is open, and is refused when the run is stopped. Unit tests cover which agy permission requests count as Uggla's own tools. `harness_acp.rs` covers `resume_session` against the mock. By hand on a scratch server with the real agy: a fact was saved only after approving its card; a denied fact was not saved and agy said so; a recall in a new conversation returned it with no card; changing the bot's instructions changed the next reply in the same conversation.
+**Tests.** `tests/harness_mcp_http.rs` (real router, approvals answered through the real decide route): no token, a made-up token and the web token get 401; a run's token stops working when the run ends; `initialize`, `tools/list`, unknown tool; reads need no card; a bot is made only after approval and not when refused, owned by the person; a group is made from names after approval and a doomed one asks nothing; an allowed skill is listed and reading it taints the run; the computer is refused where there is no sandbox; a write opens an approval card, saves nothing while it is open, and is refused when the run is stopped. Unit tests cover which agy permission requests count as Uggla's own tools. `harness_acp.rs` covers `resume_session` against the mock. By hand on a scratch server with the real agy and a Docker computer: bots, groups and skills were listed with no card; two bots and a group were made with one card each; a command ran in the bot's sandbox (as `nobody`), a file was written and read back, with a card for the command and the write; a fact was saved only after approving its card; a denied fact was not saved and agy said so; a recall in a new conversation returned it with no card; changing the bot's instructions changed the next reply in the same conversation.
 
 **Slow approvals.** A write waits for the person inside the tool call. Tried with the real agy: waits of 90 s and 150 s both completed and saved the fact (not tried beyond that; the card itself expires after 15 minutes). A harness turn keeps the run's lease (`api::keep_lease`, as Uggla's own loop does) for as long as it runs. Without it, a turn that ran more than 30 s could be taken over by the recovery pass and answered by Uggla's own model; a slow approval hit that once on the scratch server. If an approval arrives after the run has ended, the tool does not run.
 
-**Not tested.** Waits longer than 150 s. The Claude Code harness is not given these tools.
+**Not tested.** Waits longer than 150 s; a skill with real content through `agy` (skills are covered by the integration test only); the Claude Code harness is not given these tools.

@@ -97,6 +97,11 @@ pub trait UgglaTools: Send + Sync {
     fn defs(&self) -> Vec<ToolDef>;
     /// Run `name` for `grant`. Only called for a live grant, and, for a write, after approval.
     async fn call(&self, grant: &RunGrant, name: &str, args: Value) -> Result<String, String>;
+    /// Whether a write could run at all, asked before the person is. A write that can never work
+    /// (a missing argument, a bot that does not exist) is refused without a card.
+    async fn check(&self, _grant: &RunGrant, _name: &str, _args: &Value) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Asks the person. `false` means refused, expired, or anything but a valid approval.
@@ -221,6 +226,11 @@ pub(crate) async fn dispatch(
     let Some(def) = tools.defs().into_iter().find(|d| d.name == name) else {
         return Dispatched::UnknownTool;
     };
+    if def.writes
+        && let Err(why) = tools.check(&grant, def.name, &args).await
+    {
+        return Dispatched::Refused(why);
+    }
     if def.writes && !gate.approve(&grant, def.name, &args).await {
         return Dispatched::Refused(format!("`{name}` was not approved, so it did not run."));
     }

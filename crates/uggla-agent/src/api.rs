@@ -1508,26 +1508,36 @@ async fn create_bot(
     headers: HeaderMap,
     Json(req): Json<CreateBotReq>,
 ) -> Result<(StatusCode, Json<BotRecord>), ApiError> {
-    let name = req.name.trim();
+    let (principal, scope) = authenticate(&state, &headers).await?;
+    let bot = create_bot_for(
+        &*scope,
+        &principal,
+        &req.name,
+        req.model.as_deref(),
+        req.config,
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(bot)))
+}
+
+/// Make a bot owned by `principal`. Shared by the web API and by what a harness may ask for.
+pub(crate) async fn create_bot_for(
+    scope: &dyn OrgScope,
+    principal: &AuthPrincipal,
+    name: &str,
+    model: Option<&str>,
+    config: serde_json::Value,
+) -> Result<BotRecord, ApiError> {
+    let name = name.trim();
     if name.is_empty() {
         return Err(ApiError::bad_request("bot name must not be empty"));
     }
-    let (principal, scope) = authenticate(&state, &headers).await?;
-    let mut config = if req.config.is_null() {
-        json!({})
-    } else {
-        req.config
-    };
-    if let Some(model) = req
-        .model
-        .as_deref()
-        .map(str::trim)
-        .filter(|m| !m.is_empty())
+    let mut config = if config.is_null() { json!({}) } else { config };
+    if let Some(model) = model.map(str::trim).filter(|m| !m.is_empty())
         && let Some(obj) = config.as_object_mut()
     {
         obj.insert("model".into(), json!(model));
     }
-
     let now = Utc::now();
     let bot = BotRecord {
         id: Uuid::new_v4(),
@@ -1540,8 +1550,8 @@ async fn create_bot(
         updated_at: now,
     };
     scope.bots().upsert(bot.clone()).await?;
-    append_audit(&*scope, &principal, "bot.create", &bot.id.to_string()).await?;
-    Ok((StatusCode::CREATED, Json(bot)))
+    append_audit(scope, principal, "bot.create", &bot.id.to_string()).await?;
+    Ok(bot)
 }
 
 async fn get_bot(

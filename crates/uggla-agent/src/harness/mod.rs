@@ -10,6 +10,7 @@ pub(crate) mod chat;
 pub mod claude_code;
 pub(crate) mod mcp_http;
 pub mod mcp_server;
+pub(crate) mod mcp_tools;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -413,8 +414,7 @@ impl HarnessManager {
     pub fn serve_run_for_test(
         &self,
         grant: mcp_server::RunGrant,
-        org_id: uggla_core::OrgId,
-        subject_id: uggla_core::SubjectId,
+        principal: crate::api::AuthPrincipal,
         tx: tokio::sync::mpsc::UnboundedSender<crate::context::AgentEvent>,
         cancel: tokio_util::sync::CancellationToken,
     ) -> String {
@@ -422,8 +422,7 @@ impl HarnessManager {
             .begin(
                 grant,
                 mcp_http::RunLive {
-                    org_id,
-                    subject_id,
+                    principal,
                     tx,
                     cancel,
                     step: std::sync::atomic::AtomicI32::new(0),

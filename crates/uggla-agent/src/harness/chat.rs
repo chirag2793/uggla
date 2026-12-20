@@ -20,8 +20,9 @@ use uggla_store::{MessageRole, OrgScope, RunState};
 use uuid::Uuid;
 
 use super::acp::{AcpEvent, PermissionAsk};
-use super::mcp_http::{RunLive, is_own_tool, servers_json};
+use super::mcp_http::{RunLive, servers_json};
 use super::mcp_server::RunGrant;
+use super::mcp_tools::is_own_tool;
 use crate::api::{ApiState, AuthPrincipal, GovernanceHandles};
 use crate::automation::receipts;
 use crate::context::AgentEvent;
@@ -89,6 +90,7 @@ pub(crate) async fn spawn_turn(
                     session_id,
                     run_id,
                     &harness_id,
+                    &principal,
                     &mcp_url,
                     &tx,
                     &cancel,
@@ -225,13 +227,14 @@ pub(crate) async fn set_state(
     });
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 async fn run_turn(
     scope: &dyn OrgScope,
     gov: &GovernanceHandles,
     session_id: Uuid,
     run_id: Uuid,
     harness_id: &str,
+    principal: &AuthPrincipal,
     mcp_url: &str,
     tx: &mpsc::UnboundedSender<AgentEvent>,
     cancel: &CancellationToken,
@@ -266,15 +269,8 @@ async fn run_turn(
         })?;
     // Uggla's own tools, for this run only: a token that ends with the turn. If the harness
     // cannot take them the turn goes on without.
-    let subject_id = scope
-        .sessions()
-        .get(session_id)
-        .await
-        .ok()
-        .flatten()
-        .map(|s| s.subject_id);
-    let live = match (subject_id, super::default_workspace()) {
-        (Some(subject_id), Ok(cwd)) => {
+    let live = match super::default_workspace() {
+        Ok(cwd) => {
             let (token, live) = gov.harnesses.mcp().begin(
                 RunGrant {
                     run_id,
@@ -282,8 +278,7 @@ async fn run_turn(
                     session_id,
                 },
                 RunLive {
-                    org_id: scope.org_id(),
-                    subject_id,
+                    principal: principal.clone(),
                     tx: tx.clone(),
                     cancel: cancel.clone(),
                     step: AtomicI32::new(0),
@@ -472,8 +467,10 @@ fn compose_system_text(bot_name: &str, instructions: Option<&str>) -> String {
         "You are answering as \"{bot_name}\", a bot in Uggla, a workspace where people work \
          with bots. Your working folder is Uggla's harness workspace. Uggla asks the person \
          to approve risky tools (such as writing files or running commands) before they run, \
-         so if a tool is refused, carry on without it and say so. Uggla's own `memory_recall` and \
-         `memory_remember` tools let you use and add to what this bot remembers."
+         so if a tool is refused, carry on without it and say so. Uggla also offers its own tools: \
+         list its bots, groups and this bot's skills; make a bot or a group; use and add to what \
+         this bot remembers; and use this bot's own computer, a sandbox. Anything that makes or \
+         changes something asks the person first."
     );
     if let Some(own) = instructions.map(str::trim).filter(|t| !t.is_empty()) {
         text.push_str("\n\nThe bot's instructions:\n");
