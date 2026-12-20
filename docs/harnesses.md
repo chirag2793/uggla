@@ -27,10 +27,16 @@ Uggla can start a local agent program and talk to it over **ACP** (the Agent Cli
 
 - `agy` asks before a tool only when its settings say so. With `"toolPermission": "always-proceed"` (in `~/.gemini/antigravity-cli/settings.json`, for example) it writes files **without asking at all**.
 - So before each start Uggla makes sure its own `~/.gemini/uggla-agy/settings.json` has `"toolPermission": "strict"`, keeping any other setting there. Your own `agy` settings are not touched. If that file is not a JSON object or cannot be written, Uggla does not start `agy`.
-- Each `session/request_permission` becomes an Uggla approval: it shows what `agy` wants to do, the file and the start of what it would write. The person's decision goes back to `agy` as its own **allow once** or **reject** option, never "allow always". **Stop** while a request waits refuses the tool.
+- Measured with agy 1.6.1 on one task (list, read, write, run a command): `strict` asked for all four; agy's default `request-review` asked only for the commands and wrote the file **without asking**. So Uggla keeps `strict`.
+- Uggla answers some requests itself, so not every one becomes a card:
+  - a `read` or `search` whose files all lie inside the harness workspace (paths resolved, so `..` or a link cannot step outside) is allowed, as Uggla's own loop reads freely;
+  - after **Approve for this run**, later requests of the same kind (for example `edit`) in that turn are allowed. **Approve once** covers only that one.
+  - Reads elsewhere, writes, deletes and commands otherwise ask.
+- Each other `session/request_permission` becomes an Uggla approval: it shows what `agy` wants to do, the file and the start of what it would write. The person's decision goes back to `agy` as its own **allow once** or **reject** option, never "allow always". **Stop** while a request waits refuses the tool.
 
 ## Chat turns
 
+- A new harness session is told which bot it answers as: the bot's name and its instructions (and role or group note). Instructions changed later reach it in its next new session.
 - A chat message goes to the active harness whole: `agy` answers with its own models and tools. Uggla never uses a harness as a bare model inside Uggla's own agent loop.
 - Each conversation keeps one `agy` session. A new session (after a restart, for example) is given the earlier messages so it can follow on.
 - **Who the bot is.** The conversation's bot reaches the harness as a real system prompt, not as text in the person's message. `session/new` carries it in `_meta.antigravity.systemPrompt.append` (agy 1.6.1 accepts this; the person's message reaches agy unchanged). The text is built in `chat.rs` (`bot_system_text`): "You are answering as "{name}", a bot in Uggla", that its working folder is Uggla's harness workspace, that Uggla asks the person to approve risky tools, then the bot's own instructions (its system prompt, role and group note, from `bot_system_prompt`). It names no tool agy lacks, and it carries none of Uggla's model-loop prompt or tool schemas: agy keeps running its own loop and tools. With no prompt (`None`) no `_meta` is sent.

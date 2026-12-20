@@ -243,9 +243,17 @@ async fn run_turn(
                 format!("Could not start the harness: {e}")
             }
         })?;
-    let text = prompt_text(scope, session_id, fresh)
+    let preface = if fresh {
+        bot_preface(scope, session_id, bot_id).await
+    } else {
+        None
+    };
+    let text = prompt_text(scope, session_id, fresh, preface.as_deref())
         .await
         .map_err(|e| e.to_string())?;
+    let workspace = super::default_workspace().ok();
+    // Kinds of tool the person approved "for this run": later ones of that kind need no card.
+    let mut run_allowed: std::collections::HashSet<String> = std::collections::HashSet::new();
     if text.trim().is_empty() {
         return Ok(TurnEnd::Replied(String::new()));
     }
@@ -272,15 +280,27 @@ async fn run_turn(
             res = &mut prompt => break res,
             Some(ev) = events.recv() => forward(run_id, ev, &mut reply, &mut open_calls, tx),
             Some(ask) = asks.recv() => {
-                step += 1;
-                let allow = decide(scope, gov, run_id, bot_id, step, &ask, tx, cancel).await;
+                let kind = ask.kind.clone().unwrap_or_default();
+                let allow = if reads_inside(&ask, workspace.as_deref())
+                    || run_allowed.contains(&kind)
+                {
+                    true
+                } else {
+                    step += 1;
+                    let (allow, for_run) =
+                        decide(scope, gov, run_id, bot_id, step, &ask, tx, cancel).await;
+                    if allow && for_run && !kind.is_empty() {
+                        run_allowed.insert(kind);
+                    }
+                    if !cancel.is_cancelled() {
+                        set_state(scope, run_id, RunState::Running, None, tx).await;
+                    }
+                    allow
+                };
                 if !allow {
                     refused.push(ask.title.trim().to_string());
                 }
                 let _ = ask.reply.send(allow);
-                if !cancel.is_cancelled() {
-                    set_state(scope, run_id, RunState::Running, None, tx).await;
-                }
             }
             () = cancel.cancelled(), if !cancelled => {
                 cancelled = true;
@@ -397,10 +417,65 @@ fn compose_system_text(bot_name: &str, instructions: Option<&str>) -> String {
 /// What to send the harness: the person's messages since the last reply. A harness that has not
 /// seen the conversation (a new session, for example after a restart) also gets the earlier
 /// messages, so it can follow on.
+/// Who the harness answers as: the bot's name and its instructions, given once per session.
+async fn bot_preface(scope: &dyn OrgScope, session_id: Uuid, bot_id: Uuid) -> Option<String> {
+    let name = scope
+        .bots()
+        .get(bot_id)
+        .await
+        .ok()
+        .flatten()
+        .map(|b| b.name)?;
+    let mut out = format!(
+        "You are answering as \"{name}\", a bot in Uggla, in this person's conversation with it."
+    );
+    if let Some(instructions) = crate::api::bot_system_prompt(scope, session_id)
+        .await
+        .filter(|p| !p.trim().is_empty())
+    {
+        out.push_str(&format!("\n\nIts instructions:\n\n{}", instructions.trim()));
+    }
+    Some(out)
+}
+
+/// A read or search of files that all lie inside the harness's own workspace. Uggla lets
+/// these through without a card, as its own loop reads freely; anything else asks.
+fn reads_inside(ask: &PermissionAsk, workspace: Option<&std::path::Path>) -> bool {
+    let Some(root) = workspace.and_then(|w| w.canonicalize().ok()) else {
+        return false;
+    };
+    if !matches!(ask.kind.as_deref(), Some("read" | "search")) {
+        return false;
+    }
+    // Something to write means it is not only a read.
+    if ask
+        .tool_call
+        .get("content")
+        .and_then(Value::as_array)
+        .is_some_and(|c| !c.is_empty())
+    {
+        return false;
+    }
+    let Some(locations) = ask.tool_call.get("locations").and_then(Value::as_array) else {
+        return false;
+    };
+    !locations.is_empty()
+        && locations.iter().all(|l| {
+            l.get("path")
+                .and_then(Value::as_str)
+                .map(std::path::Path::new)
+                .filter(|p| p.is_absolute())
+                // Resolves `..` and links, so a path cannot step out of the workspace.
+                .and_then(|p| p.canonicalize().ok())
+                .is_some_and(|p| p.starts_with(&root))
+        })
+}
+
 async fn prompt_text(
     scope: &dyn OrgScope,
     session_id: Uuid,
     fresh: bool,
+    preface: Option<&str>,
 ) -> Result<String, uggla_store::StoreError> {
     let mut all: Vec<(MessageRole, String)> = Vec::new();
     let mut after = 0u64;
@@ -425,6 +500,10 @@ async fn prompt_text(
         .map_or(0, |i| i + 1);
     let new: Vec<&str> = all[split..].iter().map(|(_, t)| t.as_str()).collect();
     let new = new.join("\n\n");
+    let new = match preface {
+        Some(p) if fresh => format!("{p}\n\n---\n\n{new}"),
+        _ => new,
+    };
     if !fresh || split == 0 {
         return Ok(new);
     }
@@ -458,7 +537,7 @@ async fn decide(
     ask: &PermissionAsk,
     tx: &mpsc::UnboundedSender<AgentEvent>,
     cancel: &CancellationToken,
-) -> bool {
+) -> (bool, bool) {
     let tool = format!("agy:{}", ask.kind.as_deref().unwrap_or("tool"));
     let args = ask.tool_call.to_string();
     let hash = compute_request_hash(run_id, step, &tool, args.as_bytes(), None, false);
@@ -485,7 +564,7 @@ async fn decide(
     .await;
     if let Err(err) = requested {
         tracing::warn!(%run_id, %err, "could not ask for approval; refusing the harness tool");
-        return false;
+        return (false, false);
     }
     set_state(
         scope,
@@ -499,7 +578,7 @@ async fn decide(
     let key = gov.signer.verifying_key();
     loop {
         if cancel.is_cancelled() {
-            return false;
+            return (false, false);
         }
         let found = scope
             .approvals()
@@ -512,15 +591,16 @@ async fn decide(
             });
         match found {
             Some(a) if a.state == "approved" => {
-                return verify_decision_signature(&key, &a).is_ok();
+                let signed = verify_decision_signature(&key, &a).is_ok();
+                return (signed, signed && a.decision_scope.as_deref() == Some("run"));
             }
-            Some(a) if a.state != "pending" || a.expires_at <= Utc::now() => return false,
-            None => return false,
+            Some(a) if a.state != "pending" || a.expires_at <= Utc::now() => return (false, false),
+            None => return (false, false),
             Some(_) => {}
         }
         tokio::select! {
             () = tokio::time::sleep(APPROVAL_POLL) => {}
-            () = cancel.cancelled() => return false,
+            () = cancel.cancelled() => return (false, false),
         }
     }
 }
@@ -684,5 +764,58 @@ mod tests {
         // The call that never finished stays open, to be closed when the turn ends.
         assert_eq!(open.len(), 1);
         assert_eq!(open[0].1, "File a.txt");
+    }
+
+    fn asking(kind: &str, tool_call: Value) -> PermissionAsk {
+        let (reply, _rx) = oneshot::channel();
+        PermissionAsk {
+            title: "t".into(),
+            kind: Some(kind.into()),
+            tool_call,
+            reply,
+        }
+    }
+
+    #[test]
+    fn only_reads_inside_the_workspace_go_through_without_asking() {
+        let root = tempfile::tempdir().unwrap();
+        let ws = root.path().join("ws");
+        std::fs::create_dir(&ws).unwrap();
+        std::fs::write(ws.join("notes.txt"), "hi").unwrap();
+        std::fs::write(root.path().join("secret.txt"), "no").unwrap();
+        let at = |p: &std::path::Path| json!({ "locations": [{ "path": p.to_string_lossy() }] });
+        let inside = ws.join("notes.txt");
+        let outside = root.path().join("secret.txt");
+        let dotdot = ws.join("..").join("secret.txt");
+
+        assert!(reads_inside(&asking("read", at(&inside)), Some(&ws)));
+        assert!(reads_inside(&asking("search", at(&ws)), Some(&ws)));
+        // Everything else still asks.
+        assert!(!reads_inside(&asking("read", at(&outside)), Some(&ws)));
+        assert!(!reads_inside(&asking("read", at(&dotdot)), Some(&ws)));
+        assert!(!reads_inside(&asking("edit", at(&inside)), Some(&ws)));
+        assert!(!reads_inside(&asking("execute", json!({})), Some(&ws)));
+        assert!(!reads_inside(
+            &asking("read", json!({ "locations": [] })),
+            Some(&ws)
+        ));
+        assert!(!reads_inside(
+            &asking("read", json!({ "locations": [{ "path": "notes.txt" }] })),
+            Some(&ws)
+        ));
+        let mut writes = at(&inside);
+        writes["content"] =
+            json!([{ "type": "diff", "path": inside.to_string_lossy(), "newText": "x" }]);
+        assert!(!reads_inside(&asking("read", writes), Some(&ws)));
+        assert!(!reads_inside(&asking("read", at(&inside)), None));
+        #[cfg(unix)]
+        {
+            // A link in the workspace that points outside it is not inside.
+            std::os::unix::fs::symlink(&outside, ws.join("link.txt")).unwrap();
+            assert!(!reads_inside(
+                &asking("read", at(&ws.join("link.txt"))),
+                Some(&ws)
+            ));
+        }
     }
 }

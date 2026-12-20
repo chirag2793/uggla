@@ -176,7 +176,7 @@ pub(crate) fn home_dir() -> Option<PathBuf> {
 /// The folder a harness session works in when the caller names none: a folder of Uggla's own
 /// in the person's home, so the harness never starts in the server's working directory. Not in
 /// the shared temp folder, where another user could create the folder first.
-fn default_workspace() -> std::io::Result<PathBuf> {
+pub(crate) fn default_workspace() -> std::io::Result<PathBuf> {
     let home = home_dir().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::NotFound,
