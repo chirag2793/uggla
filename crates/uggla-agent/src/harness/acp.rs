@@ -460,18 +460,20 @@ impl AcpClient {
     }
 
     /// Open a new ACP session working in `cwd`, which must be an absolute path.
+    ///
+    /// `system_prompt_append` is text for the agent's own system prompt. Antigravity reads it from
+    /// `_meta.antigravity.systemPrompt.append`; with `None` no `_meta` is sent at all.
     pub async fn new_session(
         &self,
         cwd: &std::path::Path,
+        system_prompt_append: Option<&str>,
         timeout: Duration,
     ) -> Result<AcpNewSession, AcpError> {
-        let res = self
-            .request(
-                "session/new",
-                json!({ "cwd": cwd.to_string_lossy(), "mcpServers": [] }),
-                timeout,
-            )
-            .await?;
+        let mut params = json!({ "cwd": cwd.to_string_lossy(), "mcpServers": [] });
+        if let Some(text) = system_prompt_append {
+            params["_meta"] = json!({ "antigravity": { "systemPrompt": { "append": text } } });
+        }
+        let res = self.request("session/new", params, timeout).await?;
         let session_id = res
             .get("sessionId")
             .and_then(Value::as_str)

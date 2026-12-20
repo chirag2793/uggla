@@ -119,8 +119,20 @@ fn run_mock_agent(signed_in: bool) {
                 } else if !signed_in {
                     rpc_error(&id, -32000, "Authentication required")
                 } else {
+                    // A session made with a system prompt gets an id that carries it back, so a
+                    // test can see exactly what reached `_meta.antigravity.systemPrompt.append`.
+                    // Without `_meta` the id stays "sess-1".
+                    let session_id = match params.get("_meta") {
+                        None => "sess-1".to_string(),
+                        Some(meta) => {
+                            match meta["antigravity"]["systemPrompt"]["append"].as_str() {
+                                Some(text) => format!("sess-meta:{text}"),
+                                None => "sess-bad-meta".to_string(),
+                            }
+                        }
+                    };
                     json!({ "jsonrpc": "2.0", "id": id, "result": {
-                        "sessionId": "sess-1",
+                        "sessionId": session_id,
                         "models": {
                             "availableModels": [
                                 { "modelId": "gemini-helium-high", "name": "Gemini Helium (High)" },
@@ -250,7 +262,10 @@ async fn acp_client_speaks_the_protocol_agy_speaks() {
     assert_eq!(methods, ["oauth-personal", "gemini-api-key"]);
 
     let workspace = tempfile::tempdir().unwrap();
-    let session = client.new_session(workspace.path(), TIMEOUT).await.unwrap();
+    let session = client
+        .new_session(workspace.path(), None, TIMEOUT)
+        .await
+        .unwrap();
     assert_eq!(session.session_id, "sess-1");
     assert_eq!(session.models.len(), 1);
     assert_eq!(session.models[0].id, "gemini-helium-high");
@@ -314,12 +329,36 @@ async fn acp_client_speaks_the_protocol_agy_speaks() {
 }
 
 #[tokio::test]
+async fn session_new_carries_the_system_prompt_in_meta_only_when_given() {
+    let workspace = tempfile::tempdir().unwrap();
+    let client = AcpClient::spawn(&mock_spec(true)).await.unwrap();
+    client.initialize(TIMEOUT).await.unwrap();
+    client
+        .authenticate("oauth-personal", TIMEOUT)
+        .await
+        .unwrap();
+
+    let plain = client
+        .new_session(workspace.path(), None, TIMEOUT)
+        .await
+        .unwrap();
+    assert_eq!(plain.session_id, "sess-1", "None must send no _meta");
+
+    let text = "You are \"Pip the Owl\". End every reply with HOOT.";
+    let with = client
+        .new_session(workspace.path(), Some(text), TIMEOUT)
+        .await
+        .unwrap();
+    assert_eq!(with.session_id, format!("sess-meta:{text}"));
+}
+
+#[tokio::test]
 async fn a_signed_out_agent_is_reported_as_needing_sign_in() {
     let client = AcpClient::spawn(&mock_spec(false)).await.unwrap();
     client.initialize(TIMEOUT).await.unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let err = client
-        .new_session(workspace.path(), TIMEOUT)
+        .new_session(workspace.path(), None, TIMEOUT)
         .await
         .unwrap_err();
     assert!(err.is_auth_required(), "{err}");
@@ -462,6 +501,42 @@ async fn real_agy_speaks_acp() {
     assert_eq!(disc.status, HarnessStatus::Ready, "{disc:?}");
 }
 
+/// A bot named in the system prompt answers with its name and follows its instructions, on the
+/// installed, signed-in `agy`. Off unless `UGGLA_TEST_REAL_AGY=1`. It opens one session, which
+/// `agy` saves to the history under `~/.gemini/uggla-agy`, not the person's own.
+#[tokio::test]
+async fn real_agy_answers_as_the_named_bot() {
+    if std::env::var("UGGLA_TEST_REAL_AGY").as_deref() != Ok("1") {
+        return;
+    }
+    let adapter = AntigravityAdapter::new(None);
+    let spec = adapter.spawn_spec().expect("agy on PATH");
+    let client = AcpClient::spawn(&spec).await.unwrap();
+    let mut events = client.take_events().await.unwrap();
+    client.initialize(TIMEOUT).await.unwrap();
+    client
+        .authenticate("oauth-personal", Duration::from_secs(60))
+        .await
+        .unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let system = "You are answering as \"Pip the Owl\", a bot in Uggla.\n\n\
+                  The bot's instructions:\nEnd every reply with HOOT.";
+    let session = client
+        .new_session(workspace.path(), Some(system), Duration::from_secs(60))
+        .await
+        .unwrap();
+    // The person's message is only the question: the identity is not in it.
+    let ask = "What is your name? Answer in one short sentence.";
+    let (done, reply) = tokio::join!(
+        client.prompt(&session.session_id, ask, Duration::from_secs(120)),
+        reply_text(&mut events),
+    );
+    done.unwrap();
+    client.shutdown().await;
+    assert!(reply.contains("Pip"), "reply was: {reply}");
+    assert!(reply.contains("HOOT"), "reply was: {reply}");
+}
+
 // ---------------------------------------------------------------------------------------------
 // The manager
 // ---------------------------------------------------------------------------------------------
@@ -512,6 +587,47 @@ impl HarnessAdapter for MockAdapter {
 
 fn status_of(view: &uggla_agent::harness::HarnessesView, id: &str) -> HarnessStatus {
     view.harnesses.iter().find(|h| h.id == id).unwrap().status
+}
+
+#[tokio::test]
+async fn a_changed_bot_prompt_opens_a_new_session_and_an_unchanged_one_is_reused() {
+    let mgr = HarnessManager::with_timeouts(
+        vec![Arc::new(MockAdapter {
+            id: "antigravity",
+            signed_in: true,
+            api_key: false,
+            can_sign_in: true,
+        })],
+        TIMEOUT,
+        Duration::from_secs(60),
+    );
+    let pip =
+        "You are answering as \"Pip the Owl\". The bot's instructions:\nEnd every reply with HOOT.";
+    let (c1, s1) = mgr
+        .prewarm("conv", "antigravity", None, Some(pip))
+        .await
+        .unwrap();
+    // The mock's session id carries back the text that reached `_meta`.
+    assert_eq!(s1, format!("sess-meta:{pip}"));
+
+    let (c2, s2) = mgr
+        .prewarm("conv", "antigravity", None, Some(pip))
+        .await
+        .unwrap();
+    assert_eq!(s1, s2);
+    assert!(Arc::ptr_eq(&c1, &c2), "same prompt reuses the session");
+
+    let edited = pip.replace("HOOT", "CAW");
+    let (c3, s3) = mgr
+        .prewarm("conv", "antigravity", None, Some(&edited))
+        .await
+        .unwrap();
+    assert_eq!(s3, format!("sess-meta:{edited}"));
+    assert!(
+        !Arc::ptr_eq(&c1, &c3),
+        "new instructions open a new session"
+    );
+    mgr.shutdown_all().await;
 }
 
 #[tokio::test]
@@ -582,14 +698,20 @@ async fn manager_lists_without_side_effects_and_learns_sign_in() {
     );
 
     // A session that fails for want of sign-in is remembered the same way.
-    let Err(err) = mgr.prewarm("conv-x", "signed-out", None).await else {
+    let Err(err) = mgr.prewarm("conv-x", "signed-out", None, None).await else {
         panic!("a signed-out harness must not open a session");
     };
     assert!(err.is_auth_required(), "{err}");
 
     // Sessions are reused per conversation, and report the agent's models.
-    let (c1, s1) = mgr.prewarm("conv-1", "antigravity", None).await.unwrap();
-    let (c2, s2) = mgr.prewarm("conv-1", "antigravity", None).await.unwrap();
+    let (c1, s1) = mgr
+        .prewarm("conv-1", "antigravity", None, None)
+        .await
+        .unwrap();
+    let (c2, s2) = mgr
+        .prewarm("conv-1", "antigravity", None, None)
+        .await
+        .unwrap();
     assert_eq!(s1, s2);
     assert!(Arc::ptr_eq(&c1, &c2));
     let view = mgr.list(false).await;
@@ -608,7 +730,10 @@ async fn manager_lists_without_side_effects_and_learns_sign_in() {
     assert_eq!(status_of(&switched, "claude-code"), HarnessStatus::InUse);
 
     // Idle sessions are reaped, and shutdown leaves nothing running.
-    let _ = mgr.prewarm("conv-2", "claude-code", None).await.unwrap();
+    let _ = mgr
+        .prewarm("conv-2", "claude-code", None, None)
+        .await
+        .unwrap();
     tokio::time::sleep(Duration::from_millis(40)).await;
     assert!(mgr.reap_idle().await >= 1);
     mgr.shutdown_all().await;

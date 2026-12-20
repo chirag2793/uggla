@@ -224,9 +224,16 @@ async fn run_turn(
         .map(|r| r.bot_id)
         .ok_or("run not found")?;
 
+    // Who the bot is goes to the harness as its system prompt, not into the person's message.
+    let system_prompt = bot_system_text(scope, session_id).await;
     let (client, acp_session, fresh) = gov
         .harnesses
-        .session_for(&session_id.to_string(), harness_id, None)
+        .session_for(
+            &session_id.to_string(),
+            harness_id,
+            None,
+            system_prompt.as_deref(),
+        )
         .await
         .map_err(|e| {
             if e.is_auth_required() {
@@ -361,6 +368,30 @@ fn forward(
         | AcpEvent::Done { .. }
         | AcpEvent::Error { .. } => {}
     }
+}
+
+/// The harness's system prompt for this conversation's bot: who it is answering as, where it is,
+/// that Uggla approves risky tools, and the bot's own instructions. Short and factual: it names
+/// no tool the harness does not have. `None` when the conversation or bot cannot be found.
+pub(crate) async fn bot_system_text(scope: &dyn OrgScope, session_id: Uuid) -> Option<String> {
+    let session = scope.sessions().get(session_id).await.ok()??;
+    let bot = scope.bots().get(session.bot_id).await.ok()??;
+    let own = crate::api::bot_system_prompt(scope, session_id).await;
+    Some(compose_system_text(&bot.name, own.as_deref()))
+}
+
+fn compose_system_text(bot_name: &str, instructions: Option<&str>) -> String {
+    let mut text = format!(
+        "You are answering as \"{bot_name}\", a bot in Uggla, a workspace where people work \
+         with bots. Your working folder is Uggla's harness workspace. Uggla asks the person \
+         to approve risky tools (such as writing files or running commands) before they run, \
+         so if a tool is refused, carry on without it and say so."
+    );
+    if let Some(own) = instructions.map(str::trim).filter(|t| !t.is_empty()) {
+        text.push_str("\n\nThe bot's instructions:\n");
+        text.push_str(own);
+    }
+    text
 }
 
 /// What to send the harness: the person's messages since the last reply. A harness that has not
@@ -576,6 +607,25 @@ mod tests {
             tool_call,
             reply,
         }
+    }
+
+    #[test]
+    fn system_text_names_the_bot_and_carries_its_instructions() {
+        let t = compose_system_text("Pip the Owl", Some("  End every reply with HOOT.  "));
+        assert!(t.contains("\"Pip the Owl\""));
+        assert!(t.contains("harness workspace"));
+        assert!(t.contains("approve risky tools"));
+        assert!(t.ends_with("The bot's instructions:\nEnd every reply with HOOT."));
+        // No instructions, or blank ones: just the identity paragraph.
+        assert!(!compose_system_text("Pip", None).contains("instructions"));
+        assert!(!compose_system_text("Pip", Some("  ")).contains("instructions"));
+    }
+
+    #[test]
+    fn a_renamed_bot_or_edited_instructions_change_the_system_text() {
+        let a = compose_system_text("Pip", Some("Say HOOT."));
+        assert_ne!(a, compose_system_text("Pop", Some("Say HOOT.")));
+        assert_ne!(a, compose_system_text("Pip", Some("Say CAW.")));
     }
 
     #[test]

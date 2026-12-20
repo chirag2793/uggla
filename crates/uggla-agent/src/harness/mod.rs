@@ -8,6 +8,7 @@ pub mod acp;
 pub mod antigravity;
 pub(crate) mod chat;
 pub mod claude_code;
+pub mod mcp_server;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -224,9 +225,26 @@ pub fn find_on_path(binary: &str) -> Option<PathBuf> {
 
 struct PooledSession {
     harness_id: String,
+    /// Hash of the system prompt this session was opened with (see [`prompt_hash`]).
+    prompt_hash: u64,
     client: Arc<AcpClient>,
     session_id: String,
     last_used: Instant,
+}
+
+/// A fingerprint of the system prompt a session was opened with. Only compared in memory, so it
+/// need not be stable between runs.
+fn prompt_hash(prompt: Option<&str>) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    prompt.hash(&mut h);
+    h.finish()
+}
+
+/// Whether a pooled session can answer a turn that wants `harness_id` and a system prompt with
+/// hash `wanted`. If not, a new session is opened.
+fn reuse_session(have_harness: &str, have_hash: u64, harness_id: &str, wanted: u64) -> bool {
+    have_harness == harness_id && have_hash == wanted
 }
 
 /// Shared lifecycle manager: discovers harnesses, prewarms active subprocesses,
@@ -431,24 +449,32 @@ impl HarnessManager {
         conversation_id: &str,
         harness_id: &str,
         cwd: Option<&str>,
+        system_prompt: Option<&str>,
     ) -> Result<(Arc<AcpClient>, String), AcpError> {
-        self.session_for(conversation_id, harness_id, cwd)
+        self.session_for(conversation_id, harness_id, cwd, system_prompt)
             .await
             .map(|(client, id, _)| (client, id))
     }
 
     /// Like [`Self::prewarm`], and also says whether the session was just opened, so a
     /// caller can bring the harness up to date with a conversation it has not seen.
+    ///
+    /// `system_prompt` is handed to the harness as its system prompt when the session opens. A
+    /// pooled session is reused only if it was opened with the same text; if the text changed
+    /// (the bot was renamed or its instructions edited) a new session is opened and the old one
+    /// is stopped, because agy cannot be told a new system prompt for a session it already has.
     pub(crate) async fn session_for(
         &self,
         conversation_id: &str,
         harness_id: &str,
         cwd: Option<&str>,
+        system_prompt: Option<&str>,
     ) -> Result<(Arc<AcpClient>, String, bool), AcpError> {
+        let wanted = prompt_hash(system_prompt);
         {
             let mut map = self.sessions.lock().await;
             if let Some(entry) = map.get_mut(conversation_id)
-                && entry.harness_id == harness_id
+                && reuse_session(&entry.harness_id, entry.prompt_hash, harness_id, wanted)
             {
                 entry.last_used = Instant::now();
                 return Ok((Arc::clone(&entry.client), entry.session_id.clone(), false));
@@ -471,7 +497,10 @@ impl HarnessManager {
             client.shutdown().await;
             return Err(err);
         }
-        let session = match client.new_session(&workspace, SESSION_TIMEOUT).await {
+        let session = match client
+            .new_session(&workspace, system_prompt, SESSION_TIMEOUT)
+            .await
+        {
             Ok(s) => s,
             Err(err) => {
                 if err.is_auth_required() {
@@ -496,6 +525,7 @@ impl HarnessManager {
                 conversation_id.to_string(),
                 PooledSession {
                     harness_id: harness_id.to_string(),
+                    prompt_hash: wanted,
                     client: Arc::clone(&client),
                     session_id: session_id.clone(),
                     last_used: Instant::now(),
@@ -709,15 +739,20 @@ pub(crate) async fn prewarm_harness(
     Path(id): Path<String>,
     Json(req): Json<PrewarmHarnessReq>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (_principal, _scope) = authenticate(&state, &headers).await?;
+    let (_principal, scope) = authenticate(&state, &headers).await?;
     let conv_id = if req.conversation_id.trim().is_empty() {
         "default"
     } else {
         req.conversation_id.trim()
     };
+    // A real conversation is prewarmed with its bot's system prompt, so the first turn reuses it.
+    let system_prompt = match uuid::Uuid::parse_str(conv_id) {
+        Ok(session_id) => chat::bot_system_text(scope.as_ref(), session_id).await,
+        Err(_) => None,
+    };
     let (_client, session_id) = gov
         .harnesses
-        .prewarm(conv_id, &id, None)
+        .prewarm(conv_id, &id, None, system_prompt.as_deref())
         .await
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
     Ok(Json(serde_json::json!({
@@ -725,4 +760,22 @@ pub(crate) async fn prewarm_harness(
         "id": id,
         "session_id": session_id,
     })))
+}
+
+#[cfg(test)]
+mod session_reuse_tests {
+    use super::{prompt_hash, reuse_session};
+
+    #[test]
+    fn a_session_is_reused_only_for_the_same_harness_and_prompt() {
+        let h = prompt_hash(Some("You are Pip. Say HOOT."));
+        assert!(reuse_session("antigravity", h, "antigravity", h));
+        assert!(!reuse_session("antigravity", h, "claude-code", h));
+        let edited = prompt_hash(Some("You are Pip. Say CAW."));
+        assert!(
+            !reuse_session("antigravity", h, "antigravity", edited),
+            "changed instructions must open a new session"
+        );
+        assert_ne!(prompt_hash(None), prompt_hash(Some("")));
+    }
 }
