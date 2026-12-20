@@ -501,6 +501,42 @@ async fn real_agy_speaks_acp() {
     assert_eq!(disc.status, HarnessStatus::Ready, "{disc:?}");
 }
 
+/// A bot named in the system prompt answers with its name and follows its instructions, on the
+/// installed, signed-in `agy`. Off unless `UGGLA_TEST_REAL_AGY=1`. It opens one session, which
+/// `agy` saves to the history under `~/.gemini/uggla-agy`, not the person's own.
+#[tokio::test]
+async fn real_agy_answers_as_the_named_bot() {
+    if std::env::var("UGGLA_TEST_REAL_AGY").as_deref() != Ok("1") {
+        return;
+    }
+    let adapter = AntigravityAdapter::new(None);
+    let spec = adapter.spawn_spec().expect("agy on PATH");
+    let client = AcpClient::spawn(&spec).await.unwrap();
+    let mut events = client.take_events().await.unwrap();
+    client.initialize(TIMEOUT).await.unwrap();
+    client
+        .authenticate("oauth-personal", Duration::from_secs(60))
+        .await
+        .unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let system = "You are answering as \"Pip the Owl\", a bot in Uggla.\n\n\
+                  The bot's instructions:\nEnd every reply with HOOT.";
+    let session = client
+        .new_session(workspace.path(), Some(system), Duration::from_secs(60))
+        .await
+        .unwrap();
+    // The person's message is only the question: the identity is not in it.
+    let ask = "What is your name? Answer in one short sentence.";
+    let (done, reply) = tokio::join!(
+        client.prompt(&session.session_id, ask, Duration::from_secs(120)),
+        reply_text(&mut events),
+    );
+    done.unwrap();
+    client.shutdown().await;
+    assert!(reply.contains("Pip"), "reply was: {reply}");
+    assert!(reply.contains("HOOT"), "reply was: {reply}");
+}
+
 // ---------------------------------------------------------------------------------------------
 // The manager
 // ---------------------------------------------------------------------------------------------
@@ -551,6 +587,47 @@ impl HarnessAdapter for MockAdapter {
 
 fn status_of(view: &uggla_agent::harness::HarnessesView, id: &str) -> HarnessStatus {
     view.harnesses.iter().find(|h| h.id == id).unwrap().status
+}
+
+#[tokio::test]
+async fn a_changed_bot_prompt_opens_a_new_session_and_an_unchanged_one_is_reused() {
+    let mgr = HarnessManager::with_timeouts(
+        vec![Arc::new(MockAdapter {
+            id: "antigravity",
+            signed_in: true,
+            api_key: false,
+            can_sign_in: true,
+        })],
+        TIMEOUT,
+        Duration::from_secs(60),
+    );
+    let pip =
+        "You are answering as \"Pip the Owl\". The bot's instructions:\nEnd every reply with HOOT.";
+    let (c1, s1) = mgr
+        .prewarm("conv", "antigravity", None, Some(pip))
+        .await
+        .unwrap();
+    // The mock's session id carries back the text that reached `_meta`.
+    assert_eq!(s1, format!("sess-meta:{pip}"));
+
+    let (c2, s2) = mgr
+        .prewarm("conv", "antigravity", None, Some(pip))
+        .await
+        .unwrap();
+    assert_eq!(s1, s2);
+    assert!(Arc::ptr_eq(&c1, &c2), "same prompt reuses the session");
+
+    let edited = pip.replace("HOOT", "CAW");
+    let (c3, s3) = mgr
+        .prewarm("conv", "antigravity", None, Some(&edited))
+        .await
+        .unwrap();
+    assert_eq!(s3, format!("sess-meta:{edited}"));
+    assert!(
+        !Arc::ptr_eq(&c1, &c3),
+        "new instructions open a new session"
+    );
+    mgr.shutdown_all().await;
 }
 
 #[tokio::test]
@@ -621,14 +698,20 @@ async fn manager_lists_without_side_effects_and_learns_sign_in() {
     );
 
     // A session that fails for want of sign-in is remembered the same way.
-    let Err(err) = mgr.prewarm("conv-x", "signed-out", None).await else {
+    let Err(err) = mgr.prewarm("conv-x", "signed-out", None, None).await else {
         panic!("a signed-out harness must not open a session");
     };
     assert!(err.is_auth_required(), "{err}");
 
     // Sessions are reused per conversation, and report the agent's models.
-    let (c1, s1) = mgr.prewarm("conv-1", "antigravity", None).await.unwrap();
-    let (c2, s2) = mgr.prewarm("conv-1", "antigravity", None).await.unwrap();
+    let (c1, s1) = mgr
+        .prewarm("conv-1", "antigravity", None, None)
+        .await
+        .unwrap();
+    let (c2, s2) = mgr
+        .prewarm("conv-1", "antigravity", None, None)
+        .await
+        .unwrap();
     assert_eq!(s1, s2);
     assert!(Arc::ptr_eq(&c1, &c2));
     let view = mgr.list(false).await;
@@ -647,7 +730,10 @@ async fn manager_lists_without_side_effects_and_learns_sign_in() {
     assert_eq!(status_of(&switched, "claude-code"), HarnessStatus::InUse);
 
     // Idle sessions are reaped, and shutdown leaves nothing running.
-    let _ = mgr.prewarm("conv-2", "claude-code", None).await.unwrap();
+    let _ = mgr
+        .prewarm("conv-2", "claude-code", None, None)
+        .await
+        .unwrap();
     tokio::time::sleep(Duration::from_millis(40)).await;
     assert!(mgr.reap_idle().await >= 1);
     mgr.shutdown_all().await;

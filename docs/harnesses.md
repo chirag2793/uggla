@@ -33,6 +33,8 @@ Uggla can start a local agent program and talk to it over **ACP** (the Agent Cli
 
 - A chat message goes to the active harness whole: `agy` answers with its own models and tools. Uggla never uses a harness as a bare model inside Uggla's own agent loop.
 - Each conversation keeps one `agy` session. A new session (after a restart, for example) is given the earlier messages so it can follow on.
+- **Who the bot is.** The conversation's bot reaches the harness as a real system prompt, not as text in the person's message. `session/new` carries it in `_meta.antigravity.systemPrompt.append` (agy 1.6.1 accepts this; the person's message reaches agy unchanged). The text is built in `chat.rs` (`bot_system_text`): "You are answering as "{name}", a bot in Uggla", that its working folder is Uggla's harness workspace, that Uggla asks the person to approve risky tools, then the bot's own instructions (its system prompt, role and group note, from `bot_system_prompt`). It names no tool agy lacks, and it carries none of Uggla's model-loop prompt or tool schemas: agy keeps running its own loop and tools. With no prompt (`None`) no `_meta` is sent.
+- **When the bot changes.** Each pooled session remembers a hash of the prompt it was opened with. If the bot is renamed or its instructions edited, the next turn opens a **new** `agy` session and stops the old one, and the earlier messages are sent again as for any new session (up to a size cap). agy's own memory of the old session (for example files it read) is **lost**. Whether agy supports `session/resume` or `session/load` with the same `_meta` is **not verified** (no `agy` was available when this was written), so Uggla does not rely on it. Prewarming a real conversation uses the same prompt, so the first turn reuses that session.
 - **Stop** sends `session/cancel`.
 - Background tasks and routines still run on Uggla's own model: they rely on Uggla's tools.
 - The composer shows the harness's name in place of the model. **Settings → Harness → Stop using** puts chat back on Uggla's own model and stops `agy`.
@@ -69,4 +71,24 @@ The active harness is kept in memory for the whole server, like the model settin
 ## Tests
 
 - **Everyday run:** `cargo test -p uggla-agent --test harness_acp` uses a mock agent that answers with the messages recorded from `agy acp`, including a permission request that is allowed, refused and left unanswered.
-- **Against the installed `agy`:** set `UGGLA_TEST_REAL_AGY=1`. This runs only the handshake: no session and no sign-in.
+- **Against the installed `agy`:** set `UGGLA_TEST_REAL_AGY=1`. `real_agy_speaks_acp` runs only the handshake. `real_agy_answers_as_the_named_bot` opens one session with a "Pip the Owl … end every reply with HOOT" system prompt and checks the reply has both. **That second test was written without `agy` to hand and has not been run.**
+- The mock agent returns, as its session id, the text it received in `_meta`, so the mock tests can see exactly what `session/new` carried (and that `None` sends no `_meta`). `a_changed_bot_prompt_opens_a_new_session_…` covers reuse and replacement.
+
+## Design: Uggla's own tools for agy over MCP (proposal, not built)
+
+**Status: for review. Nothing here is implemented.**
+
+**Premise checked.** `grep -rn 'tools/list\|tools/call' crates/*/src` finds nothing: Uggla has no MCP *server*. `uggla-mcp` is a client for outside connectors; `uggla-mcp-kit` only has a mock server for tests. The workspace `rmcp` dependency already enables its `server` feature, so a server can be built on it.
+
+**What to offer first** (thin wrappers over what Uggla already does, no new logic): remember/recall (`uggla-memory`), notes, tasks, pages. Each one calls the same repository or service function the native tool calls. Reads first; writes only after the approval path below is wired. The exact list is for the owner to pick.
+
+**Transport.** Two options, **neither tested against agy 1.6.1** (in ACP, `mcpServers` entries are stdio (`command`, `args`, `env`) and optionally `http` or `sse`; which of these agy accepts is unknown until tried):
+- *stdio sub-command* (`uggla mcp-serve --run <token>`): agy starts it. No open port; the token goes in `env`. Needs the Uggla binary on agy's machine, which is true for a local install.
+- *loopback HTTP* on a random port, bound to `127.0.0.1`, bearer token in a header. Works if agy only accepts HTTP; needs the server running inside the Uggla process.
+Recommendation: try stdio first, fall back to HTTP; decide by testing each against the real agy.
+
+**Auth.** One token per harness run, minted when the turn starts, valid until the run ends or 30 minutes pass, bound to that run's person, bot and conversation. The server resolves the token to an `OrgScope` for that bot and nothing else. No long-lived or admin token is ever put in agy's environment.
+
+**Policy.** Every `tools/call` goes through the path native tools use: policy engine, risk class, and `ApprovalService::request_approval` (as `chat::decide` does for agy's own tools), and the call blocks until a signed decision arrives. A refused or expired approval returns a tool error. agy cannot skip it because the tool body only runs after that check.
+
+**Tests.** Mock: extend the mock agent to ask for `mcpServers`, run the real server in-process, call `tools/list` and `tools/call`, and assert a write without an approval is refused. Real agy (`UGGLA_TEST_REAL_AGY=1`): confirm agy lists and calls one read tool, per transport.

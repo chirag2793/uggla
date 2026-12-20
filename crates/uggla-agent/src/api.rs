@@ -2248,7 +2248,7 @@ mod working_method_tests {
     }
 }
 
-async fn bot_system_prompt(scope: &dyn OrgScope, session_id: Uuid) -> Option<String> {
+pub(crate) async fn bot_system_prompt(scope: &dyn OrgScope, session_id: Uuid) -> Option<String> {
     let session = scope.sessions().get(session_id).await.ok()??;
     let bot = scope.bots().get(session.bot_id).await.ok()??;
     let own = bot
