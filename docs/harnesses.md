@@ -8,7 +8,7 @@ Uggla can start a local agent program and talk to it over **ACP** (the Agent Cli
 
 - It never reads, stores, logs or forwards a Google or Anthropic sign-in token, cookie or keyring entry. The harness program signs in by itself.
 - It never mixes anything into the protocol stream. `stdout` carries only JSON-RPC; `stderr` goes to debug logs.
-- It never lets the agent use Uggla's files or terminals. The handshake declares `fs` and `terminal` as unsupported.
+- It never lets the agent use Uggla's own files or terminals through ACP: the handshake declares `fs` and `terminal` as unsupported, so `agy` uses its own tools here (each asking first). The bot's sandbox computer reaches it only through the MCP tools below, each write needing an approval.
 
 ## Antigravity (`agy`)
 
