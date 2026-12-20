@@ -21,6 +21,16 @@ use uggla_guest::{ChannelEndpoint, GuestConfig, run_guest_on};
 #[cfg(unix)]
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // `sandboxd relay` is the container's first process when the host reaches the guest through
+    // Docker's attach stream. It must not print anything: stdout is the channel.
+    if std::env::args().nth(1).as_deref() == Some("relay") {
+        let sock = PathBuf::from(
+            std::env::var("UGGLA_CHAN_SOCK")
+                .unwrap_or_else(|_| "/run/uggla-chan/chan.sock".to_string()),
+        );
+        let code = uggla_guest::relay::run_relay(&sock).await?;
+        std::process::exit(code);
+    }
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
         .json()

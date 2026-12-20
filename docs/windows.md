@@ -1,8 +1,7 @@
 # Running Uggla on Windows (server only)
 
-This page covers the Uggla server and web app on Windows 10/11 (x86-64). **Bot computers are not
-available on Windows yet** (they need a Linux container; that is a later phase), so the server runs
-with `UGGLA_SANDBOX` unset. Everything below is PowerShell.
+This page covers the Uggla server and web app on Windows 10/11 (x86-64), and bot computers through
+Docker Desktop (section 6). Everything below is PowerShell unless it says otherwise.
 
 Last checked on Windows 11 with Rust 1.100.1 (MSVC), Node 26.15, pnpm 12.30 and Strawberry Perl 5.42.
 
@@ -99,6 +98,66 @@ cargo test -j 3 --workspace --no-fail-fast
 ```
 
 The bot-computer tests that need Unix sockets, the guest runtime or the Linux container driver are
-compiled only on Unix (`#[cfg(unix)]`), so they do not run on Windows. `bins/sandboxd-host` builds
-on Windows but only prints that it is not available there yet. Both go away with the Docker Desktop
-phase.
+compiled only on Unix (`#[cfg(unix)]`), so they do not run on Windows; Linux CI runs them.
+`bins/sandboxd-host` builds on Windows but only prints that it is not available there. Windows
+bot computers are tested by `relay_docker` (section 6).
+
+## 6. Bot computers (Docker Desktop, WSL2 backend)
+
+A bot computer is a Linux container, so it needs Docker Desktop running with the Linux engine. The
+server reaches Docker through Docker Desktop's named pipe (`\\.\pipe\docker_engine`); nothing
+listens on a TCP port. How the server talks to the container is in
+[windows-host-channel.md](windows-host-channel.md).
+
+### Build the guest image
+
+The image holds a static Linux `sandboxd`. `scripts/build-guest-image.sh` is bash; these are the
+same steps in PowerShell. The Linux binary is cross-compiled with Rust's bundled linker, so no WSL
+and no C compiler are needed:
+
+```powershell
+$env:CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER = 'rust-lld'
+$env:CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS = '-C linker-flavor=ld.lld -C link-self-contained=yes'
+cargo build --release -p uggla-guest --target x86_64-unknown-linux-musl
+
+$ctx = Join-Path $env:TEMP 'guestctx'
+Remove-Item $ctx -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory $ctx | Out-Null
+Copy-Item target\x86_64-unknown-linux-musl\release\sandboxd $ctx
+Copy-Item infra\docker\guest\LICENSES.txt, infra\docker\guest\requirements.txt, infra\docker\guest\uggla-chromium, infra\docker\guest\pwritefix.c $ctx
+Copy-Item infra\docker\guest\playwright $ctx\playwright -Recurse
+docker build -f infra\docker\guest\Dockerfile -t uggla/guest:013 $ctx
+```
+
+The build downloads base images and packages (about 840 MB image). If `docker` is not on your PATH,
+it is in `%LOCALAPPDATA%\Programs\DockerDesktop\resources\bin`.
+
+### Run
+
+Add one setting to the run step in section 3:
+
+```powershell
+$env:UGGLA_SANDBOX = 'docker'
+.\target\debug\server-local.exe
+```
+
+Optional: `UGGLA_SANDBOX_BROWSER_ON_DESKTOP=1` shows the browser on the computer's desktop in Live
+view. `UGGLA_SANDBOX_CHANNEL=socket|relay` overrides how the server reaches the container; Windows
+uses `relay`, Linux uses `socket`.
+
+### Check it
+
+With Docker running and the image built, this runs a computer through the same channel the server
+uses, runs a command, moves files both ways, and checks that private addresses are refused:
+
+```powershell
+$env:UGGLA_TEST_DOCKER = '1'
+cargo test -p uggla-sandbox --test relay_docker -- --nocapture
+```
+
+What the egress filter does for a computer (the filter runs on the host, not in the container):
+
+- The container has no network interface; its only way out is the filtered tunnel.
+- `10.x`, `172.16.x`, `192.168.x`, `169.254.x` (cloud metadata) and `host.docker.internal` are
+  refused (HTTP 403). `127.0.0.1` and `::1` do not connect.
+- Public sites load.

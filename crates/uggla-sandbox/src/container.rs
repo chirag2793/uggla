@@ -15,23 +15,58 @@ use uggla_core::SandboxId;
 
 use crate::driver::{DriverError, SandboxDriver, SandboxSpec};
 use crate::egress::{EgressProxy, HickoryDnsResolver};
-use crate::host_channel::{HostChannelListener, HostChannelSession};
+use crate::host_channel::{HostChannelListener, HostChannelSession, MuxAcceptor};
+use crate::mux::Mux;
 use crate::protocol::{ExecResult, HealthResult};
 
 /// Writes a file only this user can read, creating it fresh.
 fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
     let tmp = path.with_extension("tmp");
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&tmp)?;
+    // Windows has no mode bits: limit the file to this user before anything is written to it.
+    #[cfg(not(unix))]
+    uggla_core::private_fs::restrict_to_owner(&tmp)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     std::fs::rename(tmp, path)
+}
+
+/// How the host reaches a guest. Both carry the same authenticated protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelTransport {
+    /// A Unix socket the host binds and mounts into the container. Linux and macOS hosts.
+    Socket,
+    /// The container's own private socket, carried to the host over Docker's attach stream. A
+    /// Windows host cannot share a Unix socket with the container's VM (see
+    /// `docs/windows-host-channel.md`).
+    Relay,
+}
+
+impl Default for ChannelTransport {
+    fn default() -> Self {
+        if cfg!(windows) {
+            Self::Relay
+        } else {
+            Self::Socket
+        }
+    }
+}
+
+impl ChannelTransport {
+    /// The default for this host, unless `UGGLA_SANDBOX_CHANNEL` says `socket` or `relay`.
+    #[must_use]
+    pub fn from_env() -> Self {
+        match std::env::var("UGGLA_SANDBOX_CHANNEL").as_deref() {
+            Ok("socket") => Self::Socket,
+            Ok("relay") => Self::Relay,
+            _ => Self::default(),
+        }
+    }
 }
 
 struct ManagedSandbox {
@@ -66,6 +101,7 @@ pub struct ContainerDriver {
     /// When set (with the browser), the guest shows Chromium on its desktop instead of running
     /// it headless ([`Self::show_browser_on_desktop`]).
     browser_on_desktop: bool,
+    channel: ChannelTransport,
 }
 
 /// Where Podman's Docker-compatible socket usually is: this user's (rootless) first, then the
@@ -98,6 +134,7 @@ impl ContainerDriver {
             sandboxes: Mutex::new(HashMap::new()),
             browser_enabled: false,
             browser_on_desktop: false,
+            channel: ChannelTransport::from_env(),
         })
     }
 
@@ -107,19 +144,33 @@ impl ContainerDriver {
         let docker = if std::env::var_os("DOCKER_HOST").is_some() {
             Docker::connect_with_local_defaults()
         } else {
-            let xdg = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-            let socket = podman_socket_candidates(xdg.as_deref())
-                .into_iter()
-                .find(|p| p.exists())
-                .ok_or_else(|| {
-                    DriverError::Runtime(
-                        "Podman's API socket was not found. Start it with `systemctl --user \
-                         enable --now podman.socket` (or `sudo systemctl enable --now \
-                         podman.socket` for the system one), or set DOCKER_HOST"
-                            .into(),
-                    )
-                })?;
-            Docker::connect_with_unix(&socket.to_string_lossy(), 120, bollard::API_DEFAULT_VERSION)
+            #[cfg(unix)]
+            {
+                let xdg = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+                let socket = podman_socket_candidates(xdg.as_deref())
+                    .into_iter()
+                    .find(|p| p.exists())
+                    .ok_or_else(|| {
+                        DriverError::Runtime(
+                            "Podman's API socket was not found. Start it with `systemctl --user \
+                             enable --now podman.socket` (or `sudo systemctl enable --now \
+                             podman.socket` for the system one), or set DOCKER_HOST"
+                                .into(),
+                        )
+                    })?;
+                Docker::connect_with_unix(
+                    &socket.to_string_lossy(),
+                    120,
+                    bollard::API_DEFAULT_VERSION,
+                )
+            }
+            #[cfg(not(unix))]
+            {
+                return Err(DriverError::Runtime(
+                    "set DOCKER_HOST to Podman's address (for example npipe:////./pipe/podman-machine-default)"
+                        .into(),
+                ));
+            }
         }
         .map_err(|e| DriverError::Runtime(e.to_string()))?;
         Ok(Self {
@@ -128,6 +179,7 @@ impl ContainerDriver {
             sandboxes: Mutex::new(HashMap::new()),
             browser_enabled: false,
             browser_on_desktop: false,
+            channel: ChannelTransport::from_env(),
         })
     }
 
@@ -233,6 +285,35 @@ impl ContainerDriver {
     pub fn with_browser_on_desktop(mut self, enabled: bool) -> Self {
         self.browser_on_desktop = enabled;
         self
+    }
+
+    /// Chooses how the host reaches guests. The default suits the host; see [`ChannelTransport`].
+    #[must_use]
+    pub fn with_channel(mut self, channel: ChannelTransport) -> Self {
+        self.channel = channel;
+        self
+    }
+
+    /// Turns a container configuration into one whose channel is carried by the container's
+    /// attach stream: no host folder is mounted for it, the channel socket lives on a private
+    /// tmpfs inside the container, and the container's first process is `sandboxd relay`, which
+    /// starts the guest and forwards its connections over stdin and stdout.
+    pub fn use_relay_channel(config: &mut ContainerCreateBody) {
+        if let Some(host) = config.host_config.as_mut() {
+            if let Some(mounts) = host.mounts.as_mut() {
+                mounts.retain(|m| m.target.as_deref() != Some("/run/uggla-chan"));
+            }
+            host.tmpfs.get_or_insert_with(Default::default).insert(
+                "/run/uggla-chan".to_string(),
+                "rw,noexec,nosuid,nodev,size=1m,mode=0700,uid=65534,gid=65534".to_string(),
+            );
+        }
+        config.cmd = Some(vec!["relay".to_string()]);
+        config.open_stdin = Some(true);
+        config.attach_stdin = Some(true);
+        config.attach_stdout = Some(true);
+        config.attach_stderr = Some(true);
+        config.tty = Some(false);
     }
 
     /// Adds the one setting that tells the guest to show the browser on its desktop.
@@ -347,6 +428,40 @@ impl ContainerDriver {
     }
 }
 
+/// Turns the container's attached output into a byte stream: what the relay writes to stdout is
+/// the channel, and what it writes to stderr is logged.
+fn attach_reader(
+    mut output: std::pin::Pin<
+        Box<
+            dyn futures_util::Stream<
+                    Item = Result<bollard::container::LogOutput, bollard::errors::Error>,
+                > + Send,
+        >,
+    >,
+    sandbox_id: SandboxId,
+) -> tokio::io::DuplexStream {
+    use tokio::io::AsyncWriteExt as _;
+    let (reader, mut writer) = tokio::io::duplex(256 * 1024);
+    tokio::spawn(async move {
+        while let Some(item) = futures_util::StreamExt::next(&mut output).await {
+            match item {
+                Ok(bollard::container::LogOutput::StdOut { message }) => {
+                    if writer.write_all(&message).await.is_err() {
+                        return;
+                    }
+                }
+                Ok(bollard::container::LogOutput::StdErr { message }) => {
+                    tracing::debug!(%sandbox_id, "guest: {}", String::from_utf8_lossy(&message).trim_end());
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        let _ = writer.shutdown().await;
+    });
+    reader
+}
+
 #[async_trait]
 impl SandboxDriver for ContainerDriver {
     async fn create(&self, spec: SandboxSpec) -> Result<(), DriverError> {
@@ -358,6 +473,9 @@ impl SandboxDriver for ContainerDriver {
         };
         if self.browser_enabled && self.browser_on_desktop {
             Self::show_browser_on_desktop(&mut config);
+        }
+        if self.channel == ChannelTransport::Relay {
+            Self::use_relay_channel(&mut config);
         }
         if self.engine == ContainerEngine::Podman {
             // The channel folder's parent is private to this user and not mounted in a guest.
@@ -405,20 +523,62 @@ impl SandboxDriver for ContainerDriver {
             (entry.spec.clone(), entry.container_name.clone())
         };
 
-        let sock_path = spec.channel_dir.join("chan.sock");
-        let listener = HostChannelListener::bind(&sock_path, sandbox_id, spec.start_token).await?;
-        // The guest runs as an unprivileged user that is not the host user, so it needs to
-        // reach the socket through its own mount. The caller keeps `channel_dir`'s parent
-        // private (0700), which keeps other host users out, and the guest must still
-        // authenticate with the start token.
+        let relay = self.channel == ChannelTransport::Relay;
+        let mut relay_listener = None;
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut socket_listener = None;
         #[cfg(unix)]
-        {
+        if !relay {
+            let sock_path = spec.channel_dir.join("chan.sock");
+            let listener =
+                HostChannelListener::bind(&sock_path, sandbox_id, spec.start_token).await?;
+            // The guest runs as an unprivileged user that is not the host user, so it needs to
+            // reach the socket through its own mount. The caller keeps `channel_dir`'s parent
+            // private (0700), which keeps other host users out, and the guest must still
+            // authenticate with the start token.
             use std::os::unix::fs::PermissionsExt;
             for (path, mode) in [(&spec.channel_dir, 0o711), (&sock_path, 0o666)] {
                 std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
                     .map_err(|e| DriverError::Runtime(e.to_string()))?;
             }
+            socket_listener = Some(listener);
         }
+        if relay {
+            // Attach before the container starts so nothing the relay writes is missed.
+            let attached = self
+                .docker
+                .attach_container(
+                    &container_name,
+                    Some(
+                        bollard::query_parameters::AttachContainerOptionsBuilder::default()
+                            .stdin(true)
+                            .stdout(true)
+                            .stderr(true)
+                            .stream(true)
+                            .build(),
+                    ),
+                )
+                .await
+                .map_err(|e| DriverError::Runtime(e.to_string()))?;
+            let (reader, writer) = (attach_reader(attached.output, sandbox_id), attached.input);
+            let (mux, incoming) = Mux::start(reader, writer);
+            // The carrier lives as long as the listener holds the incoming side.
+            drop(mux);
+            relay_listener = Some(HostChannelListener::from_acceptor(
+                Box::new(MuxAcceptor::new(incoming)),
+                sandbox_id,
+                spec.start_token,
+            ));
+        }
+        let listener = match (socket_listener, relay_listener) {
+            (Some(l), _) | (None, Some(l)) => l,
+            (None, None) => {
+                return Err(DriverError::Runtime(
+                    "this host cannot reach bot computers over a Unix socket; use the relay channel"
+                        .into(),
+                ));
+            }
+        };
         let resolver = Arc::new(HickoryDnsResolver::system_or_default());
         let proxy = EgressProxy::start(
             spec.egress_proxy_addr,
@@ -955,8 +1115,36 @@ mod tests {
         assert_eq!(hc.port_bindings, None);
     }
 
+    /// The relay channel adds no host mount and no network: the channel socket is a private
+    /// tmpfs inside the container, the first process is `sandboxd relay`, and stdin/stdout are
+    /// attached. The workspace stays the only host folder in the container.
+    #[test]
+    fn the_relay_channel_mounts_nothing_from_the_host_and_keeps_the_container_sealed() {
+        let spec = browser_spec();
+        let mut config = ContainerDriver::build_container_config(&spec);
+        ContainerDriver::use_relay_channel(&mut config);
+        let hc = config.host_config.unwrap();
+        let mounts = hc.mounts.unwrap();
+        assert_eq!(mounts.len(), 1);
+        assert_eq!(mounts[0].target.as_deref(), Some("/workspace"));
+        let tmpfs = hc.tmpfs.unwrap();
+        let opts = tmpfs.get("/run/uggla-chan").unwrap();
+        assert!(
+            opts.contains("mode=0700") && opts.contains("uid=65534") && opts.contains("noexec")
+        );
+        assert_eq!(hc.network_mode.as_deref(), Some("none"));
+        assert_eq!(hc.readonly_rootfs, Some(true));
+        assert_eq!(hc.cap_drop, Some(vec!["ALL".to_string()]));
+        assert_eq!(config.cmd, Some(vec!["relay".to_string()]));
+        assert_eq!(config.attach_stdin, Some(true));
+        assert_eq!(config.attach_stdout, Some(true));
+        assert_eq!(config.open_stdin, Some(true));
+        assert_eq!(config.user.as_deref(), Some("65534:65534"));
+    }
+
     /// Podman's Docker-compatible API reads `seccomp=` as a file path. The profile is written once
     /// to a private file and referred to by path; every other option is left as it was.
+    #[cfg(unix)]
     #[test]
     fn podman_gets_the_seccomp_profile_as_a_private_file() {
         use std::os::unix::fs::PermissionsExt as _;
