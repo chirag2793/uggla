@@ -459,6 +459,29 @@ impl AcpClient {
             .await
     }
 
+    /// Re-open `session_id` with a fresh list of MCP servers. Antigravity uses the new servers'
+    /// headers from the next tool call, which is how a per-run token replaces the last run's.
+    /// No `_meta` is sent, so the session keeps the system prompt it was opened with.
+    pub async fn resume_session(
+        &self,
+        session_id: &str,
+        cwd: &std::path::Path,
+        mcp_servers: Value,
+        timeout: Duration,
+    ) -> Result<(), AcpError> {
+        self.request(
+            "session/resume",
+            json!({
+                "sessionId": session_id,
+                "cwd": cwd.to_string_lossy(),
+                "mcpServers": mcp_servers,
+            }),
+            timeout,
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// Open a new ACP session working in `cwd`, which must be an absolute path.
     ///
     /// `system_prompt_append` is text for the agent's own system prompt. Antigravity reads it from

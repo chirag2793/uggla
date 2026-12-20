@@ -874,6 +874,8 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
             "/v1/settings/harnesses/active",
             get(crate::harness::get_active_harness).delete(crate::harness::clear_active_harness),
         )
+        // Antigravity's tool calls, open only to a harness turn's own bearer token.
+        .route("/v1/harness/mcp", post(crate::harness::mcp_http::handle))
         .route(
             "/v1/settings/harnesses/{id}/login",
             post(crate::harness::login_harness),

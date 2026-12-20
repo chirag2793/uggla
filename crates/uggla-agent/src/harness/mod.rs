@@ -8,6 +8,7 @@ pub mod acp;
 pub mod antigravity;
 pub(crate) mod chat;
 pub mod claude_code;
+pub(crate) mod mcp_http;
 pub mod mcp_server;
 
 use std::collections::{HashMap, HashSet};
@@ -257,6 +258,8 @@ pub struct HarnessManager {
     /// Runs whose turn a harness is answering right now. Approving or refusing one of their
     /// requests answers the harness; it must not restart the run on Uggla's own model.
     runs: std::sync::Mutex<HashSet<uuid::Uuid>>,
+    /// Uggla's own tools offered to a harness, and the tokens for them.
+    mcp: mcp_http::McpHub,
     handshake_timeout: Duration,
     idle_timeout: Duration,
 }
@@ -278,6 +281,7 @@ impl HarnessManager {
             sessions: Mutex::new(HashMap::new()),
             known: Mutex::new(HashMap::new()),
             runs: std::sync::Mutex::new(HashSet::new()),
+            mcp: mcp_http::McpHub::default(),
             handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
         })
@@ -295,6 +299,7 @@ impl HarnessManager {
             sessions: Mutex::new(HashMap::new()),
             known: Mutex::new(HashMap::new()),
             runs: std::sync::Mutex::new(HashSet::new()),
+            mcp: mcp_http::McpHub::default(),
             handshake_timeout,
             idle_timeout,
         })
@@ -398,6 +403,41 @@ impl HarnessManager {
 
     /// Whether a harness is answering `run_id` right now.
     #[must_use]
+    pub(crate) fn mcp(&self) -> &mcp_http::McpHub {
+        &self.mcp
+    }
+
+    /// Start serving a run's tools the way a harness turn does, and return its token. Only for
+    /// tests that call the endpoint directly.
+    #[doc(hidden)]
+    pub fn serve_run_for_test(
+        &self,
+        grant: mcp_server::RunGrant,
+        org_id: uggla_core::OrgId,
+        subject_id: uggla_core::SubjectId,
+        tx: tokio::sync::mpsc::UnboundedSender<crate::context::AgentEvent>,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> String {
+        self.mcp
+            .begin(
+                grant,
+                mcp_http::RunLive {
+                    org_id,
+                    subject_id,
+                    tx,
+                    cancel,
+                    step: std::sync::atomic::AtomicI32::new(0),
+                },
+            )
+            .0
+    }
+
+    /// Stop serving a run's tools; its token stops working. Only for tests.
+    #[doc(hidden)]
+    pub fn end_run_for_test(&self, run_id: uuid::Uuid) {
+        self.mcp.end(run_id);
+    }
+
     pub fn owns_run(&self, run_id: uuid::Uuid) -> bool {
         self.runs.lock().is_ok_and(|r| r.contains(&run_id))
     }
