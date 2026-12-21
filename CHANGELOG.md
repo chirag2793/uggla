@@ -29,6 +29,9 @@ All notable changes to Uggla are listed here. The format follows
   Desktop cannot share. The container is as locked down as on Linux: no network, no capabilities,
   read-only files, filtered outbound access. The app turns bot computers on when Docker Desktop is
   running, and offers Docker's download page when it is not (it never installs Docker itself).
+- **Mandatory self-update (Windows).** Installed apps check a signed feed at start and every 6
+  hours, download the new installer only from this project's release downloads, verify its
+  checksum, and install it (your data is kept). There is no setting to turn it off.
 - **Uninstall can remove your data.** The NSIS uninstaller's "Delete the application data" box
   and `msiexec /x ... DELETEAPPDATA=1` remove `%LOCALAPPDATA%\Uggla`. Without them your data stays.
 - **Bots know about the vault.** A bot with a computer has a new read-only tool,

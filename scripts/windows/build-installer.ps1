@@ -18,7 +18,9 @@
 [CmdletBinding()]
 param(
   # Keep the signing hook on (release pipeline: needs the Azure Trusted Signing variables).
-  [switch]$Signed
+  [switch]$Signed,
+  # Cargo features of the desktop app. Only tests add `test-hooks` (never a release).
+  [string]$Features = 'tauri-native'
 )
 
 Set-StrictMode -Version Latest
@@ -51,12 +53,12 @@ Step ($(if ($Signed) { 'Installers (signed by scripts/codesign-windows.sh)' } el
 Push-Location (Join-Path $Root 'apps\desktop\src-tauri')
 try {
   if ($Signed) {
-    Run { cargo tauri build --features tauri-native --bundles nsis,msi }
+    Run { cargo tauri build --features $Features --bundles nsis,msi }
   } else {
     # A file, not an inline string: Windows PowerShell 5.1 drops the quotes inside native arguments.
     $noSign = Join-Path ([System.IO.Path]::GetTempPath()) 'uggla-unsigned.conf.json'
     Set-Content -Path $noSign -Value '{"bundle":{"windows":{"signCommand":null}}}' -Encoding ascii
-    Run { cargo tauri build --features tauri-native --bundles nsis,msi --config $noSign }
+    Run { cargo tauri build --features $Features --bundles nsis,msi --config $noSign }
   }
 } finally { Pop-Location }
 

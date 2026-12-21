@@ -28,6 +28,10 @@ fn release_workflow_requires_gates_before_attestation_sboms_and_publish() {
     // and are never published unsigned unless the owner says so.
     assert!(release.contains("scripts/windows/smoke-test.ps1"));
     assert!(release.contains("UGGLA_ALLOW_UNSIGNED_WINDOWS"));
+    // Updating is mandatory: the release builds the public key in, signs the feed and publishes it.
+    assert!(release.contains("UGGLA_UPDATE_PUBKEY"));
+    assert!(release.contains("UGGLA_UPDATE_SIGNING_KEY"));
+    assert!(release.contains("update-windows.json"));
     // A release is only published signed, and its packages are installed and run first.
     assert!(release.contains("UGGLA_RELEASE_SIGNING_KEY is not set; a release must be signed"));
     assert!(release.contains("sudo apt-get install -y ./dist-out/uggla_*.deb"));

@@ -4,20 +4,18 @@ import { openApp, resetE2eServer } from "./helpers.ts";
 /** The names of the CSS animations seen on the newest reply while it arrives. */
 async function animationsWhileReplying(page: Page): Promise<readonly string[]> {
   await openApp(page);
-  // Recorded in the page, frame by frame: a short reply is over before polling would see it.
+  // Recorded in the page from the browser's own `animationstart` events, not by sampling frames:
+  // a short animation can start and end between two frames on a busy CI runner.
   await page.evaluate(() => {
     const seen = new Set<string>();
     Object.assign(window, { seenAnimations: seen });
-    const record = (): void => {
-      for (const animation of document.getAnimations()) {
-        const name = (animation as CSSAnimation).animationName;
-        if (name) {
-          seen.add(name);
-        }
-      }
-      requestAnimationFrame(record);
-    };
-    record();
+    document.addEventListener(
+      "animationstart",
+      (event) => {
+        seen.add(event.animationName);
+      },
+      true,
+    );
   });
   const box = page.getByRole("textbox", { name: /message input/i });
   await box.fill("please inspect the workspace");
@@ -74,6 +72,7 @@ test.describe("Motion while a reply is written", () => {
   for (const theme of ["light", "glass-light", "glass-dark"]) {
     test(`${theme}: the reply is drawn a little at a time, in order, and ends whole`, async ({
       page,
+      browserName,
     }) => {
       await page.addInitScript((name) => {
         window.localStorage.setItem("uggla.theme", name);
@@ -84,8 +83,9 @@ test.describe("Motion while a reply is written", () => {
       const last = lengths.at(-1) ?? 0;
       expect(last).toBeGreaterThanOrEqual("Finalizing output.".length);
       // The server sends 7 pieces. Drawn as they arrive, the reply would grow in 7 steps; it
-      // grows in more. (How many more depends on how fast the browser draws frames.)
-      expect(lengths.length).toBeGreaterThan(9);
+      // grows in more. (How many more depends on how fast the browser draws frames: Chromium
+      // shows 10 or more, Firefox and WebKit on a busy CI runner as few as 8.)
+      expect(lengths.length).toBeGreaterThan(browserName === "chromium" ? 9 : 7);
       await expect(page.locator(".turn--assistant .turn__body").last()).toContainText(
         "Finalizing output.",
       );

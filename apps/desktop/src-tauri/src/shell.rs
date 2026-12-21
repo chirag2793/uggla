@@ -14,6 +14,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager as _, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::{DialogExt as _, MessageDialogKind};
 
+use crate::self_update;
 use crate::server_proc::{self, DockerState, ServerLaunch};
 use crate::tray::{TrayController, TrayStatus};
 
@@ -211,9 +212,80 @@ fn start_server_and_window(app: AppHandle, tray: TrayIconHandle) {
         status.set_status(TrayStatus::Running);
         let _ = tray.set_tooltip(Some(status.tooltip()));
     });
+    start_updater(app.clone());
     if let Err(e) = result {
         fail(&app, &format!("Uggla could not open its window: {e}"));
     }
+}
+
+/// Appends a line to `logs/desktop-update.log` (private to the person).
+fn update_log(message: &str) {
+    let Some(dir) = data_dir().map(|d| d.join("logs")) else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("desktop-update.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        use std::io::Write as _;
+        let _ = writeln!(file, "{} {message}", chrono::Utc::now().to_rfc3339());
+        let _ = uggla_core::private_fs::restrict_to_owner(&path);
+    }
+}
+
+/// Updating is mandatory: the app looks for a signed newer release at start and every few
+/// hours, downloads it, checks it, tells the person, runs the installer and ends itself so the
+/// installer can replace the program files. Their data is kept.
+fn start_updater(app: AppHandle) {
+    std::thread::spawn(move || {
+        let Some(engine) = self_update::engine(env!("CARGO_PKG_VERSION")) else {
+            update_log("updates are off: this build has no update key");
+            return;
+        };
+        let Some(dir) = data_dir().map(|d| d.join("updates")) else {
+            return;
+        };
+        let exe = std::env::current_exe().unwrap_or_default();
+        let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        let flavor = self_update::Flavor::of(&exe, local.as_deref());
+        loop {
+            match self_update::check_and_stage(
+                &engine,
+                &self_update::CurlFetcher,
+                &self_update::feed_url(),
+                flavor,
+                &dir,
+            ) {
+                Ok(None) => update_log("up to date"),
+                Ok(Some(staged)) => {
+                    update_log(&format!("update {} downloaded and checked", staged.version));
+                    app.dialog()
+                        .message(format!(
+                            "Uggla {} is ready. Uggla will update and restart now. Your bots \
+                             and chats are kept.",
+                            staged.version
+                        ))
+                        .title("Uggla update")
+                        .kind(MessageDialogKind::Info)
+                        .blocking_show();
+                    app.state::<ServerChild>().stop();
+                    match self_update::launch_installer(&staged, flavor) {
+                        Ok(()) => {
+                            update_log("installer started; closing");
+                            app.exit(0);
+                            return;
+                        }
+                        Err(e) => update_log(&format!("could not start the installer: {e}")),
+                    }
+                }
+                Err(e) => update_log(&format!("update check failed: {e}")),
+            }
+            std::thread::sleep(std::time::Duration::from_secs(6 * 60 * 60));
+        }
+    });
 }
 
 type TrayIconHandle = tauri::tray::TrayIcon;
@@ -263,7 +335,12 @@ pub fn run() {
         .manage(ServerChild(Mutex::new(None)))
         .setup(|app| {
             let handle = app.handle().clone();
-            if tauri::webview_version().is_err() {
+            // A test build can pretend WebView2 is missing, to see the message without removing it.
+            #[cfg(feature = "test-hooks")]
+            let pretend_missing = std::env::var_os("UGGLA_TEST_NO_WEBVIEW2").is_some();
+            #[cfg(not(feature = "test-hooks"))]
+            let pretend_missing = false;
+            if pretend_missing || tauri::webview_version().is_err() {
                 fail(
                     &handle,
                     &format!(

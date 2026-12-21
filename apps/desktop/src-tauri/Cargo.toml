@@ -19,6 +19,11 @@ tauri-native = [
     "dep:tauri-plugin-single-instance",
 ]
 
+# Lets a test point the updater at a local feed over plain HTTP with its own key, or pretend
+# WebView2 is missing. Never on in a
+# release build (the release job builds with `--features tauri-native` only).
+test-hooks = []
+
 [dependencies]
 chrono.workspace = true
 ed25519-dalek.workspace = true

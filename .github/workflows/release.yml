@@ -279,6 +279,9 @@ jobs:
     env:
       # Bot computers: the app downloads this digest-pinned image on first use.
       UGGLA_RELEASE_GUEST_IMAGE: ${{ needs.guest-image.outputs.image }}
+      # The public half of the update key is built into the app: it only trusts updates signed
+      # with the matching secret key. Updating is mandatory, so a release without it is refused.
+      UGGLA_UPDATE_PUBKEY: ${{ vars.UGGLA_UPDATE_PUBKEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -319,6 +322,22 @@ jobs:
             echo "signed=false" >> "$GITHUB_OUTPUT"
             echo "::warning::Windows installers are built UNSIGNED."
           fi
+      - name: Updates are mandatory, so the update key must be there
+        id: updatekey
+        shell: bash
+        env:
+          SECRET: ${{ secrets.UGGLA_UPDATE_SIGNING_KEY }}
+          ALLOW_UNSIGNED: ${{ vars.UGGLA_ALLOW_UNSIGNED_WINDOWS }}
+        run: |
+          if [ -n "$SECRET" ] && [ -n "$UGGLA_UPDATE_PUBKEY" ]; then
+            echo "feed=true" >> "$GITHUB_OUTPUT"
+          elif [ "$PUBLISH" = "true" ] && [ "$ALLOW_UNSIGNED" != "true" ]; then
+            echo "::error::Windows self-update is mandatory but the update key is missing (secret UGGLA_UPDATE_SIGNING_KEY and variable UGGLA_UPDATE_PUBKEY). Create it with: cargo run -p uggla-desktop --example update_key -- generate"
+            exit 1
+          else
+            echo "feed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No update key: this build will NOT update itself."
+          fi
       - name: Build the installers (unsigned)
         if: steps.sign.outputs.signed != 'true'
         shell: pwsh
@@ -338,6 +357,20 @@ jobs:
       - name: Install, serve and uninstall both installers (clean runner)
         shell: pwsh
         run: ./scripts/windows/smoke-test.ps1 -Bundle target/release/bundle -IAmOnAThrowawayMachine
+      - name: Sign the update feed (what installed apps read)
+        if: steps.updatekey.outputs.feed == 'true'
+        shell: bash
+        env:
+          UGGLA_UPDATE_SIGNING_KEY: ${{ secrets.UGGLA_UPDATE_SIGNING_KEY }}
+          VERSION: ${{ needs.verify-gates.outputs.version }}
+        run: |
+          mkdir -p dist-win
+          cargo run --release -p uggla-desktop --example update_key -- sign \
+            --version "$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --nsis target/release/bundle/nsis/Uggla_${VERSION}_x64-setup.exe \
+            --msi target/release/bundle/msi/Uggla_${VERSION}_x64_en-US.msi \
+            --out dist-win/update-windows.json
+          cat dist-win/update-windows.json
       - name: Collect the installers, checksums and the signing state
         shell: bash
         env:
@@ -465,3 +498,17 @@ jobs:
           files: dist/*
           body_path: notes.md
           prerelease: ${{ contains(needs.verify-gates.outputs.version, '-') }}
+      # Installed Windows apps read this one file to learn about the new release. It lives on a
+      # rolling release (GitHub's "latest" skips pre-releases) and is signed with the update key.
+      - name: Point installed Windows apps at this release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ ! -f windows/update-windows.json ]; then
+            echo "No signed update feed in this build; installed apps will not be told about it."
+            exit 0
+          fi
+          gh release view update-feed >/dev/null 2>&1 || gh release create update-feed \
+            --prerelease --title "Update feed" \
+            --notes "Read by installed Windows apps. Do not edit: refreshed by each release."
+          gh release upload update-feed windows/update-windows.json --clobber

@@ -274,3 +274,34 @@ attaches the installers, their `.sha256` files and a build attestation to the re
 - **Not covered by CI:** the window itself (tray, WebView2 dialog) and Docker bot computers
   (Windows runners cannot run Linux containers). Those were run by hand; see the release notes
   of the PR that added them.
+
+## 10. Updates (mandatory)
+
+Installed copies update themselves; there is no switch to turn it off.
+
+- At start and every 6 hours the app downloads `update-windows.json` from the rolling release
+  `update-feed` of this repository. The file is signed with the **update key** (Ed25519); the
+  matching public key is built into the app (`UGGLA_UPDATE_PUBKEY` at build time). A feed that is
+  not signed by that key, is for another channel, or is not newer than the running version is
+  refused.
+- The installer must come from `https://github.com/<this repository>/releases/download/...` and
+  its SHA-256 must match the signed feed. Anything else is deleted unrun.
+- A per-user (NSIS) copy shows "Uggla X is ready", then runs the new installer in update mode
+  (no administrator needed; your data stays) and starts again. An MSI copy downloads the new MSI
+  and Windows asks for administrator approval.
+- If the machine is offline or GitHub is unreachable the check is skipped and retried later.
+  `%LOCALAPPDATA%\Uggla\logs\desktop-update.log` records each check.
+- A build without an update key (a development build) does not update, and says so in that log.
+
+**Create the key once** (the owner, on a trusted machine):
+
+```powershell
+cargo run -p uggla-desktop --example update_key -- generate
+```
+
+Store the `SECRET` line as the repository secret `UGGLA_UPDATE_SIGNING_KEY` and the `PUBLIC` line as
+the repository variable `UGGLA_UPDATE_PUBKEY`. Lose the secret and installed apps can never be
+updated again, so keep an offline copy. The release pipeline refuses to publish Windows installers
+without both (unless `UGGLA_ALLOW_UNSIGNED_WINDOWS` is `true`, in which case that release does not
+update itself).
+
