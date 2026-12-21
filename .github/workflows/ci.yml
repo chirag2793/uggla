@@ -102,7 +102,7 @@ jobs:
         run: |
           cargo install --locked cargo-hack || true
           if command -v cargo-hack >/dev/null 2>&1; then
-            cargo hack check --locked --each-feature --exclude-all-features -p uggla-sandbox -p uggla-vault -p uggla-approvals -p uggla-mcp -p uggla-mcp-first -p uggla-search -p uggla-mcp-kit -p server-hosted -p server-local -p uggla-desktop -p uggla-stt -p uggla-import -p uggla-redactor
+            cargo hack check --locked --each-feature --exclude-all-features --skip tauri-native -p uggla-sandbox -p uggla-vault -p uggla-approvals -p uggla-mcp -p uggla-mcp-first -p uggla-search -p uggla-mcp-kit -p server-hosted -p server-local -p uggla-desktop -p uggla-stt -p uggla-import -p uggla-redactor
           fi
 
   # Builds the bot computer image and runs it the way a bot computer is run, so a change to the
@@ -201,7 +201,8 @@ jobs:
         run: |
           # Tauri's build step wants the bundled server program to exist; the server built
           # above stands in for it (the release job builds the real one).
-          mkdir -p apps/desktop/src-tauri/binaries
+          # It also wants the web app folder to exist; an empty one is enough to compile.
+          mkdir -p apps/desktop/src-tauri/binaries apps/web/dist
           cp target/debug/server-local.exe apps/desktop/src-tauri/binaries/server-local-x86_64-pc-windows-msvc.exe
           cargo clippy --locked -p uggla-desktop --features tauri-native --all-targets -- -D warnings
           cargo test --locked -p uggla-desktop
