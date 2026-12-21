@@ -183,7 +183,8 @@ pub(crate) async fn handle(
     if body.len() > MAX_MESSAGE_BYTES {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     }
-    let Ok(msg) = serde_json::from_slice::<RpcMessage>(&body) else {
+    // axum's own JSON reader: it also checks that the bytes are JSON before reading them.
+    let Ok(axum::Json(msg)) = axum::Json::<RpcMessage>::from_bytes(&body) else {
         return rpc_err(&Value::Null, -32700, "not JSON");
     };
     // A notification has no id and gets no reply.
