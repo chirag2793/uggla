@@ -67,6 +67,18 @@ fn fail(app: &AppHandle, message: &str) -> ! {
     std::process::exit(1);
 }
 
+/// Label of the loading window shown while the server starts.
+const SPLASH: &str = "splash";
+
+/// Shows the logo and a moving bar right away, so the person sees Uggla is starting.
+fn open_splash(app: &AppHandle) {
+    let _ = WebviewWindowBuilder::new(app, SPLASH, WebviewUrl::App("index.html".into()))
+        .title("Uggla")
+        .inner_size(1100.0, 760.0)
+        .min_inner_size(640.0, 480.0)
+        .build();
+}
+
 /// Opens the window on the running server.
 fn open_window(app: &AppHandle, origin: &str, token: &str) -> tauri::Result<()> {
     let url = origin
@@ -78,6 +90,9 @@ fn open_window(app: &AppHandle, origin: &str, token: &str) -> tauri::Result<()> 
         .min_inner_size(640.0, 480.0)
         .initialization_script(server_proc::sign_in_script(origin, token))
         .build()?;
+    if let Some(splash) = app.get_webview_window(SPLASH) {
+        let _ = splash.destroy();
+    }
     let hide = window.clone();
     window.on_window_event(move |event| {
         // Closing the window keeps Uggla (and its bots) running in the tray.
@@ -129,6 +144,8 @@ fn offer_docker(app: &AppHandle, dir: &std::path::Path) {
 
 /// Starts the server, waits for it, and opens the window. Runs off the main thread.
 fn start_server_and_window(app: AppHandle, tray: TrayIconHandle) {
+    let splash_app = app.clone();
+    let _ = app.run_on_main_thread(move || open_splash(&splash_app));
     // nosemgrep: rust.lang.security.current-exe.current-exe -- only finds the install folder's sibling files; no trust decision rests on it.
     let own_exe = match std::env::current_exe() {
         Ok(p) => p,
