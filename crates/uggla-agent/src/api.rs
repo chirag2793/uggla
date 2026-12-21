@@ -1150,6 +1150,14 @@ fn runtime(
             dir.join(".undo-local"),
         ));
         gov.sandboxes = SandboxManager::from_env(dir)?;
+        match std::env::var("UGGLA_SANDBOX").ok().as_deref() {
+            Some("docker" | "podman" | "firecracker") if gov.sandboxes.is_some() => {
+                tracing::info!("bot computers are on");
+            }
+            _ => tracing::info!(
+                "bot computers are off: set UGGLA_SANDBOX=docker (Docker Desktop must be running)"
+            ),
+        }
         if let Some(manager) = gov.sandboxes.as_ref()
             && let Some(root) = manager.workspace_dir_for(Uuid::nil()).parent()
         {

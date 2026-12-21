@@ -31,7 +31,7 @@ Uggla is planned in two editions from one codebase: a **self-hosted** edition th
 ## Status
 
 > [!WARNING]
-> **Uggla is in beta.** The latest public beta, [v0.1.0-beta.2](https://github.com/chirag2793/uggla/releases/tag/v0.1.0-beta.2), is for Linux. **Windows and macOS apps will come in a future release.** Interfaces and behaviour will change, there has been no independent security review, and it is not ready for production use.
+> **Uggla is in beta.** The latest public beta, [v0.1.0-beta.2](https://github.com/chirag2793/uggla/releases/tag/v0.1.0-beta.2), is for Linux; a Windows beta (installer, desktop window, bot computers through Docker Desktop) is described in [docs/windows.md](docs/windows.md). **A macOS app will come in a future release.** Interfaces and behaviour will change, there has been no independent security review, and it is not ready for production use.
 
 - **Linux x86-64 is the supported platform** (Debian 13+, Ubuntu 24.04+, or another distribution that new). There is no native desktop app yet, and no ARM, Windows or macOS builds.
 - **The self-hosted (local) edition is what the beta ships.** It has one owner account. The hosted edition exists in the code but has not been run against real cloud infrastructure.

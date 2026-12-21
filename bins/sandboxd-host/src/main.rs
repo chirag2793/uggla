@@ -3,15 +3,30 @@ compile_error!(
     "Features `edition-hosted` and `edition-local` are mutually exclusive; enable only one."
 );
 
+/// The host side talks to the guest over a Unix socket, which Windows does not have yet.
+#[cfg(not(unix))]
+fn main() {
+    eprintln!("sandboxd-host is not available on this platform yet: it needs Unix sockets.");
+    std::process::exit(2);
+}
+
+#[cfg(unix)]
 use std::net::SocketAddr;
+#[cfg(unix)]
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::sync::Arc;
 
+#[cfg(unix)]
 use tracing_subscriber::EnvFilter;
+#[cfg(unix)]
 use uggla_core::SandboxId;
+#[cfg(unix)]
 use uggla_sandbox::egress::{EgressPolicyConfig, EgressProxy, HickoryDnsResolver};
+#[cfg(unix)]
 use uggla_sandbox::host_channel::HostChannelListener;
 
+#[cfg(unix)]
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()

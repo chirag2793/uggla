@@ -1,29 +1,38 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Uggla",
-  "version": "0.1.0-beta.2",
+  "version": "0.1.0-beta.3",
   "identifier": "io.uggla.desktop",
   "build": {
-    "frontendDist": "../dist"
+    "frontendDist": "../shell-ui"
   },
   "app": {
     "withGlobalTauri": false,
     "security": {
       "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost; script-src 'self'; style-src 'self'; object-src 'none'",
-      "capabilities": ["default"]
+      "capabilities": [
+        "default"
+      ]
     },
     "windows": [
       {
+        "label": "main",
         "title": "Uggla",
         "width": 1100,
         "height": 760,
-        "resizable": true
+        "resizable": true,
+        "create": false
       }
     ]
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi", "dmg", "deb"],
+    "targets": [
+      "nsis",
+      "msi",
+      "dmg",
+      "deb"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -32,7 +41,25 @@
       "icons/icon.ico"
     ],
     "windows": {
-      "signCommand": "scripts/codesign-windows.sh %1"
+      "signCommand": "scripts/codesign-windows.sh %1",
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "windows/hooks.nsh",
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "windows/header.bmp",
+        "sidebarImage": "windows/sidebar.bmp"
+      },
+      "wix": {
+        "version": "0.1.0.3",
+        "fragmentPaths": ["windows/delete-data.wxs"],
+        "componentRefs": ["UgglaDataCleanup"]
+      }
+    },
+    "externalBin": [
+      "binaries/server-local"
+    ],
+    "resources": {
+      "../../web/dist/": "web/"
     }
   }
 }

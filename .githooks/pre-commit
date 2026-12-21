@@ -3,6 +3,13 @@
 # Heavy checks (clippy, deny, audit, full-history secret scan) run in pre-push and CI.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$HOME/go/bin:$HOME/.local/bin:$PATH"
+# Windows (Git Bash): winget puts tools where Git's PATH may not look yet.
+if [ -n "${LOCALAPPDATA:-}" ]; then
+  for d in "$LOCALAPPDATA"/Microsoft/WinGet/Links "$LOCALAPPDATA"/Microsoft/WinGet/Packages/Gitleaks.Gitleaks_* ; do
+    [ -d "$d" ] && PATH="$PATH:$d"
+  done
+  export PATH
+fi
 cd "$(git rev-parse --show-toplevel)"
 
 fail() { echo "pre-commit: $*" >&2; exit 1; }

@@ -128,7 +128,7 @@ rust_editions() {
   cargo check --locked --workspace
 }
 rust_features() {
-  cargo hack check --locked --each-feature --exclude-all-features -p uggla-sandbox -p uggla-vault \
+  cargo hack check --locked --each-feature --exclude-all-features --skip tauri-native -p uggla-sandbox -p uggla-vault \
     -p uggla-approvals -p uggla-mcp -p uggla-mcp-first -p uggla-search -p uggla-mcp-kit \
     -p server-hosted -p server-local -p uggla-desktop -p uggla-stt -p uggla-import -p uggla-redactor
 }

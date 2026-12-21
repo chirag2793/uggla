@@ -1,10 +1,16 @@
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::fs;
+#[cfg(unix)]
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use async_trait::async_trait;
 use chrono::Utc;
-use tokio::net::{UnixListener, UnixStream};
+use tokio::io::{AsyncRead, AsyncWrite, DuplexStream};
+#[cfg(unix)]
+use tokio::net::UnixListener;
+use tokio::sync::{Mutex, mpsc};
 use uggla_core::SandboxId;
 
 use crate::driver::DriverError;
@@ -15,15 +21,79 @@ use crate::protocol::{
 };
 use crate::telemetry::{TelemetryConfig, TelemetryScrubber};
 
-/// Host-side Unix domain socket listener that waits for a guest `sandboxd`
-/// to dial outward and present a valid HMAC-authenticated `Hello`.
+/// A connection from the guest, whatever carries it.
+pub trait ChannelIo: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> ChannelIo for T {}
+
+/// A guest connection, boxed.
+pub type BoxedChannel = Box<dyn ChannelIo>;
+
+/// Where guest connections come from: a Unix socket on Linux, the container's attach stream on
+/// Windows. Everything after `accept` (the Hello MAC, frame limits, egress policy) is the same.
+#[async_trait]
+pub trait ChannelAcceptor: Send + Sync {
+    async fn accept(&self) -> std::io::Result<BoxedChannel>;
+}
+
+#[cfg(unix)]
+struct UnixAcceptor(UnixListener);
+
+#[cfg(unix)]
+#[async_trait]
+impl ChannelAcceptor for UnixAcceptor {
+    async fn accept(&self) -> std::io::Result<BoxedChannel> {
+        let (stream, _) = self.0.accept().await?;
+        Ok(Box::new(stream))
+    }
+}
+
+/// Connections the guest opens through a [`crate::mux::Mux`] carrier.
+pub struct MuxAcceptor(Mutex<mpsc::Receiver<DuplexStream>>);
+
+impl MuxAcceptor {
+    #[must_use]
+    pub fn new(incoming: mpsc::Receiver<DuplexStream>) -> Self {
+        Self(Mutex::new(incoming))
+    }
+}
+
+#[async_trait]
+impl ChannelAcceptor for MuxAcceptor {
+    async fn accept(&self) -> std::io::Result<BoxedChannel> {
+        match self.0.lock().await.recv().await {
+            Some(stream) => Ok(Box::new(stream)),
+            None => Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "the channel to the bot computer closed",
+            )),
+        }
+    }
+}
+
+/// Host-side listener that waits for a guest `sandboxd` to dial outward and present a valid
+/// HMAC-authenticated `Hello`.
 pub struct HostChannelListener {
-    listener: UnixListener,
+    listener: Box<dyn ChannelAcceptor>,
     sandbox_id: SandboxId,
     start_token: [u8; 32],
 }
 
 impl HostChannelListener {
+    /// Listens on `acceptor` instead of a Unix socket.
+    #[must_use]
+    pub fn from_acceptor(
+        acceptor: Box<dyn ChannelAcceptor>,
+        sandbox_id: SandboxId,
+        start_token: [u8; 32],
+    ) -> Self {
+        Self {
+            listener: acceptor,
+            sandbox_id,
+            start_token,
+        }
+    }
+
+    #[cfg(unix)]
     pub async fn bind(
         socket_path: &Path,
         sandbox_id: SandboxId,
@@ -51,14 +121,14 @@ impl HostChannelListener {
         }
 
         Ok(Self {
-            listener,
+            listener: Box::new(UnixAcceptor(listener)),
             sandbox_id,
             start_token,
         })
     }
 
     pub async fn accept_authenticated(&self) -> Result<HostChannelSession, DriverError> {
-        let (mut stream, _) = self
+        let mut stream = self
             .listener
             .accept()
             .await
@@ -151,7 +221,7 @@ impl HostChannelListener {
         policy: &EgressPolicyConfig,
         resolver: &dyn DnsResolver,
     ) -> Result<(), DriverError> {
-        let (stream, _) = self
+        let stream = self
             .listener
             .accept()
             .await
@@ -173,7 +243,7 @@ impl HostChannelListener {
         let max = policy.read().map_or(32, |p| p.max_concurrent_conns.max(1));
         let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(max));
         loop {
-            let Ok((stream, _)) = self.listener.accept().await else {
+            let Ok(stream) = self.listener.accept().await else {
                 break;
             };
             let Ok(permit) = slots.clone().acquire_owned().await else {
@@ -205,7 +275,7 @@ impl HostChannelListener {
     }
 
     async fn handle_proxy_stream(
-        mut stream: UnixStream,
+        mut stream: BoxedChannel,
         sandbox_id_expected: SandboxId,
         start_token: [u8; 32],
         policy: &EgressPolicyConfig,
@@ -303,7 +373,7 @@ fn unexpected(message: &Message) -> DriverError {
 
 /// Authenticated host↔guest session. Never retries non-idempotent commands after disconnect.
 pub struct HostChannelSession {
-    stream: UnixStream,
+    stream: BoxedChannel,
     sandbox_id: SandboxId,
     next_id: AtomicU64,
     scrubber: TelemetryScrubber,
@@ -809,10 +879,11 @@ pub use crate::browser_output::{BrowserOpenOutput, BrowserReadOutput};
 
 pub use crate::stream::{DesktopFrame, DesktopScreen};
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::protocol::compute_hello_mac;
+    use tokio::net::UnixStream;
 
     #[tokio::test]
     async fn accept_rejects_bad_handshakes_and_handles_protocol_errors() {

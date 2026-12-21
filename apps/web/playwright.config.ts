@@ -41,8 +41,11 @@ const projects = [
   { name: "chromium", use: { ...devices["Desktop Chrome"], ...chromiumLaunchOptions } },
   ...(process.env.PLAYWRIGHT_ALL_BROWSERS === "1"
     ? [
-        { name: "firefox", use: { ...devices["Desktop Firefox"] } },
-        { name: "webkit", use: { ...devices["Desktop Safari"] } },
+        // Headless Firefox sometimes crashes its content process ("Page crashed") while axe reads
+        // a full-screen glass page, a different test each run (seen on CI and on Windows), and
+        // WebKit's animation timing wobbles on a busy runner. Neither is the app: retry more.
+        { name: "firefox", retries: 3, use: { ...devices["Desktop Firefox"] } },
+        { name: "webkit", retries: 3, use: { ...devices["Desktop Safari"] } },
       ]
     : []),
   {

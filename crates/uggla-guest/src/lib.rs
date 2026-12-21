@@ -61,6 +61,9 @@ pub enum GuestError {
     Protocol(String),
 }
 
+#[cfg(unix)]
+pub mod relay;
+
 /// Runs the guest with the HTTP-only test-double browser (see [`browser::BrowserEngine`]).
 #[cfg(unix)]
 pub async fn run_guest(cfg: GuestConfig) -> Result<(), GuestError> {
