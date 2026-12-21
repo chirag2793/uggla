@@ -36,9 +36,36 @@ const MAX_MESSAGE_BYTES: usize = 256 * 1024;
 /// The part of a JSON-RPC message this endpoint looks at; anything else in it is ignored.
 #[derive(serde::Deserialize)]
 struct RpcMessage {
-    id: Option<Value>,
+    id: Option<RpcId>,
     method: Option<String>,
-    params: Option<Value>,
+    params: Option<RpcParams>,
+}
+
+/// A JSON-RPC id is a number or a string; nothing else is accepted.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum RpcId {
+    Num(i64),
+    Text(String),
+}
+
+impl RpcId {
+    fn to_value(&self) -> Value {
+        match self {
+            Self::Num(n) => json!(n),
+            Self::Text(t) => json!(t),
+        }
+    }
+}
+
+/// The only parameters this endpoint reads. Tool arguments stay a JSON object, which the
+/// tool checks against its own schema before it acts.
+#[derive(serde::Deserialize, Default)]
+struct RpcParams {
+    #[serde(rename = "protocolVersion")]
+    protocol_version: Option<String>,
+    name: Option<String>,
+    arguments: Option<serde_json::Map<String, Value>>,
 }
 
 const TOKEN_TTL: Duration = Duration::from_secs(45 * 60);
@@ -160,20 +187,17 @@ pub(crate) async fn handle(
         return rpc_err(&Value::Null, -32700, "not JSON");
     };
     // A notification has no id and gets no reply.
-    let Some(id) = msg.id.filter(|i| !i.is_null()) else {
+    let Some(id) = msg.id.as_ref().map(RpcId::to_value) else {
         return StatusCode::ACCEPTED.into_response();
     };
-    let params = msg.params.unwrap_or(Value::Null);
+    let params = msg.params.unwrap_or_default();
     let tools = LiveTools {
         store: Arc::clone(&state.store),
         gov: Arc::clone(&gov),
     };
     match msg.method.as_deref() {
         Some("initialize") => {
-            let version = params
-                .get("protocolVersion")
-                .and_then(Value::as_str)
-                .unwrap_or("2025-06-18");
+            let version = params.protocol_version.as_deref().unwrap_or("2025-06-18");
             rpc_ok(
                 &id,
                 json!({
@@ -200,12 +224,8 @@ pub(crate) async fn handle(
             rpc_ok(&id, json!({ "tools": list }))
         }
         Some("tools/call") => {
-            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params
-                .get("arguments")
-                .cloned()
-                .filter(Value::is_object)
-                .unwrap_or_else(|| json!({}));
+            let name = params.name.as_deref().unwrap_or("");
+            let args = Value::Object(params.arguments.unwrap_or_default());
             let gate = LiveGate {
                 store: Arc::clone(&state.store),
                 gov: Arc::clone(&gov),
