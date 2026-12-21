@@ -59,6 +59,7 @@ fn manifest_json(
 }
 
 fn run() -> Result<(), String> {
+    // nosemgrep: rust.lang.security.args.args -- release tooling run by the owner or CI, not a security decision.
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("generate") => {

@@ -540,25 +540,14 @@ mod tests {
 
     #[test]
     fn the_installer_flavour_follows_where_the_app_lives() {
-        let local = Path::new(r"C:\Users\a\AppData\Local");
-        assert_eq!(
-            Flavor::of(
-                Path::new(r"C:\Users\a\AppData\Local\Uggla\uggla-desktop.exe"),
-                Some(local)
-            ),
-            Flavor::Nsis
-        );
-        assert_eq!(
-            Flavor::of(
-                Path::new(r"C:\Program Files\Uggla\uggla-desktop.exe"),
-                Some(local)
-            ),
-            Flavor::Msi
-        );
-        assert_eq!(
-            Flavor::of(Path::new(r"C:\Program Files\Uggla\u.exe"), None),
-            Flavor::Msi
-        );
+        let local = PathBuf::from("users").join("a").join("Local");
+        let per_user = local.join("Uggla").join("uggla-desktop.exe");
+        let per_machine = PathBuf::from("program-files")
+            .join("Uggla")
+            .join("uggla-desktop.exe");
+        assert_eq!(Flavor::of(&per_user, Some(&local)), Flavor::Nsis);
+        assert_eq!(Flavor::of(&per_machine, Some(&local)), Flavor::Msi);
+        assert_eq!(Flavor::of(&per_machine, None), Flavor::Msi);
     }
 
     #[test]

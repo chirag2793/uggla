@@ -248,6 +248,7 @@ fn start_updater(app: AppHandle) {
         let Some(dir) = data_dir().map(|d| d.join("updates")) else {
             return;
         };
+        // nosemgrep: rust.lang.security.current-exe.current-exe -- only tells the per-user install from the per-machine one; the installer that runs is checked by signature and SHA-256.
         let exe = std::env::current_exe().unwrap_or_default();
         let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
         let flavor = self_update::Flavor::of(&exe, local.as_deref());
