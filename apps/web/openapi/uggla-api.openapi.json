@@ -2245,6 +2245,41 @@
         }
       }
     },
+    "/v1/harness/mcp": {
+      "post": {
+        "operationId": "harnessMcp",
+        "summary": "Uggla's tools for a running harness turn (MCP over HTTP). Not for the web app",
+        "description": "One JSON-RPC message in, one out. Open only to a per-run bearer token minted when a harness turn starts and revoked when it ends; the web app's own token is refused with 401. Writes wait for the person's approval.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A JSON-RPC reply",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "A notification, which gets no body"
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
     "/v1/settings/harnesses": {
       "get": {
         "operationId": "listHarnesses",

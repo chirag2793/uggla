@@ -1244,6 +1244,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/harness/mcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Uggla's tools for a running harness turn (MCP over HTTP). Not for the web app
+         * @description One JSON-RPC message in, one out. Open only to a per-run bearer token minted when a harness turn starts and revoked when it ends; the web app's own token is refused with 401. Writes wait for the person's approval.
+         */
+        post: operations["harnessMcp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/settings/harnesses": {
         parameters: {
             query?: never;
@@ -4421,6 +4441,38 @@ export interface operations {
                 };
             };
             default: components["responses"]["ApiError"];
+        };
+    };
+    harnessMcp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description A JSON-RPC reply */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            /** @description A notification, which gets no body */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["ApiError"];
         };
     };
     listHarnesses: {
