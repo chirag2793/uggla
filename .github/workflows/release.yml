@@ -1,4 +1,4 @@
-name: Release (Linux beta, provenance & SBOM)
+name: Release (Linux and Windows beta, provenance & SBOM)
 
 # A `v*` tag publishes a release: the signed Linux tarball and `.deb`, the signed guest image,
 # SBOMs and build provenance. The tag must match the version in Cargo.toml
@@ -267,8 +267,136 @@ jobs:
           name: uggla-release-bundle
           path: dist/
 
-  # The desktop app is not part of the Linux beta (spec 007): there is no Tauri shell yet.
-  # Kept runnable by hand so the signing gates stay exercised.
+  # Windows installers: built, installed on the runner, served, uninstalled (with and without
+  # "delete my data"), then attached to the release. Signing is fail-closed like the Linux
+  # packages: a tag build without the Azure Trusted Signing variables is not published, unless
+  # the repository variable UGGLA_ALLOW_UNSIGNED_WINDOWS is "true" (then the release notes say
+  # the installers are unsigned). A manual run builds unsigned installers and tests them.
+  windows-installers:
+    name: Windows Installers (NSIS + MSI)
+    needs: [verify-gates, guest-image]
+    runs-on: windows-latest
+    env:
+      # Bot computers: the app downloads this digest-pinned image on first use.
+      UGGLA_RELEASE_GUEST_IMAGE: ${{ needs.guest-image.outputs.image }}
+      # The public half of the update key is built into the app: it only trusts updates signed
+      # with the matching secret key. Updating is mandatory, so a release without it is refused.
+      UGGLA_UPDATE_PUBKEY: ${{ vars.UGGLA_UPDATE_PUBKEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@v2
+      # openssl-sys builds from source and needs a full Perl; Strawberry Perl ships on the runner.
+      - name: Put Strawberry Perl first on PATH
+        shell: pwsh
+        run: Add-Content $env:GITHUB_PATH 'C:\Strawberry\perl\bin'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pnpm
+        run: npm install --global pnpm@12
+      - name: Cache the Tauri CLI
+        id: tauri-cli
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-tauri.exe
+          key: tauri-cli-2.13.1-windows
+      - name: Install the Tauri CLI
+        if: steps.tauri-cli.outputs.cache-hit != 'true'
+        run: cargo install tauri-cli --version 2.13.1 --locked
+      - name: Decide on signing
+        id: sign
+        shell: bash
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          ALLOW_UNSIGNED: ${{ vars.UGGLA_ALLOW_UNSIGNED_WINDOWS }}
+        run: |
+          if [ -n "$AZURE_CLIENT_ID" ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          elif [ "$PUBLISH" = "true" ] && [ "$ALLOW_UNSIGNED" != "true" ]; then
+            echo "::error::Windows installers cannot be signed (no Azure Trusted Signing secrets) and UGGLA_ALLOW_UNSIGNED_WINDOWS is not 'true': refusing to publish them."
+            exit 1
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Windows installers are built UNSIGNED."
+          fi
+      - name: Updates are mandatory, so the update key must be there
+        id: updatekey
+        shell: bash
+        env:
+          SECRET: ${{ secrets.UGGLA_UPDATE_SIGNING_KEY }}
+          ALLOW_UNSIGNED: ${{ vars.UGGLA_ALLOW_UNSIGNED_WINDOWS }}
+        run: |
+          if [ -n "$SECRET" ] && [ -n "$UGGLA_UPDATE_PUBKEY" ]; then
+            echo "feed=true" >> "$GITHUB_OUTPUT"
+          elif [ "$PUBLISH" = "true" ] && [ "$ALLOW_UNSIGNED" != "true" ]; then
+            echo "::error::Windows self-update is mandatory but the update key is missing (secret UGGLA_UPDATE_SIGNING_KEY and variable UGGLA_UPDATE_PUBKEY). Create it with: cargo run -p uggla-desktop --example update_key -- generate"
+            exit 1
+          else
+            echo "feed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No update key: this build will NOT update itself."
+          fi
+      - name: Build the installers (unsigned)
+        if: steps.sign.outputs.signed != 'true'
+        shell: pwsh
+        run: ./scripts/windows/build-installer.ps1
+      - name: Build the installers (signed)
+        if: steps.sign.outputs.signed == 'true'
+        shell: pwsh
+        env:
+          UGGLA_UPDATE_CHANNEL: beta
+          UGGLA_CODESIGN_MODE: live
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_CODE_SIGNING_ENDPOINT: ${{ secrets.AZURE_CODE_SIGNING_ENDPOINT }}
+          AZURE_CERT_PROFILE: ${{ secrets.AZURE_CERT_PROFILE }}
+        run: ./scripts/windows/build-installer.ps1 -Signed
+      - name: Install, serve and uninstall both installers (clean runner)
+        shell: pwsh
+        run: ./scripts/windows/smoke-test.ps1 -Bundle target/release/bundle -IAmOnAThrowawayMachine
+      - name: Sign the update feed (what installed apps read)
+        if: steps.updatekey.outputs.feed == 'true'
+        shell: bash
+        env:
+          UGGLA_UPDATE_SIGNING_KEY: ${{ secrets.UGGLA_UPDATE_SIGNING_KEY }}
+          VERSION: ${{ needs.verify-gates.outputs.version }}
+        run: |
+          mkdir -p dist-win
+          cargo run --release -p uggla-desktop --example update_key -- sign \
+            --version "$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --nsis target/release/bundle/nsis/Uggla_${VERSION}_x64-setup.exe \
+            --msi target/release/bundle/msi/Uggla_${VERSION}_x64_en-US.msi \
+            --out dist-win/update-windows.json
+          cat dist-win/update-windows.json
+      - name: Collect the installers, checksums and the signing state
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-gates.outputs.version }}
+          SIGNED: ${{ steps.sign.outputs.signed }}
+        run: |
+          mkdir -p dist-win
+          cp target/release/bundle/nsis/*-setup.exe target/release/bundle/msi/*.msi dist-win/
+          cd dist-win
+          for f in *.exe *.msi; do sha256sum "$f" > "$f.sha256"; done
+          echo "$SIGNED" > signed.txt
+          ls -l
+      - name: Attest build provenance
+        if: env.PUBLISH == 'true'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist-win/*.exe
+            dist-win/*.msi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uggla-windows
+          path: dist-win/
+
+  # The macOS desktop app is not part of the beta (spec 007); kept runnable by hand so the
+  # signing gates stay exercised.
   desktop-installers:
     name: Desktop Installers & Codesign (${{ matrix.os }})
     if: github.event_name == 'workflow_dispatch'
@@ -277,9 +405,6 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            bundle: nsis-msi
           - os: macos-15
             target: aarch64-apple-darwin
             bundle: dmg-vz-helper
@@ -302,7 +427,7 @@ jobs:
 
   publish:
     name: Publish Release
-    needs: [verify-gates, guest-image, linux-packages, build-and-attest, vm-matrix]
+    needs: [verify-gates, guest-image, linux-packages, build-and-attest, vm-matrix, windows-installers]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
@@ -317,6 +442,13 @@ jobs:
         with:
           name: guest-image-info
           path: guest
+      - uses: actions/download-artifact@v4
+        with:
+          name: uggla-windows
+          path: windows
+      - name: Add the Windows installers to the release files
+        run: |
+          cp windows/*.exe windows/*.msi windows/*.sha256 dist/
       - name: Release notes from CHANGELOG.md
         env:
           VERSION: ${{ needs.verify-gates.outputs.version }}
@@ -338,6 +470,14 @@ jobs:
             echo '```'
             echo
             echo "Guest image: \`$IMAGE\` ($(cat guest/chromium-version.txt))"
+            echo
+            echo "### Windows"
+            echo
+            echo "\`Uggla_${VERSION}_x64-setup.exe\` (one user, no admin) and the \`.msi\` (all users). Bot computers need Docker Desktop."
+            if [ "$(cat windows/signed.txt)" != "true" ]; then
+              echo
+              echo "> **The Windows installers are not code-signed.** Windows SmartScreen will warn. Check the \`.sha256\` files and the build attestation (\`gh attestation verify\`) before running them."
+            fi
           } >> notes.md
       - name: Update manifest for the in-app "update available" banner
         env:
@@ -358,3 +498,17 @@ jobs:
           files: dist/*
           body_path: notes.md
           prerelease: ${{ contains(needs.verify-gates.outputs.version, '-') }}
+      # Installed Windows apps read this one file to learn about the new release. It lives on a
+      # rolling release (GitHub's "latest" skips pre-releases) and is signed with the update key.
+      - name: Point installed Windows apps at this release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ ! -f windows/update-windows.json ]; then
+            echo "No signed update feed in this build; installed apps will not be told about it."
+            exit 0
+          fi
+          gh release view update-feed >/dev/null 2>&1 || gh release create update-feed \
+            --prerelease --title "Update feed" \
+            --notes "Read by installed Windows apps. Do not edit: refreshed by each release."
+          gh release upload update-feed windows/update-windows.json --clobber

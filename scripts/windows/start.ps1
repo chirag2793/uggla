@@ -8,8 +8,8 @@
     $env:UGGLA_ENV_FILE, default ~/.config/uggla/env (that is %USERPROFILE%\.config\uggla\env)
   The file uses the same KEY=VALUE format as on Linux (see .config/uggla/env-example).
 
-  Bot computers are not available on Windows yet (the container driver needs Unix sockets),
-  so the server runs without them. For bot computers, run ./scripts/start.sh under WSL2.
+  Bot computers need Docker Desktop (Linux engine) and the uggla/guest:013 image; set
+  UGGLA_SANDBOX=docker. See docs/windows.md. Without it the server runs without them.
 
 .EXAMPLE
   pwsh -File scripts\windows\start.ps1
@@ -80,13 +80,15 @@ if (-not $env:UGGLA_ALLOWED_ORIGINS) {
 }
 
 # --- Sandbox ---------------------------------------------------------------------------------
-# Bot computers need the container driver, which talks to the guest over Unix sockets, so the
-# Windows build runs without them. Chat, routines, connectors, memory and approvals all work.
-if ($env:UGGLA_SANDBOX) {
-  Fail ("UGGLA_SANDBOX=$($env:UGGLA_SANDBOX): bot computers are not available on Windows yet. " +
-    'Unset UGGLA_SANDBOX, or run ./scripts/start.sh under WSL2 for bot computers.')
+# Bot computers run in Docker Desktop and are reached through its named pipe (docs/windows.md).
+if ($env:UGGLA_SANDBOX -and $env:UGGLA_SANDBOX -notin @('docker', 'podman')) {
+  Fail ("UGGLA_SANDBOX=$($env:UGGLA_SANDBOX): on Windows use docker (Docker Desktop, Linux engine).")
 }
-Write-Host '==> Bot computers are not available on Windows yet; starting without them.' -ForegroundColor Yellow
+if ($env:UGGLA_SANDBOX) {
+  Write-Host "==> Bot computers: $($env:UGGLA_SANDBOX) (Docker Desktop must be running; image uggla/guest:013)" -ForegroundColor Green
+} else {
+  Write-Host '==> Bot computers are off (set UGGLA_SANDBOX=docker to turn them on).' -ForegroundColor Yellow
+}
 
 # --- Build -----------------------------------------------------------------------------------
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {

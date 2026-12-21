@@ -21,8 +21,11 @@ driver = [
     "dep:regex",
     "dep:rustls",
     "dep:tokio-rustls",
+    "mux",
     "tokio/full",
 ]
+# One pipe carrying many connections: how a Windows host reaches a bot computer.
+mux = ["tokio/rt", "tokio/sync"]
 # Firecracker microVM driver (spec 008 T005). Linux only; off by default and not wired into
 # bot computers yet.
 firecracker = ["driver", "dep:nix"]

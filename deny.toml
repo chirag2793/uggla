@@ -42,7 +42,17 @@ allow = [
 ]
 # jpeg-encoder (desktop frames in Live View) is a port of libjpeg's encoder, so it
 # carries the IJG license too. IJG is permissive; its credit is in NOTICE.
-exceptions = [{ crate = "jpeg-encoder", allow = ["IJG"] }]
+exceptions = [
+    { crate = "jpeg-encoder", allow = ["IJG"] },
+    # MPL-2.0 is file-level copyleft: using these crates unmodified adds no duty beyond keeping
+    # their own files under MPL-2.0. They come in only through the Windows desktop shell (Tauri's
+    # HTML/CSS handling). Listed one by one so no other MPL-2.0 crate gets in unnoticed.
+    { crate = "cssparser", allow = ["MPL-2.0"] },
+    { crate = "cssparser-macros", allow = ["MPL-2.0"] },
+    { crate = "dtoa-short", allow = ["MPL-2.0"] },
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+    { crate = "selectors", allow = ["MPL-2.0"] },
+]
 
 [bans]
 multiple-versions = "warn"

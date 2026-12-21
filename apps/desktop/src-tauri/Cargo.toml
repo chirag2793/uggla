@@ -10,7 +10,19 @@ workspace = true
 
 [features]
 default = []
-tauri-native = []
+# The real desktop window: Tauri 2 around the local server. Off by default, so Linux CI and
+# `cargo build --workspace` do not need WebView2 or webkit2gtk.
+tauri-native = [
+    "dep:tauri",
+    "dep:tauri-build",
+    "dep:tauri-plugin-dialog",
+    "dep:tauri-plugin-single-instance",
+]
+
+# Lets a test point the updater at a local feed over plain HTTP with its own key, or pretend
+# WebView2 is missing. Never on in a
+# release build (the release job builds with `--features tauri-native` only).
+test-hooks = []
 
 [dependencies]
 chrono.workspace = true
@@ -29,6 +41,13 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
+
+tauri = { version = "2", features = ["tray-icon"], optional = true }
+tauri-plugin-dialog = { version = "2", optional = true }
+tauri-plugin-single-instance = { version = "2", optional = true }
+
+[build-dependencies]
+tauri-build = { version = "2", optional = true }
 
 [dev-dependencies]
 uggla-store-sqlite.workspace = true

@@ -1,5 +1,8 @@
 # Uggla on Linux — beta guide
 
+> **Windows?** `0.1.0-beta.3` also has a Windows app (installer, window and tray, bot computers
+> through Docker Desktop). It is covered in [windows.md](windows.md); this page is for Linux.
+
 Uggla `0.1.0-beta.2` is the second public beta. It runs on your own Linux machine as a service and
 you use it in a browser, or from the applications menu after a `.deb` install. This page covers installing, upgrading, removing, backing up, and what to
 do when something goes wrong. For every setting, see [running-the-server.md](running-the-server.md).

@@ -107,7 +107,12 @@ fn ensure_data_dir(db_path: &Path) -> std::io::Result<()> {
     builder.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(dir)
+    builder.create(dir)?;
+    // Windows has no mode bits: limit the new folder to this user, and what is created in it
+    // inherits that. A folder that already existed is left as the person set it up.
+    #[cfg(windows)]
+    uggla_core::private_fs::restrict_to_owner(dir)?;
+    Ok(())
 }
 
 /// Turns "wrong key" into what to do about it: on Linux it usually means there is no keychain.

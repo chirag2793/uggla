@@ -22,13 +22,13 @@ hex.workspace = true
 jpeg-encoder = "0.6"
 x11rb = { version = "0.13", features = ["xtest"] }
 uggla-core.workspace = true
-uggla-sandbox = { workspace = true, default-features = false }
+uggla-sandbox = { workspace = true, default-features = false, features = ["mux"] }
 rand.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 # DevTools is plain `ws://` on loopback, so no TLS stack is pulled into the guest image.
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "fs", "time", "signal", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "process", "fs", "time", "signal", "sync"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 zeroize.workspace = true

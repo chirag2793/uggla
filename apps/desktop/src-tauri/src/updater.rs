@@ -91,8 +91,33 @@ impl Ord for SemVer {
             .then_with(|| match (&self.pre, &other.pre) {
                 (None, Some(_)) => Ordering::Greater,
                 (Some(_), None) => Ordering::Less,
-                (a, b) => a.cmp(b),
+                (Some(a), Some(b)) => cmp_pre_release(a, b),
+                (None, None) => Ordering::Equal,
             })
+    }
+}
+
+/// Pre-release order as semver defines it: dot-separated parts, numbers by value (so `beta.10`
+/// is newer than `beta.3`), numbers before words, a shorter list before a longer one.
+fn cmp_pre_release(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.split('.'), b.split('.'));
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) => {
+                let order = match (x.parse::<u64>(), y.parse::<u64>()) {
+                    (Ok(x), Ok(y)) => x.cmp(&y),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => x.cmp(y),
+                };
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+        }
     }
 }
 
@@ -142,6 +167,35 @@ impl UpdaterEngine {
             current_version: current_version.into(),
             channel,
         }
+    }
+
+    /// Everything that can be checked without the store: channel, signature and that the version
+    /// is newer than the running one. The running version is compiled in, so a replayed older
+    /// manifest cannot win.
+    pub fn verify_offline(&self, manifest: &UpdateManifest) -> Result<(), UpdaterError> {
+        if manifest.channel != self.channel {
+            return Err(UpdaterError::ChannelMismatch);
+        }
+        let sig_bytes: [u8; 64] = manifest
+            .signature
+            .clone()
+            .try_into()
+            .map_err(|_| UpdaterError::InvalidSignature)?;
+        self.verifying_key
+            .verify(
+                &canonical_manifest_bytes(manifest),
+                &Signature::from_bytes(&sig_bytes),
+            )
+            .map_err(|_| UpdaterError::InvalidSignature)?;
+        let current = SemVer::parse(&self.current_version)?;
+        let candidate = SemVer::parse(&manifest.version)?;
+        if candidate <= current {
+            return Err(UpdaterError::DowngradeOrReplay(format!(
+                "{} <= current {}",
+                manifest.version, self.current_version
+            )));
+        }
+        Ok(())
     }
 
     pub async fn verify_manifest(

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Uninstalling the MSI keeps the person's Uggla data (database, bots, chats, settings in
+  %LOCALAPPDATA%\Uggla) unless they ask for it to go:
+
+      msiexec /x Uggla_0.1.0-beta.3_x64_en-US.msi DELETEAPPDATA=1
+
+  Never during an upgrade. The step runs as the person who started the uninstall, so it deletes
+  that person's folder, not another user's.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <CustomAction Id="DeleteUgglaData" Directory="TARGETDIR"
+                  ExeCommand='cmd.exe /c rmdir /s /q "[LocalAppDataFolder]Uggla"'
+                  Execute="immediate" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="DeleteUgglaData" After="InstallInitialize">REMOVE="ALL" AND DELETEAPPDATA="1" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+    <!-- A component the product references, so this fragment is linked in. -->
+    <DirectoryRef Id="TARGETDIR">
+      <Component Id="UgglaDataCleanup" Guid="B6E1F7B2-5C1D-4C37-9E55-2F2F7C1D6A10">
+        <RegistryValue Root="HKCU" Key="Software\Uggla" Name="DataCleanupAvailable"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+</Wix>

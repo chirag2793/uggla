@@ -1,11 +1,27 @@
-#[cfg(unix)]
+// A release build of the window app has no console window.
+#![cfg_attr(
+    all(windows, not(debug_assertions), feature = "tauri-native"),
+    windows_subsystem = "windows"
+)]
+
+#[cfg(all(unix, not(feature = "tauri-native")))]
 use std::path::PathBuf;
 
+#[cfg(not(feature = "tauri-native"))]
 use rand::RngCore;
+#[cfg(not(feature = "tauri-native"))]
 use tracing::info;
+#[cfg(not(feature = "tauri-native"))]
 use uggla_desktop::ipc::{IpcTransportConfig, bind_ipc_listener};
+#[cfg(not(feature = "tauri-native"))]
 use uggla_desktop::tray::{TrayController, TrayStatus};
 
+#[cfg(feature = "tauri-native")]
+fn main() {
+    uggla_desktop::shell::run();
+}
+
+#[cfg(not(feature = "tauri-native"))]
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt::init();
