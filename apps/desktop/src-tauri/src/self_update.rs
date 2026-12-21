@@ -322,6 +322,8 @@ pub fn launch_installer(
 }
 
 /// Characters that would change what a `cmd` line means; neither path should contain any.
+/// Only the Windows command line uses it, and the tests check it on every system.
+#[cfg(any(windows, test))]
 fn safe_for_cmd(path: &std::path::Path) -> bool {
     !path
         .to_string_lossy()
