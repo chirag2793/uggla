@@ -39,6 +39,8 @@ Uggla is planned in two editions from one codebase: a **self-hosted** edition th
 - **Stronger isolation with microVMs (Firecracker or Kata)** is planned before any untrusted tenant is allowed. It is not built yet.
 - Model providers connect with **API keys** (or a local OpenAI-compatible server). **Antigravity** can answer chat through your own Google sign-in; it is checked against `agy` 1.6.1 on Linux. A Claude Code adapter exists but has not been run yet.
 
+Uggla sends nothing to the project: no analytics or telemetry. Your data stays on your machine except what goes to the services you configure; see the [privacy policy](docs/privacy.md).
+
 The [beta guide](docs/beta.md) lists the known limitations, and the [roadmap](docs/roadmap.md) describes the full v0.1.0 plan, much of which is not in the beta yet.
 
 ## Get the beta
