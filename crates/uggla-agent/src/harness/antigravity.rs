@@ -57,6 +57,12 @@ pub fn ensure_tool_permission(gemini_dir: &std::path::Path) -> std::io::Result<P
     Ok(path)
 }
 
+/// Where Antigravity keeps the description of each MCP tool it was given. It reads these files
+/// itself before using a tool; they hold nothing of the person's.
+pub(super) fn tool_schema_dir() -> Option<PathBuf> {
+    Some(gemini_dir()?.join(AGY_APP_DATA_DIR).join("mcp"))
+}
+
 /// `~/.gemini`, where `agy` resolves `--app-data-dir`.
 fn gemini_dir() -> Option<PathBuf> {
     super::home_dir().map(|home| home.join(".gemini"))

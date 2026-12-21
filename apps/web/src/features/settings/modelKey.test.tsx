@@ -313,4 +313,111 @@ describe("model key nudge", () => {
     });
     expect(screen.queryByTestId("model-key-nudge")).not.toBeInTheDocument();
   });
+
+  describe("Antigravity in the provider list", () => {
+    const DEEPSEEK: ModelSettingsView = {
+      ...NONE,
+      source: "saved",
+      provider: "deepseek",
+      has_key: true,
+      key_hint: "…9999",
+    };
+
+    function harnessServer(opts: { active: boolean; signInOk?: boolean }) {
+      const calls: string[] = [];
+      let active = opts.active;
+      const fetchMock = vi.fn<FetchLike>((input, init) => {
+        const url = urlOf(input);
+        const method = init?.method ?? "GET";
+        if (url.endsWith("/v1/settings/model")) {
+          if (method === "PUT") {
+            calls.push("PUT model");
+            return Promise.resolve(json({ settings: DEEPSEEK, verified: true, detail: null }));
+          }
+          return Promise.resolve(json(DEEPSEEK));
+        }
+        if (url.endsWith("/v1/settings/harnesses/active")) {
+          if (method === "DELETE") {
+            calls.push("DELETE active");
+            active = false;
+          }
+          return Promise.resolve(
+            json(active ? { active_id: "antigravity", name: "Antigravity" } : {}),
+          );
+        }
+        if (url.endsWith("/v1/settings/harnesses/antigravity/login")) {
+          calls.push("login");
+          return Promise.resolve(
+            json(
+              opts.signInOk === false
+                ? { ok: false, id: "antigravity", message: "Sign in to Google in agy first." }
+                : { ok: true, id: "antigravity", message: "Signed in (Google AI Pro)." },
+            ),
+          );
+        }
+        if (url.endsWith("/v1/settings/harnesses/select")) {
+          calls.push("select");
+          active = true;
+          return Promise.resolve(json({ shared_server_mode: false, harnesses: [] }));
+        }
+        return Promise.resolve(json({}, 404));
+      });
+      return { fetchMock, calls };
+    }
+
+    it("is offered next to the key providers, needs no key, and switches chat to agy", async () => {
+      const user = userEvent.setup();
+      const { fetchMock, calls } = harnessServer({ active: false });
+      render(app(fetchMock, <ModelKeyCard />));
+
+      await user.click(await screen.findByRole("combobox", { name: /provider/i }));
+      await user.click(
+        await screen.findByRole("option", { name: "Antigravity (agy, your Google sign-in)" }),
+      );
+      // No API key for agy: it uses the person's own Google sign-in.
+      expect(screen.queryByLabelText("API key")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /save and check/i })).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Use Antigravity" }));
+      expect(await screen.findByText("Chat now answers with Antigravity.")).toBeInTheDocument();
+      expect(calls).toEqual(["login", "select"]);
+      expect(screen.getByRole("button", { name: "Stop using Antigravity" })).toBeInTheDocument();
+      expect(
+        screen.getByText(/Background tasks and routines still use DeepSeek/),
+      ).toBeInTheDocument();
+    });
+
+    it("says why when the agy sign-in fails, and does not switch", async () => {
+      const user = userEvent.setup();
+      const { fetchMock, calls } = harnessServer({ active: false, signInOk: false });
+      render(app(fetchMock, <ModelKeyCard />));
+
+      await user.click(await screen.findByRole("combobox", { name: /provider/i }));
+      await user.click(
+        await screen.findByRole("option", { name: "Antigravity (agy, your Google sign-in)" }),
+      );
+      await user.click(screen.getByRole("button", { name: "Use Antigravity" }));
+      expect(await screen.findByText("Sign in to Google in agy first.")).toBeInTheDocument();
+      expect(calls).toEqual(["login"]);
+    });
+
+    it("shows Antigravity while it answers, and saving DeepSeek again stops it", async () => {
+      const user = userEvent.setup();
+      const { fetchMock, calls } = harnessServer({ active: true });
+      render(app(fetchMock, <ModelKeyCard />));
+
+      expect(
+        await screen.findByRole("button", { name: "Stop using Antigravity" }),
+      ).toBeInTheDocument();
+      await user.click(screen.getByRole("combobox", { name: /provider/i }));
+      await user.click(await screen.findByRole("option", { name: "DeepSeek" }));
+      // The saved key is kept when the box is left empty.
+      await user.click(screen.getByRole("button", { name: /save and check/i }));
+      expect(await screen.findByText(/Saved\. Your bots use it/)).toBeInTheDocument();
+      expect(calls).toEqual(["PUT model", "DELETE active"]);
+      expect(
+        screen.queryByRole("button", { name: "Stop using Antigravity" }),
+      ).not.toBeInTheDocument();
+    });
+  });
 });

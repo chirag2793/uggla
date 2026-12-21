@@ -23,6 +23,7 @@ What Uggla gives each bot:
 - **Memory and skills.** Bots can remember facts and reuse skills, including skills taught by demonstration. Changes that matter wait for your approval.
 - **Connectors.** Bots reach outside tools through MCP servers, from the built-in catalog or your own server. Saved logins stay in an encrypted vault and are never shown to the model.
 - **Looks.** Glass by default (frosted panes over a bright wallpaper or your own picture, with adjustable strength), plus light, dark and high-contrast themes, switched from the sidebar.
+- **Your own coding agent, if you want it.** Chat can be answered by Google's Antigravity (`agy`) under your own Google sign-in, with Uggla asking you before it writes a file or runs a command. Uggla lends it the bot's memory and skills, lets it list your bots and groups, and, each time you approve, create a bot or a group or use the bot's computer. See [docs/harnesses.md](docs/harnesses.md).
 - **Human approvals.** Sending, posting, spending, deleting, using a secret and similar actions stop and ask you first.
 
 Uggla is planned in two editions from one codebase: a **self-hosted** edition that runs on your own machine, and a **hosted** multi-tenant service. Created by [Chirag Panchal](https://github.com/chirag2793).
@@ -36,7 +37,7 @@ Uggla is planned in two editions from one codebase: a **self-hosted** edition th
 - **The self-hosted (local) edition is what the beta ships.** It has one owner account. The hosted edition exists in the code but has not been run against real cloud infrastructure.
 - **Bot computers run in containers** (Docker or Podman). Containers are fine for your own use, but they share the host kernel and are **not** suitable for untrusted users.
 - **Stronger isolation with microVMs (Firecracker or Kata)** is planned before any untrusted tenant is allowed. It is not built yet.
-- Model providers connect with **API keys** (or a local OpenAI-compatible server).
+- Model providers connect with **API keys** (or a local OpenAI-compatible server). **Antigravity** can answer chat through your own Google sign-in; it is checked against `agy` 1.6.1 on Linux. A Claude Code adapter exists but has not been run yet.
 
 The [beta guide](docs/beta.md) lists the known limitations, and the [roadmap](docs/roadmap.md) describes the full v0.1.0 plan, much of which is not in the beta yet.
 
@@ -115,6 +116,7 @@ flowchart LR
 - **Tools and approvals.** Every tool call passes through policy and approval checks. Content a bot reads from outside is tracked as untrusted, and secrets are kept out of tool output.
 - **Sandbox.** `crates/uggla-sandbox` runs each bot computer as a rootless container with all Linux capabilities dropped and a read-only root filesystem. The container has no network interface of its own; `sandboxd` inside it talks to the host over a local channel, and internet traffic goes through the egress proxy. Chromium is driven over the DevTools protocol, and the desktop uses a virtual X display.
 - **Connectors.** `crates/uggla-mcp` uses the official `rmcp` MCP SDK behind Uggla's own connector interface.
+- **Harnesses.** `crates/uggla-agent/src/harness` starts an outside agent such as `agy` over ACP and gives it Uggla's tools over MCP, from the server Uggla already runs. Each write it asks for needs your approval, and it never changes who may do what.
 - **Routines, memory and skills.** `uggla-scheduler`, `uggla-memory` and `uggla-skills` handle scheduled and triggered work, remembered facts and reusable skills.
 
 ### Repository layout
@@ -153,6 +155,7 @@ flowchart LR
 | [Roadmap and design plan](docs/roadmap.md) | The full v0.1.0 design, architecture, build stages and open questions |
 | [Architecture notes (S0–S1)](docs/architecture-s0-s1.md) | Two-edition wiring, stores, sandbox channel, AWS foundation |
 | [Interactive architecture view](.archify/architecture-uggla-20261211-102743/uggla-architecture.html) | Linux-beta architecture diagram (download and open locally if GitHub shows the source) |
+| [Harnesses](docs/harnesses.md) | Answering chat with Antigravity, how its tool requests become approvals, and the Uggla tools it can use |
 | [Loops](docs/loops.md) | The verification, policy and evaluation loops around the agent loop |
 | [Threat model](docs/threat-model.md) and [per-feature threat models](docs/threat-models) | Trust boundaries, STRIDE analysis and open controls |
 | [Release signing](docs/release-signing.md) | How releases, packages and the guest image are signed and verified |

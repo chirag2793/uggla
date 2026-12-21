@@ -6,6 +6,7 @@
 //! harness is told "allow once" or "reject" from the person's decision.
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicI32;
 use std::time::Duration;
 
 use chrono::{Duration as ChronoDuration, Utc};
@@ -19,6 +20,9 @@ use uggla_store::{MessageRole, OrgScope, RunState};
 use uuid::Uuid;
 
 use super::acp::{AcpEvent, PermissionAsk};
+use super::mcp_http::{RunLive, servers_json};
+use super::mcp_server::RunGrant;
+use super::mcp_tools::is_own_tool;
 use crate::api::{ApiState, AuthPrincipal, GovernanceHandles};
 use crate::automation::receipts;
 use crate::context::AgentEvent;
@@ -56,6 +60,7 @@ pub(crate) async fn spawn_turn(
         .await
         .insert(run_id, cancel.clone());
     gov.harnesses.claim_run(run_id);
+    let mcp_url = super::mcp_http::endpoint_url(state.edition);
     tokio::spawn(async move {
         let (tx, mut rx) = mpsc::unbounded_channel::<AgentEvent>();
         let hub = Arc::clone(&state.ws_hub);
@@ -67,16 +72,33 @@ pub(crate) async fn spawn_turn(
 
         match state.store.scope(principal.org_id).await {
             Ok(scope) => {
+                // Keep the run's lease, as Uggla's own loop does. Without it a turn that takes
+                // more than half a minute looks abandoned, and the recovery pass would take it
+                // over and answer it with Uggla's own model.
+                let lease = {
+                    let (state, worker, org_id) =
+                        (state.clone(), gov.worker_id.clone(), principal.org_id);
+                    tokio::spawn(async move {
+                        if let Ok(scope) = state.store.scope(org_id).await {
+                            crate::api::keep_lease(scope.as_ref(), run_id, &worker).await;
+                        }
+                    })
+                };
                 let outcome = run_turn(
                     scope.as_ref(),
                     &gov,
                     session_id,
                     run_id,
                     &harness_id,
+                    &principal,
+                    &mcp_url,
                     &tx,
                     &cancel,
                 )
                 .await;
+                lease.abort();
+                // The run's token stops working the moment its turn is over.
+                gov.harnesses.mcp().end(run_id);
                 finish(scope.as_ref(), run_id, outcome, &tx).await;
             }
             Err(err) => {
@@ -180,7 +202,7 @@ async fn append_reply(
     Ok(())
 }
 
-async fn set_state(
+pub(crate) async fn set_state(
     scope: &dyn OrgScope,
     run_id: Uuid,
     state: RunState,
@@ -205,13 +227,15 @@ async fn set_state(
     });
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 async fn run_turn(
     scope: &dyn OrgScope,
     gov: &GovernanceHandles,
     session_id: Uuid,
     run_id: Uuid,
     harness_id: &str,
+    principal: &AuthPrincipal,
+    mcp_url: &str,
     tx: &mpsc::UnboundedSender<AgentEvent>,
     cancel: &CancellationToken,
 ) -> Result<TurnEnd, String> {
@@ -243,9 +267,50 @@ async fn run_turn(
                 format!("Could not start the harness: {e}")
             }
         })?;
+    // Uggla's own tools, for this run only: a token that ends with the turn. If the harness
+    // cannot take them the turn goes on without.
+    let live = match super::default_workspace() {
+        Ok(cwd) => {
+            let (token, live) = gov.harnesses.mcp().begin(
+                RunGrant {
+                    run_id,
+                    bot_id,
+                    session_id,
+                },
+                RunLive {
+                    principal: principal.clone(),
+                    tx: tx.clone(),
+                    cancel: cancel.clone(),
+                    step: AtomicI32::new(0),
+                },
+            );
+            if let Err(err) = client
+                .resume_session(
+                    &acp_session,
+                    &cwd,
+                    servers_json(mcp_url, &token),
+                    super::SESSION_TIMEOUT,
+                )
+                .await
+            {
+                tracing::warn!(%run_id, %err, "the harness did not take Uggla's tools");
+            }
+            Some(live)
+        }
+        _ => None,
+    };
     let text = prompt_text(scope, session_id, fresh)
         .await
         .map_err(|e| e.to_string())?;
+    let workspace = super::default_workspace().ok();
+    // Reads here need no card: the workspace, and the tool descriptions Antigravity keeps for itself.
+    let read_roots: Vec<std::path::PathBuf> = workspace
+        .iter()
+        .cloned()
+        .chain(super::antigravity::tool_schema_dir())
+        .collect();
+    // Kinds of tool the person approved "for this run": later ones of that kind need no card.
+    let mut run_allowed: std::collections::HashSet<String> = std::collections::HashSet::new();
     if text.trim().is_empty() {
         return Ok(TurnEnd::Replied(String::new()));
     }
@@ -262,7 +327,8 @@ async fn run_turn(
     let prompt = client.prompt(&acp_session, &text, TURN_TIMEOUT);
     tokio::pin!(prompt);
     let mut reply = String::new();
-    let mut step: i32 = 0;
+    // Step numbers when Uggla's tools are not on offer.
+    let local_step = AtomicI32::new(0);
     let mut refused: Vec<String> = Vec::new();
     // Tool calls the harness started and has not reported finished.
     let mut open_calls: Vec<(String, String)> = Vec::new();
@@ -272,15 +338,31 @@ async fn run_turn(
             res = &mut prompt => break res,
             Some(ev) = events.recv() => forward(run_id, ev, &mut reply, &mut open_calls, tx),
             Some(ask) = asks.recv() => {
-                step += 1;
-                let allow = decide(scope, gov, run_id, bot_id, step, &ask, tx, cancel).await;
+                let kind = ask.kind.clone().unwrap_or_default();
+                let allow = if read_roots.iter().any(|r| reads_inside(&ask, Some(r)))
+                    || run_allowed.contains(&kind)
+                    || (live.is_some() && is_own_tool(&ask.tool_call))
+                {
+                    true
+                } else {
+                    let step = match &live {
+                        Some(l) => l.next_step(),
+                        None => local_step.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1,
+                    };
+                    let (allow, for_run) =
+                        decide(scope, gov, run_id, bot_id, step, &ask, tx, cancel).await;
+                    if allow && for_run && !kind.is_empty() {
+                        run_allowed.insert(kind);
+                    }
+                    if !cancel.is_cancelled() {
+                        set_state(scope, run_id, RunState::Running, None, tx).await;
+                    }
+                    allow
+                };
                 if !allow {
                     refused.push(ask.title.trim().to_string());
                 }
                 let _ = ask.reply.send(allow);
-                if !cancel.is_cancelled() {
-                    set_state(scope, run_id, RunState::Running, None, tx).await;
-                }
             }
             () = cancel.cancelled(), if !cancelled => {
                 cancelled = true;
@@ -385,13 +467,49 @@ fn compose_system_text(bot_name: &str, instructions: Option<&str>) -> String {
         "You are answering as \"{bot_name}\", a bot in Uggla, a workspace where people work \
          with bots. Your working folder is Uggla's harness workspace. Uggla asks the person \
          to approve risky tools (such as writing files or running commands) before they run, \
-         so if a tool is refused, carry on without it and say so."
+         so if a tool is refused, carry on without it and say so. Uggla also offers its own tools: \
+         list its bots, groups and this bot's skills; make a bot or a group; use and add to what \
+         this bot remembers; and use this bot's own computer, a sandbox. Anything that makes or \
+         changes something asks the person first."
     );
     if let Some(own) = instructions.map(str::trim).filter(|t| !t.is_empty()) {
         text.push_str("\n\nThe bot's instructions:\n");
         text.push_str(own);
     }
     text
+}
+
+/// A read or search of files that all lie inside the harness's own workspace. Uggla lets
+/// these through without a card, as its own loop reads freely; anything else asks.
+fn reads_inside(ask: &PermissionAsk, workspace: Option<&std::path::Path>) -> bool {
+    let Some(root) = workspace.and_then(|w| w.canonicalize().ok()) else {
+        return false;
+    };
+    if !matches!(ask.kind.as_deref(), Some("read" | "search")) {
+        return false;
+    }
+    // Something to write means it is not only a read.
+    if ask
+        .tool_call
+        .get("content")
+        .and_then(Value::as_array)
+        .is_some_and(|c| !c.is_empty())
+    {
+        return false;
+    }
+    let Some(locations) = ask.tool_call.get("locations").and_then(Value::as_array) else {
+        return false;
+    };
+    !locations.is_empty()
+        && locations.iter().all(|l| {
+            l.get("path")
+                .and_then(Value::as_str)
+                .map(std::path::Path::new)
+                .filter(|p| p.is_absolute())
+                // Resolves `..` and links, so a path cannot step out of the workspace.
+                .and_then(|p| p.canonicalize().ok())
+                .is_some_and(|p| p.starts_with(&root))
+        })
 }
 
 /// What to send the harness: the person's messages since the last reply. A harness that has not
@@ -458,14 +576,44 @@ async fn decide(
     ask: &PermissionAsk,
     tx: &mpsc::UnboundedSender<AgentEvent>,
     cancel: &CancellationToken,
-) -> bool {
-    let tool = format!("agy:{}", ask.kind.as_deref().unwrap_or("tool"));
-    let args = ask.tool_call.to_string();
-    let hash = compute_request_hash(run_id, step, &tool, args.as_bytes(), None, false);
+) -> (bool, bool) {
     let risk = match ask.kind.as_deref() {
         Some("delete" | "execute" | "move") => "irreversible",
         _ => "external_write",
     };
+    request_decision(
+        scope,
+        gov,
+        run_id,
+        bot_id,
+        step,
+        &format!("agy:{}", ask.kind.as_deref().unwrap_or("tool")),
+        &ask.tool_call.to_string(),
+        risk,
+        approval_summary(ask),
+        tx,
+        cancel,
+    )
+    .await
+}
+
+/// Ask the person to approve `tool` for this run and wait for the answer. Anything other than a
+/// valid, signed approval is a refusal. Returns (allowed, approved "for this run").
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn request_decision(
+    scope: &dyn OrgScope,
+    gov: &GovernanceHandles,
+    run_id: Uuid,
+    bot_id: Uuid,
+    step: i32,
+    tool: &str,
+    args: &str,
+    risk: &str,
+    summary: String,
+    tx: &mpsc::UnboundedSender<AgentEvent>,
+    cancel: &CancellationToken,
+) -> (bool, bool) {
+    let hash = compute_request_hash(run_id, step, tool, args.as_bytes(), None, false);
     let now = Utc::now();
     let requested = ApprovalService::request_approval(
         scope,
@@ -473,7 +621,7 @@ async fn decide(
             run_id,
             step_no: step,
             request_hash: hash,
-            summary: approval_summary(ask),
+            summary,
             risk_class: risk.into(),
             origin: None,
             tainted: false,
@@ -485,7 +633,7 @@ async fn decide(
     .await;
     if let Err(err) = requested {
         tracing::warn!(%run_id, %err, "could not ask for approval; refusing the harness tool");
-        return false;
+        return (false, false);
     }
     set_state(
         scope,
@@ -499,7 +647,7 @@ async fn decide(
     let key = gov.signer.verifying_key();
     loop {
         if cancel.is_cancelled() {
-            return false;
+            return (false, false);
         }
         let found = scope
             .approvals()
@@ -512,15 +660,16 @@ async fn decide(
             });
         match found {
             Some(a) if a.state == "approved" => {
-                return verify_decision_signature(&key, &a).is_ok();
+                let signed = verify_decision_signature(&key, &a).is_ok();
+                return (signed, signed && a.decision_scope.as_deref() == Some("run"));
             }
-            Some(a) if a.state != "pending" || a.expires_at <= Utc::now() => return false,
-            None => return false,
+            Some(a) if a.state != "pending" || a.expires_at <= Utc::now() => return (false, false),
+            None => return (false, false),
             Some(_) => {}
         }
         tokio::select! {
             () = tokio::time::sleep(APPROVAL_POLL) => {}
-            () = cancel.cancelled() => return false,
+            () = cancel.cancelled() => return (false, false),
         }
     }
 }
@@ -684,5 +833,58 @@ mod tests {
         // The call that never finished stays open, to be closed when the turn ends.
         assert_eq!(open.len(), 1);
         assert_eq!(open[0].1, "File a.txt");
+    }
+
+    fn asking(kind: &str, tool_call: Value) -> PermissionAsk {
+        let (reply, _rx) = oneshot::channel();
+        PermissionAsk {
+            title: "t".into(),
+            kind: Some(kind.into()),
+            tool_call,
+            reply,
+        }
+    }
+
+    #[test]
+    fn only_reads_inside_the_workspace_go_through_without_asking() {
+        let root = tempfile::tempdir().unwrap();
+        let ws = root.path().join("ws");
+        std::fs::create_dir(&ws).unwrap();
+        std::fs::write(ws.join("notes.txt"), "hi").unwrap();
+        std::fs::write(root.path().join("secret.txt"), "no").unwrap();
+        let at = |p: &std::path::Path| json!({ "locations": [{ "path": p.to_string_lossy() }] });
+        let inside = ws.join("notes.txt");
+        let outside = root.path().join("secret.txt");
+        let dotdot = ws.join("..").join("secret.txt");
+
+        assert!(reads_inside(&asking("read", at(&inside)), Some(&ws)));
+        assert!(reads_inside(&asking("search", at(&ws)), Some(&ws)));
+        // Everything else still asks.
+        assert!(!reads_inside(&asking("read", at(&outside)), Some(&ws)));
+        assert!(!reads_inside(&asking("read", at(&dotdot)), Some(&ws)));
+        assert!(!reads_inside(&asking("edit", at(&inside)), Some(&ws)));
+        assert!(!reads_inside(&asking("execute", json!({})), Some(&ws)));
+        assert!(!reads_inside(
+            &asking("read", json!({ "locations": [] })),
+            Some(&ws)
+        ));
+        assert!(!reads_inside(
+            &asking("read", json!({ "locations": [{ "path": "notes.txt" }] })),
+            Some(&ws)
+        ));
+        let mut writes = at(&inside);
+        writes["content"] =
+            json!([{ "type": "diff", "path": inside.to_string_lossy(), "newText": "x" }]);
+        assert!(!reads_inside(&asking("read", writes), Some(&ws)));
+        assert!(!reads_inside(&asking("read", at(&inside)), None));
+        #[cfg(unix)]
+        {
+            // A link in the workspace that points outside it is not inside.
+            std::os::unix::fs::symlink(&outside, ws.join("link.txt")).unwrap();
+            assert!(!reads_inside(
+                &asking("read", at(&ws.join("link.txt"))),
+                Some(&ws)
+            ));
+        }
     }
 }

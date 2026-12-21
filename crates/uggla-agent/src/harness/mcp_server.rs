@@ -97,6 +97,11 @@ pub trait UgglaTools: Send + Sync {
     fn defs(&self) -> Vec<ToolDef>;
     /// Run `name` for `grant`. Only called for a live grant, and, for a write, after approval.
     async fn call(&self, grant: &RunGrant, name: &str, args: Value) -> Result<String, String>;
+    /// Whether a write could run at all, asked before the person is. A write that can never work
+    /// (a missing argument, a bot that does not exist) is refused without a card.
+    async fn check(&self, _grant: &RunGrant, _name: &str, _args: &Value) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Asks the person. `false` means refused, expired, or anything but a valid approval.
@@ -172,27 +177,70 @@ impl ServerHandler for UgglaMcpServer {
         request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, RmcpError> {
-        // Checked on every call, so a finished run or an expired token stops working at once.
-        let Some(grant) = self.tokens.resolve(&self.token) else {
-            return Ok(refusal("This run's token has ended."));
-        };
-        let name = request.name.as_ref();
-        let Some(def) = self.tools.defs().into_iter().find(|d| d.name == name) else {
-            return Err(RmcpError::invalid_params(
-                format!("unknown tool `{name}`"),
-                None,
-            ));
-        };
         let args = Value::Object(request.arguments.unwrap_or_default());
-        if def.writes && !self.gate.approve(&grant, def.name, &args).await {
-            return Ok(refusal(format!(
-                "`{name}` was not approved, so it did not run."
-            )));
+        match dispatch(
+            &self.tokens,
+            &self.token,
+            self.tools.as_ref(),
+            self.gate.as_ref(),
+            request.name.as_ref(),
+            args,
+        )
+        .await
+        {
+            Dispatched::Text(text) => {
+                Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into())
+            }
+            Dispatched::Refused(text) => Ok(refusal(text)),
+            Dispatched::UnknownTool => Err(RmcpError::invalid_params(
+                format!("unknown tool `{}`", request.name),
+                None,
+            )),
         }
-        match self.tools.call(&grant, def.name, args).await {
-            Ok(text) => Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into()),
-            Err(err) => Ok(refusal(err)),
-        }
+    }
+}
+
+/// What a tool call came to.
+pub(crate) enum Dispatched {
+    /// The tool ran and this is its answer.
+    Text(String),
+    /// The call did not run, or the tool failed; the harness is told why.
+    Refused(String),
+    UnknownTool,
+}
+
+/// Run one tool call: the one place the token is checked and a write is held for approval, so
+/// every transport behaves the same.
+pub(crate) async fn dispatch(
+    tokens: &RunTokens,
+    token: &str,
+    tools: &dyn UgglaTools,
+    gate: &dyn ApprovalGate,
+    name: &str,
+    args: Value,
+) -> Dispatched {
+    // Checked on every call, so a finished run or an expired token stops working at once.
+    let Some(grant) = tokens.resolve(token) else {
+        return Dispatched::Refused("This run's token has ended.".into());
+    };
+    let Some(def) = tools.defs().into_iter().find(|d| d.name == name) else {
+        return Dispatched::UnknownTool;
+    };
+    if def.writes
+        && let Err(why) = tools.check(&grant, def.name, &args).await
+    {
+        return Dispatched::Refused(why);
+    }
+    if def.writes && !gate.approve(&grant, def.name, &args).await {
+        return Dispatched::Refused(format!("`{name}` was not approved, so it did not run."));
+    }
+    // A person may take a while: if the run ended meanwhile, a late approval runs nothing.
+    if def.writes && tokens.resolve(token).is_none() {
+        return Dispatched::Refused("This run's token has ended.".into());
+    }
+    match tools.call(&grant, def.name, args).await {
+        Ok(text) => Dispatched::Text(text),
+        Err(err) => Dispatched::Refused(err),
     }
 }
 
@@ -371,5 +419,30 @@ mod tests {
         assert!(is_err && text.contains("token has ended"), "{text}");
         let (is_err, _) = call(&client, "remember").await;
         assert!(is_err);
+    }
+
+    /// Approves, but only after the run has ended: the tool must not run.
+    struct LateGate(Arc<RunTokens>, Uuid);
+
+    #[async_trait]
+    impl ApprovalGate for LateGate {
+        async fn approve(&self, _g: &RunGrant, _t: &str, _a: &Value) -> bool {
+            self.0.revoke_run(self.1);
+            true
+        }
+    }
+
+    #[tokio::test]
+    async fn an_approval_that_arrives_after_the_run_ended_runs_nothing() {
+        let tokens = Arc::new(RunTokens::default());
+        let g = grant();
+        let token = tokens.mint(g, Duration::from_secs(60));
+        let tools = Fake {
+            calls: AtomicUsize::new(0),
+        };
+        let gate = LateGate(Arc::clone(&tokens), g.run_id);
+        let out = dispatch(&tokens, &token, &tools, &gate, "remember", json!({})).await;
+        assert!(matches!(out, Dispatched::Refused(_)));
+        assert_eq!(tools.calls.load(Ordering::SeqCst), 0);
     }
 }

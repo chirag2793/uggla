@@ -71,6 +71,39 @@ async fn skills_section(
     }))
 }
 
+/// A skill the owner allowed for a bot.
+pub(crate) struct AllowedSkill {
+    pub name: String,
+    pub version: i32,
+    pub description: String,
+    pub instructions: String,
+}
+
+/// The skills a bot may use, each checked against its pinned digest like the loop does. The
+/// instructions are untrusted text: they grant no tool, secret or permission.
+pub(crate) async fn allowed_skills(
+    scope: &dyn OrgScope,
+    bot_id: Uuid,
+) -> Result<Vec<AllowedSkill>, AgentError> {
+    let mut out = Vec::new();
+    for allow in scope.skills().list_bot_allowed_skills(bot_id).await? {
+        let version = scope
+            .skills()
+            .get_version(allow.pinned_version_id)
+            .await?
+            .ok_or_else(|| AgentError::PolicyDenied("pinned skill version is missing".into()))?;
+        let bundle = stored_bundle(&version)
+            .map_err(|e| AgentError::PolicyDenied(format!("skill could not be loaded: {e}")))?;
+        out.push(AllowedSkill {
+            name: bundle.manifest.name,
+            version: version.version,
+            description: bundle.manifest.description,
+            instructions: bundle.instructions,
+        });
+    }
+    Ok(out)
+}
+
 /// The checks declared by the skills this run may use (spec 018): the bot's allowed skills,
 /// narrowed to the routine's when the run is a routine's. A skill that no longer loads adds none;
 /// it already stopped the run in [`prepare`].
@@ -263,45 +296,95 @@ impl MemoryTools {
             .and_then(|v| v.get("fact")?.as_str().map(str::trim).map(str::to_string))
             .filter(|f| !f.is_empty())
             .ok_or_else(|| AgentError::ToolFailed("memory_remember needs `fact` text".into()))?;
-        let scope = self.store.scope(self.org_id).await?;
-        let tainted = conversation_tainted(scope.as_ref(), self.run_id).await?;
-        let source = if tainted {
-            ExtractionSource::UntrustedToolOutput
-        } else {
-            ExtractionSource::TrustedUser
-        };
-        let id = self
-            .gov
-            .automation
-            .memory
-            .lock()
-            .await
-            .extract_and_store(
-                scope.as_ref(),
-                &self.gov.vault,
-                self.bot_id,
-                Some(self.subject_id),
-                Some(self.run_id),
-                &fact,
-                source,
-                tainted,
-                Utc::now(),
-            )
-            .await
-            .map_err(|e| AgentError::ToolFailed(format!("could not save the memory: {e}")))?;
-        let pending = scope
-            .memories()
-            .get(id)
-            .await?
-            .is_some_and(|m| m.status == MemoryStatus::Pending);
-        let summary = if pending { SAVED_PENDING } else { SAVED };
+        let (summary, raw_json) = save_memory(
+            &self.store,
+            &self.gov,
+            self.org_id,
+            self.bot_id,
+            self.subject_id,
+            self.run_id,
+            &fact,
+        )
+        .await?;
         Ok(ToolOutput {
-            summary: summary.into(),
-            raw_json: serde_json::json!({ "memory_id": id, "pending": pending }),
+            summary,
+            raw_json,
             idempotent: true,
             tainted: false,
         })
     }
+}
+
+/// Save one fact for a bot, the same way for Uggla's own loop and for a harness. A fact from a
+/// conversation that holds anything untrusted waits for the owner's approval before it is used.
+/// Returns the reply to give the model and the raw record.
+pub(crate) async fn save_memory(
+    store: &Arc<dyn Store>,
+    gov: &GovernanceHandles,
+    org_id: OrgId,
+    bot_id: Uuid,
+    subject_id: SubjectId,
+    run_id: Uuid,
+    fact: &str,
+) -> Result<(String, serde_json::Value), AgentError> {
+    let scope = store.scope(org_id).await?;
+    let tainted = conversation_tainted(scope.as_ref(), run_id).await?;
+    let source = if tainted {
+        ExtractionSource::UntrustedToolOutput
+    } else {
+        ExtractionSource::TrustedUser
+    };
+    let id = gov
+        .automation
+        .memory
+        .lock()
+        .await
+        .extract_and_store(
+            scope.as_ref(),
+            &gov.vault,
+            bot_id,
+            Some(subject_id),
+            Some(run_id),
+            fact,
+            source,
+            tainted,
+            Utc::now(),
+        )
+        .await
+        .map_err(|e| AgentError::ToolFailed(format!("could not save the memory: {e}")))?;
+    let pending = scope
+        .memories()
+        .get(id)
+        .await?
+        .is_some_and(|m| m.status == MemoryStatus::Pending);
+    let summary = if pending { SAVED_PENDING } else { SAVED };
+    Ok((
+        summary.into(),
+        serde_json::json!({ "memory_id": id, "pending": pending }),
+    ))
+}
+
+/// What the bot remembers that bears on `query`, written for a model to read.
+pub(crate) async fn recall_memories(
+    store: &Arc<dyn Store>,
+    gov: &GovernanceHandles,
+    org_id: OrgId,
+    bot_id: Uuid,
+    query: &str,
+) -> Result<String, AgentError> {
+    let scope = store.scope(org_id).await?;
+    let found = gov
+        .automation
+        .memory
+        .lock()
+        .await
+        .recall(scope.as_ref(), &gov.vault, bot_id, query, RECALL_TOP_K)
+        .await
+        .map_err(|e| AgentError::ToolFailed(format!("could not read the memories: {e}")))?;
+    if found.is_empty() {
+        return Ok("Nothing remembered that matches.".into());
+    }
+    Ok(format_recalled_memories_note(&found))
 }
 
 #[async_trait]

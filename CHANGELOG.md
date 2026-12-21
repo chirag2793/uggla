@@ -19,6 +19,19 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Added
 
+- **Chat can be answered by Antigravity (`agy`).** Choose **Antigravity** under **Settings → Models**
+  (or **Settings → Harness**); it signs in with your own Google account through `agy`, which Uggla
+  never reads. Each file write or command it wants to run shows up as an approval card, and **Stop**
+  cancels the turn. The bot's name and instructions go to it as its system prompt. Background tasks
+  and routines still use Uggla's own model. The choice is kept in memory, so after a restart chat
+  uses your normal model until you choose again. Checked with `agy` 1.6.1; the Claude Code adapter
+  has not been run.
+- **Antigravity can use Uggla's own tools.** Without approval it can list your bots, groups and the
+  bot's allowed skills, read a skill, recall the bot's memory and read a file in the bot's computer.
+  Each time you approve, it can save a memory, create a bot, create a group, write a file in the
+  bot's computer or run a command there. It acts as you, with a token that ends when the turn ends.
+  There is no tool for grants, policy, secrets or sign-in. See `docs/harnesses.md`.
+
 - **Uggla for Windows (beta).** A desktop app with a window, a tray icon and its own local server
   (`Uggla_0.1.0-beta.3_x64-setup.exe` for one user, no admin rights, or the `.msi` for all users).
   It signs itself in, keeps your data in `%LOCALAPPDATA%\Uggla`, and ends its server when you quit.

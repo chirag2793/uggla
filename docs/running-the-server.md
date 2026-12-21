@@ -341,6 +341,33 @@ A bot's shell reaches the internet through the same filtered proxy as its browse
 - Rebuild the image with `scripts/build-guest-image.sh` after pulling this change. A computer that is
   already running keeps its old image until it idles out (15 minutes by default).
 
+## Answering chat with Antigravity
+
+Chat can be answered by Google's Antigravity CLI (`agy`) instead of your model provider. It uses your
+own Google sign-in, and Uggla never reads it.
+
+1. Install `agy` and put it on your `PATH` (or set `UGGLA_AGY_BIN`).
+2. Open **Settings → Models**, choose **Antigravity (agy, your Google sign-in)** and click **Use
+   Antigravity**. It signs in through `agy` if needed. **Settings → Harness** shows the same choice.
+3. Chat now answers with Antigravity, and the message box shows its name. Choose another provider
+   or click **Stop using** to go back.
+
+What to expect:
+
+- `agy` runs its own loop and tools on this computer. Before it writes a file, edits, deletes or runs
+  a command, Uggla shows an approval card with what it wants to do. **Approve once** covers that one
+  request; **Approve for this run** covers later requests of the same kind in that turn. Reading
+  files inside its own workspace (`~/.uggla/harness-workspace`) needs no card.
+- It knows which bot it is answering as and follows that bot's instructions.
+- It can use Uggla's own tools: list bots, groups and the bot's skills, and recall memory without
+  asking; and, each time you approve, save a memory, create a bot or a group, or write a file or run
+  a command in the bot's own computer (this needs `UGGLA_SANDBOX`, see above). Anything from the
+  computer or a skill counts as outside content.
+- Background tasks and routines still use your normal model.
+- The choice is kept in memory: after the server restarts, choose Antigravity again.
+
+Details, limits and how it was checked are in [harnesses.md](harnesses.md).
+
 ## Choosing a model
 
 When you create or configure a bot, the model list comes from your provider: the server asks it which

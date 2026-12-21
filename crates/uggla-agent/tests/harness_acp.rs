@@ -142,6 +142,23 @@ fn run_mock_agent(signed_in: bool) {
                     }})
                 }
             }
+            "session/resume" => {
+                // Answers only for the shape agy takes: the session, an absolute cwd, a server
+                // with a bearer header, and no `_meta` (resume keeps the earlier system prompt).
+                let bearer = params["mcpServers"][0]["headers"][0]["value"].as_str();
+                let ok = params["sessionId"].as_str().is_some()
+                    && params["cwd"]
+                        .as_str()
+                        .is_some_and(|c| std::path::Path::new(c).is_absolute())
+                    && params["mcpServers"][0]["type"] == "http"
+                    && bearer.is_some_and(|b| b.starts_with("Bearer "))
+                    && params.get("_meta").is_none();
+                if ok {
+                    json!({ "jsonrpc": "2.0", "id": id, "result": { "sessionId": params["sessionId"] } })
+                } else {
+                    rpc_error(&id, -32602, "session/resume got the wrong shape")
+                }
+            }
             "session/prompt" => {
                 let s = params["sessionId"].as_str().unwrap_or("sess-1").to_string();
                 send(
@@ -350,6 +367,38 @@ async fn session_new_carries_the_system_prompt_in_meta_only_when_given() {
         .await
         .unwrap();
     assert_eq!(with.session_id, format!("sess-meta:{text}"));
+}
+
+#[tokio::test]
+async fn resuming_a_session_swaps_in_the_runs_mcp_server_and_token() {
+    let workspace = tempfile::tempdir().unwrap();
+    let client = AcpClient::spawn(&mock_spec(true)).await.unwrap();
+    client.initialize(TIMEOUT).await.unwrap();
+    client
+        .authenticate("oauth-personal", TIMEOUT)
+        .await
+        .unwrap();
+    let session = client
+        .new_session(workspace.path(), None, TIMEOUT)
+        .await
+        .unwrap();
+    let servers = json!([{
+        "type": "http",
+        "name": "uggla",
+        "url": "http://127.0.0.1:8081/v1/harness/mcp",
+        "headers": [{ "name": "Authorization", "value": "Bearer run-token" }],
+    }]);
+    client
+        .resume_session(&session.session_id, workspace.path(), servers, TIMEOUT)
+        .await
+        .unwrap();
+    // A list that is not what agy takes is refused by the mock, and the error comes back.
+    assert!(
+        client
+            .resume_session(&session.session_id, workspace.path(), json!([]), TIMEOUT)
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

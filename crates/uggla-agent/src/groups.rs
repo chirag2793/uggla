@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use uggla_store::{BotRecord, BotState, OrgScope, SessionRecord};
 use uuid::Uuid;
 
-use crate::api::{ApiError, ApiState, append_audit, authenticate};
+use crate::api::{ApiError, ApiState, AuthPrincipal, append_audit, authenticate};
 use crate::loops::{get_doc, list_docs, put_doc};
 
 const GROUP_KIND: &str = "bot_group";
@@ -41,13 +41,13 @@ pub(crate) struct Group {
 }
 
 #[derive(Debug, Serialize)]
-struct GroupView {
-    id: Uuid,
-    name: String,
-    lead: Uuid,
-    members: Vec<Uuid>,
-    session_id: Uuid,
-    created_at: DateTime<Utc>,
+pub(crate) struct GroupView {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+    pub(crate) lead: Uuid,
+    pub(crate) members: Vec<Uuid>,
+    pub(crate) session_id: Uuid,
+    pub(crate) created_at: DateTime<Utc>,
 }
 
 impl GroupView {
@@ -188,6 +188,11 @@ async fn list_groups(
     headers: HeaderMap,
 ) -> Result<Json<Vec<GroupView>>, ApiError> {
     let (_principal, scope) = authenticate(&state, &headers).await?;
+    Ok(Json(group_views(scope.as_ref()).await?))
+}
+
+/// The groups of this organisation, each without its deleted bots.
+pub(crate) async fn group_views(scope: &dyn OrgScope) -> Result<Vec<GroupView>, ApiError> {
     let active: HashSet<Uuid> = scope
         .bots()
         .list(false)
@@ -196,7 +201,7 @@ async fn list_groups(
         .filter(|b| b.state == BotState::Active)
         .map(|b| b.id)
         .collect();
-    let groups = all_groups(scope.as_ref())
+    Ok(all_groups(scope)
         .await
         .into_iter()
         .map(|(id, mut g)| {
@@ -205,8 +210,7 @@ async fn list_groups(
             GroupView::new(id, g)
         })
         .filter(|g| g.members.contains(&g.lead))
-        .collect();
-    Ok(Json(groups))
+        .collect())
 }
 
 async fn create_group(
@@ -215,8 +219,24 @@ async fn create_group(
     Json(req): Json<GroupReq>,
 ) -> Result<(StatusCode, Json<GroupView>), ApiError> {
     let (principal, scope) = authenticate(&state, &headers).await?;
-    let (name, members) = check_members(scope.as_ref(), &req).await?;
-    if all_groups(scope.as_ref())
+    let view = create_group_for(scope.as_ref(), &principal, &req.name, req.members).await?;
+    Ok((StatusCode::CREATED, Json(view)))
+}
+
+/// Make a group led by the first of `members`. Shared by the web API and by what a harness may
+/// ask for.
+pub(crate) async fn create_group_for(
+    scope: &dyn OrgScope,
+    principal: &AuthPrincipal,
+    name: &str,
+    members: Vec<Uuid>,
+) -> Result<GroupView, ApiError> {
+    let req = GroupReq {
+        name: name.to_string(),
+        members,
+    };
+    let (name, members) = check_members(scope, &req).await?;
+    if all_groups(scope)
         .await
         .iter()
         .any(|(_, g)| g.name.eq_ignore_ascii_case(&name))
@@ -243,11 +263,11 @@ async fn create_group(
         created_at: Utc::now(),
     };
     let id = Uuid::new_v4();
-    put_doc(scope.as_ref(), GROUP_KIND, id, &group)
+    put_doc(scope, GROUP_KIND, id, &group)
         .await
         .map_err(|e| ApiError::internal(e.to_string()))?;
-    append_audit(&*scope, &principal, "group.create", &id.to_string()).await?;
-    Ok((StatusCode::CREATED, Json(GroupView::new(id, group))))
+    append_audit(scope, principal, "group.create", &id.to_string()).await?;
+    Ok(GroupView::new(id, group))
 }
 
 async fn update_group(
