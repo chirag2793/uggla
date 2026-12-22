@@ -34,7 +34,7 @@ test.describe("Motion while a reply is written", () => {
     await resetE2eServer(request);
   });
 
-  for (const theme of ["light", "glass-dark"]) {
+  for (const theme of ["glass-light", "glass-dark"]) {
     test(`${theme}: the card glows, text fades in, the step ticks and the owl nods`, async ({
       page,
     }) => {
@@ -69,7 +69,7 @@ test.describe("Motion while a reply is written", () => {
     return page.evaluate(() => (window as unknown as { replyLengths: number[] }).replyLengths);
   }
 
-  for (const theme of ["light", "glass-light", "glass-dark"]) {
+  for (const theme of ["glass-light", "glass-dark", "high-contrast"]) {
     test(`${theme}: the reply is drawn a little at a time, in order, and ends whole`, async ({
       page,
       browserName,

@@ -18,9 +18,9 @@ describe("motion hooks", () => {
   it("fades colours across a theme change, then stops", () => {
     vi.useFakeTimers();
     const root = document.documentElement;
-    applyTheme("light");
+    applyTheme("glass-light");
     expect(root.classList.contains("theme-fading")).toBe(false);
-    applyTheme("dark");
+    applyTheme("glass-dark");
     expect(root.classList.contains("theme-fading")).toBe(true);
     vi.advanceTimersByTime(400);
     expect(root.classList.contains("theme-fading")).toBe(false);

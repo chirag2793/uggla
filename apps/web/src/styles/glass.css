@@ -69,10 +69,12 @@
   border-radius: inherit;
   padding: 1px;
   background: var(--ug-ring, var(--ug-edge-ring-subtle));
-  -webkit-mask: linear-gradient(var(--palette-black) 0 0) content-box,
+  -webkit-mask:
+    linear-gradient(var(--palette-black) 0 0) content-box,
     linear-gradient(var(--palette-black) 0 0);
   -webkit-mask-composite: xor;
-  mask: linear-gradient(var(--palette-black) 0 0) content-box,
+  mask:
+    linear-gradient(var(--palette-black) 0 0) content-box,
     linear-gradient(var(--palette-black) 0 0);
   mask-composite: exclude;
   pointer-events: none;
@@ -105,35 +107,6 @@
   background: var(--glass-scene);
   background-color: var(--glass-scene-solid);
   pointer-events: none;
-}
-
-:root[data-theme^="glass"][data-wallpaper="custom"] :is(body, .signin)::before {
-  opacity: 0;
-  transition: opacity 450ms ease;
-}
-
-:root[data-theme^="glass"][data-wallpaper="custom"][data-wallpaper-picture="ready"]
-  :is(body, .signin)::before {
-  opacity: 1;
-}
-
-@keyframes orc-wallpaper-drift {
-  0% {
-    transform: scale(1.05) translate3d(-1.2%, -0.8%, 0);
-  }
-  100% {
-    transform: scale(1.07) translate3d(1.2%, 0.8%, 0);
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  :root[data-theme^="glass"][data-lg-quality="high"][data-wallpaper-drift="on"]:not(
-      [data-ug-reduce-motion="1"]
-    ):not([data-ug-reduce-transparency="1"])
-    :is(body, .signin)::before {
-    will-change: transform;
-    animation: orc-wallpaper-drift 36s ease-in-out infinite alternate;
-  }
 }
 
 /* ------------------------------------------------------------------------------------------ */
@@ -516,11 +489,6 @@
   border-inline-end-color: var(--glass-line);
 }
 
-[data-theme^="glass"] .app-nav[data-glass-lens="active"] {
-  -webkit-backdrop-filter: blur(var(--ug-lens-blur, var(--glass-blur))) saturate(1.6);
-  backdrop-filter: blur(var(--ug-lens-blur, var(--glass-blur))) saturate(1.6);
-}
-
 [data-theme^="glass"] .chat-main > .chat-head {
   background-color: transparent;
   border: 0;
@@ -545,8 +513,8 @@
 
 [data-theme^="glass"]
   .app-shell:not([data-nav="collapsed"])
-
-[data-theme^="glass"] .settings__nav-indicator {
+  [data-theme^="glass"]
+  .settings__nav-indicator {
   background: var(--ug-glass-pill);
   box-shadow:
     inset 3px 0 0 var(--glass-highlight),
@@ -704,10 +672,12 @@
   border-radius: inherit;
   padding: 1px;
   background: var(--ug-edge-ring);
-  -webkit-mask: linear-gradient(var(--palette-black) 0 0) content-box,
+  -webkit-mask:
+    linear-gradient(var(--palette-black) 0 0) content-box,
     linear-gradient(var(--palette-black) 0 0);
   -webkit-mask-composite: xor;
-  mask: linear-gradient(var(--palette-black) 0 0) content-box,
+  mask:
+    linear-gradient(var(--palette-black) 0 0) content-box,
     linear-gradient(var(--palette-black) 0 0);
   mask-composite: exclude;
   pointer-events: none;
@@ -867,20 +837,11 @@
 
 /* Menus */
 [data-theme^="glass"] {
-  --glass-menu: var(--glass-pane-solid);
-  --glass-menu-filter: none;
-}
-
-[data-theme^="glass"][data-glass-menus="on"] {
   --glass-menu: var(--glass-menu-frosted);
   --glass-menu-filter: blur(calc(var(--glass-blur) + 8px)) saturate(1.4);
 }
 
-[data-theme^="glass"]
-  :is(
-    .theme-toggle__menu,
-    .mention-menu
-  ) {
+[data-theme^="glass"] :is(.theme-toggle__menu, .mention-menu) {
   border-color: var(--glass-edge);
   background: var(--glass-menu);
   -webkit-backdrop-filter: var(--glass-menu-filter);

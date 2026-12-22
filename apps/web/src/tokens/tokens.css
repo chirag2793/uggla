@@ -22,7 +22,6 @@
 }
 
 :root,
-[data-theme="light"],
 [data-theme="glass-light"] {
   color-scheme: light;
 
@@ -164,7 +163,6 @@
   --nav-accent: #0a6784;
 }
 
-[data-theme="dark"],
 [data-theme="glass-dark"] {
   color-scheme: dark;
 
@@ -1530,7 +1528,7 @@ body {
 [data-theme="glass-light"] {
   /* The wallpaper (--glass-scene, --glass-scene-solid) comes from src/tokens/wallpapers.css. */
   --glass-tint: 255 255 255;
-  /* How opaque the panes are, set by Glass strength in Settings (--glass-strength, 0 to 1):
+  /* How opaque the panes are (--glass-strength, 0 to 1):
      from --glass-frosted at 0 down to --glass-clearest at 1.
      --glass-clearest is the floor: 0.56. Below it the faintest text (--text-muted, and the
      navy and muted text of the sidebar) drops under 4.5:1 where Orchid, the brightest built-in
@@ -1723,137 +1721,4 @@ body {
   --ug-scrim: rgb(3 5 10 / 0.62);
   --ug-shadow-glow: 0 0 32px -10px rgb(124 232 224 / 0.32), 0 0 48px -18px rgb(167 139 250 / 0.26);
   --ug-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
-}
-
-/* ------------------------------------------------------------------------------------------
- * Unified Appearance Looks (data-look): arctic (default), obsidian, fjord, iris.
- * High-contrast keeps its own strictly accessible palette unchanged.
- * ------------------------------------------------------------------------------------------ */
-:root:is([data-theme="light"], [data-theme="glass-light"])[data-look="obsidian"] {
-  --accent-primary: #18181b;
-  --accent-primary-hover: #27272a;
-  --accent-primary-text: #ffffff;
-  --accent-subtle: #e9ecf2;
-  --accent-subtle-text: #18181b;
-  --focus-ring-color: #4f46e5;
-  --nav-active-bg: #ebeff5;
-  --nav-active-text: #0f172a;
-  --nav-accent: #4f46e5;
-}
-
-:root[data-theme="glass-light"][data-look="obsidian"] {
-  --glass-tint: 250 251 253;
-  --glass-highlight: #4f46e5;
-  --glass-primary-fill: #18181b;
-  --glass-primary-ink: #ffffff;
-  --glass-user-bubble: color-mix(in srgb, #4f46e5 10%, var(--palette-white));
-  --nav-active-bg: rgb(255 255 255 / 0.88);
-}
-
-:root:is([data-theme="dark"], [data-theme="glass-dark"])[data-look="obsidian"] {
-  --accent-primary: #e4e4e7;
-  --accent-primary-hover: #f4f4f5;
-  --accent-primary-text: #09090b;
-  --accent-subtle: #20232f;
-  --accent-subtle-text: #e4e7f5;
-  --focus-ring-color: #818cf8;
-  --nav-active-bg: #20232f;
-  --nav-active-text: #ffffff;
-  --nav-accent: #818cf8;
-}
-
-:root[data-theme="glass-dark"][data-look="obsidian"] {
-  --glass-tint: 16 18 25;
-  --glass-pane-solid: #11141d;
-  --glass-highlight: #818cf8;
-  --glass-primary-fill: #f4f4f5;
-  --glass-primary-ink: #09090b;
-  --glass-user-bubble: color-mix(in srgb, #6366f1 22%, #11131a);
-  --nav-active-bg: rgb(236 240 248 / 0.12);
-}
-
-:root:is([data-theme="light"], [data-theme="glass-light"])[data-look="fjord"] {
-  --accent-primary: #0a6e75;
-  --accent-primary-hover: #07575d;
-  --accent-primary-text: #ffffff;
-  --accent-subtle: #dcf2f1;
-  --accent-subtle-text: #074c52;
-  --focus-ring-color: #0a6e75;
-  --nav-active-bg: #e1f2f1;
-  --nav-active-text: #06282b;
-  --nav-accent: #0a6e75;
-}
-
-:root[data-theme="glass-light"][data-look="fjord"] {
-  --glass-tint: 247 252 252;
-  --glass-highlight: #0a6e75;
-  --glass-primary-fill: #0a6e75;
-  --glass-primary-ink: #ffffff;
-  --glass-user-bubble: color-mix(in srgb, #0e9aa7 16%, var(--palette-white));
-  --nav-active-bg: rgb(255 255 255 / 0.86);
-}
-
-:root:is([data-theme="dark"], [data-theme="glass-dark"])[data-look="fjord"] {
-  --accent-primary: #2dd4bf;
-  --accent-primary-hover: #5eead4;
-  --accent-primary-text: #041d1c;
-  --accent-subtle: #0d363b;
-  --accent-subtle-text: #ccfbf1;
-  --focus-ring-color: #2dd4bf;
-  --nav-active-bg: #0d363b;
-  --nav-active-text: #ffffff;
-  --nav-accent: #2dd4bf;
-}
-
-:root[data-theme="glass-dark"][data-look="fjord"] {
-  --glass-tint: 10 28 34;
-  --glass-pane-solid: #0a1f26;
-  --glass-highlight: #2dd4bf;
-  --glass-primary-fill: #0d9488;
-  --glass-primary-ink: #ffffff;
-  --glass-user-bubble: color-mix(in srgb, #0d9488 26%, #07171c);
-  --nav-active-bg: rgb(218 247 244 / 0.11);
-}
-
-:root:is([data-theme="light"], [data-theme="glass-light"])[data-look="iris"] {
-  --accent-primary: #5b46f6;
-  --accent-primary-hover: #4935db;
-  --accent-primary-text: #ffffff;
-  --accent-subtle: #ece9fe;
-  --accent-subtle-text: #3a28b8;
-  --focus-ring-color: #5b46f6;
-  --nav-active-bg: #ece9fe;
-  --nav-active-text: #1b144f;
-  --nav-accent: #5b46f6;
-}
-
-:root[data-theme="glass-light"][data-look="iris"] {
-  --glass-tint: 251 249 255;
-  --glass-highlight: #5b46f6;
-  --glass-primary-fill: #5b46f6;
-  --glass-primary-ink: #ffffff;
-  --glass-user-bubble: color-mix(in srgb, #5b46f6 12%, var(--palette-white));
-  --nav-active-bg: rgb(255 255 255 / 0.86);
-}
-
-:root:is([data-theme="dark"], [data-theme="glass-dark"])[data-look="iris"] {
-  --accent-primary: #a594ff;
-  --accent-primary-hover: #c0b4ff;
-  --accent-primary-text: #120b38;
-  --accent-subtle: #251e54;
-  --accent-subtle-text: #e6e2ff;
-  --focus-ring-color: #a594ff;
-  --nav-active-bg: #251e54;
-  --nav-active-text: #ffffff;
-  --nav-accent: #a594ff;
-}
-
-:root[data-theme="glass-dark"][data-look="iris"] {
-  --glass-tint: 17 16 36;
-  --glass-pane-solid: #121228;
-  --glass-highlight: #a594ff;
-  --glass-primary-fill: #6d5dfc;
-  --glass-primary-ink: #ffffff;
-  --glass-user-bubble: color-mix(in srgb, #6d5dfc 26%, #0c0d1c);
-  --nav-active-bg: rgb(232 228 255 / 0.11);
 }

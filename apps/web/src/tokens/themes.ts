@@ -1,16 +1,7 @@
-export type ThemeName = "light" | "dark" | "high-contrast" | "glass-light" | "glass-dark";
+export type ThemeName = "glass-light" | "glass-dark" | "high-contrast";
 
-/**
- * Glass is the default look (see DEFAULT_THEME_CHOICE). The classic themes stay, and Settings
- * offers all five. In the classic themes Glassy UI's components render as solid surfaces.
- */
-export const THEMES: readonly ThemeName[] = [
-  "light",
-  "dark",
-  "high-contrast",
-  "glass-light",
-  "glass-dark",
-];
+/** Light and dark are both drawn in glass; high contrast is solid, for those who need it. */
+export const THEMES: readonly ThemeName[] = ["glass-light", "glass-dark", "high-contrast"];
 
 /** The theme to fall back on when nothing else says which theme is showing. */
 export const DEFAULT_THEME: ThemeName = "glass-light";
@@ -27,9 +18,9 @@ export function isGlassTheme(theme: ThemeName): boolean {
   return theme === "glass-light" || theme === "glass-dark";
 }
 
-/** The Glassy UI tone that matches an Uggla theme: dark for the two dark themes, else light. */
+/** The Glassy UI tone that matches an Uggla theme. */
 export function glassToneOf(theme: ThemeName): GlassTone {
-  return theme === "dark" || theme === "glass-dark" ? "dark" : "light";
+  return theme === "glass-dark" ? "dark" : "light";
 }
 
 export interface ThemeDescriptor {
@@ -39,82 +30,61 @@ export interface ThemeDescriptor {
 }
 
 export const THEME_DESCRIPTORS: Readonly<Record<ThemeName, ThemeDescriptor>> = {
-  light: {
-    id: "light",
-    messageId: "theme.light",
-    defaultLabel: "Light",
-  },
-  dark: {
-    id: "dark",
-    messageId: "theme.dark",
-    defaultLabel: "Dark",
-  },
+  "glass-light": { id: "glass-light", messageId: "theme.light", defaultLabel: "Light" },
+  "glass-dark": { id: "glass-dark", messageId: "theme.dark", defaultLabel: "Dark" },
   "high-contrast": {
     id: "high-contrast",
     messageId: "theme.highContrast",
     defaultLabel: "High contrast",
   },
-  "glass-light": {
-    id: "glass-light",
-    messageId: "theme.glassLight",
-    defaultLabel: "Glass light",
-  },
-  "glass-dark": {
-    id: "glass-dark",
-    messageId: "theme.glassDark",
-    defaultLabel: "Glass dark",
-  },
 };
 
 export function isThemeName(value: unknown): value is ThemeName {
-  return (
-    value === "light" ||
-    value === "dark" ||
-    value === "high-contrast" ||
-    value === "glass-light" ||
-    value === "glass-dark"
-  );
+  return value === "glass-light" || value === "glass-dark" || value === "high-contrast";
 }
 
 /**
- * Stored when someone picked the classic themes that follow the operating system: light or dark,
- * or high contrast. Kept as it was, so a choice made before glass became the default stays.
+ * Follows the operating system: dark when it prefers dark, otherwise light, and high contrast
+ * when it asks for more contrast. This is what someone gets until they pick a theme.
+ * public/theme-boot.js mirrors it so the first paint already has the right theme.
  */
-export const SYSTEM_THEME = "system";
+export const SYSTEM_THEME = "auto";
 
-/**
- * Glass that follows the operating system: glass dark when it prefers dark, otherwise glass
- * light, and high contrast when it asks for more contrast. This is what someone gets until they
- * pick a theme. public/theme-boot.js mirrors it so the first paint already has the right theme.
- */
-export const GLASS_SYSTEM_THEME = "auto";
-
-export type ThemeChoice = ThemeName | typeof SYSTEM_THEME | typeof GLASS_SYSTEM_THEME;
+export type ThemeChoice = ThemeName | typeof SYSTEM_THEME;
 
 /** The choice when none is stored. */
-export const DEFAULT_THEME_CHOICE: ThemeChoice = GLASS_SYSTEM_THEME;
+export const DEFAULT_THEME_CHOICE: ThemeChoice = SYSTEM_THEME;
+
+/** Choices stored by earlier versions, and what each one is now. */
+const EARLIER_CHOICES: Readonly<Record<string, ThemeChoice>> = {
+  light: "glass-light",
+  dark: "glass-dark",
+  system: SYSTEM_THEME,
+};
 
 export function isThemeChoice(value: unknown): value is ThemeChoice {
-  return value === SYSTEM_THEME || value === GLASS_SYSTEM_THEME || isThemeName(value);
+  return value === SYSTEM_THEME || isThemeName(value);
 }
 
-/** True for the two choices that follow the operating system. */
-export function followsSystem(
-  choice: ThemeChoice,
-): choice is typeof SYSTEM_THEME | typeof GLASS_SYSTEM_THEME {
-  return choice === SYSTEM_THEME || choice === GLASS_SYSTEM_THEME;
+/** The choice a stored value stands for, or the default when it stands for none. */
+export function storedThemeChoice(value: string | null): ThemeChoice {
+  if (isThemeChoice(value)) {
+    return value;
+  }
+  return (value === null ? undefined : EARLIER_CHOICES[value]) ?? DEFAULT_THEME_CHOICE;
+}
+
+/** True for the choice that follows the operating system. */
+export function followsSystem(choice: ThemeChoice): choice is typeof SYSTEM_THEME {
+  return choice === SYSTEM_THEME;
 }
 
 /**
- * The other theme in the same family. Light and dark swap, and so do the two glass themes.
- * High contrast has no pair, so a click must not leave it; the menu is how you pick another theme.
+ * Light and dark swap. High contrast has no pair, so a click must not leave it; Settings is how
+ * you turn it off.
  */
 export function flippedTheme(theme: ThemeName): ThemeName | null {
   switch (theme) {
-    case "light":
-      return "dark";
-    case "dark":
-      return "light";
     case "glass-light":
       return "glass-dark";
     case "glass-dark":
@@ -145,7 +115,7 @@ const fadeTimers = new WeakMap<HTMLElement, number>();
 
 /**
  * Lets colours ease across for a moment instead of flipping, by putting `theme-fading` on the
- * root for 350 ms. A change of theme does this, and so does a change of look.
+ * root for 350 ms when the theme changes.
  */
 export function startThemeFade(root: HTMLElement): void {
   const prev = fadeTimers.get(root);
@@ -189,25 +159,11 @@ export function getAppliedTheme(target?: HTMLElement): ThemeName {
   return isThemeName(attr) ? attr : DEFAULT_THEME;
 }
 
-/** The classic theme the operating system asks for: high contrast, dark or light. */
-export function getSystemPreferredTheme(): ThemeName {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return "light";
-  }
-  if (window.matchMedia("(prefers-contrast: more)").matches) {
-    return "high-contrast";
-  }
-  if (window.matchMedia("(prefers-color-scheme: dark)").matches) {
-    return "dark";
-  }
-  return "light";
-}
-
 /**
- * The glass theme the operating system asks for. High contrast still wins: someone who asked
- * their system for more contrast gets the solid high-contrast theme, not glass.
+ * The theme the operating system asks for. High contrast wins: someone who asked their system
+ * for more contrast gets the solid high-contrast theme, not glass.
  */
-export function getSystemGlassTheme(): ThemeName {
+export function getSystemTheme(): ThemeName {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
     return DEFAULT_THEME;
   }
@@ -222,13 +178,7 @@ export function getSystemGlassTheme(): ThemeName {
 
 /** The theme a choice shows right now. */
 export function resolveThemeChoice(choice: ThemeChoice): ThemeName {
-  if (choice === GLASS_SYSTEM_THEME) {
-    return getSystemGlassTheme();
-  }
-  if (choice === SYSTEM_THEME) {
-    return getSystemPreferredTheme();
-  }
-  return choice;
+  return choice === SYSTEM_THEME ? getSystemTheme() : choice;
 }
 
 export function prefersReducedMotion(): boolean {

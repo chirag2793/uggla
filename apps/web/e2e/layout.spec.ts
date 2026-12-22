@@ -41,7 +41,7 @@ test.describe("Layout", () => {
     );
 
     await page.getByTestId("theme-menu").click();
-    await page.getByRole("menuitemradio", { name: "Glass dark theme" }).click();
+    await page.getByRole("menuitemradio", { name: "Dark", exact: true }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "glass-dark");
     await expect(menu).toBeVisible();
 
@@ -151,7 +151,7 @@ test.describe("Sidebar, tooltips and pages", () => {
     await expect(tip).toHaveCount(0);
   });
 
-  for (const theme of ["light", "dark", "high-contrast", "glass-light", "glass-dark"]) {
+  for (const theme of ["glass-light", "glass-dark", "high-contrast"]) {
     test(`a tooltip can be read in the ${theme} theme`, async ({ page, isMobile }) => {
       test.skip(isMobile, "A phone has no hover.");
       await page.addInitScript((t) => {

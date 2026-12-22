@@ -4,23 +4,9 @@ import { ChevronUp, Moon, Sun } from "lucide-react";
 import { useIntl } from "react-intl";
 import { useUgglaApp } from "../state/sessionStore";
 import { Tooltip } from "./ui";
-import {
-  flippedTheme,
-  GLASS_SYSTEM_THEME,
-  SYSTEM_THEME,
-  type ThemeChoice,
-  type ThemeName,
-} from "../tokens/themes";
+import { flippedTheme, SYSTEM_THEME, type ThemeChoice, type ThemeName } from "../tokens/themes";
 
-const MENU_CHOICES: readonly ThemeChoice[] = [
-  GLASS_SYSTEM_THEME,
-  SYSTEM_THEME,
-  "light",
-  "dark",
-  "high-contrast",
-  "glass-light",
-  "glass-dark",
-];
+const MENU_CHOICES: readonly ThemeChoice[] = [SYSTEM_THEME, "glass-light", "glass-dark"];
 
 export interface ThemeToggleProps {
   readonly theme: ThemeName;
@@ -29,8 +15,8 @@ export interface ThemeToggleProps {
 }
 
 /**
- * One click swaps light and dark inside the current family (including glass).
- * High contrast has no pair, so the click does nothing there and the menu is how you leave it.
+ * One click swaps light and dark. High contrast has no pair, so the click does nothing there; it
+ * is turned off in Settings.
  */
 export function ThemeToggle({ theme, choice, onChoice }: ThemeToggleProps): React.ReactElement {
   const intl = useIntl();
@@ -40,15 +26,15 @@ export function ThemeToggle({ theme, choice, onChoice }: ThemeToggleProps): Reac
   const menuButtonRef = React.useRef<HTMLButtonElement>(null);
   const menuId = React.useId();
   const next = flippedTheme(theme);
-  const darkNow = theme === "dark" || theme === "glass-dark";
+  const darkNow = theme === "glass-dark";
 
   const flipLabel =
     next === null
       ? intl.formatMessage({
           id: "shell.themeHighContrastLocked",
-          defaultMessage: "High contrast stays on until you choose another theme",
+          defaultMessage: "High contrast stays on until you turn it off in Settings",
         })
-      : next === "dark" || next === "glass-dark"
+      : next === "glass-dark"
         ? intl.formatMessage({ id: "shell.themeToDark", defaultMessage: "Switch to dark" })
         : intl.formatMessage({ id: "shell.themeToLight", defaultMessage: "Switch to light" });
   const menuLabel = intl.formatMessage({
@@ -146,33 +132,15 @@ export function ThemeToggle({ theme, choice, onChoice }: ThemeToggleProps): Reac
   const labelOf = (item: ThemeChoice): string => {
     switch (item) {
       case "auto":
-        return intl.formatMessage({
-          id: "shell.themeGlassSystem",
-          defaultMessage: "Glass, follows system",
-        });
-      case "system":
-        return intl.formatMessage({
-          id: "shell.themeSystem",
-          defaultMessage: "Classic, follows system",
-        });
-      case "light":
-        return intl.formatMessage({ id: "common.themeLight", defaultMessage: "Light theme" });
-      case "dark":
-        return intl.formatMessage({ id: "common.themeDark", defaultMessage: "Dark theme" });
+        return intl.formatMessage({ id: "shell.themeSystem", defaultMessage: "System" });
+      case "glass-light":
+        return intl.formatMessage({ id: "common.themeLight", defaultMessage: "Light" });
+      case "glass-dark":
+        return intl.formatMessage({ id: "common.themeDark", defaultMessage: "Dark" });
       case "high-contrast":
         return intl.formatMessage({
           id: "common.themeHighContrast",
-          defaultMessage: "High-contrast theme",
-        });
-      case "glass-light":
-        return intl.formatMessage({
-          id: "common.themeGlassLight",
-          defaultMessage: "Glass light theme",
-        });
-      case "glass-dark":
-        return intl.formatMessage({
-          id: "common.themeGlassDark",
-          defaultMessage: "Glass dark theme",
+          defaultMessage: "High contrast",
         });
     }
   };
