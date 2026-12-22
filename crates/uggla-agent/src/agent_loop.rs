@@ -21,7 +21,6 @@ use crate::context::AgentEvent;
 use crate::error::AgentError;
 use crate::lease::ControlLeaseService;
 
-mod approval;
 mod authorize;
 mod finish;
 mod model_step;
@@ -308,6 +307,24 @@ async fn first_chunk(
     }
 }
 
+/// Ends a cancelled run, wherever the cancel was seen.
+async fn stop_cancelled(ctx: &RunCtx<'_>, tainted: bool) -> Result<RunState, AgentError> {
+    let run_id = ctx.run.id;
+    ctx.scope
+        .runs()
+        .update_state(run_id, RunState::Cancelled, tainted, Some(Utc::now()))
+        .await?;
+    emit(
+        ctx.events,
+        AgentEvent::RunState {
+            run_id,
+            state: RunState::Cancelled,
+            reason: Some("cancelled".into()),
+        },
+    );
+    Ok(RunState::Cancelled)
+}
+
 async fn check_cancel_or_lease(
     ctx: &RunCtx<'_>,
     tainted: bool,
@@ -322,19 +339,7 @@ async fn check_cancel_or_lease(
     } = *ctx;
     let run_id = run.id;
     if cancel.is_cancelled() {
-        scope
-            .runs()
-            .update_state(run_id, RunState::Cancelled, tainted, Some(Utc::now()))
-            .await?;
-        emit(
-            events,
-            AgentEvent::RunState {
-                run_id,
-                state: RunState::Cancelled,
-                reason: Some("cancelled".into()),
-            },
-        );
-        return Ok(Some(RunState::Cancelled));
+        return stop_cancelled(ctx, tainted).await.map(Some);
     }
 
     if let Some(sbx) = cfg.sandbox_id

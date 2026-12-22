@@ -16,10 +16,10 @@ use uggla_store::{OrgScope, RunState, RunStepRecord, UsageRecord};
 use uggla_tools::tokenize::Tokenizer;
 use uuid::Uuid;
 
-use super::approval::{Answer, Question};
+use super::authorize::{Answer, Question};
 use super::replay::append_replay_result;
 use super::state::{LoopState, RunCtx};
-use super::{emit, open_model_stream};
+use super::{emit, open_model_stream, stop_cancelled};
 use crate::checkpoint::{StepIntent, StepKind, StepResult};
 use crate::context::{AgentEvent, build_steered_request};
 use crate::error::AgentError;
@@ -91,8 +91,26 @@ pub(super) async fn run(
         Budget::Held(held) => held,
         Budget::Suspended => return Ok(ModelStep::Stopped(RunState::SuspendedApproval)),
     };
-    let Some(reply) = read_reply(ctx, st.run_tainted, req, &held).await? else {
-        return Ok(ModelStep::Stopped(RunState::Cancelled));
+    let reply = match read_reply(ctx, req).await {
+        Ok(reply) => reply,
+        Err(err) => {
+            release(scope, &held).await;
+            return match err {
+                LlmError::Cancelled => {
+                    let state = stop_cancelled(ctx, st.run_tainted).await?;
+                    Ok(ModelStep::Stopped(state))
+                }
+                // The caller tells the person why; it does that for every error.
+                err => {
+                    let now = Some(Utc::now());
+                    scope
+                        .runs()
+                        .update_state(run_id, RunState::Failed, st.run_tainted, now)
+                        .await?;
+                    Err(AgentError::Llm(err))
+                }
+            };
+        }
     };
     record_usage(ctx, &step_model, reply.usage, &held).await?;
 
@@ -371,15 +389,31 @@ async fn reserve_each(
                         if !over_budget_approved(ctx, run_tainted, step_no, b.id, now_b).await? {
                             return Ok(false);
                         }
+                        held.push(reserve_over_cap(scope, b.id, run_id, est, now_b).await?);
                     }
                     OnCapAction::Degrade => {
                         req.max_tokens = Some(req.max_tokens.unwrap_or(512).min(128));
+                        held.push(reserve_over_cap(scope, b.id, run_id, est, now_b).await?);
                     }
                 },
             }
         }
     }
     Ok(true)
+}
+
+/// Going over a cap is allowed here, but what it costs still has to count.
+async fn reserve_over_cap(
+    scope: &dyn OrgScope,
+    budget_id: Uuid,
+    run_id: Uuid,
+    estimate: i64,
+    now: DateTime<Utc>,
+) -> Result<Uuid, AgentError> {
+    BudgetService::reserve_over_cap(scope, budget_id, run_id, estimate, now)
+        .await
+        .map(|rec| rec.id)
+        .map_err(AgentError::Llm)
 }
 
 /// Whether a person has approved going over this budget at this step. If not, asks them once
@@ -432,15 +466,9 @@ struct Reply {
     finish_reason: FinishReason,
 }
 
-/// Opens the stream and reads it to the end. `None` means the run was cancelled meanwhile.
-async fn read_reply(
-    ctx: &RunCtx<'_>,
-    run_tainted: bool,
-    req: CompletionRequest,
-    held: &[Uuid],
-) -> Result<Option<Reply>, AgentError> {
+/// Opens the stream and reads it to the end.
+async fn read_reply(ctx: &RunCtx<'_>, req: CompletionRequest) -> Result<Reply, LlmError> {
     let RunCtx {
-        scope,
         provider,
         run,
         cfg,
@@ -450,7 +478,7 @@ async fn read_reply(
         ..
     } = *ctx;
     let run_id = run.id;
-    let mut delta_stream = match open_model_stream(
+    let mut delta_stream = open_model_stream(
         provider,
         &cfg.provider_ctx,
         req,
@@ -459,22 +487,7 @@ async fn read_reply(
         run_id,
         &gov.fallback_models,
     )
-    .await
-    {
-        Ok(s) => s,
-        Err(LlmError::Cancelled) => {
-            release(scope, held).await;
-            scope
-                .runs()
-                .update_state(run_id, RunState::Cancelled, run_tainted, Some(Utc::now()))
-                .await?;
-            return Ok(None);
-        }
-        Err(e) => {
-            release(scope, held).await;
-            return Err(AgentError::Llm(e));
-        }
-    };
+    .await?;
 
     let mut assistant_text = String::new();
     let mut tool_builders: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
@@ -482,8 +495,8 @@ async fn read_reply(
     let mut finish_reason = FinishReason::Stop;
 
     while let Some(item) = delta_stream.next().await {
-        match item {
-            Ok(Delta::Text(chunk)) => {
+        match item? {
+            Delta::Text(chunk) => {
                 assistant_text.push_str(&chunk);
                 emit(
                     events,
@@ -493,59 +506,36 @@ async fn read_reply(
                     },
                 );
             }
-            Ok(Delta::ToolCallStart { index, id, name }) => {
+            Delta::ToolCallStart { index, id, name } => {
                 tool_builders
                     .entry(index)
                     .or_insert_with(|| (id, name, String::new()));
             }
-            Ok(Delta::ToolCallArgsDelta {
+            Delta::ToolCallArgsDelta {
                 index,
                 json_fragment,
-            }) => {
+            } => {
                 tool_builders
                     .entry(index)
                     .or_default()
                     .2
                     .push_str(&json_fragment);
             }
-            Ok(Delta::Usage(u)) => {
+            Delta::Usage(u) => {
                 usage_tokens = u;
             }
-            Ok(Delta::Done(reason)) => {
+            Delta::Done(reason) => {
                 finish_reason = reason;
-            }
-            Err(LlmError::Cancelled) => {
-                release(scope, held).await;
-                scope
-                    .runs()
-                    .update_state(run_id, RunState::Cancelled, run_tainted, Some(Utc::now()))
-                    .await?;
-                return Ok(None);
-            }
-            Err(e) => {
-                release(scope, held).await;
-                scope
-                    .runs()
-                    .update_state(run_id, RunState::Failed, run_tainted, Some(Utc::now()))
-                    .await?;
-                emit(
-                    events,
-                    AgentEvent::Error {
-                        run_id,
-                        message: e.to_string(),
-                    },
-                );
-                return Err(AgentError::Llm(e));
             }
         }
     }
 
-    Ok(Some(Reply {
+    Ok(Reply {
         text: assistant_text,
         tool_calls: tool_builders,
         usage: usage_tokens,
         finish_reason,
-    }))
+    })
 }
 
 async fn record_usage(

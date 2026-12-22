@@ -11,16 +11,18 @@ use serde_json::json;
 use tokio::sync::{Mutex, mpsc};
 use tokio_util::sync::CancellationToken;
 use uggla_agent::{
-    AgentError, AgentEvent, GovernanceContext, RunConfig, StepIntent, StepKind, StepResult,
-    ToolExecutor, ToolOutput, execute_or_resume_run_governed,
+    AgentError, AgentEvent, ConnectorDispatchContext, GovernanceContext, RunConfig, StepIntent,
+    StepKind, StepResult, ToolExecutor, ToolOutput, execute_or_resume_run_governed,
 };
 use uggla_approvals::decision::{ApprovalSigner, compute_request_hash};
 use uggla_approvals::queue::ApprovalService;
-use uggla_core::{OrgResidency, ProviderZdrMetadata, Region, SubjectId, ZdrStatus};
+use uggla_core::{Edition, OrgResidency, ProviderZdrMetadata, Region, SubjectId, ZdrStatus};
 use uggla_llm::{
-    Delta, FakeProvider, FakeResponse, FinishReason, LlmError, PriceTable, ProviderCallContext,
-    ToolCall, ToolDefinition,
+    Delta, FakeProvider, FakeResponse, FinishReason, LlmError, PriceEntry, PriceTable,
+    ProviderCallContext, ProviderKind, TokenUsage, ToolCall, ToolDefinition,
 };
+use uggla_mcp::{ConnectorRateLimiter, RateLimitConfig};
+use uggla_search::SwappableSearchRegistry;
 use uggla_store::{
     ApprovalRecord, BotRecord, BotState, BudgetRecord, MessageRole, OrgScope, PolicyRuleRecord,
     RunRecord, RunState, RunStepRecord, SessionRecord, Store, audit,
@@ -244,6 +246,11 @@ impl World {
         budget.reserved_micro_eur
     }
 
+    async fn spent(&self, budget: Uuid) -> i64 {
+        let budget = self.scope.budgets().get(budget).await.unwrap().unwrap();
+        budget.spent_micro_eur
+    }
+
     async fn run(&self) -> Trace {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let cancel = CancellationToken::new();
@@ -277,7 +284,7 @@ impl World {
             &self.tools,
             self.run_id,
             &cfg,
-            &PriceTable::embedded_v1(),
+            &prices(),
             Some(tx),
             cancel,
             &self.gov,
@@ -410,6 +417,19 @@ enum Crash {
     ModelCall,
 }
 
+/// A price for the fake model, so what it uses costs something.
+fn prices() -> PriceTable {
+    PriceTable {
+        version: "test".into(),
+        entries: vec![PriceEntry {
+            provider: ProviderKind::Fake,
+            model: "fake-model".into(),
+            input_micro_eur_per_1k: 1_000,
+            output_micro_eur_per_1k: 1_000,
+        }],
+    }
+}
+
 /// A model that never starts to answer.
 fn silence() -> FakeResponse {
     FakeResponse::Stream {
@@ -453,6 +473,20 @@ fn stream(deltas: Vec<Delta>) -> FakeResponse {
 fn answer(text: &str) -> FakeResponse {
     stream(vec![
         Delta::Text(text.into()),
+        Delta::Done(FinishReason::Stop),
+    ])
+}
+
+/// An answer that used enough tokens to cost something.
+fn costly_answer() -> FakeResponse {
+    let usage = TokenUsage {
+        input_tokens: 100_000,
+        output_tokens: 10_000,
+        ..TokenUsage::default()
+    };
+    stream(vec![
+        Delta::Text("Worth it.".into()),
+        Delta::Usage(usage),
         Delta::Done(FinishReason::Stop),
     ])
 }
@@ -546,6 +580,20 @@ async fn a_denied_tool_fails_the_run_before_it_is_stored_or_run() {
     assert_eq!(w.state().await, RunState::Failed);
     assert_eq!(w.audit().await, [RESIDENCY, "policy.denied"]);
     assert!(w.ran().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_denied_search_is_recorded_like_any_denied_tool() {
+    let mut w = World::new(vec![calls(&[("c1", "web_search", r#"{"query":"x"}"#)])]).await;
+    w.rule("web_search", "read", "deny").await;
+    let limiter = ConnectorRateLimiter::new(RateLimitConfig::default());
+    let mut dispatch = ConnectorDispatchContext::new(Edition::Local, Arc::new(limiter));
+    dispatch.search_registry = Some(Arc::new(SwappableSearchRegistry::new()));
+    w.gov.connector_dispatch = Some(Arc::new(dispatch));
+    let t = w.run().await;
+    assert!(matches!(t.outcome, Err(AgentError::PolicyDenied(_))));
+    assert_eq!(w.state().await, RunState::Failed);
+    assert_eq!(w.audit().await, [RESIDENCY, "policy.denied"]);
 }
 
 #[tokio::test]
@@ -733,22 +781,22 @@ fn refused() -> LlmError {
     }
 }
 
-/// The loop leaves the state alone here; its caller marks the run failed.
+/// The loop's caller tells the person what went wrong, so the loop itself sends no error.
 #[tokio::test]
-async fn an_error_opening_the_model_stream_is_returned_without_touching_the_run() {
+async fn an_error_opening_the_model_stream_fails_the_run() {
     let w = World::new(vec![FakeResponse::FailBeforeStream(refused())]).await;
     let budget = w.budget(1_000_000, "stop").await;
     let t = w.run().await;
     assert!(matches!(t.outcome, Err(AgentError::Llm(_))));
     assert_eq!(t.events, ["Running"]);
     assert_eq!(w.steps().await, ["1 llm_call idempotent open"]);
-    assert_eq!(w.state().await, RunState::Running);
+    assert_eq!(w.state().await, RunState::Failed);
     assert_eq!(w.audit().await, [RESIDENCY]);
     assert_eq!(w.reserved(budget).await, 0);
 }
 
 #[tokio::test]
-async fn an_error_in_the_middle_of_the_stream_fails_the_run_and_says_so() {
+async fn an_error_in_the_middle_of_the_stream_fails_the_run() {
     let w = World::new(vec![FakeResponse::FailMidStream {
         before_error: vec![Delta::Text("Hel".into())],
         error: refused(),
@@ -757,14 +805,7 @@ async fn an_error_in_the_middle_of_the_stream_fails_the_run_and_says_so() {
     let budget = w.budget(1_000_000, "stop").await;
     let t = w.run().await;
     assert!(matches!(t.outcome, Err(AgentError::Llm(_))));
-    assert_eq!(
-        t.events,
-        [
-            "Running",
-            "text Hel",
-            "error provider returned HTTP 400: no"
-        ]
-    );
+    assert_eq!(t.events, ["Running", "text Hel"]);
     assert_eq!(w.steps().await, ["1 llm_call idempotent open"]);
     assert_eq!(w.state().await, RunState::Failed);
     assert_eq!(w.audit().await, [RESIDENCY]);
@@ -799,9 +840,8 @@ async fn a_cancel_is_seen_before_the_next_step() {
     assert_eq!(w.ran().await, ["read_a {} step2"]);
 }
 
-/// Unlike a cancel between steps, this one sends no `RunState` event.
 #[tokio::test]
-async fn a_cancel_during_the_stream_sets_the_state_only() {
+async fn a_cancel_during_the_stream_ends_like_one_between_steps() {
     let mut w = World::new(vec![FakeResponse::Stream {
         deltas: vec![
             Delta::Text("one".into()),
@@ -816,7 +856,7 @@ async fn a_cancel_during_the_stream_sets_the_state_only() {
     let budget = w.budget(1_000_000, "stop").await;
     let t = w.run().await;
     assert_eq!(t.outcome.unwrap(), RunState::Cancelled);
-    assert_eq!(t.events, ["Running", "text one"]);
+    assert_eq!(t.events, ["Running", "text one", "Cancelled: cancelled"]);
     assert_eq!(w.steps().await, ["1 llm_call idempotent open"]);
     assert_eq!(w.state().await, RunState::Cancelled);
     assert_eq!(w.audit().await, [RESIDENCY]);
@@ -932,6 +972,28 @@ async fn approving_a_budget_overrun_lets_the_run_go_on() {
         ["Running", "text Worth it.", "usage", "Completed"]
     );
     assert_eq!(w.steps().await, ["1 llm_call idempotent done"]);
+}
+
+/// What is spent past a cap still counts, and is held while the model answers.
+#[tokio::test]
+async fn going_over_a_cap_is_reserved_and_counted() {
+    for on_cap in ["ask", "degrade"] {
+        let w = World::new(vec![silence(), costly_answer()]).await;
+        let budget = w.budget(0, on_cap).await;
+        if on_cap == "ask" {
+            assert_eq!(w.run().await.outcome.unwrap(), RunState::SuspendedApproval);
+            assert_eq!(w.reserved(budget).await, 0, "nothing is held while waiting");
+            w.decide(true).await;
+        }
+        w.crash(Crash::ModelCall).await;
+        assert!(
+            w.reserved(budget).await > 0,
+            "{on_cap}: held during the call"
+        );
+        assert_eq!(w.run().await.outcome.unwrap(), RunState::Completed);
+        assert_eq!(w.reserved(budget).await, 0, "{on_cap}: settled");
+        assert_eq!(w.spent(budget).await, 110_000, "{on_cap}: counted");
+    }
 }
 
 #[tokio::test]
