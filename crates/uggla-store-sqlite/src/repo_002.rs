@@ -675,6 +675,27 @@ impl StepRepo for SqliteOrgScope {
         Ok(())
     }
 
+    async fn restart_step(
+        &self,
+        run_id: Uuid,
+        step_no: u32,
+        started_at: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        let _guard = self.append_lock.lock().await;
+        sqlx::query(
+            "UPDATE run_steps SET started_at = ?1
+             WHERE org_id = ?2 AND run_id = ?3 AND step_no = ?4 AND result_enc IS NULL",
+        )
+        .bind(audit::format_timestamp_rfc3339(started_at))
+        .bind(self.org_id.as_uuid().as_bytes().as_slice())
+        .bind(run_id.as_bytes().as_slice())
+        .bind(i64::from(step_no))
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
     async fn list_steps(&self, run_id: Uuid) -> Result<Vec<RunStepRecord>, StoreError> {
         let rows = sqlx::query(
             "SELECT run_id, org_id, step_no, kind, idempotency_key, idempotent, intent_enc, result_enc, started_at, finished_at

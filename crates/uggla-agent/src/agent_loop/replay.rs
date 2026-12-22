@@ -1,29 +1,36 @@
 //! Picks a run up from its stored steps.
 
+use chrono::Utc;
 use uggla_core::ActorId;
+use uggla_llm::budget::BudgetService;
 use uggla_llm::{ChatMessage, Role};
 use uggla_store::{NewAudit, RunState, RunStepRecord};
 
 use super::state::{Flow, LoopState, RunCtx};
-use super::tool_step::store_result;
-use super::{check_cancel_or_lease, emit, redact_tool_args, run_audit_hmac};
+use super::{emit, run_audit_hmac};
 use crate::checkpoint::{
     RecoveryAction, StepIntent, StepKind, StepResult, classify_step_on_resume,
 };
 use crate::context::AgentEvent;
 use crate::error::AgentError;
 
-/// Replays completed steps into the transcript, then finishes the one that was interrupted, if
-/// it is safe to repeat.
+/// Replays completed steps into the transcript. If the last one was interrupted and is safe to
+/// repeat, it becomes the next step, so the loop finishes it in place of starting a new one.
 pub(super) async fn replay(ctx: &RunCtx<'_>, st: &mut LoopState) -> Result<Flow, AgentError> {
     let RunCtx {
-        scope, run, events, ..
+        scope,
+        run,
+        events,
+        gov,
+        ..
     } = *ctx;
     let run_id = run.id;
     let existing = scope.steps().list_steps(run_id).await?;
-    let mut pending_idem: Option<(RunStepRecord, StepIntent)> = None;
+    let mut in_flight: Option<(RunStepRecord, StepIntent)> = None;
 
     for step in existing {
+        // Only the last step can still be in flight: the run went on after any earlier one.
+        in_flight = None;
         st.next_step_no = st.next_step_no.max(step.step_no + 1);
         match classify_step_on_resume(&step, scope)? {
             RecoveryAction::SkipCompleted(res)
@@ -41,11 +48,10 @@ pub(super) async fn replay(ctx: &RunCtx<'_>, st: &mut LoopState) -> Result<Flow,
             RecoveryAction::SkipCompleted(res) => {
                 st.run_tainted |= res.tainted;
                 append_replay_result(&mut st.replay_msgs, &res);
-                if let Some(out) = &res.tool_output {
+                if res.tool_output.is_some() {
                     if let Some(tc) = res.tool_calls.first() {
-                        st.pending_calls.retain(|c| c.id != tc.id);
+                        st.call_answered(tc);
                     }
-                    let _ = out;
                 } else {
                     st.pending_calls = res.tool_calls;
                 }
@@ -80,50 +86,52 @@ pub(super) async fn replay(ctx: &RunCtx<'_>, st: &mut LoopState) -> Result<Flow,
                 return Ok(Flow::Finish(RunState::NeedsAttention));
             }
             RecoveryAction::RetryIdempotent(rec, intent) => {
-                pending_idem = Some((rec, intent));
-                break;
+                in_flight = Some((rec, intent));
             }
         }
     }
 
-    match pending_idem {
-        Some((rec, intent)) => finish_in_flight(ctx, st, rec, intent).await,
-        None => Ok(Flow::Continue),
-    }
-}
-
-/// Completes an in-flight idempotent step WITHOUT writing a duplicate step row.
-async fn finish_in_flight(
-    ctx: &RunCtx<'_>,
-    st: &mut LoopState,
-    rec: RunStepRecord,
-    intent: StepIntent,
-) -> Result<Flow, AgentError> {
-    let RunCtx {
-        tools, run, events, ..
-    } = *ctx;
-    let run_id = run.id;
-    if let Some(stopped) = check_cancel_or_lease(ctx, st.run_tainted).await? {
-        return Ok(Flow::Finish(stopped));
-    }
-    if intent.kind == StepKind::ToolCall
-        && let Some(tc) = intent.tool_call
-    {
-        let out = tools.execute(&tc, &rec.idempotency_key).await?;
-        st.run_tainted |= out.tainted;
-        emit(
-            events,
-            AgentEvent::ToolResult {
-                run_id,
-                call_id: tc.id.clone(),
-                tool: tc.name.clone(),
-                summary_redacted: redact_tool_args(&out.summary),
-                tainted: out.tainted,
-            },
-        );
-        store_result(ctx, st, rec.step_no, tc, out).await?;
+    if let Some((rec, intent)) = in_flight {
+        if intent.kind != StepKind::ToolCall && gov.enforce_policy {
+            release_stranded_reservations(ctx).await?;
+        }
+        let reopen = match (intent.kind, intent.tool_call) {
+            (StepKind::ToolCall, Some(tc)) => {
+                // The model's own version of the call is already pending, and is the one
+                // approvals are for. The stored one has private values in it.
+                if st.pending_calls.first().is_none_or(|c| c.id != tc.id) {
+                    st.pending_calls.insert(0, tc);
+                }
+                true
+            }
+            (StepKind::LlmCall, _) => st.pending_calls.is_empty(),
+            // A goal check is made again as a new step, after a new answer.
+            _ => false,
+        };
+        if reopen {
+            // Its first start says nothing about this attempt: a message sent in between is read
+            // by it, and the run is not stuck.
+            scope
+                .steps()
+                .restart_step(run_id, rec.step_no, Utc::now())
+                .await?;
+            st.next_step_no = rec.step_no;
+            st.step_is_open = true;
+        }
     }
     Ok(Flow::Continue)
+}
+
+/// Gives back what the interrupted model call had reserved, since it will reserve again.
+async fn release_stranded_reservations(ctx: &RunCtx<'_>) -> Result<(), AgentError> {
+    for budget in ctx.scope.budgets().list().await? {
+        for held in ctx.scope.budgets().list_reservations(budget.id).await? {
+            if held.run_id == ctx.run.id && held.state == "held" {
+                let _ = BudgetService::release(ctx.scope, held.id).await;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Adds one recorded step to the transcript sent to the model.

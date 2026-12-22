@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use futures_util::StreamExt;
 use uggla_approvals::decision::compute_request_hash;
-use uggla_approvals::queue::{ApprovalRequestInput, ApprovalService};
 use uggla_core::{ActorId, SubjectId};
 use uggla_llm::budget::{BudgetService, OnCapAction, ReserveOutcome};
 use uggla_llm::residency::decide_and_audit_provider_from_store;
@@ -17,6 +16,7 @@ use uggla_store::{OrgScope, RunState, RunStepRecord, UsageRecord};
 use uggla_tools::tokenize::Tokenizer;
 use uuid::Uuid;
 
+use super::approval::{Answer, Question};
 use super::replay::append_replay_result;
 use super::state::{LoopState, RunCtx};
 use super::{emit, open_model_stream};
@@ -48,8 +48,7 @@ pub(super) async fn run(
         ..
     } = *ctx;
     let run_id = run.id;
-    let step_no = st.next_step_no;
-    st.next_step_no += 1;
+    let (step_no, open) = st.take_step();
     let idem_key = format!("{run_id}:{step_no}");
     // A step that only digests tool output can use the bot's cheaper model, if it has one.
     let step_model = crate::model_routing::step_model(
@@ -58,27 +57,29 @@ pub(super) async fn run(
         st.replay_msgs.last().is_some_and(|m| m.role == Role::Tool),
     )
     .to_string();
-    let intent = StepIntent {
-        kind: StepKind::LlmCall,
-        model: step_model.clone(),
-        tool_call: None,
-    };
-    let intent_enc = scope.seal_interim(&serde_json::to_vec(&intent).unwrap())?;
-    scope
-        .steps()
-        .record_intent(RunStepRecord {
-            run_id,
-            org_id: scope.org_id(),
-            step_no,
-            kind: "llm_call".into(),
-            idempotency_key: idem_key,
-            idempotent: true,
-            intent_enc,
-            result_enc: None,
-            started_at: Utc::now(),
-            finished_at: None,
-        })
-        .await?;
+    if !open {
+        let intent = StepIntent {
+            kind: StepKind::LlmCall,
+            model: step_model.clone(),
+            tool_call: None,
+        };
+        let intent_enc = scope.seal_interim(&serde_json::to_vec(&intent).unwrap())?;
+        scope
+            .steps()
+            .record_intent(RunStepRecord {
+                run_id,
+                org_id: scope.org_id(),
+                step_no,
+                kind: "llm_call".into(),
+                idempotency_key: idem_key,
+                idempotent: true,
+                intent_enc,
+                result_enc: None,
+                started_at: Utc::now(),
+                finished_at: None,
+            })
+            .await?;
+    }
 
     // The order matters: whatever is added or shortened is tokenized, and only a request that
     // may be sent holds money.
@@ -307,18 +308,39 @@ enum Budget {
     Suspended,
 }
 
-/// Reserves an estimate on every budget this run counts against.
+/// Reserves an estimate on every budget this run counts against. An error leaves nothing held.
 async fn reserve_budgets(
     ctx: &RunCtx<'_>,
     run_tainted: bool,
     step_no: u32,
     req: &mut CompletionRequest,
 ) -> Result<Budget, AgentError> {
+    let mut held = Vec::new();
+    match reserve_each(ctx, run_tainted, step_no, req, &mut held).await {
+        Ok(true) => Ok(Budget::Held(held)),
+        Ok(false) => {
+            release(ctx.scope, &held).await;
+            Ok(Budget::Suspended)
+        }
+        Err(err) => {
+            release(ctx.scope, &held).await;
+            Err(err)
+        }
+    }
+}
+
+/// Adds each reservation to `held`. False means the run now waits for a person.
+async fn reserve_each(
+    ctx: &RunCtx<'_>,
+    run_tainted: bool,
+    step_no: u32,
+    req: &mut CompletionRequest,
+    held: &mut Vec<Uuid>,
+) -> Result<bool, AgentError> {
     let RunCtx {
         scope, run, gov, ..
     } = *ctx;
     let run_id = run.id;
-    let mut held: Vec<Uuid> = Vec::new();
     if gov.enforce_policy {
         let budgets = scope.budgets().list().await?;
         let now_b = Utc::now();
@@ -336,7 +358,6 @@ async fn reserve_budgets(
                 ReserveOutcome::Reserved(rec) => held.push(rec.id),
                 ReserveOutcome::CapReached { action, .. } => match action {
                     OnCapAction::Stop => {
-                        release(scope, &held).await;
                         scope
                             .runs()
                             .update_state(run_id, RunState::Failed, run_tainted, Some(now_b))
@@ -347,10 +368,8 @@ async fn reserve_budgets(
                         }));
                     }
                     OnCapAction::Ask => {
-                        if !over_budget_approved(ctx, run_tainted, step_no, b.id, &held, now_b)
-                            .await?
-                        {
-                            return Ok(Budget::Suspended);
+                        if !over_budget_approved(ctx, run_tainted, step_no, b.id, now_b).await? {
+                            return Ok(false);
                         }
                     }
                     OnCapAction::Degrade => {
@@ -360,79 +379,42 @@ async fn reserve_budgets(
             }
         }
     }
-    Ok(Budget::Held(held))
+    Ok(true)
 }
 
-/// Whether a person has approved going over this budget at this step. If not, asks them,
-/// releases what is held and stores the run as suspended.
+/// Whether a person has approved going over this budget at this step. If not, asks them once
+/// and stores the run as suspended. A refusal is an error, as it is for a tool.
 async fn over_budget_approved(
     ctx: &RunCtx<'_>,
     run_tainted: bool,
     step_no: u32,
     budget_id: Uuid,
-    held: &[Uuid],
     now: DateTime<Utc>,
 ) -> Result<bool, AgentError> {
-    let RunCtx {
-        scope,
-        run,
-        events,
-        gov,
-        ..
-    } = *ctx;
-    let run_id = run.id;
-    let req_hash = compute_request_hash(
-        run_id,
-        step_no as i32,
-        "budget.cap",
-        budget_id.as_bytes(),
-        None,
+    let question = Question {
+        step_no,
+        request_hash: compute_request_hash(
+            ctx.run.id,
+            step_no as i32,
+            "budget.cap",
+            budget_id.as_bytes(),
+            None,
+            run_tainted,
+        ),
         run_tainted,
-    );
-    let existing_approvals = scope.approvals().list_by_run(run_id).await?;
-    let approved = existing_approvals
-        .iter()
-        .rfind(|a| a.step_no == step_no as i32 && a.request_hash == req_hash)
-        .is_some_and(|a| a.state == "approved");
-    if approved {
-        return Ok(true);
-    }
-    release(scope, held).await;
-    let ttl_secs = if gov.approval_ttl_secs > 0 {
-        gov.approval_ttl_secs
-    } else {
-        900
+        waiting_reason: "budget_cap_approval_required",
+        now,
     };
-    ApprovalService::request_approval(
-        scope,
-        ApprovalRequestInput {
-            run_id,
-            step_no: step_no as i32,
-            request_hash: req_hash,
-            summary: format!("Budget cap reached for {}", budget_id),
-            risk_class: "budget_override".into(),
-            origin: None,
-            tainted: run_tainted,
-            ttl: ChronoDuration::seconds(ttl_secs),
-            actor: SubjectId::from_uuid(run.bot_id),
-            now,
-        },
-    )
-    .await
-    .map_err(|e| AgentError::PolicyDenied(e.to_string()))?;
-    scope
-        .runs()
-        .update_state(run_id, RunState::SuspendedApproval, run_tainted, None)
-        .await?;
-    emit(
-        events,
-        AgentEvent::RunState {
-            run_id,
-            state: RunState::SuspendedApproval,
-            reason: Some("budget_cap_approval_required".into()),
-        },
-    );
-    Ok(false)
+    let answer = match question.answer(ctx).await? {
+        Some(answer) => answer,
+        None => {
+            let summary = format!("Budget cap reached for {budget_id}");
+            question
+                .ask(ctx, summary, "budget_override".into(), None)
+                .await?
+        }
+    };
+    Ok(matches!(answer, Answer::Approved(_)))
 }
 
 async fn release(scope: &dyn OrgScope, held: &[Uuid]) {

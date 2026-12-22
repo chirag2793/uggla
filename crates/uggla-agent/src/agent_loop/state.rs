@@ -35,6 +35,9 @@ pub(super) struct LoopState {
     pub replay_msgs: Vec<ChatMessage>,
     pub pending_calls: Vec<ToolCall>,
     pub next_step_no: u32,
+    /// The next step was started before the run was interrupted: its intent is already stored,
+    /// and its result is not.
+    pub step_is_open: bool,
     /// The last step this run may take. A goal check that sends work back raises it.
     pub step_cap: u32,
     /// Goal checks already made by this run (spec 018).
@@ -49,9 +52,28 @@ impl LoopState {
             replay_msgs: Vec::new(),
             pending_calls: Vec::new(),
             next_step_no: 1,
+            step_is_open: false,
             step_cap: cfg.max_steps.max(1),
             gate_history: crate::loops::gate::History::default(),
         }
+    }
+
+    /// Moves on to the next step. Returns this one's number, and whether its intent is already
+    /// stored.
+    pub fn take_step(&mut self) -> (u32, bool) {
+        let step_no = self.next_step_no;
+        self.next_step_no += 1;
+        (step_no, std::mem::take(&mut self.step_is_open))
+    }
+
+    /// Takes a stored call off the pending ones. A call is stored with its private values in,
+    /// so one that differs from what the model wrote has shown some.
+    pub fn call_answered(&mut self, stored: &ToolCall) {
+        self.private_values_shown |= self
+            .pending_calls
+            .iter()
+            .any(|c| c.id == stored.id && c.arguments_json != stored.arguments_json);
+        self.pending_calls.retain(|c| c.id != stored.id);
     }
 }
 

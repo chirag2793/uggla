@@ -63,40 +63,42 @@ pub(super) async fn run(
     }
 
     st.pending_calls.remove(0);
-    st.next_step_no += 1;
+    let (_, open) = st.take_step();
     let idem_key = format!("{run_id}:{step_no}");
 
-    let intent = StepIntent {
-        kind: StepKind::ToolCall,
-        model: cfg.model.clone(),
-        tool_call: Some(tc.clone()),
-    };
-    let intent_enc = scope.seal_interim(&serde_json::to_vec(&intent).unwrap())?;
-    scope
-        .steps()
-        .record_intent(RunStepRecord {
-            run_id,
-            org_id: scope.org_id(),
-            step_no,
-            kind: "tool_call".into(),
-            idempotency_key: idem_key.clone(),
-            idempotent,
-            intent_enc,
-            result_enc: None,
-            started_at: Utc::now(),
-            finished_at: None,
-        })
-        .await?;
+    if !open {
+        let intent = StepIntent {
+            kind: StepKind::ToolCall,
+            model: cfg.model.clone(),
+            tool_call: Some(tc.clone()),
+        };
+        let intent_enc = scope.seal_interim(&serde_json::to_vec(&intent).unwrap())?;
+        scope
+            .steps()
+            .record_intent(RunStepRecord {
+                run_id,
+                org_id: scope.org_id(),
+                step_no,
+                kind: "tool_call".into(),
+                idempotency_key: idem_key.clone(),
+                idempotent,
+                intent_enc,
+                result_enc: None,
+                started_at: Utc::now(),
+                finished_at: None,
+            })
+            .await?;
 
-    emit(
-        events,
-        AgentEvent::ToolCall {
-            run_id,
-            call_id: tc.id.clone(),
-            tool: tc.name.clone(),
-            args_redacted: args_shown,
-        },
-    );
+        emit(
+            events,
+            AgentEvent::ToolCall {
+                run_id,
+                call_id: tc.id.clone(),
+                tool: tc.name.clone(),
+                args_redacted: args_shown,
+            },
+        );
+    }
 
     let mut out = execute(ctx, target, &tc, &idem_key).await?;
     // A run that keeps getting the same answer to the same call is going in circles.
@@ -167,7 +169,7 @@ async fn execute(
 }
 
 /// Stores what a tool returned as the result of its step, and adds it to the transcript.
-pub(super) async fn store_result(
+async fn store_result(
     ctx: &RunCtx<'_>,
     st: &mut LoopState,
     step_no: u32,
@@ -202,7 +204,7 @@ pub(super) async fn store_result(
 }
 
 /// Asks a person for help and stops the run. The step is stored as already done, so the run
-/// carries on after it once the person hands back.
+/// carries on after it once the person hands back. An open step has already asked.
 async fn ask_human(
     ctx: &RunCtx<'_>,
     st: &LoopState,
@@ -230,49 +232,51 @@ async fn ask_human(
         "captcha" => uggla_store::HelpRequestReason::Captcha,
         _ => uggla_store::HelpRequestReason::Other,
     };
-    scope
-        .computer()
-        .create_help_request(uggla_store::HelpRequestRecord {
-            id: Uuid::new_v4(),
-            org_id: scope.org_id(),
-            run_id,
-            reason,
-            state: uggla_store::HelpRequestState::Waiting,
-            created_at: now,
-            expires_at: now + chrono::Duration::minutes(30),
-        })
-        .await?;
-    let _ = scope
-        .audit()
-        .append(NewAudit {
-            id: None,
-            actor_uuid: ActorId::from_uuid(run.bot_id),
-            action_class: "help.requested".into(),
-            payload_hmac: run_audit_hmac(scope.audit(), run_id, reason.as_db_str()).await,
-            created_at: None,
-        })
-        .await;
-    let intent = StepIntent {
-        kind: StepKind::ToolCall,
-        model: cfg.model.clone(),
-        tool_call: Some(tc.clone()),
-    };
-    let intent_enc = scope.seal_interim(&serde_json::to_vec(&intent).unwrap())?;
-    scope
-        .steps()
-        .record_intent(RunStepRecord {
-            run_id,
-            org_id: scope.org_id(),
-            step_no,
-            kind: "tool_call".into(),
-            idempotency_key: format!("{run_id}:{step_no}"),
-            idempotent: true,
-            intent_enc,
-            result_enc: None,
-            started_at: now,
-            finished_at: None,
-        })
-        .await?;
+    if !st.step_is_open {
+        scope
+            .computer()
+            .create_help_request(uggla_store::HelpRequestRecord {
+                id: Uuid::new_v4(),
+                org_id: scope.org_id(),
+                run_id,
+                reason,
+                state: uggla_store::HelpRequestState::Waiting,
+                created_at: now,
+                expires_at: now + chrono::Duration::minutes(30),
+            })
+            .await?;
+        let _ = scope
+            .audit()
+            .append(NewAudit {
+                id: None,
+                actor_uuid: ActorId::from_uuid(run.bot_id),
+                action_class: "help.requested".into(),
+                payload_hmac: run_audit_hmac(scope.audit(), run_id, reason.as_db_str()).await,
+                created_at: None,
+            })
+            .await;
+        let intent = StepIntent {
+            kind: StepKind::ToolCall,
+            model: cfg.model.clone(),
+            tool_call: Some(tc.clone()),
+        };
+        let intent_enc = scope.seal_interim(&serde_json::to_vec(&intent).unwrap())?;
+        scope
+            .steps()
+            .record_intent(RunStepRecord {
+                run_id,
+                org_id: scope.org_id(),
+                step_no,
+                kind: "tool_call".into(),
+                idempotency_key: format!("{run_id}:{step_no}"),
+                idempotent: true,
+                intent_enc,
+                result_enc: None,
+                started_at: now,
+                finished_at: None,
+            })
+            .await?;
+    }
     let res = StepResult {
         assistant_text: String::new(),
         tool_calls: vec![tc],

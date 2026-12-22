@@ -502,6 +502,22 @@ where
         scope_a.steps().record_intent(dup).await,
         Err(StoreError::Conflict(_))
     ));
+    // A step without a result can be started again, by its own organisation only.
+    let restarted = now + ChronoDuration::seconds(1);
+    scope_b
+        .steps()
+        .restart_step(run.id, 1, restarted)
+        .await
+        .unwrap();
+    let started = scope_a.steps().list_steps(run.id).await.unwrap()[0].started_at;
+    assert!(started < restarted);
+    scope_a
+        .steps()
+        .restart_step(run.id, 1, restarted)
+        .await
+        .unwrap();
+    let started = scope_a.steps().list_steps(run.id).await.unwrap()[0].started_at;
+    assert_eq!(started, crate::audit::normalize_timestamp(restarted));
     let res_enc = scope_a.seal_interim(b"{\"ok\":true}").unwrap();
     scope_a
         .steps()
@@ -511,6 +527,17 @@ where
     let steps = scope_a.steps().list_steps(run.id).await.unwrap();
     assert_eq!(steps.len(), 1);
     assert!(steps[0].result_enc.is_some());
+    scope_a
+        .steps()
+        .restart_step(run.id, 1, now + ChronoDuration::seconds(9))
+        .await
+        .unwrap();
+    let started = scope_a.steps().list_steps(run.id).await.unwrap()[0].started_at;
+    assert_eq!(
+        started,
+        crate::audit::normalize_timestamp(restarted),
+        "a finished step keeps its start"
+    );
 
     assert!(
         scope_a

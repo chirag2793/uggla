@@ -21,6 +21,7 @@ use crate::context::AgentEvent;
 use crate::error::AgentError;
 use crate::lease::ControlLeaseService;
 
+mod approval;
 mod authorize;
 mod finish;
 mod model_step;

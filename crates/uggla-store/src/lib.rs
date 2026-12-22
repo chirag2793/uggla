@@ -226,6 +226,13 @@ pub trait StepRepo: Send + Sync {
         result_enc: Vec<u8>,
         finished_at: DateTime<Utc>,
     ) -> Result<(), StoreError>;
+    /// Notes that a step with no result yet was started again. A finished step is left alone.
+    async fn restart_step(
+        &self,
+        run_id: Uuid,
+        step_no: u32,
+        started_at: DateTime<Utc>,
+    ) -> Result<(), StoreError>;
     async fn list_steps(&self, run_id: Uuid) -> Result<Vec<RunStepRecord>, StoreError>;
 }
 

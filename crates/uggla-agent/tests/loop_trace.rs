@@ -11,8 +11,8 @@ use serde_json::json;
 use tokio::sync::{Mutex, mpsc};
 use tokio_util::sync::CancellationToken;
 use uggla_agent::{
-    AgentError, AgentEvent, GovernanceContext, RunConfig, ToolExecutor, ToolOutput,
-    execute_or_resume_run_governed,
+    AgentError, AgentEvent, GovernanceContext, RunConfig, StepIntent, StepKind, StepResult,
+    ToolExecutor, ToolOutput, execute_or_resume_run_governed,
 };
 use uggla_approvals::decision::{ApprovalSigner, compute_request_hash};
 use uggla_approvals::queue::ApprovalService;
@@ -23,7 +23,7 @@ use uggla_llm::{
 };
 use uggla_store::{
     ApprovalRecord, BotRecord, BotState, BudgetRecord, MessageRole, OrgScope, PolicyRuleRecord,
-    RunRecord, RunState, SessionRecord, Store,
+    RunRecord, RunState, RunStepRecord, SessionRecord, Store, audit,
 };
 use uggla_store_sqlite::{SqliteKeySource, SqliteStore, SqliteStoreConfig};
 use uggla_vault::{LocalKeySource, LocalKeychainBackend, VaultService};
@@ -39,6 +39,8 @@ struct Tools {
     /// Cancels the run from inside a call, so the cancel is seen before the next step.
     cancel_after_call: AtomicBool,
     cancel: Mutex<CancellationToken>,
+    /// Never returns from a call, so a test can end the run in the middle of one.
+    hang: AtomicBool,
 }
 
 #[async_trait]
@@ -62,12 +64,20 @@ impl ToolExecutor for Tools {
             .lock()
             .await
             .push(format!("{} {} step{step}", call.name, call.arguments_json));
+        if self.hang.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         if self.cancel_after_call.load(Ordering::SeqCst) {
             self.cancel.lock().await.cancel();
         }
         Ok(ToolOutput {
             summary: format!("{} ok", call.name),
-            raw_json: json!({}),
+            raw_json: match call.name.as_str() {
+                "read_screen" => {
+                    json!({"image": {"media_type": "image/png", "data_base64": "AAAA"}})
+                }
+                _ => json!({}),
+            },
             idempotent: self.is_idempotent(&call.name),
             tainted: false,
         })
@@ -279,6 +289,30 @@ impl World {
         }
     }
 
+    /// Runs until the process would have died: `during` a tool call or a model call.
+    async fn crash(&self, during: Crash) {
+        self.tools
+            .hang
+            .store(during == Crash::ToolCall, Ordering::SeqCst);
+        let seen = self.provider.recorded_calls().await.len();
+        tokio::select! {
+            t = self.run() => panic!("the run ended before the crash: {:?}", t.outcome),
+            () = async {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    let there = match during {
+                        Crash::ToolCall => !self.ran().await.is_empty(),
+                        Crash::ModelCall => self.provider.recorded_calls().await.len() > seen,
+                    };
+                    if there {
+                        break;
+                    }
+                }
+            } => {}
+        }
+        self.tools.hang.store(false, Ordering::SeqCst);
+    }
+
     /// Stored steps as `number kind idempotent|once done|open`.
     async fn steps(&self) -> Vec<String> {
         let steps = self.scope.steps().list_steps(self.run_id).await.unwrap();
@@ -294,6 +328,42 @@ impl World {
                 format!("{} {} {repeat} {result}", s.step_no, s.kind)
             })
             .collect()
+    }
+
+    async fn store_step(
+        &self,
+        step_no: u32,
+        kind: StepKind,
+        tool_call: Option<ToolCall>,
+        result: Option<StepResult>,
+    ) {
+        let seal = |bytes: Vec<u8>| self.scope.seal_interim(&bytes).unwrap();
+        let name = match kind {
+            StepKind::ToolCall => "tool_call",
+            _ => "llm_call",
+        };
+        let intent = StepIntent {
+            kind,
+            model: "fake-model".into(),
+            tool_call,
+        };
+        let now = Utc::now();
+        self.scope
+            .steps()
+            .record_intent(RunStepRecord {
+                run_id: self.run_id,
+                org_id: ORG,
+                step_no,
+                kind: name.into(),
+                idempotency_key: format!("{}:{step_no}", self.run_id),
+                idempotent: true,
+                intent_enc: seal(serde_json::to_vec(&intent).unwrap()),
+                finished_at: result.as_ref().map(|_| now),
+                result_enc: result.map(|r| seal(serde_json::to_vec(&r).unwrap())),
+                started_at: now,
+            })
+            .await
+            .unwrap();
     }
 
     async fn audit(&self) -> Vec<String> {
@@ -331,6 +401,20 @@ impl World {
         )
         .await
         .unwrap();
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Crash {
+    ToolCall,
+    ModelCall,
+}
+
+/// A model that never starts to answer.
+fn silence() -> FakeResponse {
+    FakeResponse::Stream {
+        deltas: vec![Delta::Text("never".into())],
+        per_delta_delay: Duration::from_secs(600),
     }
 }
 
@@ -389,6 +473,14 @@ fn calls(calls: &[(&str, &str, &str)]) -> FakeResponse {
     }
     deltas.push(Delta::Done(FinishReason::ToolUse));
     stream(deltas)
+}
+
+fn vault() -> Arc<VaultService> {
+    let backend = LocalKeychainBackend::new(LocalKeySource::RawKek(Zeroizing::new([0x43u8; 32])));
+    Arc::new(VaultService::new(
+        Arc::new(backend.unwrap()),
+        "local://trace-kek",
+    ))
 }
 
 const RESIDENCY: &str = "zdr.allow";
@@ -540,9 +632,7 @@ async fn a_refused_approval_fails_the_run_without_running_the_tool() {
 async fn an_approval_covers_the_arguments_before_private_values_go_back() {
     let asked = r#"{"to":"[EMAIL_1]"}"#;
     let mut w = World::new(vec![calls(&[("c1", "post_x", asked)]), answer("Sent.")]).await;
-    let backend = LocalKeychainBackend::new(LocalKeySource::RawKek(Zeroizing::new([0x43u8; 32])));
-    let vault = VaultService::new(Arc::new(backend.unwrap()), "local://trace-kek");
-    w.gov = w.gov.with_vault_tokenization(Arc::new(vault), false);
+    w.gov = w.gov.with_vault_tokenization(vault(), false);
     w.rule("post_x", "external_write", "ask").await;
     assert_eq!(w.run().await.outcome.unwrap(), RunState::SuspendedApproval);
     assert_eq!(
@@ -754,4 +844,192 @@ async fn a_run_that_uses_up_its_steps_fails_and_says_how_many() {
         ["1 llm_call idempotent done", "2 tool_call idempotent done"]
     );
     assert_eq!(w.state().await, RunState::Failed);
+}
+
+/// The interrupted call is made again under its own step, and only there.
+#[tokio::test]
+async fn a_tool_call_cut_off_by_a_crash_is_finished_once() {
+    let w = World::new(vec![
+        calls(&[("c1", "read_a", "{}"), ("c2", "read_b", "{}")]),
+        answer("Both read."),
+    ])
+    .await;
+    w.crash(Crash::ToolCall).await;
+    let t = w.run().await;
+    assert_eq!(t.outcome.unwrap(), RunState::Completed);
+    assert_eq!(
+        w.ran().await,
+        ["read_a {} step2", "read_a {} step2", "read_b {} step3"]
+    );
+    assert_eq!(
+        w.steps().await,
+        [
+            "1 llm_call idempotent done",
+            "2 tool_call idempotent done",
+            "3 tool_call idempotent done",
+            "4 llm_call idempotent done",
+        ]
+    );
+    let sent = w.provider.recorded_calls().await.pop().unwrap();
+    let answered: Vec<_> = sent
+        .messages
+        .iter()
+        .filter_map(|m| m.tool_call_id.as_deref())
+        .collect();
+    assert_eq!(answered, ["c1", "c2"], "one result per call");
+}
+
+/// Policy is asked again after a crash, so a rule added meanwhile counts.
+#[tokio::test]
+async fn a_call_cut_off_by_a_crash_does_not_run_again_once_it_is_forbidden() {
+    let w = World::new(vec![calls(&[("c1", "read_a", "{}")])]).await;
+    w.crash(Crash::ToolCall).await;
+    w.rule("read_a", "read", "deny").await;
+    let t = w.run().await;
+    assert!(matches!(t.outcome, Err(AgentError::PolicyDenied(_))));
+    assert_eq!(w.ran().await.len(), 1);
+    assert_eq!(w.state().await, RunState::Failed);
+}
+
+/// A model call cut off by a crash used to leave a step that hid every later one, so the next
+/// resume could not store its steps.
+#[tokio::test]
+async fn a_run_survives_a_crash_during_a_model_call_and_a_later_stop() {
+    let w = World::new(vec![
+        silence(),
+        calls(&[("c1", "post_x", "{}")]),
+        answer("Posted."),
+    ])
+    .await;
+    w.rule("post_x", "external_write", "ask").await;
+    let budget = w.budget(1_000_000, "stop").await;
+    w.crash(Crash::ModelCall).await;
+    assert_eq!(w.steps().await, ["1 llm_call idempotent open"]);
+    assert!(w.reserved(budget).await > 0);
+    let resumed_at = Utc::now();
+    assert_eq!(w.run().await.outcome.unwrap(), RunState::SuspendedApproval);
+    assert_eq!(w.steps().await, ["1 llm_call idempotent done"]);
+    let steps = w.scope.steps().list_steps(w.run_id).await.unwrap();
+    assert!(steps[0].started_at >= audit::normalize_timestamp(resumed_at));
+    w.decide(true).await;
+    assert_eq!(w.run().await.outcome.unwrap(), RunState::Completed);
+    assert_eq!(w.ran().await, ["post_x {} step2"]);
+    assert_eq!(w.reserved(budget).await, 0, "the crash strands no money");
+}
+
+#[tokio::test]
+async fn approving_a_budget_overrun_lets_the_run_go_on() {
+    let w = World::new(vec![answer("Worth it.")]).await;
+    w.budget(0, "ask").await;
+    assert_eq!(w.run().await.outcome.unwrap(), RunState::SuspendedApproval);
+    // Resumed while still waiting: it asks nothing new.
+    assert_eq!(w.run().await.outcome.unwrap(), RunState::SuspendedApproval);
+    w.decide(true).await;
+    let t = w.run().await;
+    assert_eq!(t.outcome.unwrap(), RunState::Completed);
+    assert_eq!(
+        t.events,
+        ["Running", "text Worth it.", "usage", "Completed"]
+    );
+    assert_eq!(w.steps().await, ["1 llm_call idempotent done"]);
+}
+
+#[tokio::test]
+async fn refusing_a_budget_overrun_fails_the_run() {
+    let w = World::new(vec![answer("never")]).await;
+    w.budget(0, "ask").await;
+    assert_eq!(w.run().await.outcome.unwrap(), RunState::SuspendedApproval);
+    w.decide(false).await;
+    let t = w.run().await;
+    assert!(matches!(t.outcome, Err(AgentError::PolicyDenied(_))));
+    assert_eq!(w.state().await, RunState::Failed);
+    assert!(w.provider.recorded_calls().await.is_empty());
+}
+
+/// Like any approval, one for a budget counts only with a valid signature.
+#[tokio::test]
+async fn a_budget_approval_signed_with_another_key_is_refused() {
+    let mut w = World::new(vec![answer("never")]).await;
+    w.budget(0, "ask").await;
+    assert_eq!(w.run().await.outcome.unwrap(), RunState::SuspendedApproval);
+    w.signer = ApprovalSigner::generate();
+    w.decide(true).await;
+    let t = w.run().await;
+    assert!(matches!(t.outcome, Err(AgentError::PolicyDenied(_))));
+    assert!(w.provider.recorded_calls().await.is_empty());
+}
+
+/// Once a private value has gone into a tool call it may be on screen. That must still hold
+/// after a restart.
+#[tokio::test]
+async fn no_screenshot_is_sent_after_a_private_value_even_when_the_run_was_restarted() {
+    let mut w = World::new(vec![
+        calls(&[("c1", "read_a", r#"{"to":"[EMAIL_1]"}"#)]),
+        silence(),
+        calls(&[("c2", "read_screen", "{}")]),
+        answer("Seen."),
+    ])
+    .await;
+    w.provider = w.provider.with_vision();
+    w.gov = w.gov.with_vault_tokenization(vault(), false);
+    w.gov.screenshots_to_model = true;
+    let first = tokio::time::timeout(Duration::from_secs(1), w.run()).await;
+    assert!(first.is_err(), "stopped while the second model call hangs");
+    assert_eq!(w.ran().await.len(), 1);
+    assert_eq!(w.run().await.outcome.unwrap(), RunState::Completed);
+    let sent = w.provider.recorded_calls().await;
+    assert!(sent.iter().all(|c| !c.enable_vision));
+    assert!(
+        sent.iter()
+            .flat_map(|c| &c.messages)
+            .all(|m| m.images.is_empty())
+    );
+}
+
+/// A crash between asking a person for help and stopping must not count as the person's answer.
+#[tokio::test]
+async fn a_help_request_cut_off_by_a_crash_still_waits_for_the_person() {
+    let w = World::new(vec![answer("Thanks.")]).await;
+    let help = ToolCall {
+        id: "c1".into(),
+        name: "ask_human".into(),
+        arguments_json: r#"{"reason":"captcha"}"#.into(),
+    };
+    let asked = StepResult {
+        assistant_text: String::new(),
+        tool_calls: vec![help.clone()],
+        tool_output: None,
+        tainted: false,
+    };
+    w.store_step(1, StepKind::LlmCall, None, Some(asked)).await;
+    w.store_step(2, StepKind::ToolCall, Some(help), None).await;
+    let t = w.run().await;
+    assert_eq!(t.outcome.unwrap(), RunState::NeedsAttention);
+    assert_eq!(
+        t.events,
+        ["Running", "NeedsAttention: help_requested:captcha"]
+    );
+    assert_eq!(w.run().await.outcome.unwrap(), RunState::Completed);
+    assert!(w.ran().await.is_empty());
+}
+
+/// Runs stored before this was fixed can hold an open model step with later steps after it.
+#[tokio::test]
+async fn an_old_open_model_step_does_not_hide_the_steps_after_it() {
+    let w = World::new(vec![answer("Done.")]).await;
+    let call = ToolCall {
+        id: "c1".into(),
+        name: "read_a".into(),
+        arguments_json: "{}".into(),
+    };
+    let asked = StepResult {
+        assistant_text: String::new(),
+        tool_calls: vec![call],
+        tool_output: None,
+        tainted: false,
+    };
+    w.store_step(1, StepKind::LlmCall, None, None).await;
+    w.store_step(2, StepKind::LlmCall, None, Some(asked)).await;
+    assert_eq!(w.run().await.outcome.unwrap(), RunState::Completed);
+    assert_eq!(w.ran().await, ["read_a {} step3"]);
 }

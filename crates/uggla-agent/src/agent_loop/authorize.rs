@@ -2,23 +2,22 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Duration as ChronoDuration, Utc};
-use uggla_approvals::decision::{compute_request_hash, verify_decision_signature};
+use chrono::{DateTime, Utc};
+use uggla_approvals::decision::compute_request_hash;
 use uggla_approvals::policy::{
     InitiatorKind, PolicyDecision, PolicyEffect, PolicyInput, RiskClass, evaluate,
 };
-use uggla_approvals::queue::{ApprovalRequestInput, ApprovalService};
 use uggla_core::{ActorId, SubjectId};
 use uggla_llm::ToolCall;
 use uggla_mcp::Connector;
 use uggla_store::{NewAudit, PolicyRuleRecord, RunState};
 
+use super::approval::{Answer, Question};
+use super::run_audit_hmac;
 use super::state::RunCtx;
-use super::{emit, run_audit_hmac};
 use crate::connector_dispatch::{
     ConnectorAuthOutcome, ConnectorDispatchContext, DispatchTarget, PreparedConnectorCall,
 };
-use crate::context::AgentEvent;
 use crate::error::AgentError;
 
 /// A tool call as the model wrote it, before private values go back in, and the step it would
@@ -324,120 +323,55 @@ async fn check_or_request_approval(
     risk_class: RiskClass,
     origin: Option<String>,
 ) -> Result<ApprovalCheckOutcome, AgentError> {
-    let RunCtx {
-        scope,
-        run,
-        gov,
-        events,
-        ..
-    } = *ctx;
-    let ProposedCall {
-        tc,
-        step_no,
-        run_tainted,
-        now,
-    } = *call;
-    let (run_id, bot_id) = (run.id, run.bot_id);
-    let req_hash = compute_request_hash(
-        run_id,
-        step_no as i32,
-        &tc.name,
-        tc.arguments_json.as_bytes(),
-        origin.as_deref(),
-        run_tainted,
-    );
-    let existing_approvals = scope.approvals().list_by_run(run_id).await?;
-    let matching = existing_approvals
-        .into_iter()
-        .rfind(|a| a.step_no == step_no as i32 && a.request_hash == req_hash);
-    match matching {
-        Some(appr) if appr.state == "approved" => {
-            if let Some(vk) = gov.approval_verifying_key.as_deref() {
-                verify_decision_signature(vk, &appr).map_err(|e| {
-                    AgentError::PolicyDenied(format!("invalid approval signature: {e}"))
-                })?;
-            }
-            Ok(ApprovalCheckOutcome::Approved(PolicyDecision {
-                effect: PolicyEffect::Allow,
-                risk_class,
-                matched_rule_ids: vec![appr.id],
-                reason: "human approved".into(),
-            }))
-        }
-        Some(appr)
-            if appr.state == "denied" || appr.state == "expired" || appr.expires_at <= now =>
-        {
-            scope
-                .runs()
-                .update_state(run_id, RunState::Failed, run_tainted, Some(Utc::now()))
-                .await?;
-            Err(AgentError::PolicyDenied(
-                "approval denied or expired".into(),
-            ))
-        }
-        Some(_) => {
-            scope
-                .runs()
-                .update_state(run_id, RunState::SuspendedApproval, run_tainted, None)
-                .await?;
-            emit(
-                events,
-                AgentEvent::RunState {
-                    run_id,
-                    state: RunState::SuspendedApproval,
-                    reason: Some("awaiting_approval".into()),
-                },
-            );
-            Ok(ApprovalCheckOutcome::Suspended)
-        }
+    let tc = call.tc;
+    let question = Question {
+        step_no: call.step_no,
+        request_hash: compute_request_hash(
+            ctx.run.id,
+            call.step_no as i32,
+            &tc.name,
+            tc.arguments_json.as_bytes(),
+            origin.as_deref(),
+            call.run_tainted,
+        ),
+        run_tainted: call.run_tainted,
+        waiting_reason: "awaiting_approval",
+        now: call.now,
+    };
+    let answer = match question.answer(ctx).await? {
+        Some(answer) => answer,
         None => {
-            let ttl_secs = if gov.approval_ttl_secs > 0 {
-                gov.approval_ttl_secs
-            } else {
-                900
-            };
-            if let Some(files) = &gov.local_files {
+            if let Some(files) = &ctx.gov.local_files {
                 files
-                    .remember_preview(scope, bot_id, &tc.name, &tc.arguments_json, req_hash)
+                    .remember_preview(
+                        ctx.scope,
+                        ctx.run.bot_id,
+                        &tc.name,
+                        &tc.arguments_json,
+                        question.request_hash,
+                    )
                     .await;
             }
-            ApprovalService::request_approval(
-                scope,
-                ApprovalRequestInput {
-                    run_id,
-                    step_no: step_no as i32,
-                    request_hash: req_hash,
-                    summary: format!(
-                        "Execute tool `{}` (risk={}){}",
-                        tc.name,
-                        risk_class.as_db_str(),
-                        approval_detail(tc)
-                    ),
-                    risk_class: risk_class.as_db_str().into(),
-                    origin,
-                    tainted: run_tainted,
-                    ttl: ChronoDuration::seconds(ttl_secs),
-                    actor: SubjectId::from_uuid(bot_id),
-                    now,
-                },
-            )
-            .await
-            .map_err(|e| AgentError::PolicyDenied(e.to_string()))?;
-            scope
-                .runs()
-                .update_state(run_id, RunState::SuspendedApproval, run_tainted, None)
-                .await?;
-            emit(
-                events,
-                AgentEvent::RunState {
-                    run_id,
-                    state: RunState::SuspendedApproval,
-                    reason: Some("awaiting_approval".into()),
-                },
+            let summary = format!(
+                "Execute tool `{}` (risk={}){}",
+                tc.name,
+                risk_class.as_db_str(),
+                approval_detail(tc)
             );
-            Ok(ApprovalCheckOutcome::Suspended)
+            question
+                .ask(ctx, summary, risk_class.as_db_str().into(), origin)
+                .await?
         }
-    }
+    };
+    Ok(match answer {
+        Answer::Suspended => ApprovalCheckOutcome::Suspended,
+        Answer::Approved(id) => ApprovalCheckOutcome::Approved(PolicyDecision {
+            effect: PolicyEffect::Allow,
+            risk_class,
+            matched_rule_ids: vec![id],
+            reason: "human approved".into(),
+        }),
+    })
 }
 
 /// What an approval for a batch of bots is about: how many, and the first few names.
