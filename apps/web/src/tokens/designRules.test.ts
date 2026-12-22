@@ -90,7 +90,9 @@ describe("design rules", () => {
 
   it("opens dialogs through our shared Dialog wrapper, not raw Radix in features", () => {
     const offenders = files
-      .filter((f) => f.rel !== "components/glass/dialog.tsx" && f.text.includes("@radix-ui/react-dialog"))
+      .filter(
+        (f) => f.rel !== "components/glass/dialog.tsx" && f.text.includes("@radix-ui/react-dialog"),
+      )
       .map((f) => f.rel);
     expect(offenders).toEqual([]);
   });

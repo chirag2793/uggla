@@ -1,10 +1,6 @@
 import * as React from "react";
 import { FormattedMessage, useIntl } from "react-intl";
-import {
-  GlassDialog,
-  GlassDialogContent,
-  GlassDialogTitle,
-} from "@/components/glass/dialog";
+import { GlassDialog, GlassDialogContent, GlassDialogTitle } from "@/components/glass/dialog";
 import { Banner, Button, Input } from "../../components/ui";
 import { BotAvatar } from "./BotAvatar";
 import { useWorkspace } from "./workspace";

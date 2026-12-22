@@ -878,7 +878,9 @@ export function Select({
             <ChevronDown size={16} aria-hidden="true" />
           </SelectPrimitive.Icon>
         </SelectPrimitive.Trigger>
-        <SelectPrimitive.Portal {...(portalContainer !== undefined ? { container: portalContainer } : {})}>
+        <SelectPrimitive.Portal
+          {...(portalContainer !== undefined ? { container: portalContainer } : {})}
+        >
           <SelectPrimitive.Content
             className="ui-select-content ug-glass ug-glass--elevated ug-glass--edge"
             position="popper"
@@ -998,11 +1000,7 @@ export function Tooltip({
     <TooltipPrimitive.Root delayDuration={delayDuration}>
       <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
-        <TooltipPrimitive.Content
-          side={side}
-          sideOffset={6}
-          className="ui-tooltip-content"
-        >
+        <TooltipPrimitive.Content side={side} sideOffset={6} className="ui-tooltip-content">
           {content}
         </TooltipPrimitive.Content>
       </TooltipPrimitive.Portal>

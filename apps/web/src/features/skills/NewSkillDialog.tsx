@@ -1,10 +1,6 @@
 import * as React from "react";
 import { FormattedMessage, useIntl } from "react-intl";
-import {
-  GlassDialog,
-  GlassDialogContent,
-  GlassDialogTitle,
-} from "@/components/glass/dialog";
+import { GlassDialog, GlassDialogContent, GlassDialogTitle } from "@/components/glass/dialog";
 import type { BotRecord } from "../../api/types";
 import { Banner, Button, Input, Switch, Textarea } from "../../components/ui";
 import { useUgglaApp } from "../../state/sessionStore";

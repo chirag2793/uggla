@@ -17,7 +17,10 @@ export function GlassThemeProvider({
 }: GlassThemeProviderProps): React.ReactElement {
   const tone = glassToneOf(theme);
   return (
-    <GlassPreferencesProvider theme={tone} {...(isGlassTheme(theme) ? {} : { reduceTransparency: true })}>
+    <GlassPreferencesProvider
+      theme={tone}
+      {...(isGlassTheme(theme) ? {} : { reduceTransparency: true })}
+    >
       {children}
     </GlassPreferencesProvider>
   );

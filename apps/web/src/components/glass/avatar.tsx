@@ -71,7 +71,12 @@ export const GlassAvatarGroup = React.forwardRef<HTMLDivElement, AvatarGroupProp
       >
         {shown}
         {hidden > 0 ? (
-          <span aria-label={`${String(hidden)} more`} className="ug-avatar" data-size={size} role="img">
+          <span
+            aria-label={`${String(hidden)} more`}
+            className="ug-avatar"
+            data-size={size}
+            role="img"
+          >
             <span aria-hidden="true" className="ug-avatar-face ug-avatar-more">
               +{hidden}
             </span>

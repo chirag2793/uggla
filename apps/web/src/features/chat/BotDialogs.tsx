@@ -11,11 +11,7 @@ const LazyMemoryView = React.lazy(() =>
 const LazySkillsView = React.lazy(() =>
   import("../skills/SkillsView").then((m) => ({ default: m.SkillsView })),
 );
-import {
-  GlassDialog,
-  GlassDialogContent,
-  GlassDialogTitle,
-} from "@/components/glass/dialog";
+import { GlassDialog, GlassDialogContent, GlassDialogTitle } from "@/components/glass/dialog";
 import { lookOf, type BotLook } from "../../avatars/botLook";
 import {
   AppLink,
