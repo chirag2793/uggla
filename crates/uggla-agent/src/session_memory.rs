@@ -469,7 +469,7 @@ pub(crate) async fn summarise_quietly(
         session_id,
         run_id,
         model,
-        gov.enforce_policy,
+        gov.enforces_policy(),
     )
     .await
     {

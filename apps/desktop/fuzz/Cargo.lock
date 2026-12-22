@@ -275,9 +275,9 @@ dependencies = [
 
 [[package]]
 name = "combine"
-version = "4.6.10"
+version = "4.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4975c25ba6a0c525b83d1595ce81a38c8fdfe494c9d54a16d4b5509c57f8dc22"
+checksum = "4356eba6976435498d05a311ee9fc486da3bc81c200d3f0d7dd9703b41913f92"
 dependencies = [
  "bytes",
  "memchr",
@@ -1066,9 +1066,9 @@ dependencies = [
 
 [[package]]
 name = "jobserver"
-version = "0.1.35"
+version = "0.1.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
+checksum = "a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2"
 dependencies = [
  "getrandom 0.4.4",
  "libc",
@@ -1222,116 +1222,6 @@ name = "opaque-debug"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
-
-[[package]]
-name = "uggla-core"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "idna",
- "serde",
- "thiserror 2.0.21",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "uggla-desktop"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "ed25519-dalek",
- "hex",
- "uggla-core",
- "uggla-store",
- "rand 0.8.8",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "subtle",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "uggla-desktop-fuzz"
-version = "0.0.0"
-dependencies = [
- "ed25519-dalek",
- "libfuzzer-sys",
- "uggla-core",
- "uggla-desktop",
- "uggla-import",
- "uggla-sandbox",
- "serde_json",
-]
-
-[[package]]
-name = "uggla-import"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "uggla-core",
- "uggla-store",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "uggla-sandbox"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "bollard",
- "bytes",
- "chrono",
- "ciborium",
- "ed25519-dalek",
- "hex",
- "hickory-resolver",
- "hmac",
- "uggla-core",
- "portable-pty",
- "regex",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "subtle",
- "thiserror 2.0.21",
- "tokio",
- "tokio-rustls",
- "tracing",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "uggla-store"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chacha20poly1305",
- "chrono",
- "ciborium",
- "hmac",
- "uggla-core",
- "rand 0.8.8",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "subtle",
- "thiserror 2.0.21",
- "uuid",
- "zeroize",
-]
 
 [[package]]
 name = "parking_lot"
@@ -1663,9 +1553,9 @@ checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -1673,18 +1563,18 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2136,6 +2026,117 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "uggla-core"
+version = "0.1.0-beta.3"
+dependencies = [
+ "chrono",
+ "idna",
+ "serde",
+ "thiserror 2.0.21",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "uggla-desktop"
+version = "0.1.0-beta.3"
+dependencies = [
+ "chrono",
+ "ed25519-dalek",
+ "hex",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uggla-core",
+ "uggla-store",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "uggla-desktop-fuzz"
+version = "0.0.0"
+dependencies = [
+ "ed25519-dalek",
+ "libfuzzer-sys",
+ "serde_json",
+ "uggla-core",
+ "uggla-desktop",
+ "uggla-import",
+ "uggla-sandbox",
+]
+
+[[package]]
+name = "uggla-import"
+version = "0.1.0-beta.3"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uggla-core",
+ "uggla-store",
+ "uuid",
+]
+
+[[package]]
+name = "uggla-sandbox"
+version = "0.1.0-beta.3"
+dependencies = [
+ "async-trait",
+ "bollard",
+ "bytes",
+ "chrono",
+ "ciborium",
+ "ed25519-dalek",
+ "futures-util",
+ "hex",
+ "hickory-resolver",
+ "hmac",
+ "portable-pty",
+ "regex",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "uggla-core",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "uggla-store"
+version = "0.1.0-beta.3"
+dependencies = [
+ "async-trait",
+ "chacha20poly1305",
+ "chrono",
+ "ciborium",
+ "hmac",
+ "rand 0.8.8",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "thiserror 2.0.21",
+ "uggla-core",
+ "uuid",
+ "zeroize",
+]
 
 [[package]]
 name = "unicode-ident"

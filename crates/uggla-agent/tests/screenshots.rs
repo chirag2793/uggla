@@ -202,10 +202,8 @@ async fn run(
         max_steps: 10,
         sandbox_id: Some(sandbox_id),
     };
-    let gov = GovernanceContext {
-        screenshots_to_model: opt_in,
-        ..GovernanceContext::legacy_unrestricted()
-    };
+    let mut gov = GovernanceContext::legacy_unrestricted();
+    gov.screenshots_to_model = opt_in;
     let state = execute_or_resume_run_governed(
         &*scope,
         &provider,

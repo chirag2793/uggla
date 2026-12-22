@@ -384,7 +384,7 @@ impl ConnectorDispatchContext {
     /// Resolves org install & listing, classifies tool risk (R4), checks per-bot grant + 003 policy,
     /// and verifies rate-limit / circuit-breaker state prior to execution.
     #[allow(clippy::too_many_arguments)]
-    pub async fn authorize_connector_call(
+    pub(crate) async fn authorize_connector_call(
         &self,
         scope: &dyn OrgScope,
         run: &RunRecord,
@@ -904,7 +904,6 @@ pub struct ConnectorToolExecutor {
     pub bot_id: Uuid,
     pub run_id: Uuid,
     pub actor: SubjectId,
-    pub enforce_policy: bool,
     pub ctx: Arc<ConnectorDispatchContext>,
     pub fallback: Option<Arc<dyn ToolExecutor>>,
 }
@@ -970,7 +969,7 @@ impl ToolExecutor for ConnectorToolExecutor {
                         &tool_name,
                         connector,
                         run.tainted,
-                        self.enforce_policy,
+                        true,
                         false,
                         now,
                     )

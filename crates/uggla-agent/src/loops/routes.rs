@@ -314,7 +314,7 @@ async fn replay_evals(
         ctx: &ctx,
         price_table: &state.price_table,
         vault: Some(gov.vault.as_ref()),
-        enforce_budgets: gov.enforce_policy,
+        enforce_budgets: gov.enforces_policy(),
         // Replaced by each replayed run's own ids.
         run_id: Uuid::nil(),
         session_id: Uuid::nil(),

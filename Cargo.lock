@@ -7596,6 +7596,7 @@ dependencies = [
  "tokio-util",
  "tower-http",
  "tracing",
+ "uggla-agent",
  "uggla-approvals",
  "uggla-core",
  "uggla-extdriver",

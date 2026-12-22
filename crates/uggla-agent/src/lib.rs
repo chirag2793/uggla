@@ -42,13 +42,17 @@ pub mod web;
 pub(crate) mod workspace_tools;
 pub mod ws;
 
+#[cfg(any(test, feature = "test-util"))]
+pub use agent_loop::execute_or_resume_run;
 pub use agent_loop::{
-    GovernanceContext, RunConfig, ToolExecutor, ToolOutput, execute_or_resume_run,
-    execute_or_resume_run_governed, redact_tool_args,
+    GovernanceContext, RunConfig, ToolExecutor, ToolOutput, execute_or_resume_run_governed,
+    redact_tool_args,
 };
+#[cfg(any(test, feature = "test-util"))]
+pub use api::build_api_router;
 pub use api::{
     ApiState, AuthPrincipal, AuthVerifier, ConnectorListingView, GovernanceHandles,
-    PolicyLockState, StaticTokenVerifier, bind_addr, build_api_router, build_default_server_router,
+    PolicyLockState, StaticTokenVerifier, bind_addr, build_default_server_router,
     build_governed_api_router, build_runtime_router, openapi_spec, run_worker, verifier_from_env,
 };
 pub use automation::{Automation, run_due_work};

@@ -48,7 +48,7 @@ chrono.workspace = true
 ed25519-dalek.workspace = true
 futures-util.workspace = true
 hex.workspace = true
-uggla-agent.workspace = true
+uggla-agent = { workspace = true, features = ["test-util"] }
 uggla-approvals.workspace = true
 uggla-desktop.workspace = true
 uggla-extdriver.workspace = true

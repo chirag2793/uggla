@@ -566,7 +566,7 @@ impl Runner<'_> {
             ctx: &self.ctx,
             price_table: &self.state.price_table,
             vault: Some(self.gov.vault.as_ref()),
-            enforce_budgets: self.gov.enforce_policy,
+            enforce_budgets: self.gov.enforces_policy(),
             run_id,
             session_id: run.map_or(run_id, |r| r.session_id),
             bot_id: Some(self.bot_id),
