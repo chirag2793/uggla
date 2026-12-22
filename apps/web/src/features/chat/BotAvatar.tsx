@@ -1,5 +1,5 @@
 import type * as React from "react";
-import { GlassAvatar, type GlassAvatarStatus } from "@/components/glassyui/glass-avatar";
+import { GlassAvatar, type AvatarStatus } from "@/components/glass/avatar";
 import { Avatar } from "../../avatars/Avatar";
 import "../../avatars/Avatar.css";
 import spriteUrl from "../../avatars/avatars-sprite.svg?url";
@@ -7,7 +7,7 @@ import type { AvatarMood } from "../../avatars/avatar-types";
 import { lookOf } from "../../avatars/botLook";
 
 /** GlassAvatar's presence dot. Idle reads as available; the older themes hide the dot. */
-function presence(mood: AvatarMood): GlassAvatarStatus {
+function presence(mood: AvatarMood): AvatarStatus {
   switch (mood) {
     case "working":
     case "error":
@@ -44,7 +44,7 @@ export function BotAvatar({
       {...(showPresence ? { status: presence(mood) } : {})}
       className="bot-avatar"
       aria-hidden="true"
-      style={{ ["--lg-avatar-size" as string]: `${String(size)}px` }}
+      style={{ ["--ug-avatar-size" as string]: `${String(size)}px` }}
       fallback={
         <Avatar
           shape={look.shape}

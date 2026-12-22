@@ -2,21 +2,18 @@ import { expect, test, type Page } from "@playwright/test";
 import { openApp, resetE2eServer } from "./helpers.ts";
 
 /**
- * One source of truth per theme and look. src/tokens/tokens.css sets the accent, the focus ring
- * and the active sidebar item; polish.css is imported after it and used to set them again, so the
- * default look rendered navy buttons next to a blue glass highlight. This reads what the browser
- * resolves, for every theme and every look, so a second writer cannot come back unnoticed.
+ * One source of truth per theme. src/tokens/tokens.css sets the accent, the focus ring and the
+ * active sidebar item; polish.css is imported after it and used to set them again, so buttons
+ * came out navy next to a blue glass highlight. This reads what the browser resolves, for both
+ * glass themes, so a second writer cannot come back unnoticed.
  */
-const THEMES = ["light", "dark", "glass-light", "glass-dark"] as const;
-type Theme = (typeof THEMES)[number];
-const LOOKS = ["arctic", "obsidian", "fjord", "iris"] as const;
-type Look = (typeof LOOKS)[number];
+const THEMES = ["glass-light", "glass-dark"] as const;
 
 interface Expected {
   readonly accent: string;
   readonly focus: string;
   readonly navAccent: string;
-  /** The active sidebar item: a solid colour, or the translucent one a glass theme uses. */
+  /** The active sidebar item: the translucent colour a glass theme uses. */
   readonly navActive: string;
 }
 
@@ -29,50 +26,21 @@ function paint(value: string): string {
   return `rgba(${value.split(/[ /]+/).join(", ")})`;
 }
 
-const GLASS_ACTIVE: Record<Look, { light: string; dark: string }> = {
-  arctic: { light: "255 255 255 / 0.85", dark: "226 238 252 / 0.11" },
-  obsidian: { light: "255 255 255 / 0.88", dark: "236 240 248 / 0.12" },
-  fjord: { light: "255 255 255 / 0.86", dark: "218 247 244 / 0.11" },
-  iris: { light: "255 255 255 / 0.86", dark: "232 228 255 / 0.11" },
-};
-
-const PLAIN: Record<Look, { light: Expected; dark: Expected }> = {
-  arctic: {
-    light: { accent: "#1a56db", focus: "#1a56db", navAccent: "#0a6784", navActive: "#d5e8ef" },
-    dark: { accent: "#60a5fa", focus: "#60a5fa", navAccent: "#60a5fa", navActive: "#132a4a" },
+// Glass light's blue is a shade deeper than #1a56db, which is under 4.5:1 over the wallpaper.
+const EXPECTED: Record<(typeof THEMES)[number], Expected> = {
+  "glass-light": {
+    accent: "#1749c2",
+    focus: "#1749c2",
+    navAccent: "#0a6784",
+    navActive: "255 255 255 / 0.85",
   },
-  obsidian: {
-    light: { accent: "#18181b", focus: "#4f46e5", navAccent: "#4f46e5", navActive: "#ebeff5" },
-    dark: { accent: "#e4e4e7", focus: "#818cf8", navAccent: "#818cf8", navActive: "#20232f" },
-  },
-  fjord: {
-    light: { accent: "#0a6e75", focus: "#0a6e75", navAccent: "#0a6e75", navActive: "#e1f2f1" },
-    dark: { accent: "#2dd4bf", focus: "#2dd4bf", navAccent: "#2dd4bf", navActive: "#0d363b" },
-  },
-  iris: {
-    light: { accent: "#5b46f6", focus: "#5b46f6", navAccent: "#5b46f6", navActive: "#ece9fe" },
-    dark: { accent: "#a594ff", focus: "#a594ff", navAccent: "#a594ff", navActive: "#251e54" },
+  "glass-dark": {
+    accent: "#60a5fa",
+    focus: "#60a5fa",
+    navAccent: "#60a5fa",
+    navActive: "226 238 252 / 0.11",
   },
 };
-
-function expectedFor(theme: Theme, look: Look): Expected {
-  const dark = theme.endsWith("dark");
-  const base = PLAIN[look][dark ? "dark" : "light"];
-  if (!theme.startsWith("glass")) {
-    return base;
-  }
-  // Glass light's blue is a shade deeper than the plain theme's: #1a56db is 4.47:1 over the orchid
-  // wallpaper at the clearest glass, and text needs 4.5:1.
-  if (theme === "glass-light" && look === "arctic") {
-    return {
-      ...base,
-      accent: "#1749c2",
-      focus: "#1749c2",
-      navActive: GLASS_ACTIVE[look].light,
-    };
-  }
-  return { ...base, navActive: GLASS_ACTIVE[look][dark ? "dark" : "light"] };
-}
 
 interface Resolved {
   readonly accent: string;
@@ -121,40 +89,31 @@ function contrast(a: string, b: string): number {
   return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
 }
 
-test.describe("Theme and look tokens", () => {
+test.describe("Theme tokens", () => {
   test.beforeEach(async ({ request }) => {
     await resetE2eServer(request);
   });
 
   for (const theme of THEMES) {
-    for (const look of LOOKS) {
-      test(`${theme} × ${look}: one accent, a visible focus ring, one active nav colour`, async ({
-        page,
-      }) => {
-        await page.addInitScript(
-          ([t, l]) => {
-            window.localStorage.setItem("uggla.theme", t ?? "");
-            window.localStorage.setItem("uggla.look", l ?? "");
-          },
-          [theme, look],
-        );
-        await page.setViewportSize({ width: 1440, height: 900 });
-        await openApp(page);
-        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-        await expect(page.locator("html")).toHaveAttribute("data-look", look);
+    test(`${theme}: one accent, a visible focus ring, one active nav colour`, async ({ page }) => {
+      await page.addInitScript((name) => {
+        window.localStorage.setItem("uggla.theme", name);
+      }, theme);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await openApp(page);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
 
-        const want = expectedFor(theme, look);
-        const got = await resolveTokens(page);
+      const want = EXPECTED[theme];
+      const got = await resolveTokens(page);
 
-        expect(got.accent, "--accent-primary").toBe(paint(want.accent));
-        expect(got.focus, "--focus-ring-color").toBe(paint(want.focus));
-        expect(got.navAccent, "--nav-accent").toBe(paint(want.navAccent));
-        expect(got.navActive, "--nav-active-bg").toBe(paint(want.navActive));
-        // The glass highlight and the focus ring are the same colour: no second accent system.
-        expect(got.highlight, "glass highlight and focus ring agree").toBe(got.focus);
-        // WCAG 1.4.11: a focus indicator needs 3:1 against what it sits on.
-        expect(contrast(got.focus, got.surface), "focus ring contrast").toBeGreaterThanOrEqual(3);
-      });
-    }
+      expect(got.accent, "--accent-primary").toBe(paint(want.accent));
+      expect(got.focus, "--focus-ring-color").toBe(paint(want.focus));
+      expect(got.navAccent, "--nav-accent").toBe(paint(want.navAccent));
+      expect(got.navActive, "--nav-active-bg").toBe(paint(want.navActive));
+      // The glass highlight and the focus ring are the same colour: no second accent system.
+      expect(got.highlight, "glass highlight and focus ring agree").toBe(got.focus);
+      // WCAG 1.4.11: a focus indicator needs 3:1 against what it sits on.
+      expect(contrast(got.focus, got.surface), "focus ring contrast").toBeGreaterThanOrEqual(3);
+    });
   }
 });

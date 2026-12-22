@@ -38,7 +38,6 @@
   --login-glow: #cfe7e4;
 }
 
-[data-theme="dark"] .signin,
 [data-theme="glass-dark"] .signin {
   --login-bg: #0b1220;
   --login-surface: #111a2b;

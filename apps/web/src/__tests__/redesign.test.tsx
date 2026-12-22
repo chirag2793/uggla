@@ -9,28 +9,19 @@ import { App } from "../App";
 import { createApiClient, type FetchLike } from "../api/client";
 import type { ApprovalView, UiSession } from "../api/types";
 import { normalizeOrigin } from "../features/approvals/decision";
-import { ANY_PICTURE, through, worstContrast } from "../tokens/glassContrast";
-import {
-  CUSTOM_CLEAREST,
-  DUSK,
-  hexToRgb,
-  mixRgb,
-  sceneFor,
-  wallpaperCorners,
-  WALLPAPERS,
-  type Rgb,
-} from "../tokens/wallpapers";
+import { ANY_BACKDROP, through, worstContrast } from "../tokens/glassContrast";
+import { sceneFor, wallpaperCorners, type Rgb } from "../tokens/wallpapers";
+import type { ThemeName } from "../tokens/themes";
 
 const css = readFileSync(resolve(process.cwd(), "src/tokens/tokens.css"), "utf8");
 // The polish layer loads after tokens.css and overrides most colours, so the contrast check
 // reads both, in that order, to test what people actually see.
 const layers = [css, readFileSync(resolve(process.cwd(), "src/tokens/polish.css"), "utf8")];
 
-function themeTokens(theme: "light" | "dark" | "high-contrast"): Map<string, string> {
+function themeTokens(theme: ThemeName): Map<string, string> {
   const tokens = new Map<string, string>();
   const read = (name: string): void => {
-    // A block may be shared with the glass theme of the same tone:
-    // [data-theme="light"],\n[data-theme="glass-light"] { ... }
+    // A block may be shared with another theme: [data-theme="glass-dark"],\n[data-theme="..."] {
     const pattern = new RegExp(
       `\\[data-theme="${name}"\\](?:\\s*,\\s*\\[data-theme="[\\w-]+"\\])*\\s*\\{([^}]*)\\}`,
       "g",
@@ -43,8 +34,9 @@ function themeTokens(theme: "light" | "dark" | "high-contrast"): Map<string, str
       }
     }
   };
-  read("light");
-  if (theme !== "light") {
+  // Light is the base every theme builds on.
+  read("glass-light");
+  if (theme !== "glass-light") {
     read(theme);
   }
   return tokens;
@@ -77,7 +69,7 @@ const PAIRS: ReadonlyArray<readonly [string, string]> = [
 ];
 
 describe("Uggla palette tokens (FR-011)", () => {
-  it.each(["light", "dark", "high-contrast"] as const)("meets 4.5:1 in %s", (theme) => {
+  it.each(["glass-light", "glass-dark", "high-contrast"] as const)("meets 4.5:1 in %s", (theme) => {
     const tokens = themeTokens(theme);
     const failures = PAIRS.flatMap(([fg, bg]) => {
       const a = tokens.get(fg);
@@ -98,7 +90,7 @@ describe("Uggla palette tokens (FR-011)", () => {
   ] as const)(
     "meets 4.5:1 in %s at the clearest glass, over every colour of every wallpaper",
     (glass, tone) => {
-      const base = themeTokens(tone);
+      const base = themeTokens(glass);
       // The glass block of tokens.css; the blocks it shares with its tone come first and are
       // already in `base`, so the last value of each name wins.
       const blocks = Array.from(
@@ -136,93 +128,72 @@ describe("Uggla palette tokens (FR-011)", () => {
       const navActiveColour = `#${[1, 2, 3].map((i) => Number(navActive?.[i]).toString(16).padStart(2, "0")).join("")}`;
       const highlight = colourOf("--glass-highlight") ?? raw("--glass-highlight");
 
-      // Every built-in wallpaper at the theme's panes, and a picture of the person's own, which may
-      // hold any colour at all, at the panes the stylesheet gives it.
-      const walls = [
-        ...WALLPAPERS.map((wallpaper) => {
-          const { scene, dusk } = sceneFor(wallpaper, tone);
-          return { id: wallpaper.id, corners: wallpaperCorners(scene, dusk), panes };
-        }),
-        {
-          id: "your own picture",
-          corners:
-            tone === "dark"
-              ? ANY_PICTURE.map((c) => mixRgb(hexToRgb(DUSK.color), DUSK.alpha, c))
-              : [...ANY_PICTURE],
-          panes: {
-            "--glass-pane": CUSTOM_CLEAREST[tone],
-            "--glass-pane-strong": (1 + CUSTOM_CLEAREST[tone]) / 2,
-          },
-        },
-      ];
-      const failures = walls.flatMap((wallpaper) => {
-        const wall = wallpaper.corners;
-        const onPane = (name: keyof typeof panes) => through(tint, wallpaper.panes[name], wall);
-        const nav = onPane("--glass-pane");
-        const checks: Array<[string, string, Rgb[]]> = [
-          ...(["--glass-pane", "--glass-pane-strong"] as const).flatMap((p) =>
-            ["--text-primary", "--text-secondary", "--text-muted", "--accent-primary"].map(
-              (fg) => [fg, p, onPane(p)] as [string, string, Rgb[]],
-            ),
+      const wall = wallpaperCorners(sceneFor(tone));
+      const onPane = (name: keyof typeof panes) => through(tint, panes[name], wall);
+      const nav = onPane("--glass-pane");
+      const checks: Array<[string, string, Rgb[]]> = [
+        ...(["--glass-pane", "--glass-pane-strong"] as const).flatMap((p) =>
+          ["--text-primary", "--text-secondary", "--text-muted", "--accent-primary"].map(
+            (fg) => [fg, p, onPane(p)] as [string, string, Rgb[]],
           ),
-          ["--nav-text", "--nav-bg", nav],
-          ["--nav-text-muted", "--nav-bg", nav],
-          [
-            "--nav-active-text",
-            "--nav-active-bg",
-            through(navActiveColour, Number(navActive?.[4]), nav),
-          ],
-          // The open chat and page in the sidebar: an amber wash over the pane.
-          ["--nav-text", "the current item", through(highlight, 0.22, nav)],
-        ];
-        return checks.flatMap(([fg, name, backdrop]) => {
-          // What the glass theme itself sets wins over its tone's value.
-          const colour = colourOf(fg) ?? base.get(fg);
-          if (!colour) {
-            return [`${fg}: missing`];
-          }
-          const r = worstContrast(colour, backdrop);
-          return r >= 4.5 ? [] : [`${wallpaper.id}: ${fg} on ${name}: ${r.toFixed(2)}`];
-        });
+        ),
+        ["--nav-text", "--nav-bg", nav],
+        ["--nav-text-muted", "--nav-bg", nav],
+        [
+          "--nav-active-text",
+          "--nav-active-bg",
+          through(navActiveColour, Number(navActive?.[4]), nav),
+        ],
+        // The open chat and page in the sidebar: an amber wash over the pane.
+        ["--nav-text", "the current item", through(highlight, 0.22, nav)],
+      ];
+      const failures = checks.flatMap(([fg, name, backdrop]) => {
+        // What the glass theme itself sets wins over its tone's value.
+        const colour = colourOf(fg) ?? base.get(fg);
+        if (!colour) {
+          return [`${fg}: missing`];
+        }
+        const r = worstContrast(colour, backdrop);
+        return r >= 4.5 ? [] : [`${fg} on ${name}: ${r.toFixed(2)}`];
       });
       expect(failures).toEqual([]);
     },
   );
 
-  it.each([
-    ["glass-light", "light"],
-    ["glass-dark", "dark"],
-  ] as const)("keeps glass menus in %s at 4.5:1 over anything behind them", (glass, tone) => {
-    const base = themeTokens(tone);
-    const blocks = Array.from(
-      css.matchAll(new RegExp(`\\[data-theme="${glass}"\\]\\s*\\{([^}]*)\\}`, "g")),
-      (m) => m[1] ?? "",
-    ).join("\n");
-    const raw = (name: string): string =>
-      Array.from(blocks.matchAll(new RegExp(`${name}:\\s*([^;]+);`, "g")))
-        .at(-1)?.[1]
-        ?.trim() ?? "";
-    const tint = `#${raw("--glass-tint")
-      .split(/\s+/)
-      .map((v) => Number(v).toString(16).padStart(2, "0"))
-      .join("")}`;
-    const menu = through(tint, Number(raw("--glass-menu-alpha")), ANY_PICTURE);
-    const failures = [
-      "--text-primary",
-      "--text-secondary",
-      "--text-muted",
-      "--nav-text",
-      "--nav-text-muted",
-    ].flatMap((fg) => {
-      const colour = base.get(fg);
-      if (!colour) {
-        return [`${fg}: missing`];
-      }
-      const r = worstContrast(colour, menu);
-      return r >= 4.5 ? [] : [`${fg}: ${r.toFixed(2)}`];
-    });
-    expect(failures).toEqual([]);
-  });
+  it.each(["glass-light", "glass-dark"] as const)(
+    "keeps glass menus in %s at 4.5:1 over anything behind them",
+    (glass) => {
+      const base = themeTokens(glass);
+      const blocks = Array.from(
+        css.matchAll(new RegExp(`\\[data-theme="${glass}"\\]\\s*\\{([^}]*)\\}`, "g")),
+        (m) => m[1] ?? "",
+      ).join("\n");
+      const raw = (name: string): string =>
+        Array.from(blocks.matchAll(new RegExp(`${name}:\\s*([^;]+);`, "g")))
+          .at(-1)?.[1]
+          ?.trim() ?? "";
+      const tint = `#${raw("--glass-tint")
+        .split(/\s+/)
+        .map((v) => Number(v).toString(16).padStart(2, "0"))
+        .join("")}`;
+      const menu = through(tint, Number(raw("--glass-menu-alpha")), ANY_BACKDROP);
+      const failures = [
+        "--text-primary",
+        "--text-secondary",
+        "--text-muted",
+        "--nav-text",
+        "--nav-text-muted",
+      ].flatMap((fg) => {
+        const colour = base.get(fg);
+        if (!colour) {
+          return [`${fg}: missing`];
+        }
+        const r = worstContrast(colour, menu);
+        return r >= 4.5 ? [] : [`${fg}: ${r.toFixed(2)}`];
+      });
+      expect(failures).toEqual([]);
+    },
+  );
 
   it("closes the menu below 48rem and drops the toggle above it (FR-010)", () => {
     expect(css).toMatch(/\.app-nav__menu\s*\{[^}]*display:\s*none/);

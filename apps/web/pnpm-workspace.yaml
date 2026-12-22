@@ -8,3 +8,6 @@ overrides:
   "minimatch@>=7.0.0 <11.0.8": ^11.0.10
   # qs comes in through Stryker (typed-rest-client); 6.16.1 fixes GHSA-q8mj-m7cp-5q26 and GHSA-6pq8-jhm2-2vcw.
   "qs@<6.16.1": ^6.16.1
+  # jsdom (tests and benchmarks only) asks for parse5 7; 8.1.1 fixes GHSA-wp8c-jm64-5g84. Moving to
+  # jsdom 27 instead made the Markdown benchmark about twice as slow.
+  "parse5@>=7.0.0 <8.1.1": ^8.1.1

@@ -16,13 +16,8 @@ function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const full = join(dir, name);
     if (statSync(full).isDirectory()) {
-      // Generated code, the avatar pack and Glassy UI's registry source (src/components/glassyui,
-      // installed by the shadcn CLI) are copied in, not written here. Glassy UI colours itself
-      // from its own --lg-* tokens, which tailwind.css and glass.css point at the theme tokens.
-      return name === "generated" ||
-        name === "__tests__" ||
-        name === "avatars" ||
-        name === "glassyui"
+      // Generated code and the avatar pack are copied in, not written here.
+      return name === "generated" || name === "__tests__" || name === "avatars"
         ? []
         : sourceFiles(full);
     }
@@ -93,16 +88,18 @@ describe("design rules", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("opens dialogs through GlassDialog, not a direct Radix dialog", () => {
+  it("opens dialogs through our shared Dialog wrapper, not raw Radix in features", () => {
     const offenders = files
-      .filter((f) => f.text.includes("@radix-ui/react-dialog"))
+      .filter(
+        (f) => f.rel !== "components/glass/dialog.tsx" && f.text.includes("@radix-ui/react-dialog"),
+      )
       .map((f) => f.rel);
     expect(offenders).toEqual([]);
   });
 
-  it("clears Glassy centring on sheets and keeps blur off the live desktop", () => {
+  it("clears centring on sheets and keeps blur off the live desktop", () => {
     const css = readFileSync(join(ROOT, "styles/glass.css"), "utf8");
-    expect(css).toContain(".lg-dialog-content:is(.bot-panel, .file-drawer)");
+    expect(css).toContain(".ug-dialog-content:is(.bot-panel, .file-drawer)");
     expect(css).toContain("translate: none");
     expect(css).toMatch(/\.chat-computer[\s\S]*backdrop-filter:\s*none/);
     expect(css).toContain('[class^="liveview"]');

@@ -90,7 +90,6 @@
         }
       }
       /* theme-boot.js has set the theme: paint the loading screen in it, so nothing flashes. */
-      html[data-theme="dark"],
       html[data-theme="glass-dark"] {
         color-scheme: dark;
         background: #0b111b;
@@ -103,10 +102,6 @@
         color: var(--text-primary, #1f2937);
         background: var(--bg-canvas, #ffffff);
       }
-      html[data-theme="dark"] .boot-shell {
-        color: var(--text-primary, #f3f4f6);
-        background: var(--bg-canvas, #0b111b);
-      }
       html[data-theme="high-contrast"] .boot-shell {
         color: var(--text-primary, #ffffff);
         background: var(--bg-canvas, #000000);
@@ -114,8 +109,7 @@
       html[data-theme] .boot-shell__hint {
         color: var(--text-secondary, #4b5563);
       }
-      html:is([data-theme="dark"], [data-theme="glass-dark"], [data-theme="high-contrast"])
-        .boot-shell__hint {
+      html:is([data-theme="glass-dark"], [data-theme="high-contrast"]) .boot-shell__hint {
         color: var(--text-secondary, #cbd5e1);
       }
       /* Glass: the page draws the wallpaper; the words sit on a solid pane over it. */

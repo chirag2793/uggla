@@ -15,7 +15,7 @@ import {
   GlassDialogContent,
   GlassDialogDescription,
   GlassDialogTitle,
-} from "@/components/glassyui/glass-dialog";
+} from "@/components/glass/dialog";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { BackgroundTask, RunActivity, RunState } from "../../api/types";
 import { SafeMarkdown } from "../../components/SafeMarkdown";

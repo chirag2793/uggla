@@ -6,7 +6,7 @@ import {
   GlassDialogContent,
   GlassDialogDescription,
   GlassDialogTitle,
-} from "@/components/glassyui/glass-dialog";
+} from "@/components/glass/dialog";
 import type { McpServerView } from "../../api/types";
 import { Banner, Button, Input } from "../../components/ui";
 import { useUgglaApp } from "../../state/sessionStore";

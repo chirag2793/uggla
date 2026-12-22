@@ -7,7 +7,7 @@ import {
   GlassDialogContent,
   GlassDialogDescription,
   GlassDialogTitle,
-} from "@/components/glassyui/glass-dialog";
+} from "@/components/glass/dialog";
 import { FormattedMessage, useIntl } from "react-intl";
 import type {
   ConnectorGrantView,

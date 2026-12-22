@@ -26,10 +26,9 @@ test.describe("Quality Gates: Accessibility, Responsive, Canary, Chaos & Onboard
     await resetE2eServer(request);
   });
 
-  // Light was the default look when T019 was written, so it keeps checking light by name. Glass is
-  // the default now, and gets the same check with nothing stored.
-  for (const theme of ["light", null] as const) {
-    test(`T019${theme === null ? " (glass, the default look)" : ""}: passes axe WCAG 2.2 AA on sign-in and every authenticated route, supports keyboard navigation and reduced motion`, async ({
+  // Glass is what someone gets with nothing stored; high contrast is the solid look.
+  for (const theme of ["high-contrast", null] as const) {
+    test(`T019${theme === null ? " (glass, the default look)" : " (high contrast)"}: passes axe WCAG 2.2 AA on sign-in and every authenticated route, supports keyboard navigation and reduced motion`, async ({
       page,
     }) => {
       if (theme !== null) {

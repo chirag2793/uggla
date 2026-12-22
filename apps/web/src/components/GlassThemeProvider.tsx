@@ -1,5 +1,5 @@
-import * as React from "react";
-import { GlassProvider } from "@/components/glassyui/glass-provider";
+import type * as React from "react";
+import { GlassPreferencesProvider } from "@/components/glass/preferences";
 import { glassToneOf, isGlassTheme, type ThemeName } from "../tokens/themes";
 
 export interface GlassThemeProviderProps {
@@ -8,23 +8,20 @@ export interface GlassThemeProviderProps {
 }
 
 /**
- * Glassy UI's preferences, decided by Uggla's theme switch rather than saved by Glassy UI:
- * its light or dark tone follows the theme, and in the legacy themes (light, dark, high
- * contrast) its components draw as solid surfaces. In the glass themes the system's own
- * reduce-transparency and reduce-motion settings still apply.
+ * Provides Uggla's glass preferences derived from the active theme:
+ * light/dark tone follows the theme, and classic opaque themes opt into reduced transparency.
  */
 export function GlassThemeProvider({
   theme,
   children,
 }: GlassThemeProviderProps): React.ReactElement {
   const tone = glassToneOf(theme);
-  const overrides = React.useMemo(
-    () => (isGlassTheme(theme) ? { theme: tone } : { theme: tone, reduceTransparency: true }),
-    [theme, tone],
-  );
   return (
-    <GlassProvider defaultTheme={tone} overrides={overrides}>
+    <GlassPreferencesProvider
+      theme={tone}
+      {...(isGlassTheme(theme) ? {} : { reduceTransparency: true })}
+    >
       {children}
-    </GlassProvider>
+    </GlassPreferencesProvider>
   );
 }

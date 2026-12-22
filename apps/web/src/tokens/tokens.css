@@ -22,7 +22,6 @@
 }
 
 :root,
-[data-theme="light"],
 [data-theme="glass-light"] {
   color-scheme: light;
 
@@ -164,7 +163,6 @@
   --nav-accent: #0a6784;
 }
 
-[data-theme="dark"],
 [data-theme="glass-dark"] {
   color-scheme: dark;
 
@@ -407,11 +405,11 @@ body {
   /* Enough to show a few conversations; on a short window the whole menu scrolls instead. */
   min-height: 18rem;
   /* Many groups can still need more than that: scroll here rather than spill over the
-     navigation links below, which made them unclickable. */
+     account button below. */
   overflow-y: auto;
 }
 
-/* Not when collapsed to icons: the link tooltips have to reach outside the sidebar. */
+/* Not when collapsed to icons: the account menu has to reach outside the sidebar. */
 .app-shell:not([data-nav="collapsed"]) .app-nav__menu {
   overflow-y: auto;
 }
@@ -424,43 +422,6 @@ body {
 
 .side-chats:has(.side-groups) > .side-list:not(.side-groups) {
   min-height: 3.5rem;
-}
-
-.app-nav__links {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.app-nav__indicator {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 0;
-  pointer-events: none;
-  border-radius: var(--radius-md);
-  background-color: var(--nav-active-bg);
-  transition: opacity 150ms ease;
-}
-
-.app-nav__indicator[data-lg-empty] {
-  opacity: 0;
-}
-
-.app-shell[data-nav="collapsed"] .app-nav__indicator {
-  display: none;
-}
-
-.app-nav__links .app-nav__link {
-  position: relative;
-  z-index: 1;
-}
-
-/* The links and footer keep their height so the menu scrolls; squeezed, the Manage links ended
-   up underneath the footer. */
-.app-nav__menu > :not(.side-chats) {
-  flex-shrink: 0;
 }
 
 .side-actions {
@@ -501,13 +462,7 @@ body {
   color: var(--nav-active-text);
 }
 
-.app-shell:not([data-nav="collapsed"])
-  .app-nav__links[data-lg-indicator="ready"]:has(.app-nav__indicator:not([data-lg-empty]))
-  .app-nav__link[aria-current="page"]:not(:hover) {
-  background-color: transparent;
-}
-
-.side-search {
+.app-shell:not([data-nav="collapsed"]) .side-search {
   width: 100%;
   min-height: 2.25rem;
   padding: var(--space-1) var(--space-3);
@@ -592,20 +547,147 @@ body {
 }
 
 .app-nav__footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  position: relative;
+  display: grid;
   gap: var(--space-2);
+  flex: none;
+  min-width: 0;
+}
+
+.app-nav__status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
   font-size: var(--text-xs);
 }
 
-.app-nav__who {
-  /* Room for a name: when there is less, the theme and notification buttons wrap below. */
-  flex: 1 1 7rem;
+.app-nav__account {
+  position: relative;
+  min-width: 0;
+}
+
+.app-nav__account > summary {
+  list-style: none;
+}
+
+.app-nav__account > summary::-webkit-details-marker {
+  display: none;
+}
+
+.app-nav__account-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 2.5rem;
+  padding: var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--nav-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: start;
+  cursor: pointer;
+}
+
+.app-nav__account-trigger > .app-nav__account-name {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.app-nav__account-trigger:hover,
+.app-nav__account[open] .app-nav__account-trigger {
+  background: var(--nav-active-bg);
+  border-color: var(--glass-line, var(--border-subtle));
+}
+
+.app-nav__account-menu {
+  overflow-y: auto;
+  max-height: calc(100dvh - 10rem);
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(100% + var(--space-2));
+  z-index: var(--z-popover);
+  display: none;
+  min-width: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-lg);
+}
+
+.app-nav__account[open] .app-nav__account-menu {
+  display: grid;
+  gap: 2px;
+}
+
+.app-nav__account-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--touch-target-min);
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.app-nav__account-link:hover,
+.app-nav__account-link[aria-current="page"] {
+  background: var(--bg-subtle);
+}
+
+.app-nav__account-tool {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: var(--touch-target-min);
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+}
+
+.app-nav__account-tool .theme-toggle {
+  margin-inline-start: auto;
+}
+
+/* The page links, in the menu: its colours, not the sidebar's. */
+.app-nav__account-menu :is(.app-nav__link, .app-nav__account-link, .app-nav__account-tool) {
+  min-height: 2rem;
+  padding-inline: var(--space-2);
+  color: inherit;
+}
+
+.app-nav__account-menu .app-nav__link:hover,
+.app-nav__account-menu .app-nav__link[aria-current="page"] {
+  background: var(--bg-subtle);
+  color: inherit;
+}
+
+.app-nav__account-menu .app-nav__list {
+  margin: 0;
+}
+
+.app-nav__account-rule {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.app-nav__account-signout {
+  color: var(--danger-solid);
 }
 
 /* Theme control in the footer, just before the notification bell. The menu opens upward so the
@@ -667,13 +749,6 @@ body {
 .theme-toggle__item:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: 2px;
-}
-
-/* "Connected · Owner": a dot between the two, silent for screen readers. */
-.app-nav__who::before {
-  content: "·" / "";
-  margin-inline: var(--space-1) var(--space-2);
-  color: var(--text-muted);
 }
 
 .conn::before {
@@ -1136,7 +1211,7 @@ body {
   padding-inline-end: 2.125rem;
 }
 
-/* Always shown, quietly, so a bot can be edited or deleted without hunting for the controls. */
+/* Touch users see these actions; pointer users reveal them on row hover or keyboard focus. */
 .side-bot__delete {
   opacity: 0.6;
 }
@@ -1150,14 +1225,34 @@ body {
   color: var(--danger-solid);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .side-bot__delete {
+    opacity: 0;
+  }
+}
+
 .side-sessions {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
   list-style: none;
   margin: var(--space-1) 0 var(--space-1) 1.25rem;
-  padding: 0.125rem 0 0.125rem var(--space-3);
+  padding: 0.125rem 0 0.125rem var(--space-2);
   border-inline-start: 1px solid var(--border-subtle);
+}
+
+.app-nav__signout.ui-button {
+  width: auto;
+  min-height: 1.875rem;
+  padding-inline: var(--space-2);
+  margin-inline-start: auto;
+  border-radius: var(--radius-md);
+  color: var(--nav-text-muted);
+  font-size: var(--text-xs);
+}
+
+.app-nav__signout.ui-button:hover {
+  color: var(--nav-text);
 }
 
 .side-empty {
@@ -1191,6 +1286,10 @@ body {
   .app-shell .app-nav {
     position: relative;
     z-index: var(--z-sticky);
+  }
+
+  .app-nav__account-menu {
+    max-height: min(60dvh, 19rem);
   }
 
   .app-nav__menu[data-mobile-open="true"] {
@@ -1273,51 +1372,28 @@ body {
     display: none;
   }
 
-  /* The rail keeps every page icon; the name appears beside it on hover or focus. */
+  /* The rail keeps the account button; its menu opens beside it. */
   .app-shell[data-nav="collapsed"] .app-nav__menu {
     overflow: visible;
+    justify-content: flex-end;
   }
 
   .app-shell[data-nav="collapsed"] .side-chats,
-  .app-shell[data-nav="collapsed"] .app-nav__footer,
-  .app-shell[data-nav="collapsed"] .app-nav__trailing {
+  .app-shell[data-nav="collapsed"] .app-nav__status,
+  .app-shell[data-nav="collapsed"] .app-nav__account-name,
+  .app-shell[data-nav="collapsed"] .app-nav__account-chevron {
     display: none;
   }
 
-  .app-shell[data-nav="collapsed"] .app-nav__link {
-    position: relative;
+  .app-shell[data-nav="collapsed"] .app-nav__account-trigger {
     justify-content: center;
     padding-inline: 0;
   }
 
-  .app-shell[data-nav="collapsed"] .app-nav__link > span:not([class]) {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-  }
-
-  .app-shell[data-nav="collapsed"] .app-nav__link::after {
-    content: attr(data-label);
-    position: absolute;
-    inset-inline-start: calc(100% + var(--space-2));
-    z-index: 50;
-    padding: var(--space-1) var(--space-2);
-    border-radius: var(--radius-md);
-    background-color: var(--text-primary);
-    color: var(--bg-surface);
-    font-size: var(--text-xs);
-    white-space: nowrap;
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .app-shell[data-nav="collapsed"] .app-nav__link:hover::after,
-  .app-shell[data-nav="collapsed"] .app-nav__link:focus-visible::after {
-    opacity: 1;
+  .app-shell[data-nav="collapsed"] .app-nav__account-menu {
+    inset-inline: calc(100% + var(--space-2)) auto;
+    bottom: 0;
+    width: 16rem;
   }
 
   .app-content {
@@ -1394,24 +1470,10 @@ body {
   min-height: 7rem;
 }
 
-/* Beside the page, the chats take what the links and footer leave. When that is too little the
-   links scroll in their own area, so the footer never leaves the window. */
+/* Beside the page, the chats take everything the account button leaves. */
 @media (min-width: 48rem) {
   .app-shell:not([data-nav="collapsed"]) .side-chats {
     flex-basis: 0;
-  }
-
-  .app-shell:not([data-nav="collapsed"]) .app-nav__menu > .app-nav__links {
-    flex: 0 1 auto;
-    min-height: 4.5rem;
-    overflow-y: auto;
-    scrollbar-width: thin;
-  }
-}
-
-@media (min-width: 48rem) and (max-height: 60rem) {
-  .app-shell:not([data-nav="collapsed"]) .app-nav__links .app-nav__link {
-    min-height: 2rem;
   }
 }
 
@@ -1466,7 +1528,7 @@ body {
 [data-theme="glass-light"] {
   /* The wallpaper (--glass-scene, --glass-scene-solid) comes from src/tokens/wallpapers.css. */
   --glass-tint: 255 255 255;
-  /* How opaque the panes are, set by Glass strength in Settings (--glass-strength, 0 to 1):
+  /* How opaque the panes are (--glass-strength, 0 to 1):
      from --glass-frosted at 0 down to --glass-clearest at 1.
      --glass-clearest is the floor: 0.56. Below it the faintest text (--text-muted, and the
      navy and muted text of the sidebar) drops under 4.5:1 where Orchid, the brightest built-in
@@ -1507,6 +1569,64 @@ body {
   --glass-primary-fill: var(--palette-blue-deep);
   --glass-primary-ink: var(--palette-white);
   --glass-user-bubble: color-mix(in srgb, var(--palette-blue-deep) 12%, var(--palette-white));
+
+  /* Single-layer liquid glass optical tokens (light) */
+  --ug-cyan: #0a8f96;
+  --ug-violet: #6d4cf5;
+  --ug-glass-base: linear-gradient(
+    155deg,
+    rgb(255 255 255 / 0.72),
+    rgb(246 250 255 / 0.56) 52%,
+    rgb(238 244 252 / 0.62)
+  );
+  --ug-glass-elevated: linear-gradient(
+    148deg,
+    rgb(255 255 255 / 0.8),
+    rgb(250 252 255 / 0.58) 48%,
+    rgb(240 246 254 / 0.66)
+  );
+  --ug-glass-crystal: linear-gradient(
+    135deg,
+    rgb(255 255 255 / 0.76),
+    rgb(255 255 255 / 0.34) 48%,
+    rgb(56 189 248 / 0.12)
+  );
+  --ug-glass-pill: linear-gradient(145deg, rgb(255 255 255 / 0.86), rgb(241 246 253 / 0.66));
+  --ug-glass-well: rgb(225 234 246 / 0.55);
+  --ug-edge-ring: linear-gradient(
+    135deg,
+    rgb(14 165 233 / 0.48) 0%,
+    rgb(255 255 255 / 0.92) 30%,
+    rgb(255 255 255 / 0.45) 54%,
+    rgb(109 76 245 / 0.28) 80%,
+    rgb(109 76 245 / 0.52) 100%
+  );
+  --ug-edge-ring-cyan: linear-gradient(
+    135deg,
+    rgb(10 143 150 / 0.68) 0%,
+    rgb(255 255 255 / 0.95) 36%,
+    rgb(109 76 245 / 0.56) 100%
+  );
+  --ug-edge-ring-subtle: linear-gradient(
+    135deg,
+    rgb(255 255 255 / 0.92) 0%,
+    rgb(15 23 42 / 0.08) 42%,
+    rgb(10 143 150 / 0.22) 100%
+  );
+  --ug-light-top: rgb(255 255 255 / 0.95);
+  --ug-light-bottom: rgb(15 23 42 / 0.08);
+  --ug-streak: linear-gradient(
+    115deg,
+    transparent 35%,
+    rgb(255 255 255 / 0.5) 48%,
+    rgb(255 255 255 / 0.1) 54%,
+    transparent 65%
+  );
+  --ug-spec-color: rgb(255 255 255 / 0.5);
+  --ug-grain-opacity: 0.025;
+  --ug-scrim: rgb(15 23 42 / 0.34);
+  --ug-shadow-glow: 0 0 28px -12px rgb(14 165 233 / 0.26), 0 0 40px -16px rgb(109 76 245 / 0.22);
+  --ug-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
 [data-theme="glass-dark"] {
@@ -1541,137 +1661,64 @@ body {
   --glass-primary-fill: var(--palette-blue-vivid);
   --glass-primary-ink: var(--palette-white);
   --glass-user-bubble: color-mix(in srgb, var(--palette-blue-vivid) 26%, #0b172a);
-}
 
-/* ------------------------------------------------------------------------------------------
- * Unified Appearance Looks (data-look): arctic (default), obsidian, fjord, iris.
- * High-contrast keeps its own strictly accessible palette unchanged.
- * ------------------------------------------------------------------------------------------ */
-:root:is([data-theme="light"], [data-theme="glass-light"])[data-look="obsidian"] {
-  --accent-primary: #18181b;
-  --accent-primary-hover: #27272a;
-  --accent-primary-text: #ffffff;
-  --accent-subtle: #e9ecf2;
-  --accent-subtle-text: #18181b;
-  --focus-ring-color: #4f46e5;
-  --nav-active-bg: #ebeff5;
-  --nav-active-text: #0f172a;
-  --nav-accent: #4f46e5;
-}
-
-:root[data-theme="glass-light"][data-look="obsidian"] {
-  --glass-tint: 250 251 253;
-  --glass-highlight: #4f46e5;
-  --glass-primary-fill: #18181b;
-  --glass-primary-ink: #ffffff;
-  --glass-user-bubble: color-mix(in srgb, #4f46e5 10%, var(--palette-white));
-  --nav-active-bg: rgb(255 255 255 / 0.88);
-}
-
-:root:is([data-theme="dark"], [data-theme="glass-dark"])[data-look="obsidian"] {
-  --accent-primary: #e4e4e7;
-  --accent-primary-hover: #f4f4f5;
-  --accent-primary-text: #09090b;
-  --accent-subtle: #20232f;
-  --accent-subtle-text: #e4e7f5;
-  --focus-ring-color: #818cf8;
-  --nav-active-bg: #20232f;
-  --nav-active-text: #ffffff;
-  --nav-accent: #818cf8;
-}
-
-:root[data-theme="glass-dark"][data-look="obsidian"] {
-  --glass-tint: 16 18 25;
-  --glass-pane-solid: #11141d;
-  --glass-highlight: #818cf8;
-  --glass-primary-fill: #f4f4f5;
-  --glass-primary-ink: #09090b;
-  --glass-user-bubble: color-mix(in srgb, #6366f1 22%, #11131a);
-  --nav-active-bg: rgb(236 240 248 / 0.12);
-}
-
-:root:is([data-theme="light"], [data-theme="glass-light"])[data-look="fjord"] {
-  --accent-primary: #0a6e75;
-  --accent-primary-hover: #07575d;
-  --accent-primary-text: #ffffff;
-  --accent-subtle: #dcf2f1;
-  --accent-subtle-text: #074c52;
-  --focus-ring-color: #0a6e75;
-  --nav-active-bg: #e1f2f1;
-  --nav-active-text: #06282b;
-  --nav-accent: #0a6e75;
-}
-
-:root[data-theme="glass-light"][data-look="fjord"] {
-  --glass-tint: 247 252 252;
-  --glass-highlight: #0a6e75;
-  --glass-primary-fill: #0a6e75;
-  --glass-primary-ink: #ffffff;
-  --glass-user-bubble: color-mix(in srgb, #0e9aa7 16%, var(--palette-white));
-  --nav-active-bg: rgb(255 255 255 / 0.86);
-}
-
-:root:is([data-theme="dark"], [data-theme="glass-dark"])[data-look="fjord"] {
-  --accent-primary: #2dd4bf;
-  --accent-primary-hover: #5eead4;
-  --accent-primary-text: #041d1c;
-  --accent-subtle: #0d363b;
-  --accent-subtle-text: #ccfbf1;
-  --focus-ring-color: #2dd4bf;
-  --nav-active-bg: #0d363b;
-  --nav-active-text: #ffffff;
-  --nav-accent: #2dd4bf;
-}
-
-:root[data-theme="glass-dark"][data-look="fjord"] {
-  --glass-tint: 10 28 34;
-  --glass-pane-solid: #0a1f26;
-  --glass-highlight: #2dd4bf;
-  --glass-primary-fill: #0d9488;
-  --glass-primary-ink: #ffffff;
-  --glass-user-bubble: color-mix(in srgb, #0d9488 26%, #07171c);
-  --nav-active-bg: rgb(218 247 244 / 0.11);
-}
-
-:root:is([data-theme="light"], [data-theme="glass-light"])[data-look="iris"] {
-  --accent-primary: #5b46f6;
-  --accent-primary-hover: #4935db;
-  --accent-primary-text: #ffffff;
-  --accent-subtle: #ece9fe;
-  --accent-subtle-text: #3a28b8;
-  --focus-ring-color: #5b46f6;
-  --nav-active-bg: #ece9fe;
-  --nav-active-text: #1b144f;
-  --nav-accent: #5b46f6;
-}
-
-:root[data-theme="glass-light"][data-look="iris"] {
-  --glass-tint: 251 249 255;
-  --glass-highlight: #5b46f6;
-  --glass-primary-fill: #5b46f6;
-  --glass-primary-ink: #ffffff;
-  --glass-user-bubble: color-mix(in srgb, #5b46f6 12%, var(--palette-white));
-  --nav-active-bg: rgb(255 255 255 / 0.86);
-}
-
-:root:is([data-theme="dark"], [data-theme="glass-dark"])[data-look="iris"] {
-  --accent-primary: #a594ff;
-  --accent-primary-hover: #c0b4ff;
-  --accent-primary-text: #120b38;
-  --accent-subtle: #251e54;
-  --accent-subtle-text: #e6e2ff;
-  --focus-ring-color: #a594ff;
-  --nav-active-bg: #251e54;
-  --nav-active-text: #ffffff;
-  --nav-accent: #a594ff;
-}
-
-:root[data-theme="glass-dark"][data-look="iris"] {
-  --glass-tint: 17 16 36;
-  --glass-pane-solid: #121228;
-  --glass-highlight: #a594ff;
-  --glass-primary-fill: #6d5dfc;
-  --glass-primary-ink: #ffffff;
-  --glass-user-bubble: color-mix(in srgb, #6d5dfc 26%, #0c0d1c);
-  --nav-active-bg: rgb(232 228 255 / 0.11);
+  /* Single-layer liquid glass optical tokens (dark obsidian cyan-to-violet) */
+  --ug-cyan: #7ce8e0;
+  --ug-violet: #a78bfa;
+  --ug-glass-base: linear-gradient(
+    155deg,
+    rgb(255 255 255 / 0.055),
+    rgb(14 18 28 / 0.58) 52%,
+    rgb(10 13 21 / 0.7)
+  );
+  --ug-glass-elevated: linear-gradient(
+    148deg,
+    rgb(255 255 255 / 0.09),
+    rgb(18 23 36 / 0.48) 48%,
+    rgb(12 16 26 / 0.64)
+  );
+  --ug-glass-crystal: linear-gradient(
+    135deg,
+    rgb(255 255 255 / 0.095),
+    rgb(255 255 255 / 0.025) 46%,
+    rgb(124 232 224 / 0.06)
+  );
+  --ug-glass-pill: linear-gradient(145deg, rgb(255 255 255 / 0.08), rgb(16 21 34 / 0.52));
+  --ug-glass-well: rgb(5 8 14 / 0.48);
+  --ug-edge-ring: linear-gradient(
+    135deg,
+    rgb(124 232 224 / 0.58) 0%,
+    rgb(255 255 255 / 0.16) 28%,
+    rgb(255 255 255 / 0.04) 50%,
+    rgb(167 139 250 / 0.22) 78%,
+    rgb(167 139 250 / 0.6) 100%
+  );
+  --ug-edge-ring-cyan: linear-gradient(
+    135deg,
+    rgb(124 232 224 / 0.78) 0%,
+    rgb(124 232 224 / 0.16) 36%,
+    rgb(255 255 255 / 0.05) 56%,
+    rgb(167 139 250 / 0.55) 100%
+  );
+  --ug-edge-ring-subtle: linear-gradient(
+    135deg,
+    rgb(255 255 255 / 0.24) 0%,
+    rgb(255 255 255 / 0.05) 38%,
+    transparent 60%,
+    rgb(124 232 224 / 0.18) 100%
+  );
+  --ug-light-top: rgb(255 255 255 / 0.18);
+  --ug-light-bottom: rgb(0 0 0 / 0.46);
+  --ug-streak: linear-gradient(
+    115deg,
+    transparent 36%,
+    rgb(255 255 255 / 0.08) 48%,
+    rgb(124 232 224 / 0.03) 53%,
+    transparent 64%
+  );
+  --ug-spec-color: rgb(255 255 255 / 0.1);
+  --ug-grain-opacity: 0.042;
+  --ug-scrim: rgb(3 5 10 / 0.62);
+  --ug-shadow-glow: 0 0 32px -10px rgb(124 232 224 / 0.32), 0 0 48px -18px rgb(167 139 250 / 0.26);
+  --ug-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
 }

@@ -331,7 +331,7 @@ test.describe("The bot computer's desktop in Live View", () => {
     await assertNoHorizontalOverflow(page);
   });
 
-  for (const theme of ["light", "dark", "high-contrast", "glass-light", "glass-dark"] as const) {
+  for (const theme of ["glass-light", "glass-dark", "high-contrast"] as const) {
     test(`${theme}: in control, passes axe and shows where focus is`, async ({
       page,
       browserName,

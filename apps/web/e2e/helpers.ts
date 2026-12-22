@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import type { Edition, PolicyLockState } from "../src/api/types.ts";
 import { assertStorageClean, scanForCanary, type StorageLike } from "../src/security/canary.ts";
 import { validateUrlHasNoTokens } from "../src/security/csp.ts";
@@ -64,27 +64,37 @@ export async function openSidebar(page: Page): Promise<void> {
   const menu = page.getByRole("button", { name: /open navigation menu/i });
   if (await menu.isVisible()) {
     await menu.click();
+    return;
+  }
+  const expand = page.getByRole("button", { name: /show the side panel/i });
+  if (await expand.isVisible()) {
+    await expand.click();
   }
 }
 
 export async function navigateViaNav(page: Page, linkName: RegExp): Promise<void> {
-  const menuOpenBtn = page.getByRole("button", { name: /open navigation menu/i });
-  if (await menuOpenBtn.isVisible().catch(() => false)) {
-    await menuOpenBtn.click();
-  }
-  const nav = page.getByRole("navigation", { name: /primary|main navigation/i });
-  const link = nav.getByRole("link", { name: linkName }).first();
-  // Open the link's section if it is closed. This asks the page rather than testing whether the
-  // link is visible: Firefox sometimes reports links in a closed section as visible, and the
-  // click then lands on whatever is drawn there.
-  const closedSection = nav
+  await openSidebar(page);
+  const menu = await openAccountMenu(page);
+  // Open the Manage section if the page is listed there and it is closed.
+  const closedSection = menu
     .locator("details:not([open])")
     .filter({ has: page.locator("a", { hasText: linkName }) });
   if ((await closedSection.count()) > 0) {
     await closedSection.locator("summary").click();
   }
+  const link = menu.getByRole("link", { name: linkName }).first();
   await expect(link).toBeVisible();
   await link.click();
+}
+
+/** Opens the account menu at the foot of the sidebar, which holds every page. */
+export async function openAccountMenu(page: Page): Promise<Locator> {
+  const menu = page.getByTestId("app-account-menu");
+  if (!(await menu.isVisible())) {
+    await page.getByTestId("app-account-trigger").click();
+  }
+  await expect(menu).toBeVisible();
+  return menu;
 }
 
 export function attachCanaryMonitors(page: Page): CanaryMonitor {

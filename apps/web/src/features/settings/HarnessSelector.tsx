@@ -8,7 +8,7 @@ import {
   GlassDialogContent,
   GlassDialogDescription,
   GlassDialogTitle,
-} from "../../components/glassyui/glass-dialog";
+} from "@/components/glass/dialog";
 import { Banner, Button, Card, Skeleton, Tooltip } from "../../components/ui";
 import { MODELS_CHANGED_EVENT, announceModelsChanged } from "../../state/modelsChanged";
 import { useUgglaApp } from "../../state/sessionStore";

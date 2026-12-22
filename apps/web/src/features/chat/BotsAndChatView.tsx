@@ -45,7 +45,7 @@ import { deliverVoiceTranscript, getPlatformCapabilities } from "../../platform"
 import { useUgglaApp } from "../../state/sessionStore";
 import { APPROVER_ROLES } from "../approvals/usePendingApprovals";
 import type { AvatarMood } from "../../avatars/avatar-types";
-import { GlassAvatarGroup } from "@/components/glassyui/glass-avatar";
+import { GlassAvatarGroup } from "@/components/glass/avatar";
 import { BotAvatar } from "./BotAvatar";
 import { ConversationPanel } from "./ConversationPanel";
 import { InlineApprovals } from "./InlineApprovals";

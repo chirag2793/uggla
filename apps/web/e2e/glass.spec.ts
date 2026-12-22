@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { WALLPAPER_IDS } from "../src/tokens/wallpapers.ts";
-import { openApp, openSidebar, resetE2eServer, runAxeAudit } from "./helpers.ts";
+import { openApp, openSidebar, resetE2eServer, runAxeAudit, openAccountMenu } from "./helpers.ts";
 
 /**
  * The glass themes have to meet the same axe bar as the rest of the app, and a keyboard user
@@ -101,7 +100,7 @@ test.describe("Glass themes", () => {
     });
   }
 
-  for (const theme of ["glass-light", "glass-dark", "light"]) {
+  for (const theme of ["glass-light", "glass-dark", "high-contrast"]) {
     test(`${theme}: a dropdown inside a dialog opens above it and can be used`, async ({
       page,
     }) => {
@@ -138,7 +137,7 @@ test.describe("Glass themes", () => {
     });
   }
 
-  for (const theme of ["glass-light", "light"]) {
+  for (const theme of ["glass-light", "high-contrast"]) {
     test(`${theme}: the Configure bot tabs do not run into each other`, async ({ page }) => {
       // Without this, WebKit on a busy runner can audit a tab while its colour is still changing.
       await page.emulateMedia({ reducedMotion: "reduce" });
@@ -193,8 +192,9 @@ test.describe("Glass themes", () => {
       }, theme);
       await openApp(page);
       await page.getByRole("button", { name: /hide the side panel/i }).click();
+      await openAccountMenu(page);
       await page.locator(".app-nav__manage summary").click();
-      const link = page.getByRole("link", { name: "Settings" });
+      const link = page.getByRole("link", { name: "Usage & Limits" });
       await expect(link).toBeVisible();
       // What a click at the far end of the row would hit: the chat pane, if it is on top.
       const onTop = await link.evaluate((el) => {
@@ -204,113 +204,6 @@ test.describe("Glass themes", () => {
       expect(onTop).toBe(true);
     });
   }
-
-  test("your own wallpaper stays in the browser, comes back after a reload, and goes on Remove", async ({
-    page,
-  }) => {
-    // A 1 by 1 PNG.
-    const png = Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
-      "base64",
-    );
-    // Every request the page sends from here on: none may carry the picture.
-    const bodies: Buffer[] = [];
-    page.on("request", (request) => {
-      const body = request.postDataBuffer();
-      if (body !== null) {
-        bodies.push(body);
-      }
-    });
-    await page.addInitScript(() => {
-      window.localStorage.setItem("uggla.theme", "glass-light");
-    });
-    await openApp(page);
-    await page.goto("/settings");
-    const html = page.locator("html");
-
-    await page.getByTestId("settings-wallpaper-file").setInputFiles({
-      name: "logo.svg",
-      mimeType: "image/svg+xml",
-      buffer: Buffer.from("<svg/>"),
-    });
-    await expect(page.getByTestId("settings-wallpaper-problem")).toContainText("SVG");
-
-    await page
-      .getByTestId("settings-wallpaper-file")
-      .setInputFiles({ name: "me.png", mimeType: "image/png", buffer: png });
-    // The SVG's problem goes once the picture is checked. Wait for it to go, not for its text to
-    // differ: `not.toContainText` fails with "element(s) not found" once the banner is gone,
-    // which is the state wanted here. A problem that stays (or a new one) is read back, so a
-    // failure shows the reason the picture wasn't kept.
-    const problem = page.getByTestId("settings-wallpaper-problem");
-    await expect.poll(async () => (await problem.allInnerTexts()).join(" ")).toBe("");
-    await expect(page.getByRole("radio", { name: "Your picture" })).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
-    await expect(html).toHaveAttribute("data-wallpaper", "custom");
-
-    await page.reload();
-    await expect(html).toHaveAttribute("data-wallpaper", "custom");
-    await expect
-      .poll(() => html.evaluate((el) => el.style.getPropertyValue("--glass-custom-picture")))
-      .toMatch(/^url\("blob:/);
-    const scene = await page
-      .locator("body")
-      .evaluate((el) => getComputedStyle(el, "::before").backgroundImage);
-    expect(scene).toContain("blob:");
-
-    await page.getByRole("button", { name: "Remove" }).click();
-    await expect(page.getByRole("radio", { name: "Your picture" })).toHaveCount(0);
-    await expect(html).not.toHaveAttribute("data-wallpaper", "custom");
-    await page.reload();
-    await expect(html).not.toHaveAttribute("data-wallpaper", "custom");
-
-    const marker = png.subarray(0, 8);
-    expect(bodies.filter((body) => body.includes(marker))).toEqual([]);
-  });
-
-  test("Glass strength changes the panes, and Glass menus frosts the menus", async ({
-    page,
-    isMobile,
-  }) => {
-    await page.addInitScript(() => {
-      window.localStorage.setItem("uggla.theme", "glass-light");
-    });
-    await openApp(page);
-    await page.goto("/settings");
-    const pane = page.locator(".app-content");
-    const alpha = () =>
-      pane.evaluate((el) => {
-        const match = /rgba?\([^)]*[,/]\s*([\d.]+)\)/.exec(getComputedStyle(el).backgroundColor);
-        return match ? Number(match[1]) : 1;
-      });
-
-    const slider = page.getByRole("slider", { name: "Glass strength" });
-    await slider.fill("100");
-    const clearest = await alpha();
-    await slider.fill("0");
-    const frosted = await alpha();
-    // 0.56 at the clearest is the floor that keeps text at 4.5:1 (tokens.css).
-    expect(clearest).toBeCloseTo(0.56, 2);
-    expect(frosted).toBeCloseTo(0.92, 2);
-    await page.reload();
-    await expect(page.getByRole("slider", { name: "Glass strength" })).toHaveValue("0");
-
-    test.skip(isMobile, "The theme menu sits in the side panel, folded away on a phone.");
-    const menuFilter = async () => {
-      await page.getByTestId("theme-menu").click();
-      const menu = page.getByRole("menu");
-      await expect(menu).toBeVisible();
-      const filter = await menu.evaluate((el) => getComputedStyle(el).backdropFilter);
-      await page.keyboard.press("Escape");
-      return filter;
-    };
-    expect(await menuFilter()).toContain("blur");
-    await page.getByRole("switch", { name: "Glass menus" }).click();
-    await expect(page.locator("html")).toHaveAttribute("data-glass-menus", "off");
-    expect(await menuFilter()).toBe("none");
-  });
 
   test.describe("glass by default", () => {
     /** Every value <html> data-theme takes while the page loads, and whether <body> existed yet. */
@@ -345,8 +238,6 @@ test.describe("Glass themes", () => {
         await openApp(page);
         const expected = `glass-${scheme}`;
         await expect(page.locator("html")).toHaveAttribute("data-theme", expected);
-        await expect(page.locator("html")).toHaveAttribute("data-look", "arctic");
-        await expect(page.locator("html")).toHaveAttribute("data-wallpaper", "arctic");
         const seen = await themesSeen(page);
         // Set once, before <body> was parsed, and never anything else: no flash of the old theme.
         expect(seen.length).toBeGreaterThan(0);
@@ -356,17 +247,19 @@ test.describe("Glass themes", () => {
       });
     }
 
-    test("a theme someone already picked is kept, from the first paint", async ({ page }) => {
+    test("a classic theme picked earlier becomes the same tone in glass, from the first paint", async ({
+      page,
+    }) => {
       await page.emulateMedia({ colorScheme: "dark" });
       await page.addInitScript(() => {
         window.localStorage.setItem("uggla.theme", "light");
       });
       await recordThemes(page);
       await openApp(page);
-      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "glass-light");
       const seen = await themesSeen(page);
-      expect(seen[0]).toEqual({ theme: "light", body: false });
-      expect(seen.filter((entry) => entry.theme !== "light")).toEqual([]);
+      expect(seen[0]).toEqual({ theme: "glass-light", body: false });
+      expect(seen.filter((entry) => entry.theme !== "glass-light")).toEqual([]);
     });
 
     test("high contrast from the system still wins over glass", async ({ page }) => {
@@ -380,78 +273,53 @@ test.describe("Glass themes", () => {
     });
   });
 
-  /*
-   * The worst case for contrast: every wallpaper, in both glass themes, with Glass strength at its
-   * clearest end (the least glass between text and wallpaper, 1 in storage). Motion is reduced so
-   * axe reads resting colours, not an entrance fade.
-   */
-  for (const theme of THEMES) {
-    for (const wallpaper of WALLPAPER_IDS) {
-      test(`${theme} over ${wallpaper} at the clearest glass: chat and Settings pass axe`, async ({
-        page,
-      }) => {
-        await page.emulateMedia({ reducedMotion: "reduce" });
-        await page.addInitScript(
-          ([name, picture]) => {
-            window.localStorage.setItem("uggla.theme", name);
-            window.localStorage.setItem("uggla.wallpaper", picture);
-            window.localStorage.setItem("uggla.glass-strength", "1");
-          },
-          [theme, wallpaper] as const,
-        );
-        await openApp(page);
-        const html = page.locator("html");
-        await expect(page.getByRole("textbox", { name: /message input/i })).toBeVisible();
-        await expect(html).toHaveAttribute("data-theme", theme);
-        await expect(html).toHaveAttribute("data-wallpaper", wallpaper);
-        expect(await html.evaluate((el) => el.style.getPropertyValue("--glass-strength"))).toBe(
-          "1",
-        );
-        await waitForMotionToSettle(page);
-        await runAxeAudit(page, `${theme} chat over ${wallpaper}`);
-
-        await page.goto("/settings");
-        await expect(page.getByRole("slider", { name: "Glass strength" })).toHaveValue("100");
-        await waitForMotionToSettle(page);
-        await runAxeAudit(page, `${theme} settings over ${wallpaper}`);
-      });
-    }
-  }
-
-  test("Glass lens shows only where the browser can draw it, and reduced motion turns it off", async ({
+  test("the High contrast switch in Settings turns it on and off, and it is kept", async ({
     page,
-    browserName,
-    isMobile,
   }) => {
-    await page.addInitScript(() => {
-      window.localStorage.setItem("uggla.theme", "glass-light");
-    });
     await openApp(page);
     await page.goto("/settings");
-    await expect(page.getByRole("switch", { name: "Glass menus" })).toBeVisible();
-    const toggle = page.getByRole("switch", { name: "Glass lens" });
-    if (browserName !== "chromium") {
-      // WebKit and Gecko drop an SVG filter in backdrop-filter, so the setting is not offered.
-      await expect(toggle).toHaveCount(0);
-      return;
-    }
-    await expect(toggle).not.toBeChecked();
-    const nav = page.getByTestId("app-nav");
-    await expect(nav).not.toHaveAttribute("data-glass-lens");
-    await toggle.click();
-    await expect(toggle).toBeChecked();
-    await expect
-      .poll(() => page.evaluate(() => window.localStorage.getItem("uggla.glass-lens")))
-      .toBe("on");
-    if (!isMobile) {
-      await expect(nav).toHaveAttribute("data-glass-lens", "active");
-      expect(await nav.evaluate((el) => getComputedStyle(el).backdropFilter)).toContain("url(");
-      await runAxeAudit(page, "settings with the glass lens");
-    }
+    const html = page.locator("html");
+    const highContrast = page.getByRole("switch", { name: "High contrast" });
+    await expect(highContrast).not.toBeChecked();
+    await highContrast.click();
+    await expect(html).toHaveAttribute("data-theme", "high-contrast");
+    await page.reload();
+    await expect(html).toHaveAttribute("data-theme", "high-contrast");
+    await waitForMotionToSettle(page);
+    await runAxeAudit(page, "settings in high contrast");
+    await highContrast.click();
+    await expect(html).toHaveAttribute("data-theme", "glass-light");
+  });
 
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await expect(toggle).toBeDisabled();
-    await expect(toggle).not.toBeChecked();
-    await expect(nav).not.toHaveAttribute("data-glass-lens");
+  test("what the removed looks left in the browser is deleted", async ({ page }) => {
+    await openApp(page);
+    await page.evaluate(async () => {
+      window.localStorage.setItem("uggla.look", "iris");
+      window.localStorage.setItem("uggla.wallpaper", "custom");
+      await new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("uggla-wallpaper");
+        open.onsuccess = () => {
+          open.result.close();
+          resolve();
+        };
+        open.onerror = () => {
+          reject(new Error("could not make the old database"));
+        };
+      });
+    });
+    await page.reload();
+    await expect(page.getByTestId("app-nav")).toBeAttached();
+    await expect
+      .poll(() =>
+        page.evaluate(async () => ({
+          keys: ["uggla.look", "uggla.wallpaper"].filter(
+            (key) => window.localStorage.getItem(key) !== null,
+          ),
+          databases: (await indexedDB.databases())
+            .map((db) => db.name)
+            .filter((name) => name === "uggla-wallpaper"),
+        })),
+      )
+      .toEqual({ keys: [], databases: [] });
   });
 });

@@ -84,7 +84,7 @@ export function worstContrast(text: string, corners: readonly Rgb[]): number {
   return Math.min(contrastRatio(ink, darkest), contrastRatio(ink, brightest));
 }
 
-/** Every colour at all: the corners of the RGB cube, for a picture we know nothing about. */
-export const ANY_PICTURE: readonly Rgb[] = [0, 255].flatMap((r) =>
+/** Every colour at all: the corners of the RGB cube, for whatever a menu may open over. */
+export const ANY_BACKDROP: readonly Rgb[] = [0, 255].flatMap((r) =>
   [0, 255].flatMap((g) => [0, 255].map((b): Rgb => [r, g, b])),
 );

@@ -2,11 +2,7 @@ import * as React from "react";
 import type { ReactElement } from "react";
 import { Globe } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
-import {
-  GlassDialog,
-  GlassDialogContent,
-  GlassDialogTitle,
-} from "@/components/glassyui/glass-dialog";
+import { GlassDialog, GlassDialogContent, GlassDialogTitle } from "@/components/glass/dialog";
 import type { ActivityStep, Artifact } from "../../api/types";
 import { AppLink, Banner } from "../../components/ui";
 import { useUgglaApp } from "../../state/sessionStore";

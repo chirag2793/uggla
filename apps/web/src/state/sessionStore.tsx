@@ -9,9 +9,8 @@ import { LOGIN_ENABLED } from "../features/auth/flags";
 import { GlassThemeProvider } from "../components/GlassThemeProvider";
 import {
   applyTheme,
-  DEFAULT_THEME_CHOICE,
   followsSystem,
-  isThemeChoice,
+  storedThemeChoice,
   prefersReducedMotion,
   resolveThemeChoice,
   watchSystemTheme,
@@ -155,8 +154,8 @@ export function UgglaAppProvider({
   const [themeChoice, setThemeChoiceState] = React.useState<ThemeChoice>(() => {
     const stored = safeReadStorage(PREF_THEME_KEY);
     // Nothing saved yet means glass that follows the system, and keeps following it when it
-    // changes. A theme someone picked earlier (classic "system" included) is kept as it is.
-    return isThemeChoice(stored) ? stored : DEFAULT_THEME_CHOICE;
+    // changes. A theme someone picked earlier is moved to the nearest one there is now.
+    return storedThemeChoice(stored);
   });
   const [systemTheme, setSystemTheme] = React.useState<ThemeName>(() =>
     resolveThemeChoice(themeChoice),
@@ -345,7 +344,7 @@ export function UgglaAppProvider({
         ? (document as Document & { startViewTransition?: (cb: () => void) => unknown })
         : null;
     const motionDisabled =
-      doc?.documentElement.getAttribute("data-lg-reduce-motion") === "1" || prefersReducedMotion();
+      doc?.documentElement.getAttribute("data-ug-reduce-motion") === "1" || prefersReducedMotion();
     if (doc && typeof doc.startViewTransition === "function" && !motionDisabled) {
       try {
         doc.startViewTransition(() => {

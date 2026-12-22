@@ -63,16 +63,15 @@ describe("ThemeToggle", () => {
     });
   });
 
-  it("flips the family, persists the choice, and stays in step with Settings", async () => {
+  it("flips light and dark, persists the choice, and stays in step with Settings", async () => {
     const user = userEvent.setup();
-    window.localStorage.setItem(PREF_THEME_KEY, "light");
+    window.localStorage.setItem(PREF_THEME_KEY, "glass-light");
     mount();
 
-    expect(screen.getByTestId("probe-theme")).toHaveTextContent("light");
     await user.click(screen.getByTestId("theme-toggle"));
-    expect(screen.getByTestId("probe-theme")).toHaveTextContent("dark");
-    expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("dark");
-    expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("dark");
+    expect(screen.getByTestId("probe-theme")).toHaveTextContent("glass-dark");
+    expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("glass-dark");
+    expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("glass-dark");
     expect(document.documentElement.getAttribute(GLASS_THEME_ATTRIBUTE)).toBe("dark");
     expect(screen.getByTestId("theme-toggle")).toHaveAttribute("aria-label", "Switch to light");
 
@@ -80,10 +79,6 @@ describe("ThemeToggle", () => {
     expect(screen.getByTestId("probe-theme")).toHaveTextContent("glass-light");
     expect(screen.getByTestId("theme-toggle")).toHaveAttribute("aria-label", "Switch to dark");
     expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("glass-light");
-
-    await user.click(screen.getByTestId("theme-toggle"));
-    expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("glass-dark");
-    expect(document.documentElement.getAttribute(GLASS_THEME_ATTRIBUTE)).toBe("dark");
   });
 
   it("does not leave high contrast on click, and System follows the scheme live", async () => {
@@ -119,10 +114,10 @@ describe("ThemeToggle", () => {
     expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("high-contrast");
 
     await user.click(screen.getByTestId("theme-menu"));
-    await user.click(screen.getByRole("menuitemradio", { name: "Classic, follows system" }));
-    expect(screen.getByTestId("probe-choice")).toHaveTextContent("system");
-    expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("system");
-    expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("light");
+    await user.click(screen.getByRole("menuitemradio", { name: "System" }));
+    expect(screen.getByTestId("probe-choice")).toHaveTextContent("auto");
+    expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("auto");
+    expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("glass-light");
 
     dark = true;
     act(() => {
@@ -130,10 +125,10 @@ describe("ThemeToggle", () => {
         listener();
       }
     });
-    expect(screen.getByTestId("probe-theme")).toHaveTextContent("dark");
-    expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("dark");
+    expect(screen.getByTestId("probe-theme")).toHaveTextContent("glass-dark");
+    expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("glass-dark");
     expect(document.documentElement.getAttribute(GLASS_THEME_ATTRIBUTE)).toBe("dark");
-    expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("system");
+    expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("auto");
   });
 
   it("starts in glass that follows the system when no theme is stored", async () => {
@@ -190,38 +185,40 @@ describe("ThemeToggle", () => {
     more = false;
     systemChanged();
     await user.click(screen.getByTestId("theme-menu"));
-    expect(screen.getByRole("menuitemradio", { name: "Glass, follows system" })).toHaveAttribute(
+    expect(screen.getByRole("menuitemradio", { name: "System" })).toHaveAttribute(
       "aria-checked",
       "true",
     );
-    await user.click(screen.getByRole("menuitemradio", { name: "Light theme" }));
-    expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("light");
+    await user.click(screen.getByRole("menuitemradio", { name: "Light" }));
+    expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("glass-light");
     dark = false;
     systemChanged();
     dark = true;
     systemChanged();
-    expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("light");
+    expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("glass-light");
 
     await user.click(screen.getByTestId("theme-menu"));
-    await user.click(screen.getByRole("menuitemradio", { name: "Glass, follows system" }));
+    await user.click(screen.getByRole("menuitemradio", { name: "System" }));
     expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("auto");
     expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("glass-dark");
   });
 
-  it("keeps a theme picked before glass became the default", () => {
-    for (const stored of ["light", "dark", "glass-dark", "system"] as const) {
+  it("moves a theme stored by an earlier version to the nearest one", () => {
+    const earlier = [
+      ["light", "glass-light", "glass-light"],
+      ["dark", "glass-dark", "glass-dark"],
+      // jsdom's matchMedia matches nothing, so following the system shows light.
+      ["system", "auto", "glass-light"],
+    ] as const;
+    for (const [stored, choice, theme] of earlier) {
       window.localStorage.setItem(PREF_THEME_KEY, stored);
       const view = render(
         <UgglaAppProvider wsClient={stubWs()} loginEnabled={false}>
           <Probe />
         </UgglaAppProvider>,
       );
-      expect(screen.getByTestId("probe-choice")).toHaveTextContent(stored);
-      // jsdom's matchMedia matches nothing, so the classic System choice shows light.
-      expect(screen.getByTestId("probe-theme")).toHaveTextContent(
-        stored === "system" ? "light" : stored,
-      );
-      expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe(stored);
+      expect(screen.getByTestId("probe-choice")).toHaveTextContent(choice);
+      expect(screen.getByTestId("probe-theme")).toHaveTextContent(theme);
       view.unmount();
     }
   });

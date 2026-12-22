@@ -2,7 +2,7 @@ import * as React from "react";
 import { useRouter } from "@tanstack/react-router";
 import type { SurfaceName } from "../../api/types";
 import { Cpu, Laptop, ShieldCheck, SlidersHorizontal, type LucideIcon } from "lucide-react";
-import { useLiquidIndicator } from "../../components/glassyui/lib/liquid-motion";
+import { useSlidingIndicator } from "../../components/glass/indicator";
 import { FormattedMessage, useIntl } from "react-intl";
 import {
   Banner,
@@ -20,7 +20,6 @@ import {
   saveLocale,
   SUPPORTED_LOCALES,
 } from "../../i18n";
-import { isLookId, LOOK_IDS, setLook, useLook, type LookId } from "../../state/glassLook";
 import { setInterfaceMode, useAdvancedMode } from "../../state/interfaceMode";
 import { useUgglaApp, type UiDensity } from "../../state/sessionStore";
 import { AboutCard } from "./AboutCard";
@@ -28,14 +27,12 @@ import { ComputersSection } from "./ComputersSection";
 import { HarnessSelector } from "./HarnessSelector";
 import { ModelKeyCard } from "./ModelKeyCard";
 import { ModelsSection } from "./ModelsSection";
-import { GlassControls } from "./GlassControls";
-import { WallpaperPicker } from "./WallpaperPicker";
 import {
   jobNotificationsEnabled,
   notificationsSupported,
   setJobNotifications,
 } from "../tasks/notify";
-import { THEMES, isThemeName, type ThemeName } from "../../tokens/themes";
+import { isThemeChoice, SYSTEM_THEME } from "../../tokens/themes";
 
 const SUPPORTED_TIMEZONES = [
   "UTC",
@@ -98,10 +95,9 @@ export function SettingsView(): React.ReactElement {
   const router = useRouter({ warn: false }) as unknown as SettingsRouterLike | undefined;
   const settingsNavRef = React.useRef<HTMLElement | null>(null);
   const settingsIndicatorRef = React.useRef<HTMLSpanElement | null>(null);
-  useLiquidIndicator(settingsNavRef, settingsIndicatorRef, {
+  useSlidingIndicator(settingsNavRef, settingsIndicatorRef, {
     selected: '.settings__nav-item[aria-current="page"]',
     item: ".settings__nav-item",
-    deformation: 0.65,
   });
   const [notifyJobs, setNotifyJobs] = React.useState(jobNotificationsEnabled);
   const [section, setSection] = React.useState<SettingsSection>(readSectionFromUrl);
@@ -132,7 +128,8 @@ export function SettingsView(): React.ReactElement {
   const {
     session,
     theme,
-    setTheme,
+    themeChoice,
+    setThemeChoice,
     density,
     setDensity,
     timeZone,
@@ -193,50 +190,20 @@ export function SettingsView(): React.ReactElement {
   }, [policyLock, refreshPolicyLock, session?.authenticated]);
 
   const themeOptions: readonly SelectOption[] = React.useMemo(
-    () =>
-      THEMES.map((id: ThemeName) => {
-        const label = {
-          light: intl.formatMessage({ id: "common.themeLight" }),
-          dark: intl.formatMessage({ id: "common.themeDark" }),
-          "high-contrast": intl.formatMessage({ id: "common.themeHighContrast" }),
-          "glass-light": intl.formatMessage({
-            id: "common.themeGlassLight",
-            defaultMessage: "Glass light theme",
-          }),
-          "glass-dark": intl.formatMessage({
-            id: "common.themeGlassDark",
-            defaultMessage: "Glass dark theme",
-          }),
-        }[id];
-        return { value: id, label };
-      }),
-    [intl],
-  );
-
-  const currentLook = useLook();
-  const lookOptions: readonly SelectOption[] = React.useMemo(
-    () =>
-      LOOK_IDS.map((id: LookId) => {
-        const label = {
-          arctic: intl.formatMessage({
-            id: "settings.look.arctic",
-            defaultMessage: "Arctic Glass (Glacier cobalt)",
-          }),
-          obsidian: intl.formatMessage({
-            id: "settings.look.obsidian",
-            defaultMessage: "Obsidian Pearl (Graphite & indigo)",
-          }),
-          fjord: intl.formatMessage({
-            id: "settings.look.fjord",
-            defaultMessage: "Nordic Fjord (Pine teal)",
-          }),
-          iris: intl.formatMessage({
-            id: "settings.look.iris",
-            defaultMessage: "Twilight Iris (Royal violet)",
-          }),
-        }[id];
-        return { value: id, label };
-      }),
+    () => [
+      {
+        value: SYSTEM_THEME,
+        label: intl.formatMessage({ id: "shell.themeSystem", defaultMessage: "System" }),
+      },
+      {
+        value: "glass-light",
+        label: intl.formatMessage({ id: "common.themeLight", defaultMessage: "Light" }),
+      },
+      {
+        value: "glass-dark",
+        label: intl.formatMessage({ id: "common.themeDark", defaultMessage: "Dark" }),
+      },
+    ],
     [intl],
   );
 
@@ -452,43 +419,35 @@ export function SettingsView(): React.ReactElement {
                   id="settings-theme-select"
                   label={intl.formatMessage({
                     id: "settings.themeLabel",
-                    defaultMessage: "Color theme",
+                    defaultMessage: "Theme",
                   })}
                   options={themeOptions}
-                  value={theme}
+                  value={themeChoice === "high-contrast" ? SYSTEM_THEME : themeChoice}
                   onValueChange={(nextValue) => {
-                    if (isThemeName(nextValue)) {
-                      setTheme(nextValue);
+                    if (isThemeChoice(nextValue)) {
+                      setThemeChoice(nextValue);
                     }
                   }}
                 />
 
-                <Select
-                  id="settings-look-select"
+                <Switch
+                  id="settings-high-contrast"
                   label={intl.formatMessage({
-                    id: "settings.lookLabel",
-                    defaultMessage: "Appearance look",
+                    id: "common.themeHighContrast",
+                    defaultMessage: "High contrast",
                   })}
-                  hint={intl.formatMessage({
-                    id: "settings.lookHint",
+                  description={intl.formatMessage({
+                    id: "settings.highContrastDescription",
                     defaultMessage:
-                      "Sets the unified palette for buttons, focus rings, highlights, and glass backdrop.",
+                      "Solid surfaces and stronger colors. Also on when your system asks for more contrast.",
                   })}
-                  options={lookOptions}
-                  value={currentLook}
-                  onValueChange={(nextValue) => {
-                    if (isLookId(nextValue)) {
-                      setLook(nextValue);
-                    }
+                  checked={theme === "high-contrast"}
+                  // Following a system that asks for more contrast: the system's setting decides.
+                  disabled={theme === "high-contrast" && themeChoice === SYSTEM_THEME}
+                  onCheckedChange={(checked) => {
+                    setThemeChoice(checked ? "high-contrast" : SYSTEM_THEME);
                   }}
                 />
-
-                {theme === "glass-light" || theme === "glass-dark" ? (
-                  <>
-                    <WallpaperPicker />
-                    <GlassControls />
-                  </>
-                ) : null}
 
                 <Select
                   id="settings-density-select"

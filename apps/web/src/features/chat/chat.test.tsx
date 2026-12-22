@@ -408,6 +408,7 @@ describe("BotsAndChatView", () => {
     const nav = within(await screen.findByRole("navigation", { name: "Conversations nav" }));
     expect(await nav.findByText("Second chat")).toBeInTheDocument();
     const row = nav.getByRole("button", { expanded: true });
+    expect(row).toHaveTextContent("2 conversations");
     await user.click(row);
     expect(nav.queryByText("Second chat")).toBeNull();
     expect(nav.getByRole("button", { expanded: false })).toBeInTheDocument();
