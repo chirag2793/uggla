@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use axum::extract::ws::{Message as AxumWsMsg, WebSocket, WebSocketUpgrade};
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
@@ -68,6 +68,10 @@ use crate::lease::{ControlLeaseService, DEFAULT_LEASE_TTL_SECS};
 use crate::sandbox::{SandboxManager, SandboxTools, VaultFillContext};
 use crate::tasks;
 use crate::ws::{WsClientFrame, WsHub, WsServerFrame, parse_ws_client_frame};
+
+mod error;
+
+pub(crate) use error::ApiError;
 
 #[derive(Debug, Clone)]
 pub struct AuthPrincipal {
@@ -552,72 +556,6 @@ const fn default_page_limit() -> u32 {
 #[derive(Debug, Deserialize)]
 struct LeaseDeleteQuery {
     lease_id: Option<Uuid>,
-}
-
-pub(crate) struct ApiError {
-    status: StatusCode,
-    message: String,
-}
-
-impl ApiError {
-    pub(crate) fn message(&self) -> String {
-        self.message.clone()
-    }
-
-    pub(crate) fn new(status: StatusCode, message: impl Into<String>) -> Self {
-        Self {
-            status,
-            message: message.into(),
-        }
-    }
-
-    pub(crate) fn unauthorized() -> Self {
-        Self::new(StatusCode::UNAUTHORIZED, "unauthorized")
-    }
-
-    pub(crate) fn forbidden(msg: impl Into<String>) -> Self {
-        Self::new(StatusCode::FORBIDDEN, msg)
-    }
-
-    pub(crate) fn not_found(msg: impl Into<String>) -> Self {
-        Self::new(StatusCode::NOT_FOUND, msg)
-    }
-
-    pub(crate) fn bad_request(msg: impl Into<String>) -> Self {
-        Self::new(StatusCode::BAD_REQUEST, msg)
-    }
-
-    pub(crate) fn internal(msg: impl Into<String>) -> Self {
-        Self::new(StatusCode::INTERNAL_SERVER_ERROR, msg)
-    }
-}
-
-impl From<StoreError> for ApiError {
-    fn from(err: StoreError) -> Self {
-        match err {
-            StoreError::Conflict(m) => Self::new(StatusCode::CONFLICT, m),
-            StoreError::Constraint(m) => Self::bad_request(m),
-            StoreError::NotFound => Self::not_found("not found"),
-            StoreError::TenantMissing => Self::unauthorized(),
-            other => Self::internal(other.to_string()),
-        }
-    }
-}
-
-impl From<AgentError> for ApiError {
-    fn from(err: AgentError) -> Self {
-        match err {
-            AgentError::LeaseConflict(m) => Self::new(StatusCode::CONFLICT, m),
-            AgentError::Store(e) => e.into(),
-            other => Self::internal(other.to_string()),
-        }
-    }
-}
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (self.status, Json(json!({ "error": self.message }))).into_response()
-    }
 }
 
 #[must_use]
