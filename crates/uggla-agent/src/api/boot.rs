@@ -1,11 +1,15 @@
-//! Starts the server or worker from its environment, and recovers interrupted runs.
+//! Starts the server or worker from its environment, recovers interrupted runs, and says how
+//! the server itself is doing.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use axum::Router;
+use axum::extract::{Extension, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::{Json, Router};
 use chrono::Utc;
+use serde_json::json;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use tower_http::trace::TraceLayer;
@@ -19,9 +23,9 @@ use uggla_vault::{FileTombstoneStore, TombstoneReplayer, TombstoneStore};
 use uuid::Uuid;
 
 use super::{
-    ApiState, AuthPrincipal, GovernanceHandles, RUN_LEASE_SECS, WithInternalToken,
-    build_governed_api_router, mark_run_failed, owner_subject, run_model, spawn_run_execution,
-    token_org_id, verifier_from_env,
+    ApiError, ApiState, AuthPrincipal, GovernanceHandles, RUN_LEASE_SECS, WithInternalToken,
+    authenticate, build_governed_api_router, mark_run_failed, openapi_spec, owner_subject,
+    run_model, spawn_run_execution, token_org_id, verifier_from_env,
 };
 use crate::agent_loop::{ToolExecutor, ToolOutput};
 use crate::automation::{Automation, scheduler};
@@ -439,4 +443,34 @@ pub fn build_default_server_router(store: Arc<dyn Store>, edition: Edition) -> R
         Arc::new(GovernanceHandles::enforced()),
     )
     .layer(TraceLayer::new_for_http())
+}
+
+/// Whether a newer release exists. Informs only; see [`crate::update_check`].
+pub(super) async fn get_updates(
+    State(state): State<ApiState>,
+    Extension(gov): Extension<Arc<GovernanceHandles>>,
+    headers: HeaderMap,
+) -> Result<Json<crate::update_check::UpdateStatus>, ApiError> {
+    authenticate(&state, &headers).await?;
+    Ok(Json(gov.updates.status().await))
+}
+
+pub(super) async fn healthz(
+    State(state): State<ApiState>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let version = env!("CARGO_PKG_VERSION");
+    match state.store.health().await {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(json!({ "status": "ok", "edition": state.edition, "version": version })),
+        ),
+        Err(err) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "status": "unhealthy", "error": err.to_string(), "version": version })),
+        ),
+    }
+}
+
+pub(super) async fn get_openapi() -> Json<serde_json::Value> {
+    Json(openapi_spec())
 }

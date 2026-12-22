@@ -2,10 +2,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use axum::extract::{Extension, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::Router;
+use axum::extract::Extension;
 use axum::routing::{delete, get, post, put};
-use axum::{Json, Router};
 use rand::RngCore;
 use serde_json::json;
 use tokio::sync::Mutex;
@@ -49,8 +48,8 @@ pub(crate) use auth::{append_audit, authenticate, owner_subject, token_org_id};
 pub(crate) use boot::FailClosedProvider;
 #[cfg(test)]
 pub(crate) use boot::NoopToolExecutor;
-use boot::recover_runs;
 pub use boot::{bind_addr, build_default_server_router, build_runtime_router, run_worker};
+use boot::{get_openapi, get_updates, healthz, recover_runs};
 pub(crate) use bots::create_bot_for;
 pub use bots::{CreateBotReq, UpdateBotReq};
 use bots::{create_bot, delete_bot, get_bot, list_bots, patch_bot};
@@ -640,32 +639,4 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
         .merge(crate::automation::coworker::routes())
         .layer(Extension(gov))
         .with_state(state)
-}
-
-/// Whether a newer release exists. Informs only; see [`crate::update_check`].
-async fn get_updates(
-    State(state): State<ApiState>,
-    Extension(gov): Extension<Arc<GovernanceHandles>>,
-    headers: HeaderMap,
-) -> Result<Json<crate::update_check::UpdateStatus>, ApiError> {
-    authenticate(&state, &headers).await?;
-    Ok(Json(gov.updates.status().await))
-}
-
-async fn healthz(State(state): State<ApiState>) -> (StatusCode, Json<serde_json::Value>) {
-    let version = env!("CARGO_PKG_VERSION");
-    match state.store.health().await {
-        Ok(()) => (
-            StatusCode::OK,
-            Json(json!({ "status": "ok", "edition": state.edition, "version": version })),
-        ),
-        Err(err) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({ "status": "unhealthy", "error": err.to_string(), "version": version })),
-        ),
-    }
-}
-
-async fn get_openapi() -> Json<serde_json::Value> {
-    Json(openapi_spec())
 }
