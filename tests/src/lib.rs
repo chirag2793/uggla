@@ -189,17 +189,13 @@ pub async fn ensure_migrated_for_security(harness: &PgTestHarness, org: OrgId) {
         .unwrap();
 }
 
-/// Ensures the `sandboxd` binary is built and returns its executable path.
+/// Builds the `sandboxd` binary and returns its executable path. It always runs `cargo build`, which
+/// is quick when nothing changed: an old binary speaks an older protocol than the host expects.
 pub fn ensure_sandboxd_bin() -> PathBuf {
     let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("workspace root")
         .to_path_buf();
-    let default_bin = workspace_root.join("target/debug/sandboxd");
-    if default_bin.exists() {
-        return default_bin;
-    }
-
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     let status = std::process::Command::new(cargo)
         .current_dir(&workspace_root)
@@ -207,5 +203,5 @@ pub fn ensure_sandboxd_bin() -> PathBuf {
         .status()
         .expect("build sandboxd binary");
     assert!(status.success(), "failed to build sandboxd binary");
-    default_bin
+    workspace_root.join("target/debug/sandboxd")
 }
