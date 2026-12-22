@@ -27,15 +27,19 @@ use uggla_tools::tokenize::Tokenizer;
 use uggla_vault::VaultService;
 use uuid::Uuid;
 
-use crate::checkpoint::{
-    RecoveryAction, StepIntent, StepKind, StepResult, classify_step_on_resume,
-};
+use crate::checkpoint::{StepIntent, StepKind, StepResult};
 use crate::connector_dispatch::{
     ConnectorAuthOutcome, ConnectorDispatchContext, DispatchTarget, PreparedConnectorCall,
 };
 use crate::context::{AgentEvent, build_steered_request};
 use crate::error::AgentError;
 use crate::lease::ControlLeaseService;
+
+mod replay;
+mod state;
+
+pub(crate) use replay::append_replay_result;
+use state::{Flow, LoopState, RunCtx};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolOutput {
@@ -380,41 +384,12 @@ async fn run_audit_hmac(audit: &dyn uggla_store::AuditRepo, run_id: Uuid, label:
         .unwrap_or_default()
 }
 
-/// Adds one recorded step to the transcript sent to the model.
-///
-/// An LLM step records the assistant message with *all* of its tool calls; each call is then run
-/// as its own step whose result is the matching `tool` message. OpenAI-style APIs require the
-/// `tool` messages to follow that assistant message directly, one per call, each naming its
-/// call. So a tool step adds only the `tool` message; adding another assistant message for it
-/// would leave the first one's calls unanswered.
 /// Takes a picture a tool returned (`{"image": {"media_type", "data_base64"}}`) out of its raw
 /// output, so it is never stored with the step.
 pub(crate) fn take_tool_image(raw: &mut serde_json::Value) -> Option<uggla_llm::ImagePart> {
     let image = raw.as_object_mut()?.remove("image")?;
     let part: uggla_llm::ImagePart = serde_json::from_value(image).ok()?;
     (!part.data_base64.is_empty() && part.media_type.starts_with("image/")).then_some(part)
-}
-
-pub(crate) fn append_replay_result(replay: &mut Vec<ChatMessage>, res: &StepResult) {
-    if let Some(out) = &res.tool_output {
-        replay.push(ChatMessage {
-            role: Role::Tool,
-            content: out.summary.clone(),
-            tool_call_id: res.tool_calls.first().map(|c| c.id.clone()),
-            tool_calls: vec![],
-            images: Vec::new(),
-        });
-        return;
-    }
-    if !res.assistant_text.is_empty() || !res.tool_calls.is_empty() {
-        replay.push(ChatMessage {
-            role: Role::Assistant,
-            content: res.assistant_text.clone(),
-            tool_call_id: None,
-            tool_calls: res.tool_calls.clone(),
-            images: Vec::new(),
-        });
-    }
 }
 
 /// How many times one model call is tried before a temporary error fails the run.
@@ -701,13 +676,18 @@ mod retry_tests {
 }
 
 async fn check_cancel_or_lease(
-    scope: &dyn OrgScope,
-    run_id: Uuid,
+    ctx: &RunCtx<'_>,
     tainted: bool,
-    sandbox_id: Option<SandboxId>,
-    cancel: &CancellationToken,
-    events: &Option<mpsc::UnboundedSender<AgentEvent>>,
 ) -> Result<Option<RunState>, AgentError> {
+    let RunCtx {
+        scope,
+        run,
+        cfg,
+        events,
+        cancel,
+        ..
+    } = *ctx;
+    let run_id = run.id;
     if cancel.is_cancelled() {
         scope
             .runs()
@@ -724,7 +704,7 @@ async fn check_cancel_or_lease(
         return Ok(Some(RunState::Cancelled));
     }
 
-    if let Some(sbx) = sandbox_id
+    if let Some(sbx) = cfg.sandbox_id
         && ControlLeaseService::is_active(scope, sbx, Utc::now()).await?
     {
         scope
@@ -808,18 +788,34 @@ pub async fn execute_or_resume_run_governed(
         .await?
         .ok_or(AgentError::RunNotFound(run_id))?;
 
-    // Messages the user sends after this moment are read as steering, not as history. A run's own
-    // `created_at` cannot say that: a task's instructions are written after its run is created.
-    let steer_after = Utc::now();
-    let mut run_tainted = run.tainted;
-    // Set once a private value goes back into a tool call; from then on no screenshot is sent.
-    let mut private_values_shown = false;
+    let ctx = RunCtx {
+        scope,
+        provider,
+        tools,
+        run: &run,
+        cfg,
+        price_table,
+        events: &events,
+        cancel: &cancel,
+        gov,
+        steer_after: Utc::now(),
+    };
+    let RunCtx {
+        provider,
+        run,
+        price_table,
+        events,
+        cancel,
+        steer_after,
+        ..
+    } = ctx;
+    let mut st = LoopState::new(run, cfg);
     scope
         .runs()
-        .update_state(run_id, RunState::Running, run_tainted, None)
+        .update_state(run_id, RunState::Running, st.run_tainted, None)
         .await?;
     emit(
-        &events,
+        events,
         AgentEvent::RunState {
             run_id,
             state: RunState::Running,
@@ -827,125 +823,10 @@ pub async fn execute_or_resume_run_governed(
         },
     );
 
-    // Phase 1: Replay prior completed checkpoints and detect any in-flight step
-    let existing = scope.steps().list_steps(run_id).await?;
-    let mut replay_msgs: Vec<ChatMessage> = Vec::new();
-    let mut pending_calls: Vec<ToolCall> = Vec::new();
-    let mut pending_idem: Option<(RunStepRecord, StepIntent)> = None;
-    let mut next_step_no: u32 = 1;
-    // Goal checks already made by this run (spec 018), and the steps they gave back.
-    let mut gate_history = crate::loops::gate::History::default();
-    let mut bonus_steps: u32 = 0;
-
-    for step in existing {
-        next_step_no = next_step_no.max(step.step_no + 1);
-        match classify_step_on_resume(&step, scope)? {
-            RecoveryAction::SkipCompleted(res)
-                if step.kind == crate::loops::gate::VERIFY_STEP_KIND =>
-            {
-                if let Some(v) = crate::loops::gate::verdict_of(&res) {
-                    if v.decision == crate::loops::gate::Decision::Rework {
-                        replay_msgs.push(crate::loops::gate::feedback_message(&v));
-                        bonus_steps += crate::loops::gate::REWORK_STEPS;
-                    }
-                    gate_history.absorb(&v);
-                }
-            }
-            RecoveryAction::SkipCompleted(res) => {
-                run_tainted |= res.tainted;
-                append_replay_result(&mut replay_msgs, &res);
-                if let Some(out) = &res.tool_output {
-                    if let Some(tc) = res.tool_calls.first() {
-                        pending_calls.retain(|c| c.id != tc.id);
-                    }
-                    let _ = out;
-                } else {
-                    pending_calls = res.tool_calls;
-                }
-            }
-            RecoveryAction::PauseNeedsAttention(_, intent) => {
-                let reason = format!(
-                    "non-idempotent step {} ({:?}) interrupted before commit",
-                    step.step_no, intent.kind
-                );
-                scope
-                    .runs()
-                    .update_state(run_id, RunState::NeedsAttention, run_tainted, None)
-                    .await?;
-                let _ = scope
-                    .audit()
-                    .append(NewAudit {
-                        id: None,
-                        actor_uuid: ActorId::from_uuid(run.bot_id),
-                        action_class: "run.needs_attention".into(),
-                        payload_hmac: run_audit_hmac(scope.audit(), run_id, &reason).await,
-                        created_at: None,
-                    })
-                    .await;
-                emit(
-                    &events,
-                    AgentEvent::RunState {
-                        run_id,
-                        state: RunState::NeedsAttention,
-                        reason: Some(reason),
-                    },
-                );
-                return Ok(RunState::NeedsAttention);
-            }
-            RecoveryAction::RetryIdempotent(rec, intent) => {
-                pending_idem = Some((rec, intent));
-                break;
-            }
-        }
+    if let Flow::Finish(state) = replay::replay(&ctx, &mut st).await? {
+        return Ok(state);
     }
 
-    // Phase 2: Complete any in-flight idempotent step WITHOUT writing a duplicate step row
-    if let Some((rec, intent)) = pending_idem {
-        if let Some(stopped) =
-            check_cancel_or_lease(scope, run_id, run_tainted, cfg.sandbox_id, &cancel, &events)
-                .await?
-        {
-            return Ok(stopped);
-        }
-        if intent.kind == StepKind::ToolCall
-            && let Some(tc) = intent.tool_call
-        {
-            let mut out = tools.execute(&tc, &rec.idempotency_key).await?;
-            run_tainted |= out.tainted;
-            emit(
-                &events,
-                AgentEvent::ToolResult {
-                    run_id,
-                    call_id: tc.id.clone(),
-                    tool: tc.name.clone(),
-                    summary_redacted: redact_tool_args(&out.summary),
-                    tainted: out.tainted,
-                },
-            );
-            // A screenshot's picture is kept only in memory for the next model steps, never in
-            // the stored step or message.
-            let image = take_tool_image(&mut out.raw_json);
-            let res = StepResult {
-                assistant_text: String::new(),
-                tool_calls: vec![tc],
-                tool_output: Some(out),
-                tainted: run_tainted,
-            };
-            let res_enc = scope.seal_interim(&serde_json::to_vec(&res).unwrap())?;
-            scope
-                .steps()
-                .record_result(run_id, rec.step_no, res_enc, Utc::now())
-                .await?;
-            append_replay_result(&mut replay_msgs, &res);
-            if let (Some(image), Some(last)) = (image, replay_msgs.last_mut())
-                && gov.screenshots_to_model
-            {
-                last.images.push(image);
-            }
-        }
-    }
-
-    // Phase 3: Checkpointed agent loop
     let mut tool_defs = tools.definitions();
     if let Some(cd) = gov.connector_dispatch.as_ref() {
         for def in cd.tool_definitions_for_bot(scope, run.bot_id).await? {
@@ -954,20 +835,15 @@ pub async fn execute_or_resume_run_governed(
             }
         }
     }
-    let max_steps = cfg.max_steps.max(1) + bonus_steps;
     let goal = crate::loops::goal::load_run_goal(scope, run_id).await?;
-    let mut step_cap = max_steps;
-    while next_step_no <= step_cap {
-        if let Some(stopped) =
-            check_cancel_or_lease(scope, run_id, run_tainted, cfg.sandbox_id, &cancel, &events)
-                .await?
-        {
+    while st.next_step_no <= st.step_cap {
+        if let Some(stopped) = check_cancel_or_lease(&ctx, st.run_tainted).await? {
             return Ok(stopped);
         }
 
         // Execute queued tool calls sequentially with step intent/result checkpoints
-        if let Some(mut tc) = pending_calls.first().cloned() {
-            let step_no = next_step_no;
+        if let Some(mut tc) = st.pending_calls.first().cloned() {
+            let step_no = st.next_step_no;
             let now = Utc::now();
             let mut approved_decision: Option<PolicyDecision> = None;
             let mut prepared_connector: Option<(
@@ -1043,7 +919,7 @@ pub async fn execute_or_resume_run_governed(
                         idempotent: true,
                         tainted: false,
                     }),
-                    tainted: run_tainted,
+                    tainted: st.run_tainted,
                 };
                 let res_enc = scope.seal_interim(&serde_json::to_vec(&res).unwrap())?;
                 scope
@@ -1052,10 +928,10 @@ pub async fn execute_or_resume_run_governed(
                     .await?;
                 scope
                     .runs()
-                    .update_state(run_id, RunState::NeedsAttention, run_tainted, None)
+                    .update_state(run_id, RunState::NeedsAttention, st.run_tainted, None)
                     .await?;
                 emit(
-                    &events,
+                    events,
                     AgentEvent::RunState {
                         run_id,
                         state: RunState::NeedsAttention,
@@ -1078,12 +954,12 @@ pub async fn execute_or_resume_run_governed(
                         match cd
                             .authorize_connector_call(
                                 scope,
-                                &run,
+                                run,
                                 actor,
                                 &connector_id,
                                 &tool_name,
                                 Arc::clone(&connector),
-                                run_tainted,
+                                st.run_tainted,
                                 gov.enforce_policy,
                                 false,
                                 now,
@@ -1110,8 +986,8 @@ pub async fn execute_or_resume_run_governed(
                                     &tc,
                                     risk_class,
                                     eff_origin,
-                                    run_tainted,
-                                    &events,
+                                    st.run_tainted,
+                                    events,
                                     now,
                                 )
                                 .await?
@@ -1123,12 +999,12 @@ pub async fn execute_or_resume_run_governed(
                                         match cd
                                             .authorize_connector_call(
                                                 scope,
-                                                &run,
+                                                run,
                                                 actor,
                                                 &connector_id,
                                                 &tool_name,
                                                 connector,
-                                                run_tainted,
+                                                st.run_tainted,
                                                 gov.enforce_policy,
                                                 true,
                                                 now,
@@ -1153,7 +1029,7 @@ pub async fn execute_or_resume_run_governed(
                                                     .update_state(
                                                         run_id,
                                                         RunState::Failed,
-                                                        run_tainted,
+                                                        st.run_tainted,
                                                         Some(Utc::now()),
                                                     )
                                                     .await?;
@@ -1169,7 +1045,7 @@ pub async fn execute_or_resume_run_governed(
                                     .update_state(
                                         run_id,
                                         RunState::Failed,
-                                        run_tainted,
+                                        st.run_tainted,
                                         Some(Utc::now()),
                                     )
                                     .await?;
@@ -1193,7 +1069,7 @@ pub async fn execute_or_resume_run_governed(
                                     tool_name: tc.name.clone(),
                                     risk_class: Some(RiskClass::Read),
                                     origin: origin.clone(),
-                                    tainted: run_tainted,
+                                    tainted: st.run_tainted,
                                     initiator: InitiatorKind::Bot,
                                     now,
                                 },
@@ -1207,7 +1083,7 @@ pub async fn execute_or_resume_run_governed(
                                         .update_state(
                                             run_id,
                                             RunState::Failed,
-                                            run_tainted,
+                                            st.run_tainted,
                                             Some(Utc::now()),
                                         )
                                         .await?;
@@ -1223,8 +1099,8 @@ pub async fn execute_or_resume_run_governed(
                                         &tc,
                                         dec.risk_class,
                                         origin,
-                                        run_tainted,
-                                        &events,
+                                        st.run_tainted,
+                                        events,
                                         now,
                                     )
                                     .await?
@@ -1302,7 +1178,7 @@ pub async fn execute_or_resume_run_governed(
                             tool_name: tc.name.clone(),
                             risk_class,
                             origin: origin.clone(),
-                            tainted: run_tainted,
+                            tainted: st.run_tainted,
                             initiator: InitiatorKind::Bot,
                             now,
                         },
@@ -1323,7 +1199,12 @@ pub async fn execute_or_resume_run_governed(
                             .await;
                         scope
                             .runs()
-                            .update_state(run_id, RunState::Failed, run_tainted, Some(Utc::now()))
+                            .update_state(
+                                run_id,
+                                RunState::Failed,
+                                st.run_tainted,
+                                Some(Utc::now()),
+                            )
                             .await?;
                         return Err(AgentError::PolicyDenied(dec.reason));
                     }
@@ -1337,8 +1218,8 @@ pub async fn execute_or_resume_run_governed(
                             &tc,
                             dec.risk_class,
                             origin,
-                            run_tainted,
-                            &events,
+                            st.run_tainted,
+                            events,
                             now,
                         )
                         .await?
@@ -1363,14 +1244,14 @@ pub async fn execute_or_resume_run_governed(
                 let rehydrated = rehydrate_text(scope, vault, run_id, &tc.arguments_json, dec)
                     .await
                     .map_err(|e| AgentError::PolicyDenied(e.to_string()))?;
-                private_values_shown |= rehydrated != tc.arguments_json;
+                st.private_values_shown |= rehydrated != tc.arguments_json;
                 tc.arguments_json = rehydrated;
             } else {
                 let _ = RiskClass::Read;
             }
 
-            pending_calls.remove(0);
-            next_step_no += 1;
+            st.pending_calls.remove(0);
+            st.next_step_no += 1;
             let idem_key = format!("{run_id}:{step_no}");
 
             let intent = StepIntent {
@@ -1396,7 +1277,7 @@ pub async fn execute_or_resume_run_governed(
                 .await?;
 
             emit(
-                &events,
+                events,
                 AgentEvent::ToolCall {
                     run_id,
                     call_id: tc.id.clone(),
@@ -1409,7 +1290,7 @@ pub async fn execute_or_resume_run_governed(
                 let mut conn_out = cd
                     .execute_prepared_call(
                         scope,
-                        &run,
+                        run,
                         SubjectId::from_uuid(run.bot_id),
                         prepared,
                         &tc,
@@ -1426,13 +1307,13 @@ pub async fn execute_or_resume_run_governed(
                 tools.execute(&tc, &idem_key).await?
             };
             // A run that keeps getting the same answer to the same call is going in circles.
-            if let Some(note) = repeat_nudge(&replay_msgs, &tc, &out.summary) {
+            if let Some(note) = repeat_nudge(&st.replay_msgs, &tc, &out.summary) {
                 out.summary.push_str(&note);
             }
-            run_tainted |= out.tainted;
+            st.run_tainted |= out.tainted;
             let summary_redacted = redact_tool_args(&out.summary);
             emit(
-                &events,
+                events,
                 AgentEvent::ToolResult {
                     run_id,
                     call_id: tc.id.clone(),
@@ -1462,15 +1343,15 @@ pub async fn execute_or_resume_run_governed(
                 assistant_text: String::new(),
                 tool_calls: vec![tc],
                 tool_output: Some(out),
-                tainted: run_tainted,
+                tainted: st.run_tainted,
             };
             let res_enc = scope.seal_interim(&serde_json::to_vec(&res).unwrap())?;
             scope
                 .steps()
                 .record_result(run_id, step_no, res_enc, Utc::now())
                 .await?;
-            append_replay_result(&mut replay_msgs, &res);
-            if let (Some(image), Some(last)) = (image, replay_msgs.last_mut())
+            append_replay_result(&mut st.replay_msgs, &res);
+            if let (Some(image), Some(last)) = (image, st.replay_msgs.last_mut())
                 && gov.screenshots_to_model
             {
                 last.images.push(image);
@@ -1479,14 +1360,14 @@ pub async fn execute_or_resume_run_governed(
         }
 
         // Otherwise execute next LLM completion step
-        let step_no = next_step_no;
-        next_step_no += 1;
+        let step_no = st.next_step_no;
+        st.next_step_no += 1;
         let idem_key = format!("{run_id}:{step_no}");
         // A step that only digests tool output can use the bot's cheaper model, if it has one.
         let step_model = crate::model_routing::step_model(
             &cfg.model,
             gov.tool_followup_model.as_deref(),
-            replay_msgs.last().is_some_and(|m| m.role == Role::Tool),
+            st.replay_msgs.last().is_some_and(|m| m.role == Role::Tool),
         )
         .to_string();
         let intent = StepIntent {
@@ -1518,13 +1399,13 @@ pub async fn execute_or_resume_run_governed(
             step_model.clone(),
             cfg.system_prompt.clone(),
             tool_defs.clone(),
-            &replay_msgs,
+            &st.replay_msgs,
         )
         .await?;
 
         // The last steps of a run offer no tools, so a run that is still working when it runs
         // low on steps ends with an answer about what it found instead of a bare failure.
-        if step_no + 1 >= step_cap {
+        if step_no + 1 >= st.step_cap {
             req.tools.clear();
             req.messages.push(ChatMessage {
                 role: Role::User,
@@ -1549,7 +1430,7 @@ pub async fn execute_or_resume_run_governed(
         crate::context::drop_old_images(&mut req.messages, crate::context::KEEP_RECENT_IMAGES);
         req.fit_to(
             &provider.capabilities(),
-            gov.screenshots_to_model && !private_values_shown,
+            gov.screenshots_to_model && !st.private_values_shown,
         );
         // Every step re-sends the history, so check it still fits the model's window.
         let window = gov
@@ -1660,7 +1541,7 @@ pub async fn execute_or_resume_run_governed(
                             }
                             scope
                                 .runs()
-                                .update_state(run_id, RunState::Failed, run_tainted, Some(now_b))
+                                .update_state(run_id, RunState::Failed, st.run_tainted, Some(now_b))
                                 .await?;
                             return Err(AgentError::Llm(LlmError::BudgetCapReached {
                                 budget_id: b.id,
@@ -1674,7 +1555,7 @@ pub async fn execute_or_resume_run_governed(
                                 "budget.cap",
                                 b.id.as_bytes(),
                                 None,
-                                run_tainted,
+                                st.run_tainted,
                             );
                             let existing_approvals = scope.approvals().list_by_run(run_id).await?;
                             let approved = existing_approvals
@@ -1701,7 +1582,7 @@ pub async fn execute_or_resume_run_governed(
                                         summary: format!("Budget cap reached for {}", b.id),
                                         risk_class: "budget_override".into(),
                                         origin: None,
-                                        tainted: run_tainted,
+                                        tainted: st.run_tainted,
                                         ttl: ChronoDuration::seconds(ttl_secs),
                                         actor: SubjectId::from_uuid(run.bot_id),
                                         now: now_b,
@@ -1714,12 +1595,12 @@ pub async fn execute_or_resume_run_governed(
                                     .update_state(
                                         run_id,
                                         RunState::SuspendedApproval,
-                                        run_tainted,
+                                        st.run_tainted,
                                         None,
                                     )
                                     .await?;
                                 emit(
-                                    &events,
+                                    events,
                                     AgentEvent::RunState {
                                         run_id,
                                         state: RunState::SuspendedApproval,
@@ -1741,8 +1622,8 @@ pub async fn execute_or_resume_run_governed(
             provider,
             &cfg.provider_ctx,
             req,
-            &cancel,
-            &events,
+            cancel,
+            events,
             run_id,
             &gov.fallback_models,
         )
@@ -1755,7 +1636,12 @@ pub async fn execute_or_resume_run_governed(
                 }
                 scope
                     .runs()
-                    .update_state(run_id, RunState::Cancelled, run_tainted, Some(Utc::now()))
+                    .update_state(
+                        run_id,
+                        RunState::Cancelled,
+                        st.run_tainted,
+                        Some(Utc::now()),
+                    )
                     .await?;
                 return Ok(RunState::Cancelled);
             }
@@ -1777,7 +1663,7 @@ pub async fn execute_or_resume_run_governed(
                 Ok(Delta::Text(chunk)) => {
                     assistant_text.push_str(&chunk);
                     emit(
-                        &events,
+                        events,
                         AgentEvent::Delta {
                             run_id,
                             text: chunk,
@@ -1811,7 +1697,12 @@ pub async fn execute_or_resume_run_governed(
                     }
                     scope
                         .runs()
-                        .update_state(run_id, RunState::Cancelled, run_tainted, Some(Utc::now()))
+                        .update_state(
+                            run_id,
+                            RunState::Cancelled,
+                            st.run_tainted,
+                            Some(Utc::now()),
+                        )
                         .await?;
                     return Ok(RunState::Cancelled);
                 }
@@ -1821,10 +1712,10 @@ pub async fn execute_or_resume_run_governed(
                     }
                     scope
                         .runs()
-                        .update_state(run_id, RunState::Failed, run_tainted, Some(Utc::now()))
+                        .update_state(run_id, RunState::Failed, st.run_tainted, Some(Utc::now()))
                         .await?;
                     emit(
-                        &events,
+                        events,
                         AgentEvent::Error {
                             run_id,
                             message: e.to_string(),
@@ -1883,7 +1774,7 @@ pub async fn execute_or_resume_run_governed(
                 created_at: Utc::now(),
             })
             .await?;
-        emit(&events, AgentEvent::Usage { run_id, summary });
+        emit(events, AgentEvent::Usage { run_id, summary });
 
         let calls: Vec<ToolCall> = tool_builders
             .into_values()
@@ -1898,14 +1789,14 @@ pub async fn execute_or_resume_run_governed(
             assistant_text: assistant_text.clone(),
             tool_calls: calls.clone(),
             tool_output: None,
-            tainted: run_tainted,
+            tainted: st.run_tainted,
         };
         let res_enc = scope.seal_interim(&serde_json::to_vec(&step_res).unwrap())?;
         scope
             .steps()
             .record_result(run_id, step_no, res_enc, Utc::now())
             .await?;
-        append_replay_result(&mut replay_msgs, &step_res);
+        append_replay_result(&mut st.replay_msgs, &step_res);
 
         if calls.is_empty() && finish_reason != FinishReason::ToolUse {
             let mut final_text = assistant_text.clone();
@@ -1939,25 +1830,25 @@ pub async fn execute_or_resume_run_governed(
                     goal,
                     skill_checks: &skill_checks,
                     answer: &assistant_text,
-                    transcript: &replay_msgs,
-                    history: &gate_history,
+                    transcript: &st.replay_msgs,
+                    history: &st.gate_history,
                     run_model: &cfg.model,
                 })
                 .await;
-                let verify_step = next_step_no;
-                next_step_no += 1;
+                let verify_step = st.next_step_no;
+                st.next_step_no += 1;
                 crate::loops::gate::record(
                     scope,
                     run_id,
                     verify_step,
                     &cfg.model,
                     &outcome.verdict,
-                    run_tainted,
+                    st.run_tainted,
                 )
                 .await?;
-                gate_history.absorb(&outcome.verdict);
+                st.gate_history.absorb(&outcome.verdict);
                 emit(
-                    &events,
+                    events,
                     AgentEvent::Verification {
                         run_id,
                         round: outcome.verdict.round,
@@ -1989,9 +1880,10 @@ pub async fn execute_or_resume_run_governed(
                     })
                     .await;
                 if outcome.verdict.decision == crate::loops::gate::Decision::Rework {
-                    replay_msgs.push(crate::loops::gate::feedback_message(&outcome.verdict));
-                    step_cap += crate::loops::gate::REWORK_STEPS;
-                    pending_calls = Vec::new();
+                    st.replay_msgs
+                        .push(crate::loops::gate::feedback_message(&outcome.verdict));
+                    st.step_cap += crate::loops::gate::REWORK_STEPS;
+                    st.pending_calls = Vec::new();
                     continue;
                 }
                 final_text = outcome.deliver;
@@ -2022,16 +1914,21 @@ pub async fn execute_or_resume_run_governed(
                         MessageRole::Assistant,
                         enc,
                         "org_interim_kek_v1",
-                        run_tainted,
+                        st.run_tainted,
                     )
                     .await?;
             }
             scope
                 .runs()
-                .update_state(run_id, RunState::Completed, run_tainted, Some(Utc::now()))
+                .update_state(
+                    run_id,
+                    RunState::Completed,
+                    st.run_tainted,
+                    Some(Utc::now()),
+                )
                 .await?;
             emit(
-                &events,
+                events,
                 AgentEvent::RunState {
                     run_id,
                     state: RunState::Completed,
@@ -2041,21 +1938,22 @@ pub async fn execute_or_resume_run_governed(
             return Ok(RunState::Completed);
         }
 
-        pending_calls = calls;
+        st.pending_calls = calls;
     }
 
     let _ = HashMap::<String, ()>::new();
     scope
         .runs()
-        .update_state(run_id, RunState::Failed, run_tainted, Some(Utc::now()))
+        .update_state(run_id, RunState::Failed, st.run_tainted, Some(Utc::now()))
         .await?;
     emit(
-        &events,
+        events,
         AgentEvent::RunState {
             run_id,
             state: RunState::Failed,
             reason: Some(format!(
-                "step limit reached ({step_cap} steps) without a final answer"
+                "step limit reached ({} steps) without a final answer",
+                st.step_cap
             )),
         },
     );
@@ -2189,110 +2087,5 @@ mod tool_name_tests {
         assert_eq!(wire, "google-calendar__list_events");
         assert_eq!(internal_tool_name(wire), "google-calendar:list_events");
         assert_eq!(internal_tool_name("web_search".into()), "web_search");
-    }
-}
-
-#[cfg(test)]
-mod replay_shape_tests {
-    use super::*;
-    use uggla_llm::CompletionRequest;
-    use uggla_llm::adapters::build_openai_chat_request_body;
-
-    fn call(id: &str, name: &str) -> ToolCall {
-        ToolCall {
-            id: id.into(),
-            name: name.into(),
-            arguments_json: "{}".into(),
-        }
-    }
-
-    fn tool_step(tc: ToolCall, summary: &str) -> StepResult {
-        StepResult {
-            assistant_text: String::new(),
-            tool_calls: vec![tc],
-            tool_output: Some(ToolOutput {
-                summary: summary.into(),
-                raw_json: serde_json::json!({}),
-                idempotent: true,
-                tainted: false,
-            }),
-            tainted: false,
-        }
-    }
-
-    /// OpenAI-style APIs (OpenAI, DeepSeek, compatible servers) reject a transcript unless every
-    /// `tool` message directly follows the assistant message that made the call and names it,
-    /// with one `tool` message per call. A model that makes two calls in one step is the case
-    /// that broke runs with HTTP 422.
-    #[test]
-    fn a_step_with_several_tool_calls_replays_as_one_assistant_message_then_one_tool_message_each()
-    {
-        let mut replay = Vec::new();
-        append_replay_result(
-            &mut replay,
-            &StepResult {
-                assistant_text: "Let me take a look.".into(),
-                tool_calls: vec![call("c1", "shell_exec"), call("c2", "shell_exec")],
-                tool_output: None,
-                tainted: false,
-            },
-        );
-        append_replay_result(&mut replay, &tool_step(call("c1", "shell_exec"), "out one"));
-        append_replay_result(&mut replay, &tool_step(call("c2", "shell_exec"), "out two"));
-
-        let req = CompletionRequest {
-            model: "m".into(),
-            system: None,
-            messages: replay,
-            tools: vec![],
-            max_tokens: None,
-            temperature: None,
-            enable_vision: false,
-        };
-        let body = build_openai_chat_request_body(&req);
-        let msgs = body["messages"].as_array().unwrap();
-        let roles: Vec<&str> = msgs.iter().map(|m| m["role"].as_str().unwrap()).collect();
-        assert_eq!(roles, ["assistant", "tool", "tool"], "{msgs:#?}");
-        assert_eq!(msgs[0]["tool_calls"].as_array().unwrap().len(), 2);
-        assert_eq!(msgs[1]["tool_call_id"], "c1");
-        assert_eq!(msgs[2]["tool_call_id"], "c2");
-        assert_eq!(msgs[1]["content"], "out one");
-    }
-
-    #[test]
-    fn every_tool_message_names_a_call_made_by_the_assistant_message_before_it() {
-        let mut replay = Vec::new();
-        for (i, name) in ["a", "b", "c"].iter().enumerate() {
-            let id = format!("id{i}");
-            append_replay_result(
-                &mut replay,
-                &StepResult {
-                    assistant_text: String::new(),
-                    tool_calls: vec![call(&id, name)],
-                    tool_output: None,
-                    tainted: false,
-                },
-            );
-            append_replay_result(&mut replay, &tool_step(call(&id, name), "ok"));
-        }
-        let mut open: Vec<String> = Vec::new();
-        for m in &replay {
-            match m.role {
-                Role::Assistant => {
-                    assert!(open.is_empty(), "calls left unanswered: {open:?}");
-                    open = m.tool_calls.iter().map(|c| c.id.clone()).collect();
-                }
-                Role::Tool => {
-                    let id = m.tool_call_id.as_ref().expect("tool message needs an id");
-                    let pos = open
-                        .iter()
-                        .position(|o| o == id)
-                        .expect("answers a known call");
-                    open.remove(pos);
-                }
-                _ => {}
-            }
-        }
-        assert!(open.is_empty());
     }
 }
