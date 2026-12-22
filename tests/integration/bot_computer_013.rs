@@ -526,8 +526,17 @@ async fn live_stream_gateway_and_zero_frame_persistence_013() {
         send_json(&mut ws, &msg).await;
         assert_no_error_reply(&mut ws).await;
     }
+    // The gateway applies input after replying, so wait (bounded) for the last event.
+    let mut seen = Vec::new();
+    for _ in 0..100 {
+        seen.extend(take_events());
+        if seen.len() >= 6 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
     assert_eq!(
-        take_events(),
+        seen,
         [
             "move 159,30",
             "button 3 down",

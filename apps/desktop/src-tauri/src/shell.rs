@@ -72,11 +72,15 @@ const SPLASH: &str = "splash";
 
 /// Shows the logo and a moving bar right away, so the person sees Uggla is starting.
 fn open_splash(app: &AppHandle) {
-    let _ = WebviewWindowBuilder::new(app, SPLASH, WebviewUrl::App("index.html".into()))
+    let built = WebviewWindowBuilder::new(app, SPLASH, WebviewUrl::App("index.html".into()))
         .title("Uggla")
         .inner_size(1100.0, 760.0)
         .min_inner_size(640.0, 480.0)
         .build();
+    match built {
+        Ok(_) => update_log("loading window shown"),
+        Err(e) => update_log(&format!("loading window could not open: {e}")),
+    }
 }
 
 /// Opens the window on the running server.
