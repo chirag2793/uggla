@@ -1136,7 +1136,7 @@ body {
   padding-inline-end: 2.125rem;
 }
 
-/* Always shown, quietly, so a bot can be edited or deleted without hunting for the controls. */
+/* Touch users see these actions; pointer users reveal them on row hover or keyboard focus. */
 .side-bot__delete {
   opacity: 0.6;
 }
@@ -1150,14 +1150,34 @@ body {
   color: var(--danger-solid);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .side-bot__delete {
+    opacity: 0;
+  }
+}
+
 .side-sessions {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
   list-style: none;
   margin: var(--space-1) 0 var(--space-1) 1.25rem;
-  padding: 0.125rem 0 0.125rem var(--space-3);
+  padding: 0.125rem 0 0.125rem var(--space-2);
   border-inline-start: 1px solid var(--border-subtle);
+}
+
+.app-nav__signout.ui-button {
+  width: auto;
+  min-height: 1.875rem;
+  padding-inline: var(--space-2);
+  margin-inline-start: auto;
+  border-radius: var(--radius-md);
+  color: var(--nav-text-muted);
+  font-size: var(--text-xs);
+}
+
+.app-nav__signout.ui-button:hover {
+  color: var(--nav-text);
 }
 
 .side-empty {

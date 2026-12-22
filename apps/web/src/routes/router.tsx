@@ -23,6 +23,7 @@ import {
   Gauge,
   KeyRound,
   Lock,
+  LogOut,
   Menu,
   MessageSquare,
   PanelLeftClose,
@@ -601,14 +602,15 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
                   {loginEnabled && !isAuthRoute ? (
                     <Button
                       type="button"
-                      variant="primary"
-                      className="side-action"
+                      variant="ghost"
+                      className="side-action app-nav__signout"
                       data-testid="sign-out-button"
                       disabled={isSigningOut}
                       onClick={() => {
                         void handleSignOut();
                       }}
                     >
+                      <LogOut size={15} aria-hidden="true" />
                       <FormattedMessage id="nav.signOut" />
                     </Button>
                   ) : null}

@@ -47,6 +47,7 @@
   "chat.botReplyArrived": "Reply from {botName} arrived. Picking it up now.",
   "chat.showEarlier": "Show {count} earlier messages",
   "chat.messages": "Messages",
+  "chat.conversationCount": "{count, plural, one {# conversation} other {# conversations}}",
   "chat.title": "Chat",
   "chat.inputLabel": "Message input",
   "chat.inputPlaceholder": "Send a message to {botName}...",

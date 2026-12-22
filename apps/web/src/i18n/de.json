@@ -47,6 +47,7 @@
   "chat.botReplyArrived": "Antwort von {botName} ist da. Wird jetzt bearbeitet.",
   "chat.showEarlier": "{count} frühere Nachrichten anzeigen",
   "chat.messages": "Nachrichten",
+  "chat.conversationCount": "{count, plural, one {# Unterhaltung} other {# Unterhaltungen}}",
   "chat.title": "Chat",
   "chat.inputLabel": "Nachrichteneingabe",
   "chat.inputPlaceholder": "Nachricht an {botName} senden …",

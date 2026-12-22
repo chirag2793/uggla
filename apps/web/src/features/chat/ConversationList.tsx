@@ -163,7 +163,13 @@ export function ConversationList({ onOpen }: { readonly onOpen?: () => void }): 
                       ) : null}
                     </span>
                     <span className="side-chat__title">
-                      {latest ? (
+                      {foldable ? (
+                        <FormattedMessage
+                          id="chat.conversationCount"
+                          defaultMessage="{count, plural, one {# conversation} other {# conversations}}"
+                          values={{ count: own.length }}
+                        />
+                      ) : latest ? (
                         (latest.title ?? untitled)
                       ) : (
                         <FormattedMessage id="chat.noMessages" defaultMessage="No messages yet" />
