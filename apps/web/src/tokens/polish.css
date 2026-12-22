@@ -1587,10 +1587,6 @@ body {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .chat-hero__starter:hover {
-    transform: translateY(-2px);
-  }
-
   .chat-hero__starter {
     animation: orc-rise-in 600ms var(--ease-out) both;
   }
@@ -1601,5 +1597,11 @@ body {
 
   .chat-hero__starter:nth-child(3) {
     animation-delay: 180ms;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .chat-hero__starter:hover {
+    transform: translateY(-2px);
   }
 }
