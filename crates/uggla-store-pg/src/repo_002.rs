@@ -606,6 +606,27 @@ impl StepRepo for PgOrgScope {
         Ok(())
     }
 
+    async fn restart_step(
+        &self,
+        run_id: Uuid,
+        step_no: u32,
+        started_at: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
+        sqlx::query(
+            "UPDATE run_steps SET started_at = $1
+             WHERE run_id = $2 AND step_no = $3 AND result_enc IS NULL",
+        )
+        .bind(audit::normalize_timestamp(started_at))
+        .bind(run_id)
+        .bind(step_no as i32)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
     async fn list_steps(&self, run_id: Uuid) -> Result<Vec<RunStepRecord>, StoreError> {
         let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
         let rows = sqlx::query(

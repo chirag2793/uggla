@@ -143,6 +143,23 @@ impl BudgetService {
         }
     }
 
+    /// Reserves although the cap is reached, because going over it was allowed. The spending
+    /// then counts like any other.
+    pub async fn reserve_over_cap(
+        scope: &dyn OrgScope,
+        budget_id: Uuid,
+        run_id: Uuid,
+        amount_micro_eur: i64,
+        now: DateTime<Utc>,
+    ) -> Result<BudgetReservationRecord, LlmError> {
+        let now = audit::normalize_timestamp(now);
+        scope
+            .budgets()
+            .reserve_over_cap(budget_id, run_id, Uuid::new_v4(), amount_micro_eur, now)
+            .await
+            .map_err(|e| LlmError::InvalidConfig(format!("reserve budget: {e}")))
+    }
+
     pub async fn settle(
         scope: &dyn OrgScope,
         reservation_id: Uuid,

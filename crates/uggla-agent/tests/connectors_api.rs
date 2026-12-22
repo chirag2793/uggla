@@ -14,7 +14,8 @@ use tokio_util::sync::CancellationToken;
 use uggla_agent::{
     AgentError, ApiState, AuthPrincipal, ConnectorDispatchContext, ConnectorListingView,
     GovernanceContext, GovernanceHandles, PolicyLockState, RunConfig, StaticTokenVerifier,
-    ToolExecutor, ToolOutput, WsHub, build_governed_api_router, execute_or_resume_run_governed,
+    StepIntent, StepKind, StepResult, ToolExecutor, ToolOutput, WsHub, build_governed_api_router,
+    execute_or_resume_run_governed,
 };
 use uggla_approvals::decision::ApprovalSigner;
 use uggla_approvals::policy::RiskClass;
@@ -39,7 +40,7 @@ use uggla_search::{
 use uggla_store::{
     BotRecord, BotState, ConnectorGrantRecord, ConnectorInstallRecord, ConnectorInstallState,
     ConnectorTrust, ConnectorVisibility, MessageRole, PolicyRuleRecord, RunRecord, RunState,
-    SessionRecord, Store,
+    RunStepRecord, SessionRecord, Store,
 };
 use uggla_store_sqlite::{SqliteKeySource, SqliteStore, SqliteStoreConfig};
 use uuid::Uuid;
@@ -999,6 +1000,90 @@ async fn governed_connector_dispatch_enforces_taint_grants_approvals_and_search(
     .unwrap();
     assert_eq!(state2, RunState::Completed);
     assert_eq!(*seen_tokens.lock().await, vec![true, true]);
+
+    // A read through a connector that a crash cut off is finished through the connector too,
+    // with its own checks, and still taints the run.
+    let run_id = Uuid::new_v4();
+    scope
+        .runs()
+        .create(RunRecord {
+            id: run_id,
+            org_id,
+            session_id: sess_id,
+            bot_id,
+            state: RunState::Running,
+            claimed_by: None,
+            claim_expires_at: None,
+            tainted: false,
+            created_at: now,
+            finished_at: None,
+        })
+        .await
+        .unwrap();
+    let call = ToolCall {
+        id: "c4".into(),
+        name: "github:get_issue".into(),
+        arguments_json: r#"{"issue":2}"#.into(),
+    };
+    let asked = StepResult {
+        assistant_text: String::new(),
+        tool_calls: vec![call.clone()],
+        tool_output: None,
+        tainted: false,
+    };
+    for (step_no, kind, tool_call, result) in [
+        (1, StepKind::LlmCall, None, Some(asked)),
+        (2, StepKind::ToolCall, Some(call), None),
+    ] {
+        let intent = StepIntent {
+            kind,
+            model: "fake-eu".into(),
+            tool_call,
+        };
+        let seal = |bytes: Vec<u8>| scope.seal_interim(&bytes).unwrap();
+        scope
+            .steps()
+            .record_intent(RunStepRecord {
+                run_id,
+                org_id,
+                step_no,
+                kind: "step".into(),
+                idempotency_key: format!("{run_id}:{step_no}"),
+                idempotent: true,
+                intent_enc: seal(serde_json::to_vec(&intent).unwrap()),
+                result_enc: result.map(|r| seal(serde_json::to_vec(&r).unwrap())),
+                started_at: now,
+                finished_at: None,
+            })
+            .await
+            .unwrap();
+    }
+    provider
+        .push_response(FakeResponse::Stream {
+            deltas: vec![
+                Delta::Text("resumed".into()),
+                Delta::Done(FinishReason::Stop),
+            ],
+            per_delta_delay: Duration::ZERO,
+        })
+        .await;
+    let state3 = execute_or_resume_run_governed(
+        &*scope,
+        &provider,
+        &NoopTools,
+        run_id,
+        &cfg,
+        &PriceTable::embedded_v1(),
+        None,
+        CancellationToken::new(),
+        &gov_ctx,
+    )
+    .await
+    .unwrap();
+    assert_eq!(state3, RunState::Completed);
+    assert_eq!(*seen_tokens.lock().await, vec![true, true, true]);
+    assert_eq!(scope.steps().list_steps(run_id).await.unwrap().len(), 3);
+    assert!(scope.runs().get(run_id).await.unwrap().unwrap().tainted);
 }
 
 #[tokio::test]

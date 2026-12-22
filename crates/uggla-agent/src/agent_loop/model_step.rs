@@ -1,0 +1,613 @@
+//! Asks the model for the next step.
+
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use futures_util::StreamExt;
+use uggla_approvals::decision::compute_request_hash;
+use uggla_core::{ActorId, SubjectId};
+use uggla_llm::budget::{BudgetService, OnCapAction, ReserveOutcome};
+use uggla_llm::residency::decide_and_audit_provider_from_store;
+use uggla_llm::{
+    ChatMessage, CompletionRequest, Delta, FinishReason, LlmError, Role, TokenUsage, ToolCall,
+    ToolDefinition, usage_from_response,
+};
+use uggla_store::{OrgScope, RunState, RunStepRecord, UsageRecord};
+use uggla_tools::tokenize::Tokenizer;
+use uuid::Uuid;
+
+use super::authorize::{Answer, Question};
+use super::replay::append_replay_result;
+use super::state::{LoopState, RunCtx};
+use super::{emit, open_model_stream, stop_cancelled};
+use crate::checkpoint::{StepIntent, StepKind, StepResult};
+use crate::context::{AgentEvent, build_steered_request};
+use crate::error::AgentError;
+
+/// How a model step ended.
+pub(super) enum ModelStep {
+    /// The run stops here, already stored in this state.
+    Stopped(RunState),
+    /// The model asked for tools; they are now the pending calls.
+    Calls,
+    /// The model answered, with this text.
+    Answer(String),
+}
+
+/// Runs one model step: intent stored before the call, result after.
+pub(super) async fn run(
+    ctx: &RunCtx<'_>,
+    st: &mut LoopState,
+    tool_defs: &[ToolDefinition],
+) -> Result<ModelStep, AgentError> {
+    let RunCtx {
+        scope,
+        run,
+        cfg,
+        gov,
+        ..
+    } = *ctx;
+    let run_id = run.id;
+    let (step_no, open) = st.take_step();
+    let idem_key = format!("{run_id}:{step_no}");
+    // A step that only digests tool output can use the bot's cheaper model, if it has one.
+    let step_model = crate::model_routing::step_model(
+        &cfg.model,
+        gov.tool_followup_model.as_deref(),
+        st.replay_msgs.last().is_some_and(|m| m.role == Role::Tool),
+    )
+    .to_string();
+    if !open {
+        let intent = StepIntent {
+            kind: StepKind::LlmCall,
+            model: step_model.clone(),
+            tool_call: None,
+        };
+        let intent_enc = scope.seal_interim(&serde_json::to_vec(&intent).unwrap())?;
+        scope
+            .steps()
+            .record_intent(RunStepRecord {
+                run_id,
+                org_id: scope.org_id(),
+                step_no,
+                kind: "llm_call".into(),
+                idempotency_key: idem_key,
+                idempotent: true,
+                intent_enc,
+                result_enc: None,
+                started_at: Utc::now(),
+                finished_at: None,
+            })
+            .await?;
+    }
+
+    // The order matters: whatever is added or shortened is tokenized, and only a request that
+    // may be sent holds money.
+    let mut req = build_request(ctx, st, tool_defs, step_no, &step_model).await?;
+    tokenize_request(ctx, &mut req).await?;
+    use_wire_tool_names(&mut req);
+    check_residency(ctx).await?;
+    let held = match reserve_budgets(ctx, st.run_tainted, step_no, &mut req).await? {
+        Budget::Held(held) => held,
+        Budget::Suspended => return Ok(ModelStep::Stopped(RunState::SuspendedApproval)),
+    };
+    let reply = match read_reply(ctx, req).await {
+        Ok(reply) => reply,
+        Err(err) => {
+            release(scope, &held).await;
+            return match err {
+                LlmError::Cancelled => {
+                    let state = stop_cancelled(ctx, st.run_tainted).await?;
+                    Ok(ModelStep::Stopped(state))
+                }
+                // The caller tells the person why; it does that for every error.
+                err => {
+                    let now = Some(Utc::now());
+                    scope
+                        .runs()
+                        .update_state(run_id, RunState::Failed, st.run_tainted, now)
+                        .await?;
+                    Err(AgentError::Llm(err))
+                }
+            };
+        }
+    };
+    record_usage(ctx, &step_model, reply.usage, &held).await?;
+
+    let calls: Vec<ToolCall> = reply
+        .tool_calls
+        .into_values()
+        .map(|(id, name, arguments_json)| ToolCall {
+            id,
+            name: internal_tool_name(name),
+            arguments_json,
+        })
+        .collect();
+
+    let step_res = StepResult {
+        assistant_text: reply.text.clone(),
+        tool_calls: calls.clone(),
+        tool_output: None,
+        tainted: st.run_tainted,
+    };
+    let res_enc = scope.seal_interim(&serde_json::to_vec(&step_res).unwrap())?;
+    scope
+        .steps()
+        .record_result(run_id, step_no, res_enc, Utc::now())
+        .await?;
+    append_replay_result(&mut st.replay_msgs, &step_res);
+
+    if calls.is_empty() && reply.finish_reason != FinishReason::ToolUse {
+        return Ok(ModelStep::Answer(reply.text));
+    }
+    st.pending_calls = calls;
+    Ok(ModelStep::Calls)
+}
+
+/// The next request: the conversation, this run's steps, and what still fits.
+async fn build_request(
+    ctx: &RunCtx<'_>,
+    st: &LoopState,
+    tool_defs: &[ToolDefinition],
+    step_no: u32,
+    step_model: &str,
+) -> Result<CompletionRequest, AgentError> {
+    let RunCtx {
+        scope,
+        provider,
+        run,
+        cfg,
+        gov,
+        steer_after,
+        ..
+    } = *ctx;
+    let run_id = run.id;
+    let mut req = build_steered_request(
+        scope,
+        run.session_id,
+        Some(steer_after),
+        step_model.to_string(),
+        cfg.system_prompt.clone(),
+        tool_defs.to_vec(),
+        &st.replay_msgs,
+    )
+    .await?;
+
+    // The last steps of a run offer no tools, so a run that is still working when it runs
+    // low on steps ends with an answer about what it found instead of a bare failure.
+    if step_no + 1 >= st.step_cap {
+        req.tools.clear();
+        req.messages.push(ChatMessage {
+            role: Role::User,
+            content: "[Notice from the system, not the user] You are out of steps for this \
+                      request, so no more tools are available. Answer now with what you have \
+                      found: say what you did, what you learned, and what is still \
+                      unfinished, so the user can ask you to continue."
+                .into(),
+            tool_call_id: None,
+            tool_calls: Vec::new(),
+            images: Vec::new(),
+        });
+    }
+
+    // Every step re-sends the history; old tool output is shortened so cost does not grow
+    // with every page the bot has looked at.
+    crate::context::compact_old_tool_outputs(
+        &mut req.messages,
+        crate::context::KEEP_RECENT_TOOL_OUTPUTS,
+        crate::context::OLD_TOOL_OUTPUT_CHARS,
+    );
+    crate::context::drop_old_images(&mut req.messages, crate::context::KEEP_RECENT_IMAGES);
+    req.fit_to(
+        &provider.capabilities(),
+        gov.screenshots_to_model && !st.private_values_shown,
+    );
+    // Every step re-sends the history, so check it still fits the model's window.
+    let window = gov
+        .context_window_tokens
+        .unwrap_or_else(|| crate::context_window::model_window(&req.model));
+    match crate::context_window::fit_to_window(&mut req, window) {
+        crate::context_window::Fit::Fits => {}
+        crate::context_window::Fit::Shortened { before, after } => tracing::info!(
+            %run_id, step_no, window, before, after,
+            "shortened the request to fit the model's context window"
+        ),
+        crate::context_window::Fit::StillTooLarge { estimate, budget } => tracing::warn!(
+            %run_id, step_no, window, estimate, budget,
+            "request is still estimated larger than the model's context window; sending it anyway"
+        ),
+    }
+    Ok(req)
+}
+
+/// Swaps private values for tokens, unless the model runs on this machine.
+async fn tokenize_request(ctx: &RunCtx<'_>, req: &mut CompletionRequest) -> Result<(), AgentError> {
+    let RunCtx {
+        scope, run, gov, ..
+    } = *ctx;
+    let run_id = run.id;
+    if let Some(vault) = gov.vault.as_deref()
+        && !gov.local_llm_egress
+    {
+        let now = Utc::now();
+        let sess = scope.sessions().get(run.session_id).await?;
+        let subj = sess
+            .map(|s| s.subject_id)
+            .unwrap_or_else(|| SubjectId::from_uuid(run.bot_id));
+        let expires_at = now + ChronoDuration::hours(24);
+        for msg in &mut req.messages {
+            if !msg.content.is_empty() {
+                msg.content = Tokenizer::tokenize_and_persist(
+                    scope,
+                    vault,
+                    run_id,
+                    subj,
+                    &msg.content,
+                    expires_at,
+                    now,
+                )
+                .await
+                .map_err(|e| AgentError::PolicyDenied(e.to_string()))?;
+            }
+            for tc in &mut msg.tool_calls {
+                if !tc.arguments_json.is_empty() {
+                    tc.arguments_json = Tokenizer::tokenize_and_persist(
+                        scope,
+                        vault,
+                        run_id,
+                        subj,
+                        &tc.arguments_json,
+                        expires_at,
+                        now,
+                    )
+                    .await
+                    .map_err(|e| AgentError::PolicyDenied(e.to_string()))?;
+                }
+            }
+        }
+        if let Some(sys) = req.system.as_mut() {
+            *sys =
+                Tokenizer::tokenize_and_persist(scope, vault, run_id, subj, sys, expires_at, now)
+                    .await
+                    .map_err(|e| AgentError::PolicyDenied(e.to_string()))?;
+        }
+    }
+    Ok(())
+}
+
+fn use_wire_tool_names(req: &mut CompletionRequest) {
+    // Model APIs reject `:` in tool names. Only the request uses the wire form; policy,
+    // approvals, audit and history keep `connector:tool`.
+    for def in &mut req.tools {
+        def.name = wire_tool_name(&def.name);
+    }
+    for tc in req.messages.iter_mut().flat_map(|m| &mut m.tool_calls) {
+        tc.name = wire_tool_name(&tc.name);
+    }
+}
+
+fn wire_tool_name(name: &str) -> String {
+    name.replacen(':', "__", 1)
+}
+
+fn internal_tool_name(name: String) -> String {
+    name.replacen("__", ":", 1)
+}
+
+/// Stops the run here if the organisation's data may not go to this provider.
+async fn check_residency(ctx: &RunCtx<'_>) -> Result<(), AgentError> {
+    let RunCtx {
+        scope,
+        provider,
+        run,
+        cfg,
+        gov,
+        ..
+    } = *ctx;
+    if gov.enforce_policy && cfg.provider_ctx.waiver.is_none() {
+        let pid = crate::model_settings::policy_id(provider.kind());
+        decide_and_audit_provider_from_store(
+            scope,
+            cfg.provider_ctx.org_residency,
+            &pid,
+            provider.metadata(),
+            ActorId::from_uuid(run.bot_id),
+            Utc::now(),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+enum Budget {
+    /// The reservations made, to settle or release once the call is over.
+    Held(Vec<Uuid>),
+    /// Waiting for a person to allow going over a cap. Nothing stays reserved.
+    Suspended,
+}
+
+/// Reserves an estimate on every budget this run counts against. An error leaves nothing held.
+async fn reserve_budgets(
+    ctx: &RunCtx<'_>,
+    run_tainted: bool,
+    step_no: u32,
+    req: &mut CompletionRequest,
+) -> Result<Budget, AgentError> {
+    let mut held = Vec::new();
+    match reserve_each(ctx, run_tainted, step_no, req, &mut held).await {
+        Ok(true) => Ok(Budget::Held(held)),
+        Ok(false) => {
+            release(ctx.scope, &held).await;
+            Ok(Budget::Suspended)
+        }
+        Err(err) => {
+            release(ctx.scope, &held).await;
+            Err(err)
+        }
+    }
+}
+
+/// Adds each reservation to `held`. False means the run now waits for a person.
+async fn reserve_each(
+    ctx: &RunCtx<'_>,
+    run_tainted: bool,
+    step_no: u32,
+    req: &mut CompletionRequest,
+    held: &mut Vec<Uuid>,
+) -> Result<bool, AgentError> {
+    let RunCtx {
+        scope, run, gov, ..
+    } = *ctx;
+    let run_id = run.id;
+    if gov.enforce_policy {
+        let budgets = scope.budgets().list().await?;
+        let now_b = Utc::now();
+        let subj_b = SubjectId::from_uuid(run.bot_id);
+        for b in budgets.into_iter().filter(|b| {
+            b.scope == "org"
+                || (b.scope == "bot" && b.scope_id == Some(run.bot_id))
+                || (b.scope == "session" && b.scope_id == Some(run.session_id))
+        }) {
+            let est = 100i64;
+            match BudgetService::reserve(scope, b.id, run_id, est, subj_b, now_b)
+                .await
+                .map_err(AgentError::Llm)?
+            {
+                ReserveOutcome::Reserved(rec) => held.push(rec.id),
+                ReserveOutcome::CapReached { action, .. } => match action {
+                    OnCapAction::Stop => {
+                        scope
+                            .runs()
+                            .update_state(run_id, RunState::Failed, run_tainted, Some(now_b))
+                            .await?;
+                        return Err(AgentError::Llm(LlmError::BudgetCapReached {
+                            budget_id: b.id,
+                            action: "stop".into(),
+                        }));
+                    }
+                    OnCapAction::Ask => {
+                        if !over_budget_approved(ctx, run_tainted, step_no, b.id, now_b).await? {
+                            return Ok(false);
+                        }
+                        held.push(reserve_over_cap(scope, b.id, run_id, est, now_b).await?);
+                    }
+                    OnCapAction::Degrade => {
+                        req.max_tokens = Some(req.max_tokens.unwrap_or(512).min(128));
+                        held.push(reserve_over_cap(scope, b.id, run_id, est, now_b).await?);
+                    }
+                },
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Going over a cap is allowed here, but what it costs still has to count.
+async fn reserve_over_cap(
+    scope: &dyn OrgScope,
+    budget_id: Uuid,
+    run_id: Uuid,
+    estimate: i64,
+    now: DateTime<Utc>,
+) -> Result<Uuid, AgentError> {
+    BudgetService::reserve_over_cap(scope, budget_id, run_id, estimate, now)
+        .await
+        .map(|rec| rec.id)
+        .map_err(AgentError::Llm)
+}
+
+/// Whether a person has approved going over this budget at this step. If not, asks them once
+/// and stores the run as suspended. A refusal is an error, as it is for a tool.
+async fn over_budget_approved(
+    ctx: &RunCtx<'_>,
+    run_tainted: bool,
+    step_no: u32,
+    budget_id: Uuid,
+    now: DateTime<Utc>,
+) -> Result<bool, AgentError> {
+    let question = Question {
+        step_no,
+        request_hash: compute_request_hash(
+            ctx.run.id,
+            step_no as i32,
+            "budget.cap",
+            budget_id.as_bytes(),
+            None,
+            run_tainted,
+        ),
+        run_tainted,
+        waiting_reason: "budget_cap_approval_required",
+        now,
+    };
+    let answer = match question.answer(ctx).await? {
+        Some(answer) => answer,
+        None => {
+            let summary = format!("Budget cap reached for {budget_id}");
+            question
+                .ask(ctx, summary, "budget_override".into(), None)
+                .await?
+        }
+    };
+    Ok(matches!(answer, Answer::Approved(_)))
+}
+
+async fn release(scope: &dyn OrgScope, held: &[Uuid]) {
+    for rid in held {
+        let _ = BudgetService::release(scope, *rid).await;
+    }
+}
+
+/// What the model sent back.
+struct Reply {
+    text: String,
+    /// Per call: id, name and arguments, in the order the model numbered them.
+    tool_calls: BTreeMap<usize, (String, String, String)>,
+    usage: TokenUsage,
+    finish_reason: FinishReason,
+}
+
+/// Opens the stream and reads it to the end.
+async fn read_reply(ctx: &RunCtx<'_>, req: CompletionRequest) -> Result<Reply, LlmError> {
+    let RunCtx {
+        provider,
+        run,
+        cfg,
+        events,
+        cancel,
+        gov,
+        ..
+    } = *ctx;
+    let run_id = run.id;
+    let mut delta_stream = open_model_stream(
+        provider,
+        &cfg.provider_ctx,
+        req,
+        cancel,
+        events,
+        run_id,
+        &gov.fallback_models,
+    )
+    .await?;
+
+    let mut assistant_text = String::new();
+    let mut tool_builders: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
+    let mut usage_tokens = TokenUsage::default();
+    let mut finish_reason = FinishReason::Stop;
+
+    while let Some(item) = delta_stream.next().await {
+        match item? {
+            Delta::Text(chunk) => {
+                assistant_text.push_str(&chunk);
+                emit(
+                    events,
+                    AgentEvent::Delta {
+                        run_id,
+                        text: chunk,
+                    },
+                );
+            }
+            Delta::ToolCallStart { index, id, name } => {
+                tool_builders
+                    .entry(index)
+                    .or_insert_with(|| (id, name, String::new()));
+            }
+            Delta::ToolCallArgsDelta {
+                index,
+                json_fragment,
+            } => {
+                tool_builders
+                    .entry(index)
+                    .or_default()
+                    .2
+                    .push_str(&json_fragment);
+            }
+            Delta::Usage(u) => {
+                usage_tokens = u;
+            }
+            Delta::Done(reason) => {
+                finish_reason = reason;
+            }
+        }
+    }
+
+    Ok(Reply {
+        text: assistant_text,
+        tool_calls: tool_builders,
+        usage: usage_tokens,
+        finish_reason,
+    })
+}
+
+async fn record_usage(
+    ctx: &RunCtx<'_>,
+    step_model: &str,
+    tokens: TokenUsage,
+    held: &[Uuid],
+) -> Result<(), AgentError> {
+    let RunCtx {
+        scope,
+        provider,
+        run,
+        price_table,
+        events,
+        ..
+    } = *ctx;
+    let run_id = run.id;
+    // Persist labelled usage figures cleanly (`computed` + `estimated`)
+    let summary = usage_from_response(provider.kind(), step_model, None, tokens, price_table);
+    // A model with no price would otherwise count as free and run past every budget, so
+    // budgets charge it at the provider's highest listed price. The usage record itself
+    // keeps no cost figure, since none is known.
+    let actual_cost = summary.cost_micro_eur.or_else(|| {
+        let worst = price_table.worst_case_cost_micro_eur(provider.kind(), &tokens);
+        if !held.is_empty() {
+            tracing::warn!(
+                %run_id, model = %step_model, charged = ?worst,
+                "no price for this model; charging budgets the provider's highest price"
+            );
+        }
+        worst
+    });
+    let actual_cost = actual_cost.unwrap_or(0);
+    for rid in held {
+        let _ = BudgetService::settle(scope, *rid, actual_cost).await;
+    }
+    scope
+        .usage()
+        .record(UsageRecord {
+            id: Uuid::new_v4(),
+            org_id: scope.org_id(),
+            run_id: Some(run_id),
+            provider: serde_json::to_string(&provider.kind())
+                .unwrap_or_default()
+                .trim_matches('"')
+                .to_string(),
+            model: step_model.to_string(),
+            input_tokens: Some(tokens.input_tokens as i64),
+            output_tokens: Some(tokens.output_tokens as i64),
+            figure_kind: if summary.cost_micro_eur.is_some() {
+                "estimated".into()
+            } else {
+                "computed".into()
+            },
+            cost_micro_eur: summary.cost_micro_eur,
+            price_table_version: summary.price_table_version.clone(),
+            created_at: Utc::now(),
+        })
+        .await?;
+    emit(events, AgentEvent::Usage { run_id, summary });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tool_name_tests {
+    use super::*;
+
+    #[test]
+    fn connector_names_round_trip_through_the_model_form() {
+        let wire = wire_tool_name("google-calendar:list_events");
+        assert_eq!(wire, "google-calendar__list_events");
+        assert_eq!(internal_tool_name(wire), "google-calendar:list_events");
+        assert_eq!(internal_tool_name("web_search".into()), "web_search");
+    }
+}

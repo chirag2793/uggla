@@ -226,6 +226,13 @@ pub trait StepRepo: Send + Sync {
         result_enc: Vec<u8>,
         finished_at: DateTime<Utc>,
     ) -> Result<(), StoreError>;
+    /// Notes that a step with no result yet was started again. A finished step is left alone.
+    async fn restart_step(
+        &self,
+        run_id: Uuid,
+        step_no: u32,
+        started_at: DateTime<Utc>,
+    ) -> Result<(), StoreError>;
     async fn list_steps(&self, run_id: Uuid) -> Result<Vec<RunStepRecord>, StoreError>;
 }
 
@@ -402,6 +409,15 @@ pub trait BudgetRepo: Send + Sync {
     async fn get(&self, id: Uuid) -> Result<Option<BudgetRecord>, StoreError>;
     async fn list(&self) -> Result<Vec<BudgetRecord>, StoreError>;
     async fn reserve(
+        &self,
+        budget_id: Uuid,
+        run_id: Uuid,
+        reservation_id: Uuid,
+        amount_micro_eur: i64,
+        now: DateTime<Utc>,
+    ) -> Result<BudgetReservationRecord, StoreError>;
+    /// Like [`Self::reserve`], but goes through even when it passes the cap.
+    async fn reserve_over_cap(
         &self,
         budget_id: Uuid,
         run_id: Uuid,

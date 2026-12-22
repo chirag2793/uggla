@@ -502,6 +502,22 @@ where
         scope_a.steps().record_intent(dup).await,
         Err(StoreError::Conflict(_))
     ));
+    // A step without a result can be started again, by its own organisation only.
+    let restarted = now + ChronoDuration::seconds(1);
+    scope_b
+        .steps()
+        .restart_step(run.id, 1, restarted)
+        .await
+        .unwrap();
+    let started = scope_a.steps().list_steps(run.id).await.unwrap()[0].started_at;
+    assert!(started < restarted);
+    scope_a
+        .steps()
+        .restart_step(run.id, 1, restarted)
+        .await
+        .unwrap();
+    let started = scope_a.steps().list_steps(run.id).await.unwrap()[0].started_at;
+    assert_eq!(started, crate::audit::normalize_timestamp(restarted));
     let res_enc = scope_a.seal_interim(b"{\"ok\":true}").unwrap();
     scope_a
         .steps()
@@ -511,6 +527,17 @@ where
     let steps = scope_a.steps().list_steps(run.id).await.unwrap();
     assert_eq!(steps.len(), 1);
     assert!(steps[0].result_enc.is_some());
+    scope_a
+        .steps()
+        .restart_step(run.id, 1, now + ChronoDuration::seconds(9))
+        .await
+        .unwrap();
+    let started = scope_a.steps().list_steps(run.id).await.unwrap()[0].started_at;
+    assert_eq!(
+        started,
+        crate::audit::normalize_timestamp(restarted),
+        "a finished step keeps its start"
+    );
 
     assert!(
         scope_a
@@ -894,6 +921,24 @@ where
     let b_after = scope_a.budgets().get(budget_id).await.unwrap().unwrap();
     assert_eq!(b_after.spent_micro_eur, 450);
     assert_eq!(b_after.reserved_micro_eur, 0);
+    // Allowed past the cap, the same amount is held, and what it cost counts.
+    let over = scope_a
+        .budgets()
+        .reserve_over_cap(budget_id, run.id, Uuid::new_v4(), 600, now)
+        .await
+        .unwrap();
+    let held = scope_a.budgets().get(budget_id).await.unwrap().unwrap();
+    assert_eq!(held.reserved_micro_eur, 600);
+    scope_a.budgets().settle(over.id, 700).await.unwrap();
+    let past = scope_a.budgets().get(budget_id).await.unwrap().unwrap();
+    assert_eq!((past.spent_micro_eur, past.reserved_micro_eur), (1150, 0));
+    assert!(matches!(
+        scope_a
+            .budgets()
+            .reserve_over_cap(Uuid::new_v4(), run.id, Uuid::new_v4(), 1, now)
+            .await,
+        Err(StoreError::NotFound)
+    ));
 
     // Chain-key rotation (R3): fresh org, append under v1 -> rotate -> append under v2 -> rotate -> append under v3
     let org_d = OrgId::new();
