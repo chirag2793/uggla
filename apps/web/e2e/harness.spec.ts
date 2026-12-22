@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openApp, resetE2eServer, runAxeAudit } from "./helpers.ts";
+import { openApp, resetE2eServer, runAxeAudit, waitForMotionToSettle } from "./helpers.ts";
 
 test.describe("Harness selector in Settings", () => {
   test.beforeEach(async ({ request }) => {
@@ -15,6 +15,7 @@ test.describe("Harness selector in Settings", () => {
     await expect(selector.getByText("Claude Code")).toBeVisible();
     await expect(selector.getByText("Needs ANTHROPIC_API_KEY")).toBeVisible();
 
+    await waitForMotionToSettle(page);
     await runAxeAudit(page, "settings-harness");
 
     // Only Antigravity has a Sign in button: Claude Code runs with an API key only.
