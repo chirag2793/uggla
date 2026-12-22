@@ -6,7 +6,7 @@ import {
   GlassDialog,
   GlassDialogContent,
   GlassDialogTitle,
-} from "@/components/glassyui/glass-dialog";
+} from "@/components/glass/dialog";
 import type { ActivityStep, Artifact } from "../../api/types";
 import { AppLink, Banner } from "../../components/ui";
 import { useUgglaApp } from "../../state/sessionStore";

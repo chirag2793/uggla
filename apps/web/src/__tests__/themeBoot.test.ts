@@ -206,8 +206,8 @@ describe("theme-boot.js", () => {
     const root = document.documentElement;
     expect(root.getAttribute("data-lg-mode")).toBe("tinted");
     expect(root.getAttribute("data-lg-quality")).toBe("medium");
-    expect(root.getAttribute("data-lg-reduce-motion")).toBe("1");
-    expect(root.getAttribute("data-lg-reduce-transparency")).toBe("0");
+    expect(root.getAttribute("data-ug-reduce-motion")).toBe("1");
+    expect(root.getAttribute("data-ug-reduce-transparency")).toBe("0");
     expect(INDEX).toContain('html[data-theme="glass-dark"]');
     expect(INDEX).toContain('html[data-theme="dark"] .boot-shell');
   });

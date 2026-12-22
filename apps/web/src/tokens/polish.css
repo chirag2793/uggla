@@ -864,25 +864,25 @@ body {
   }
 
   /* Glass pages rise on translate/scale only (no opacity on the blurred surface, so frost stays crisp). */
-  [data-theme^="glass"]:not([data-lg-reduce-motion="1"])
+  [data-theme^="glass"]:not([data-ug-reduce-motion="1"])
     .app-content:not(.app-content--chat)
     .ui-card.lg-glass-surface {
     animation: orc-glass-card-in 420ms var(--ease-out) both;
   }
 
-  [data-theme^="glass"]:not([data-lg-reduce-motion="1"])
+  [data-theme^="glass"]:not([data-ug-reduce-motion="1"])
     .app-content:not(.app-content--chat)
     .ui-card.lg-glass-surface:nth-of-type(2) {
     animation-delay: 70ms;
   }
 
-  [data-theme^="glass"]:not([data-lg-reduce-motion="1"])
+  [data-theme^="glass"]:not([data-ug-reduce-motion="1"])
     .app-content:not(.app-content--chat)
     .ui-card.lg-glass-surface:nth-of-type(3) {
     animation-delay: 140ms;
   }
 
-  [data-theme^="glass"]:not([data-lg-reduce-motion="1"])
+  [data-theme^="glass"]:not([data-ug-reduce-motion="1"])
     .app-content:not(.app-content--chat)
     .ui-card.lg-glass-surface:nth-of-type(n + 4) {
     animation-delay: 210ms;

@@ -4,7 +4,7 @@ import {
   GlassDialog,
   GlassDialogContent,
   GlassDialogTitle,
-} from "@/components/glassyui/glass-dialog";
+} from "@/components/glass/dialog";
 import { Banner, Button, Input } from "../../components/ui";
 import { BotAvatar } from "./BotAvatar";
 import { useWorkspace } from "./workspace";

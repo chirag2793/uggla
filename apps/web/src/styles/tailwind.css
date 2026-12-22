@@ -2,9 +2,7 @@
  * Tailwind CSS 4, set up to live next to the app's own token stylesheets (src/tokens).
  *
  * Cascade: Tailwind's layers sit below the unlayered app stylesheets, so every existing rule
- * still wins over Tailwind's reset and utilities where both set the same property. The order
- * below is theme, base, legacy-base, components, utilities: Glassy UI puts its defaults in
- * `components`, so a utility on a glass component overrides the library default.
+ * still wins over Tailwind's reset and utilities where both set the same property.
  */
 @layer theme, base, legacy-base, components, utilities;
 
@@ -72,134 +70,40 @@
  * The app's stylesheets were written against the browser's default styles: headings keep their
  * size and margins, lists keep their bullets, icons sit inline in text, and native buttons and
  * fields keep their look until a class restyles them. Preflight removes all of that. This layer
- * hands those properties back to the browser (`revert`) for everything outside a Glassy UI
- * component, so current screens render exactly as before. Glassy UI parts and anything
- * styled with utilities still get preflight, because the components and utilities layers sit
- * above this one and the selectors below skip any element whose class starts with `lg-` (every
- * Glassy UI part carries one) and the insides of Glassy's controls. Content inside a Glassy
- * card, dialog or tab panel is the app's own, so it keeps the browser defaults.
+ * hands those properties back to the browser (`revert`) for app surfaces outside our owned
+ * `ug-*` glass primitives so existing screens render consistently.
  */
 @layer legacy-base {
-  :where(h1, h2, h3, h4, h5, h6):not(
-    :where(
-      [class^="lg-"],
-      [class*=" lg-"],
-      :is(
-          .lg-button,
-          .lg-switch,
-          .lg-badge,
-          .lg-avatar,
-          .lg-spinner,
-          .lg-tabs-trigger,
-          .lg-select-trigger,
-          .lg-select-content
-        )
-        *
-    )
-  ) {
+  :where(h1, h2, h3, h4, h5, h6):not(:where([class^="ug-"], [class*=" ug-"])) {
     font-size: revert;
     font-weight: revert;
   }
 
   :where(h1, h2, h3, h4, h5, h6, p, blockquote, figure, dl, dd, hr, pre, menu, ul, ol):not(
-    :where(
-      [class^="lg-"],
-      [class*=" lg-"],
-      :is(
-          .lg-button,
-          .lg-switch,
-          .lg-badge,
-          .lg-avatar,
-          .lg-spinner,
-          .lg-tabs-trigger,
-          .lg-select-trigger,
-          .lg-select-content
-        )
-        *
-    )
+    :where([class^="ug-"], [class*=" ug-"])
   ) {
     margin: revert;
   }
 
-  :where(ul, ol, menu):not(
-    :where(
-      [class^="lg-"],
-      [class*=" lg-"],
-      :is(
-          .lg-button,
-          .lg-switch,
-          .lg-badge,
-          .lg-avatar,
-          .lg-spinner,
-          .lg-tabs-trigger,
-          .lg-select-trigger,
-          .lg-select-content
-        )
-        *
-    )
-  ) {
+  :where(ul, ol, menu):not(:where([class^="ug-"], [class*=" ug-"])) {
     list-style: revert;
     padding: revert;
   }
 
   :where(img, svg, video, canvas, audio, iframe, embed, object):not(
-    :where(
-      [class^="lg-"],
-      [class*=" lg-"],
-      :is(
-          .lg-button,
-          .lg-switch,
-          .lg-badge,
-          .lg-avatar,
-          .lg-spinner,
-          .lg-tabs-trigger,
-          .lg-select-trigger,
-          .lg-select-content
-        )
-        *
-    )
+    :where([class^="ug-"], [class*=" ug-"])
   ) {
     display: revert;
     vertical-align: revert;
   }
 
-  :where(img, video):not(
-    :where(
-      [class^="lg-"],
-      [class*=" lg-"],
-      :is(
-          .lg-button,
-          .lg-switch,
-          .lg-badge,
-          .lg-avatar,
-          .lg-spinner,
-          .lg-tabs-trigger,
-          .lg-select-trigger,
-          .lg-select-content
-        )
-        *
-    )
-  ) {
+  :where(img, video):not(:where([class^="ug-"], [class*=" ug-"])) {
     max-width: revert;
     height: revert;
   }
 
   :where(button, input, select, optgroup, textarea, fieldset, legend, iframe):not(
-    :where(
-      [class^="lg-"],
-      [class*=" lg-"],
-      :is(
-          .lg-button,
-          .lg-switch,
-          .lg-badge,
-          .lg-avatar,
-          .lg-spinner,
-          .lg-tabs-trigger,
-          .lg-select-trigger,
-          .lg-select-content
-        )
-        *
-    )
+    :where([class^="ug-"], [class*=" ug-"])
   ) {
     font: revert;
     font-feature-settings: revert;
@@ -215,168 +119,42 @@
     appearance: revert;
   }
 
-  :where(a):not(
-    :where(
-      [class^="lg-"],
-      [class*=" lg-"],
-      :is(
-          .lg-button,
-          .lg-switch,
-          .lg-badge,
-          .lg-avatar,
-          .lg-spinner,
-          .lg-tabs-trigger,
-          .lg-select-trigger,
-          .lg-select-content
-        )
-        *
-    )
-  ) {
+  :where(a):not(:where([class^="ug-"], [class*=" ug-"])) {
     color: revert;
     text-decoration: revert;
   }
 
-  :where(table):not(
-    :where(
-      [class^="lg-"],
-      [class*=" lg-"],
-      :is(
-          .lg-button,
-          .lg-switch,
-          .lg-badge,
-          .lg-avatar,
-          .lg-spinner,
-          .lg-tabs-trigger,
-          .lg-select-trigger,
-          .lg-select-content
-        )
-        *
-    )
-  ) {
+  :where(table):not(:where([class^="ug-"], [class*=" ug-"])) {
     text-indent: revert;
     border-color: revert;
     border-collapse: revert;
   }
 
-  :where(td, th, dialog):not(
-    :where(
-      [class^="lg-"],
-      [class*=" lg-"],
-      :is(
-          .lg-button,
-          .lg-switch,
-          .lg-badge,
-          .lg-avatar,
-          .lg-spinner,
-          .lg-tabs-trigger,
-          .lg-select-trigger,
-          .lg-select-content
-        )
-        *
-    )
-  ) {
+  :where(td, th, dialog):not(:where([class^="ug-"], [class*=" ug-"])) {
     padding: revert;
   }
 
-  :where(hr):not(
-    :where(
-      [class^="lg-"],
-      [class*=" lg-"],
-      :is(
-          .lg-button,
-          .lg-switch,
-          .lg-badge,
-          .lg-avatar,
-          .lg-spinner,
-          .lg-tabs-trigger,
-          .lg-select-trigger,
-          .lg-select-content
-        )
-        *
-    )
-  ) {
+  :where(hr):not(:where([class^="ug-"], [class*=" ug-"])) {
     height: revert;
     color: revert;
     border: revert;
   }
 
-  :where(textarea):not(
-    :where(
-      [class^="lg-"],
-      [class*=" lg-"],
-      :is(
-          .lg-button,
-          .lg-switch,
-          .lg-badge,
-          .lg-avatar,
-          .lg-spinner,
-          .lg-tabs-trigger,
-          .lg-select-trigger,
-          .lg-select-content
-        )
-        *
-    )
-  ) {
+  :where(textarea):not(:where([class^="ug-"], [class*=" ug-"])) {
     resize: revert;
   }
 
-  :where(summary):not(
-    :where(
-      [class^="lg-"],
-      [class*=" lg-"],
-      :is(
-          .lg-button,
-          .lg-switch,
-          .lg-badge,
-          .lg-avatar,
-          .lg-spinner,
-          .lg-tabs-trigger,
-          .lg-select-trigger,
-          .lg-select-content
-        )
-        *
-    )
-  ) {
+  :where(summary):not(:where([class^="ug-"], [class*=" ug-"])) {
     display: revert;
   }
 
-  :where(input, textarea):not(
-      :where(
-        [class^="lg-"],
-        [class*=" lg-"],
-        :is(
-            .lg-button,
-            .lg-switch,
-            .lg-badge,
-            .lg-avatar,
-            .lg-spinner,
-            .lg-tabs-trigger,
-            .lg-select-trigger,
-            .lg-select-content
-          )
-          *
-      )
-    )::placeholder {
+  :where(input, textarea):not(:where([class^="ug-"], [class*=" ug-"]))::placeholder {
     color: revert;
     opacity: revert;
   }
 
   :where(abbr, b, strong, code, kbd, samp, pre, small, sub, sup):not(
-    :where(
-      [class^="lg-"],
-      [class*=" lg-"],
-      :is(
-          .lg-button,
-          .lg-switch,
-          .lg-badge,
-          .lg-avatar,
-          .lg-spinner,
-          .lg-tabs-trigger,
-          .lg-select-trigger,
-          .lg-select-content
-        )
-        *
-    )
+    :where([class^="ug-"], [class*=" ug-"])
   ) {
     font: revert;
     vertical-align: revert;
@@ -385,23 +163,7 @@
   }
 
   /* Preflight sets `border: 0 solid` on everything; the browser default is `medium none`. */
-  :where(*, ::before, ::after):not(
-    :where(
-      [class^="lg-"],
-      [class*=" lg-"],
-      :is(
-          .lg-button,
-          .lg-switch,
-          .lg-badge,
-          .lg-avatar,
-          .lg-spinner,
-          .lg-tabs-trigger,
-          .lg-select-trigger,
-          .lg-select-content
-        )
-        *
-    )
-  ) {
+  :where(*, ::before, ::after):not(:where([class^="ug-"], [class*=" ug-"])) {
     border-width: revert;
     border-style: revert;
   }

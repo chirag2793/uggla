@@ -4,7 +4,7 @@ import {
   GlassDialog,
   GlassDialogContent,
   GlassDialogTitle,
-} from "@/components/glassyui/glass-dialog";
+} from "@/components/glass/dialog";
 import type { BotRecord } from "../../api/types";
 import { Banner, Button, Input, Switch, Textarea } from "../../components/ui";
 import { useUgglaApp } from "../../state/sessionStore";

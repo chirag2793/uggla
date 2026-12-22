@@ -38,7 +38,7 @@ import {
 } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { Badge, Banner, Button, Card, SkipLink, TooltipProvider, Tooltip } from "../components/ui";
-import { useLiquidIndicator } from "../components/glassyui/lib/liquid-motion";
+import { useSlidingIndicator } from "../components/glass/indicator";
 import { BrandMark } from "../components/BrandMark";
 import { ThemeToggleButton } from "../components/ThemeToggle";
 import { CrashScreen } from "../components/ErrorBoundary";
@@ -242,7 +242,7 @@ export interface AppShellProps {
 export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
   const intl = useIntl();
   const navRef = React.useRef<HTMLElement | null>(null);
-  const navLens = useSurfaceLens(navRef);
+  const navLens = useSurfaceLens();
   const location = useLocation();
   const {
     loginEnabled,
@@ -270,10 +270,9 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
   const manageRef = React.useRef<HTMLDetailsElement | null>(null);
   const navLinksRef = React.useRef<HTMLDivElement | null>(null);
   const navIndicatorRef = React.useRef<HTMLSpanElement | null>(null);
-  useLiquidIndicator(navLinksRef, navIndicatorRef, {
+  useSlidingIndicator(navLinksRef, navIndicatorRef, {
     selected: '.app-nav__link[aria-current="page"]',
     item: ".app-nav__link",
-    deformation: 0.65,
   });
   const toggleNavCollapsed = (): void => {
     setNavCollapsed((prev) => {

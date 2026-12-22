@@ -99,12 +99,12 @@ describe("reduced transparency", () => {
   const glass = readFileSync("src/styles/glass.css", "utf8");
   const media = glass.slice(glass.indexOf("@media (prefers-reduced-transparency: reduce)"));
   const attribute = glass.slice(
-    glass.indexOf(':root[data-theme^="glass"][data-lg-reduce-transparency="1"] {'),
+    glass.indexOf(':root[data-theme^="glass"][data-ug-reduce-transparency="1"] {'),
   );
 
   it.each([
     ["the system setting", media],
-    ["Glassy UI's switch", attribute],
+    ["reduced transparency attribute", attribute],
   ])("keeps panes and menus solid with %s", (_name, block) => {
     const rules = block.slice(0, block.indexOf("}"));
     for (const name of ["--glass-pane", "--glass-pane-strong", "--nav-bg", "--glass-menu"]) {
@@ -130,9 +130,11 @@ describe("idle cost of the glass", () => {
   });
 
   it("does not blur every card: each blurred card is a backdrop the browser redraws", () => {
-    const rule = /\.lg-glass-surface\.ui-card::before\s*\{([^}]*)\}/.exec(glass)?.[1] ?? "";
-    expect(rule).toContain("backdrop-filter: none;");
-    expect(rule).not.toMatch(/blur\(/);
+    const start = glass.indexOf("/* Cards and rows:");
+    const end = glass.indexOf("/* Unified pill buttons", start);
+    const block = glass.slice(start, end);
+    expect(block).toContain(".ui-card");
+    expect(block).not.toMatch(/backdrop-filter:\s*blur\(/);
   });
 
   it("boots with the drift off unless it was stored", () => {

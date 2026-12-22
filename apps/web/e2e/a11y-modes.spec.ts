@@ -54,7 +54,7 @@ test.describe("Glass in accessibility modes", () => {
   }) => {
     await openApp(page);
     await page.evaluate(() => {
-      document.documentElement.setAttribute("data-lg-reduce-transparency", "1");
+      document.documentElement.setAttribute("data-ug-reduce-transparency", "1");
     });
     expect(await blurred(page)).toEqual([]);
   });

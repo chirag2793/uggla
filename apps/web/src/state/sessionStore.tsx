@@ -345,7 +345,7 @@ export function UgglaAppProvider({
         ? (document as Document & { startViewTransition?: (cb: () => void) => unknown })
         : null;
     const motionDisabled =
-      doc?.documentElement.getAttribute("data-lg-reduce-motion") === "1" || prefersReducedMotion();
+      doc?.documentElement.getAttribute("data-ug-reduce-motion") === "1" || prefersReducedMotion();
     if (doc && typeof doc.startViewTransition === "function" && !motionDisabled) {
       try {
         doc.startViewTransition(() => {

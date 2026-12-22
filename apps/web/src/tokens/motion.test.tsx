@@ -38,7 +38,7 @@ describe("motion hooks", () => {
       })),
     );
     document.documentElement.setAttribute("data-theme", "glass-dark");
-    document.documentElement.setAttribute("data-lg-reduce-motion", "0");
+    document.documentElement.setAttribute("data-ug-reduce-motion", "0");
 
     const rafCallbacks: FrameRequestCallback[] = [];
     const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
@@ -72,7 +72,7 @@ describe("motion hooks", () => {
     expect(form.style.getPropertyValue("--ug-sheen-x")).toBe("80px");
     expect(form.style.getPropertyValue("--ug-sheen-y")).toBe("35px");
 
-    document.documentElement.setAttribute("data-lg-reduce-motion", "1");
+    document.documentElement.setAttribute("data-ug-reduce-motion", "1");
     form.dispatchEvent(
       new MouseEvent("pointermove", { bubbles: true, clientX: 200, clientY: 240 }),
     );
@@ -105,8 +105,8 @@ describe("motion hooks", () => {
         }),
       );
       document.documentElement.setAttribute("data-theme", "glass-dark");
-      document.documentElement.setAttribute("data-lg-reduce-motion", "0");
-      document.documentElement.removeAttribute("data-lg-reduce-transparency");
+      document.documentElement.setAttribute("data-ug-reduce-motion", "0");
+      document.documentElement.removeAttribute("data-ug-reduce-transparency");
       rafCallbacks = [];
       vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
         rafCallbacks.push(cb);
@@ -150,7 +150,7 @@ describe("motion hooks", () => {
 
     it("holds the sheen back when Glassy UI's reduced transparency switch is on", () => {
       setup([]);
-      document.documentElement.setAttribute("data-lg-reduce-transparency", "1");
+      document.documentElement.setAttribute("data-ug-reduce-transparency", "1");
       move();
       expect(form.dataset.sheen).toBeUndefined();
     });

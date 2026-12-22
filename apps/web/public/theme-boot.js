@@ -100,6 +100,6 @@
 
   root.setAttribute("data-lg-mode", mode);
   root.setAttribute("data-lg-quality", quality);
-  root.setAttribute("data-lg-reduce-motion", rm ? "1" : "0");
-  root.setAttribute("data-lg-reduce-transparency", rt ? "1" : "0");
+  root.setAttribute("data-ug-reduce-motion", rm ? "1" : "0");
+  root.setAttribute("data-ug-reduce-transparency", rt ? "1" : "0");
 })();

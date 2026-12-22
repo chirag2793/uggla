@@ -62,8 +62,8 @@ export function installPointerSheen(): () => void {
       reduceMotion.matches ||
       reduceTransparency.matches ||
       forcedColors.matches ||
-      root.getAttribute("data-lg-reduce-motion") === "1" ||
-      root.getAttribute("data-lg-reduce-transparency") === "1";
+      root.getAttribute("data-ug-reduce-motion") === "1" ||
+      root.getAttribute("data-ug-reduce-transparency") === "1";
     if (!isGlass || held || !(event.target instanceof Element)) {
       pendingTarget = null;
       if (activeEl) {

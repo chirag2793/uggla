@@ -2,7 +2,7 @@ import * as React from "react";
 import { useRouter } from "@tanstack/react-router";
 import type { SurfaceName } from "../../api/types";
 import { Cpu, Laptop, ShieldCheck, SlidersHorizontal, type LucideIcon } from "lucide-react";
-import { useLiquidIndicator } from "../../components/glassyui/lib/liquid-motion";
+import { useSlidingIndicator } from "../../components/glass/indicator";
 import { FormattedMessage, useIntl } from "react-intl";
 import {
   Banner,
@@ -98,10 +98,9 @@ export function SettingsView(): React.ReactElement {
   const router = useRouter({ warn: false }) as unknown as SettingsRouterLike | undefined;
   const settingsNavRef = React.useRef<HTMLElement | null>(null);
   const settingsIndicatorRef = React.useRef<HTMLSpanElement | null>(null);
-  useLiquidIndicator(settingsNavRef, settingsIndicatorRef, {
+  useSlidingIndicator(settingsNavRef, settingsIndicatorRef, {
     selected: '.settings__nav-item[aria-current="page"]',
     item: ".settings__nav-item",
-    deformation: 0.65,
   });
   const [notifyJobs, setNotifyJobs] = React.useState(jobNotificationsEnabled);
   const [section, setSection] = React.useState<SettingsSection>(readSectionFromUrl);

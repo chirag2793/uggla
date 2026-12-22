@@ -445,7 +445,7 @@ test.describe("Glass themes", () => {
       .toBe("on");
     if (!isMobile) {
       await expect(nav).toHaveAttribute("data-glass-lens", "active");
-      expect(await nav.evaluate((el) => getComputedStyle(el).backdropFilter)).toContain("url(");
+      expect(await nav.evaluate((el) => getComputedStyle(el).backdropFilter)).toContain("blur(");
       await runAxeAudit(page, "settings with the glass lens");
     }
 

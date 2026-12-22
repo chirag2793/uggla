@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import type { ComponentAnnotations, StoryAnnotations, WebRenderer } from "storybook/internal/types";
 import { Check, Monitor } from "lucide-react";
-import { GlassAvatarGroup } from "@/components/glassyui/glass-avatar";
+import { GlassAvatarGroup } from "@/components/glass/avatar";
 import { Badge, Button, Card, Switch } from "./ui";
 import { BotAvatar } from "../features/chat/BotAvatar";
 

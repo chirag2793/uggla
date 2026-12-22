@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useIntl } from "react-intl";
-import { useOptionalPreferences } from "@/components/glassyui/glass-provider";
+import { useGlassPreferences } from "@/components/glass/preferences";
 import { Switch } from "../../components/ui";
 import {
   lensSupported,
@@ -27,7 +27,7 @@ export function GlassControls(): React.ReactElement {
   const menus = useGlassMenus();
   const lens = useGlassLens();
   const drift = useWallpaperDrift();
-  const { preferences } = useOptionalPreferences();
+  const { preferences } = useGlassPreferences();
   const lensHeldOff = preferences.reduceMotion || preferences.reduceTransparency;
   const driftHeldOff = preferences.reduceMotion || preferences.reduceTransparency;
   const sliderId = React.useId();

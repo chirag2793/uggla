@@ -149,8 +149,7 @@ export function readWallpaperDrift(): boolean {
 /**
  * Whether this browser can draw the glass lens. The lens is an SVG filter inside backdrop-filter,
  * which only Chromium draws: WebKit and Gecko drop the whole declaration, and CSS.supports() says
- * yes in all three, so the engine is told apart by userAgentData, which only Chromium has (the
- * same test as Glassy UI's lens, src/components/glassyui/lib/use-refraction-filter.tsx).
+ * yes in all three, so the engine is told apart by userAgentData, which only Chromium has.
  */
 export function lensSupported(
   nav: object | null = typeof navigator === "undefined" ? null : navigator,

@@ -15,7 +15,7 @@ import {
   GlassDialog,
   GlassDialogContent,
   GlassDialogTitle,
-} from "@/components/glassyui/glass-dialog";
+} from "@/components/glass/dialog";
 import { lookOf, type BotLook } from "../../avatars/botLook";
 import {
   AppLink,
