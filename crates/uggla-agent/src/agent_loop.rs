@@ -1,39 +1,34 @@
-use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, LazyLock};
 
 use async_trait::async_trait;
-use chrono::{Duration as ChronoDuration, Utc};
+use chrono::Utc;
 use futures_util::StreamExt;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use uggla_approvals::decision::compute_request_hash;
-use uggla_approvals::queue::{ApprovalRequestInput, ApprovalService};
-use uggla_core::{ActorId, SandboxId, SubjectId};
-use uggla_llm::budget::{BudgetService, OnCapAction, ReserveOutcome};
-use uggla_llm::residency::decide_and_audit_provider_from_store;
+use uggla_core::SandboxId;
 use uggla_llm::{
-    ChatMessage, CompletionRequest, Delta, DeltaStream, FinishReason, LlmError, LlmProvider,
-    PriceTable, ProviderCallContext, Role, TokenUsage, ToolCall, ToolDefinition, stream_with_guard,
-    usage_from_response,
+    CompletionRequest, DeltaStream, LlmError, LlmProvider, PriceTable, ProviderCallContext,
+    ToolCall, ToolDefinition, stream_with_guard,
 };
-use uggla_store::{MessageRole, NewAudit, OrgScope, RunState, RunStepRecord, UsageRecord};
-use uggla_tools::tokenize::Tokenizer;
+use uggla_store::{OrgScope, RunState};
 use uggla_vault::VaultService;
 use uuid::Uuid;
 
-use crate::checkpoint::{StepIntent, StepKind, StepResult};
 use crate::connector_dispatch::ConnectorDispatchContext;
-use crate::context::{AgentEvent, build_steered_request};
+use crate::context::AgentEvent;
 use crate::error::AgentError;
 use crate::lease::ControlLeaseService;
 
 mod authorize;
+mod finish;
+mod model_step;
 mod replay;
 mod state;
 mod tool_step;
 
+use model_step::ModelStep;
 pub(crate) use replay::append_replay_result;
 use state::{Flow, LoopState, RunCtx};
 
@@ -64,14 +59,6 @@ pub struct RunConfig {
     pub system_prompt: Option<String>,
     pub max_steps: u32,
     pub sandbox_id: Option<SandboxId>,
-}
-
-fn wire_tool_name(name: &str) -> String {
-    name.replacen(':', "__", 1)
-}
-
-fn internal_tool_name(name: String) -> String {
-    name.replacen("__", ":", 1)
 }
 
 /// Governance options controlling `003` policy, taint-gated approvals, tokenization, verification, and `005` connector dispatch.
@@ -320,6 +307,199 @@ async fn first_chunk(
     }
 }
 
+async fn check_cancel_or_lease(
+    ctx: &RunCtx<'_>,
+    tainted: bool,
+) -> Result<Option<RunState>, AgentError> {
+    let RunCtx {
+        scope,
+        run,
+        cfg,
+        events,
+        cancel,
+        ..
+    } = *ctx;
+    let run_id = run.id;
+    if cancel.is_cancelled() {
+        scope
+            .runs()
+            .update_state(run_id, RunState::Cancelled, tainted, Some(Utc::now()))
+            .await?;
+        emit(
+            events,
+            AgentEvent::RunState {
+                run_id,
+                state: RunState::Cancelled,
+                reason: Some("cancelled".into()),
+            },
+        );
+        return Ok(Some(RunState::Cancelled));
+    }
+
+    if let Some(sbx) = cfg.sandbox_id
+        && ControlLeaseService::is_active(scope, sbx, Utc::now()).await?
+    {
+        scope
+            .runs()
+            .update_state(run_id, RunState::PausedLease, tainted, None)
+            .await?;
+        emit(
+            events,
+            AgentEvent::RunState {
+                run_id,
+                state: RunState::PausedLease,
+                reason: Some("human holds control lease".into()),
+            },
+        );
+        return Ok(Some(RunState::PausedLease));
+    }
+
+    // Paused by the user (spec 017): stop here, before the next step, and wait to be resumed.
+    // The run goes back to `queued`; recovery leaves a paused run alone.
+    if scope.run_pauses().is_paused(run_id).await? {
+        scope
+            .runs()
+            .update_state(run_id, RunState::Queued, tainted, None)
+            .await?;
+        emit(
+            events,
+            AgentEvent::RunState {
+                run_id,
+                state: RunState::Queued,
+                reason: Some("paused_by_user".into()),
+            },
+        );
+        return Ok(Some(RunState::Queued));
+    }
+
+    Ok(None)
+}
+
+/// Runs with policy and approvals off. Tests only.
+#[cfg(any(test, feature = "test-util"))]
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_or_resume_run(
+    scope: &dyn OrgScope,
+    provider: &dyn LlmProvider,
+    tools: &dyn ToolExecutor,
+    run_id: Uuid,
+    cfg: &RunConfig,
+    price_table: &PriceTable,
+    events: Option<mpsc::UnboundedSender<AgentEvent>>,
+    cancel: CancellationToken,
+) -> Result<RunState, AgentError> {
+    execute_or_resume_run_governed(
+        scope,
+        provider,
+        tools,
+        run_id,
+        cfg,
+        price_table,
+        events,
+        cancel,
+        &GovernanceContext::legacy_unrestricted(),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_or_resume_run_governed(
+    scope: &dyn OrgScope,
+    provider: &dyn LlmProvider,
+    tools: &dyn ToolExecutor,
+    run_id: Uuid,
+    cfg: &RunConfig,
+    price_table: &PriceTable,
+    events: Option<mpsc::UnboundedSender<AgentEvent>>,
+    cancel: CancellationToken,
+    gov: &GovernanceContext,
+) -> Result<RunState, AgentError> {
+    let run = scope
+        .runs()
+        .get(run_id)
+        .await?
+        .ok_or(AgentError::RunNotFound(run_id))?;
+
+    let ctx = RunCtx {
+        scope,
+        provider,
+        tools,
+        run: &run,
+        cfg,
+        price_table,
+        events: &events,
+        cancel: &cancel,
+        gov,
+        steer_after: Utc::now(),
+    };
+    let RunCtx { run, events, .. } = ctx;
+    let mut st = LoopState::new(run, cfg);
+    scope
+        .runs()
+        .update_state(run_id, RunState::Running, st.run_tainted, None)
+        .await?;
+    emit(
+        events,
+        AgentEvent::RunState {
+            run_id,
+            state: RunState::Running,
+            reason: None,
+        },
+    );
+
+    if let Flow::Finish(state) = replay::replay(&ctx, &mut st).await? {
+        return Ok(state);
+    }
+
+    let mut tool_defs = tools.definitions();
+    if let Some(cd) = gov.connector_dispatch.as_ref() {
+        for def in cd.tool_definitions_for_bot(scope, run.bot_id).await? {
+            if !tool_defs.iter().any(|existing| existing.name == def.name) {
+                tool_defs.push(def);
+            }
+        }
+    }
+    let goal = crate::loops::goal::load_run_goal(scope, run_id).await?;
+    while st.next_step_no <= st.step_cap {
+        if let Some(stopped) = check_cancel_or_lease(&ctx, st.run_tainted).await? {
+            return Ok(stopped);
+        }
+
+        // The calls the model asked for run one at a time; then it is asked for the next step.
+        let flow = if let Some(tc) = st.pending_calls.first().cloned() {
+            tool_step::run(&ctx, &mut st, tc).await?
+        } else {
+            match model_step::run(&ctx, &mut st, &tool_defs).await? {
+                ModelStep::Stopped(state) => Flow::Finish(state),
+                ModelStep::Calls => Flow::Continue,
+                ModelStep::Answer(text) => {
+                    finish::finish(&ctx, &mut st, goal.as_ref(), text).await?
+                }
+            }
+        };
+        if let Flow::Finish(state) = flow {
+            return Ok(state);
+        }
+    }
+
+    scope
+        .runs()
+        .update_state(run_id, RunState::Failed, st.run_tainted, Some(Utc::now()))
+        .await?;
+    emit(
+        events,
+        AgentEvent::RunState {
+            run_id,
+            state: RunState::Failed,
+            reason: Some(format!(
+                "step limit reached ({} steps) without a final answer",
+                st.step_cap
+            )),
+        },
+    );
+    Ok(RunState::Failed)
+}
+
 #[cfg(test)]
 mod retry_tests {
     use super::*;
@@ -489,793 +669,5 @@ mod retry_tests {
             1,
             "no second model tried"
         );
-    }
-}
-
-async fn check_cancel_or_lease(
-    ctx: &RunCtx<'_>,
-    tainted: bool,
-) -> Result<Option<RunState>, AgentError> {
-    let RunCtx {
-        scope,
-        run,
-        cfg,
-        events,
-        cancel,
-        ..
-    } = *ctx;
-    let run_id = run.id;
-    if cancel.is_cancelled() {
-        scope
-            .runs()
-            .update_state(run_id, RunState::Cancelled, tainted, Some(Utc::now()))
-            .await?;
-        emit(
-            events,
-            AgentEvent::RunState {
-                run_id,
-                state: RunState::Cancelled,
-                reason: Some("cancelled".into()),
-            },
-        );
-        return Ok(Some(RunState::Cancelled));
-    }
-
-    if let Some(sbx) = cfg.sandbox_id
-        && ControlLeaseService::is_active(scope, sbx, Utc::now()).await?
-    {
-        scope
-            .runs()
-            .update_state(run_id, RunState::PausedLease, tainted, None)
-            .await?;
-        emit(
-            events,
-            AgentEvent::RunState {
-                run_id,
-                state: RunState::PausedLease,
-                reason: Some("human holds control lease".into()),
-            },
-        );
-        return Ok(Some(RunState::PausedLease));
-    }
-
-    // Paused by the user (spec 017): stop here, before the next step, and wait to be resumed.
-    // The run goes back to `queued`; recovery leaves a paused run alone.
-    if scope.run_pauses().is_paused(run_id).await? {
-        scope
-            .runs()
-            .update_state(run_id, RunState::Queued, tainted, None)
-            .await?;
-        emit(
-            events,
-            AgentEvent::RunState {
-                run_id,
-                state: RunState::Queued,
-                reason: Some("paused_by_user".into()),
-            },
-        );
-        return Ok(Some(RunState::Queued));
-    }
-
-    Ok(None)
-}
-
-/// Runs with policy and approvals off. Tests only.
-#[cfg(any(test, feature = "test-util"))]
-#[allow(clippy::too_many_arguments)]
-pub async fn execute_or_resume_run(
-    scope: &dyn OrgScope,
-    provider: &dyn LlmProvider,
-    tools: &dyn ToolExecutor,
-    run_id: Uuid,
-    cfg: &RunConfig,
-    price_table: &PriceTable,
-    events: Option<mpsc::UnboundedSender<AgentEvent>>,
-    cancel: CancellationToken,
-) -> Result<RunState, AgentError> {
-    execute_or_resume_run_governed(
-        scope,
-        provider,
-        tools,
-        run_id,
-        cfg,
-        price_table,
-        events,
-        cancel,
-        &GovernanceContext::legacy_unrestricted(),
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-pub async fn execute_or_resume_run_governed(
-    scope: &dyn OrgScope,
-    provider: &dyn LlmProvider,
-    tools: &dyn ToolExecutor,
-    run_id: Uuid,
-    cfg: &RunConfig,
-    price_table: &PriceTable,
-    events: Option<mpsc::UnboundedSender<AgentEvent>>,
-    cancel: CancellationToken,
-    gov: &GovernanceContext,
-) -> Result<RunState, AgentError> {
-    let run = scope
-        .runs()
-        .get(run_id)
-        .await?
-        .ok_or(AgentError::RunNotFound(run_id))?;
-
-    let ctx = RunCtx {
-        scope,
-        provider,
-        tools,
-        run: &run,
-        cfg,
-        price_table,
-        events: &events,
-        cancel: &cancel,
-        gov,
-        steer_after: Utc::now(),
-    };
-    let RunCtx {
-        provider,
-        run,
-        price_table,
-        events,
-        cancel,
-        steer_after,
-        ..
-    } = ctx;
-    let mut st = LoopState::new(run, cfg);
-    scope
-        .runs()
-        .update_state(run_id, RunState::Running, st.run_tainted, None)
-        .await?;
-    emit(
-        events,
-        AgentEvent::RunState {
-            run_id,
-            state: RunState::Running,
-            reason: None,
-        },
-    );
-
-    if let Flow::Finish(state) = replay::replay(&ctx, &mut st).await? {
-        return Ok(state);
-    }
-
-    let mut tool_defs = tools.definitions();
-    if let Some(cd) = gov.connector_dispatch.as_ref() {
-        for def in cd.tool_definitions_for_bot(scope, run.bot_id).await? {
-            if !tool_defs.iter().any(|existing| existing.name == def.name) {
-                tool_defs.push(def);
-            }
-        }
-    }
-    let goal = crate::loops::goal::load_run_goal(scope, run_id).await?;
-    while st.next_step_no <= st.step_cap {
-        if let Some(stopped) = check_cancel_or_lease(&ctx, st.run_tainted).await? {
-            return Ok(stopped);
-        }
-
-        // Execute queued tool calls sequentially with step intent/result checkpoints
-        if let Some(tc) = st.pending_calls.first().cloned() {
-            if let Flow::Finish(state) = tool_step::run(&ctx, &mut st, tc).await? {
-                return Ok(state);
-            }
-            continue;
-        }
-
-        // Otherwise execute next LLM completion step
-        let step_no = st.next_step_no;
-        st.next_step_no += 1;
-        let idem_key = format!("{run_id}:{step_no}");
-        // A step that only digests tool output can use the bot's cheaper model, if it has one.
-        let step_model = crate::model_routing::step_model(
-            &cfg.model,
-            gov.tool_followup_model.as_deref(),
-            st.replay_msgs.last().is_some_and(|m| m.role == Role::Tool),
-        )
-        .to_string();
-        let intent = StepIntent {
-            kind: StepKind::LlmCall,
-            model: step_model.clone(),
-            tool_call: None,
-        };
-        let intent_enc = scope.seal_interim(&serde_json::to_vec(&intent).unwrap())?;
-        scope
-            .steps()
-            .record_intent(RunStepRecord {
-                run_id,
-                org_id: scope.org_id(),
-                step_no,
-                kind: "llm_call".into(),
-                idempotency_key: idem_key,
-                idempotent: true,
-                intent_enc,
-                result_enc: None,
-                started_at: Utc::now(),
-                finished_at: None,
-            })
-            .await?;
-
-        let mut req = build_steered_request(
-            scope,
-            run.session_id,
-            Some(steer_after),
-            step_model.clone(),
-            cfg.system_prompt.clone(),
-            tool_defs.clone(),
-            &st.replay_msgs,
-        )
-        .await?;
-
-        // The last steps of a run offer no tools, so a run that is still working when it runs
-        // low on steps ends with an answer about what it found instead of a bare failure.
-        if step_no + 1 >= st.step_cap {
-            req.tools.clear();
-            req.messages.push(ChatMessage {
-                role: Role::User,
-                content: "[Notice from the system, not the user] You are out of steps for this \
-                          request, so no more tools are available. Answer now with what you have \
-                          found: say what you did, what you learned, and what is still \
-                          unfinished, so the user can ask you to continue."
-                    .into(),
-                tool_call_id: None,
-                tool_calls: Vec::new(),
-                images: Vec::new(),
-            });
-        }
-
-        // Every step re-sends the history; old tool output is shortened so cost does not grow
-        // with every page the bot has looked at.
-        crate::context::compact_old_tool_outputs(
-            &mut req.messages,
-            crate::context::KEEP_RECENT_TOOL_OUTPUTS,
-            crate::context::OLD_TOOL_OUTPUT_CHARS,
-        );
-        crate::context::drop_old_images(&mut req.messages, crate::context::KEEP_RECENT_IMAGES);
-        req.fit_to(
-            &provider.capabilities(),
-            gov.screenshots_to_model && !st.private_values_shown,
-        );
-        // Every step re-sends the history, so check it still fits the model's window.
-        let window = gov
-            .context_window_tokens
-            .unwrap_or_else(|| crate::context_window::model_window(&req.model));
-        match crate::context_window::fit_to_window(&mut req, window) {
-            crate::context_window::Fit::Fits => {}
-            crate::context_window::Fit::Shortened { before, after } => tracing::info!(
-                %run_id, step_no, window, before, after,
-                "shortened the request to fit the model's context window"
-            ),
-            crate::context_window::Fit::StillTooLarge { estimate, budget } => tracing::warn!(
-                %run_id, step_no, window, estimate, budget,
-                "request is still estimated larger than the model's context window; sending it anyway"
-            ),
-        }
-
-        if let Some(vault) = gov.vault.as_deref()
-            && !gov.local_llm_egress
-        {
-            let now = Utc::now();
-            let sess = scope.sessions().get(run.session_id).await?;
-            let subj = sess
-                .map(|s| s.subject_id)
-                .unwrap_or_else(|| SubjectId::from_uuid(run.bot_id));
-            let expires_at = now + ChronoDuration::hours(24);
-            for msg in &mut req.messages {
-                if !msg.content.is_empty() {
-                    msg.content = Tokenizer::tokenize_and_persist(
-                        scope,
-                        vault,
-                        run_id,
-                        subj,
-                        &msg.content,
-                        expires_at,
-                        now,
-                    )
-                    .await
-                    .map_err(|e| AgentError::PolicyDenied(e.to_string()))?;
-                }
-                for tc in &mut msg.tool_calls {
-                    if !tc.arguments_json.is_empty() {
-                        tc.arguments_json = Tokenizer::tokenize_and_persist(
-                            scope,
-                            vault,
-                            run_id,
-                            subj,
-                            &tc.arguments_json,
-                            expires_at,
-                            now,
-                        )
-                        .await
-                        .map_err(|e| AgentError::PolicyDenied(e.to_string()))?;
-                    }
-                }
-            }
-            if let Some(sys) = req.system.as_mut() {
-                *sys = Tokenizer::tokenize_and_persist(
-                    scope, vault, run_id, subj, sys, expires_at, now,
-                )
-                .await
-                .map_err(|e| AgentError::PolicyDenied(e.to_string()))?;
-            }
-        }
-
-        // Model APIs reject `:` in tool names. Only the request uses the wire form; policy,
-        // approvals, audit and history keep `connector:tool`.
-        for def in &mut req.tools {
-            def.name = wire_tool_name(&def.name);
-        }
-        for tc in req.messages.iter_mut().flat_map(|m| &mut m.tool_calls) {
-            tc.name = wire_tool_name(&tc.name);
-        }
-
-        if gov.enforce_policy && cfg.provider_ctx.waiver.is_none() {
-            let pid = crate::model_settings::policy_id(provider.kind());
-            decide_and_audit_provider_from_store(
-                scope,
-                cfg.provider_ctx.org_residency,
-                &pid,
-                provider.metadata(),
-                ActorId::from_uuid(run.bot_id),
-                Utc::now(),
-            )
-            .await?;
-        }
-
-        let mut held_reservations: Vec<Uuid> = Vec::new();
-        if gov.enforce_policy {
-            let budgets = scope.budgets().list().await?;
-            let now_b = Utc::now();
-            let subj_b = SubjectId::from_uuid(run.bot_id);
-            for b in budgets.into_iter().filter(|b| {
-                b.scope == "org"
-                    || (b.scope == "bot" && b.scope_id == Some(run.bot_id))
-                    || (b.scope == "session" && b.scope_id == Some(run.session_id))
-            }) {
-                let est = 100i64;
-                match BudgetService::reserve(scope, b.id, run_id, est, subj_b, now_b)
-                    .await
-                    .map_err(AgentError::Llm)?
-                {
-                    ReserveOutcome::Reserved(rec) => held_reservations.push(rec.id),
-                    ReserveOutcome::CapReached { action, .. } => match action {
-                        OnCapAction::Stop => {
-                            for rid in &held_reservations {
-                                let _ = BudgetService::release(scope, *rid).await;
-                            }
-                            scope
-                                .runs()
-                                .update_state(run_id, RunState::Failed, st.run_tainted, Some(now_b))
-                                .await?;
-                            return Err(AgentError::Llm(LlmError::BudgetCapReached {
-                                budget_id: b.id,
-                                action: "stop".into(),
-                            }));
-                        }
-                        OnCapAction::Ask => {
-                            let req_hash = compute_request_hash(
-                                run_id,
-                                step_no as i32,
-                                "budget.cap",
-                                b.id.as_bytes(),
-                                None,
-                                st.run_tainted,
-                            );
-                            let existing_approvals = scope.approvals().list_by_run(run_id).await?;
-                            let approved = existing_approvals
-                                .iter()
-                                .rfind(|a| {
-                                    a.step_no == step_no as i32 && a.request_hash == req_hash
-                                })
-                                .is_some_and(|a| a.state == "approved");
-                            if !approved {
-                                for rid in &held_reservations {
-                                    let _ = BudgetService::release(scope, *rid).await;
-                                }
-                                let ttl_secs = if gov.approval_ttl_secs > 0 {
-                                    gov.approval_ttl_secs
-                                } else {
-                                    900
-                                };
-                                ApprovalService::request_approval(
-                                    scope,
-                                    ApprovalRequestInput {
-                                        run_id,
-                                        step_no: step_no as i32,
-                                        request_hash: req_hash,
-                                        summary: format!("Budget cap reached for {}", b.id),
-                                        risk_class: "budget_override".into(),
-                                        origin: None,
-                                        tainted: st.run_tainted,
-                                        ttl: ChronoDuration::seconds(ttl_secs),
-                                        actor: SubjectId::from_uuid(run.bot_id),
-                                        now: now_b,
-                                    },
-                                )
-                                .await
-                                .map_err(|e| AgentError::PolicyDenied(e.to_string()))?;
-                                scope
-                                    .runs()
-                                    .update_state(
-                                        run_id,
-                                        RunState::SuspendedApproval,
-                                        st.run_tainted,
-                                        None,
-                                    )
-                                    .await?;
-                                emit(
-                                    events,
-                                    AgentEvent::RunState {
-                                        run_id,
-                                        state: RunState::SuspendedApproval,
-                                        reason: Some("budget_cap_approval_required".into()),
-                                    },
-                                );
-                                return Ok(RunState::SuspendedApproval);
-                            }
-                        }
-                        OnCapAction::Degrade => {
-                            req.max_tokens = Some(req.max_tokens.unwrap_or(512).min(128));
-                        }
-                    },
-                }
-            }
-        }
-
-        let mut delta_stream = match open_model_stream(
-            provider,
-            &cfg.provider_ctx,
-            req,
-            cancel,
-            events,
-            run_id,
-            &gov.fallback_models,
-        )
-        .await
-        {
-            Ok(s) => s,
-            Err(LlmError::Cancelled) => {
-                for rid in &held_reservations {
-                    let _ = BudgetService::release(scope, *rid).await;
-                }
-                scope
-                    .runs()
-                    .update_state(
-                        run_id,
-                        RunState::Cancelled,
-                        st.run_tainted,
-                        Some(Utc::now()),
-                    )
-                    .await?;
-                return Ok(RunState::Cancelled);
-            }
-            Err(e) => {
-                for rid in &held_reservations {
-                    let _ = BudgetService::release(scope, *rid).await;
-                }
-                return Err(AgentError::Llm(e));
-            }
-        };
-
-        let mut assistant_text = String::new();
-        let mut tool_builders: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
-        let mut usage_tokens = TokenUsage::default();
-        let mut finish_reason = FinishReason::Stop;
-
-        while let Some(item) = delta_stream.next().await {
-            match item {
-                Ok(Delta::Text(chunk)) => {
-                    assistant_text.push_str(&chunk);
-                    emit(
-                        events,
-                        AgentEvent::Delta {
-                            run_id,
-                            text: chunk,
-                        },
-                    );
-                }
-                Ok(Delta::ToolCallStart { index, id, name }) => {
-                    tool_builders
-                        .entry(index)
-                        .or_insert_with(|| (id, name, String::new()));
-                }
-                Ok(Delta::ToolCallArgsDelta {
-                    index,
-                    json_fragment,
-                }) => {
-                    tool_builders
-                        .entry(index)
-                        .or_default()
-                        .2
-                        .push_str(&json_fragment);
-                }
-                Ok(Delta::Usage(u)) => {
-                    usage_tokens = u;
-                }
-                Ok(Delta::Done(reason)) => {
-                    finish_reason = reason;
-                }
-                Err(LlmError::Cancelled) => {
-                    for rid in &held_reservations {
-                        let _ = BudgetService::release(scope, *rid).await;
-                    }
-                    scope
-                        .runs()
-                        .update_state(
-                            run_id,
-                            RunState::Cancelled,
-                            st.run_tainted,
-                            Some(Utc::now()),
-                        )
-                        .await?;
-                    return Ok(RunState::Cancelled);
-                }
-                Err(e) => {
-                    for rid in &held_reservations {
-                        let _ = BudgetService::release(scope, *rid).await;
-                    }
-                    scope
-                        .runs()
-                        .update_state(run_id, RunState::Failed, st.run_tainted, Some(Utc::now()))
-                        .await?;
-                    emit(
-                        events,
-                        AgentEvent::Error {
-                            run_id,
-                            message: e.to_string(),
-                        },
-                    );
-                    return Err(AgentError::Llm(e));
-                }
-            }
-        }
-
-        // Persist labelled usage figures cleanly (`computed` + `estimated`)
-        let summary = usage_from_response(
-            provider.kind(),
-            &step_model,
-            None,
-            usage_tokens,
-            price_table,
-        );
-        // A model with no price would otherwise count as free and run past every budget, so
-        // budgets charge it at the provider's highest listed price. The usage record itself
-        // keeps no cost figure, since none is known.
-        let actual_cost = summary.cost_micro_eur.or_else(|| {
-            let worst = price_table.worst_case_cost_micro_eur(provider.kind(), &usage_tokens);
-            if !held_reservations.is_empty() {
-                tracing::warn!(
-                    %run_id, model = %step_model, charged = ?worst,
-                    "no price for this model; charging budgets the provider's highest price"
-                );
-            }
-            worst
-        });
-        let actual_cost = actual_cost.unwrap_or(0);
-        for rid in &held_reservations {
-            let _ = BudgetService::settle(scope, *rid, actual_cost).await;
-        }
-        scope
-            .usage()
-            .record(UsageRecord {
-                id: Uuid::new_v4(),
-                org_id: scope.org_id(),
-                run_id: Some(run_id),
-                provider: serde_json::to_string(&provider.kind())
-                    .unwrap_or_default()
-                    .trim_matches('"')
-                    .to_string(),
-                model: step_model.clone(),
-                input_tokens: Some(usage_tokens.input_tokens as i64),
-                output_tokens: Some(usage_tokens.output_tokens as i64),
-                figure_kind: if summary.cost_micro_eur.is_some() {
-                    "estimated".into()
-                } else {
-                    "computed".into()
-                },
-                cost_micro_eur: summary.cost_micro_eur,
-                price_table_version: summary.price_table_version.clone(),
-                created_at: Utc::now(),
-            })
-            .await?;
-        emit(events, AgentEvent::Usage { run_id, summary });
-
-        let calls: Vec<ToolCall> = tool_builders
-            .into_values()
-            .map(|(id, name, arguments_json)| ToolCall {
-                id,
-                name: internal_tool_name(name),
-                arguments_json,
-            })
-            .collect();
-
-        let step_res = StepResult {
-            assistant_text: assistant_text.clone(),
-            tool_calls: calls.clone(),
-            tool_output: None,
-            tainted: st.run_tainted,
-        };
-        let res_enc = scope.seal_interim(&serde_json::to_vec(&step_res).unwrap())?;
-        scope
-            .steps()
-            .record_result(run_id, step_no, res_enc, Utc::now())
-            .await?;
-        append_replay_result(&mut st.replay_msgs, &step_res);
-
-        if calls.is_empty() && finish_reason != FinishReason::ToolUse {
-            let mut final_text = assistant_text.clone();
-            let mut finish_reason_note: Option<String> = None;
-            if let Some(goal) = goal.as_ref() {
-                let skill_checks = if goal.skill_checks {
-                    crate::automation::run_context::skill_checks(scope, run_id, run.bot_id)
-                        .await
-                        .unwrap_or_default()
-                } else {
-                    Vec::new()
-                };
-                let subject = scope
-                    .sessions()
-                    .get(run.session_id)
-                    .await?
-                    .map_or_else(|| SubjectId::from_uuid(run.bot_id), |s| s.subject_id);
-                let outcome = crate::loops::gate::check(&crate::loops::gate::GateInput {
-                    call: crate::loops::model::OneShot {
-                        scope,
-                        provider,
-                        ctx: &cfg.provider_ctx,
-                        price_table,
-                        vault: gov.vault.as_deref().filter(|_| !gov.local_llm_egress),
-                        enforce_budgets: gov.enforce_policy,
-                        run_id,
-                        session_id: run.session_id,
-                        bot_id: Some(run.bot_id),
-                        subject,
-                    },
-                    goal,
-                    skill_checks: &skill_checks,
-                    answer: &assistant_text,
-                    transcript: &st.replay_msgs,
-                    history: &st.gate_history,
-                    run_model: &cfg.model,
-                })
-                .await;
-                let verify_step = st.next_step_no;
-                st.next_step_no += 1;
-                crate::loops::gate::record(
-                    scope,
-                    run_id,
-                    verify_step,
-                    &cfg.model,
-                    &outcome.verdict,
-                    st.run_tainted,
-                )
-                .await?;
-                st.gate_history.absorb(&outcome.verdict);
-                emit(
-                    events,
-                    AgentEvent::Verification {
-                        run_id,
-                        round: outcome.verdict.round,
-                        max_attempts: outcome.verdict.max_attempts,
-                        decision: format!("{:?}", outcome.verdict.decision).to_lowercase(),
-                        score: outcome.verdict.score.map(|s| s.to_string()),
-                        feedback: outcome.verdict.feedback.clone(),
-                    },
-                );
-                let label = match outcome.verdict.decision {
-                    crate::loops::gate::Decision::Pass => "goal.met",
-                    crate::loops::gate::Decision::Rework => "goal.rework",
-                    crate::loops::gate::Decision::GiveUp => "goal.unmet",
-                    crate::loops::gate::Decision::Unverified => "goal.unverified",
-                };
-                let _ = scope
-                    .audit()
-                    .append(NewAudit {
-                        id: None,
-                        actor_uuid: ActorId::from_uuid(run.bot_id),
-                        action_class: label.into(),
-                        payload_hmac: run_audit_hmac(
-                            scope.audit(),
-                            run_id,
-                            &format!("{label}:{}", outcome.verdict.round),
-                        )
-                        .await,
-                        created_at: None,
-                    })
-                    .await;
-                if outcome.verdict.decision == crate::loops::gate::Decision::Rework {
-                    st.replay_msgs
-                        .push(crate::loops::gate::feedback_message(&outcome.verdict));
-                    st.step_cap += crate::loops::gate::REWORK_STEPS;
-                    st.pending_calls = Vec::new();
-                    continue;
-                }
-                final_text = outcome.deliver;
-                finish_reason_note = match outcome.verdict.decision {
-                    crate::loops::gate::Decision::GiveUp => Some(format!(
-                        "goal not met after {} attempts",
-                        outcome.verdict.round
-                    )),
-                    crate::loops::gate::Decision::Unverified => outcome
-                        .verdict
-                        .note
-                        .clone()
-                        .map(|n| format!("goal not checked: {n}")),
-                    _ => None,
-                };
-            }
-            if !final_text.is_empty() {
-                let enc = scope.seal_interim(final_text.as_bytes())?;
-                let sess = scope.sessions().get(run.session_id).await?;
-                let subj = sess
-                    .map(|s| s.subject_id)
-                    .unwrap_or_else(|| uggla_core::SubjectId::from_uuid(run.bot_id));
-                let _ = scope
-                    .messages()
-                    .append(
-                        run.session_id,
-                        subj,
-                        MessageRole::Assistant,
-                        enc,
-                        "org_interim_kek_v1",
-                        st.run_tainted,
-                    )
-                    .await?;
-            }
-            scope
-                .runs()
-                .update_state(
-                    run_id,
-                    RunState::Completed,
-                    st.run_tainted,
-                    Some(Utc::now()),
-                )
-                .await?;
-            emit(
-                events,
-                AgentEvent::RunState {
-                    run_id,
-                    state: RunState::Completed,
-                    reason: finish_reason_note,
-                },
-            );
-            return Ok(RunState::Completed);
-        }
-
-        st.pending_calls = calls;
-    }
-
-    let _ = HashMap::<String, ()>::new();
-    scope
-        .runs()
-        .update_state(run_id, RunState::Failed, st.run_tainted, Some(Utc::now()))
-        .await?;
-    emit(
-        events,
-        AgentEvent::RunState {
-            run_id,
-            state: RunState::Failed,
-            reason: Some(format!(
-                "step limit reached ({} steps) without a final answer",
-                st.step_cap
-            )),
-        },
-    );
-    Ok(RunState::Failed)
-}
-
-#[cfg(test)]
-mod tool_name_tests {
-    use super::*;
-
-    #[test]
-    fn connector_names_round_trip_through_the_model_form() {
-        let wire = wire_tool_name("google-calendar:list_events");
-        assert_eq!(wire, "google-calendar__list_events");
-        assert_eq!(internal_tool_name(wire), "google-calendar:list_events");
-        assert_eq!(internal_tool_name("web_search".into()), "web_search");
     }
 }
