@@ -280,11 +280,11 @@ describe("AppShell and createAppRouter", () => {
     expect(menuButton).toHaveAttribute("aria-expanded", "false");
 
     // Sign out
-    const accountButton = screen.getByRole("button", { name: "Ada Lovelace" });
+    const accountButton = screen.getByTestId("app-account-trigger");
     await user.click(accountButton);
     expect(screen.getByTestId("sign-out-button")).toBeInTheDocument();
     await user.keyboard("{Escape}");
-    expect(screen.queryByTestId("sign-out-button")).not.toBeInTheDocument();
+    expect(accountButton.closest("details")).not.toHaveAttribute("open");
     await user.click(accountButton);
     const signOutBtn = screen.getByTestId("sign-out-button");
     await user.click(signOutBtn);
@@ -470,11 +470,11 @@ describe("AppShell and createAppRouter", () => {
     expect(shell?.getAttribute("data-nav")).toBe("open");
   });
 
-  it("keeps Manage closed in the folded rail, as a menu that opens from the dots", async () => {
+  it("closes the account menu once a page is picked, folded panel too", async () => {
     const user = userEvent.setup();
     const { wsClient } = createControllableWsClient();
     const apiClient = createApiClient({ fetchImpl: createMockFetch() });
-    const history = createMemoryHistory({ initialEntries: ["/settings"] });
+    const history = createMemoryHistory({ initialEntries: ["/usage"] });
     setInterfaceMode("advanced");
 
     const { container } = render(
@@ -494,15 +494,14 @@ describe("AppShell and createAppRouter", () => {
     if (manage === null || dots === null) {
       throw new Error("the Manage group is missing");
     }
-    // Open on a Manage page while the panel is wide.
+    // Open on a Manage page; picking a page closes the whole menu, folded panel or not.
     expect(manage.open).toBe(true);
     await user.click(screen.getByRole("button", { name: "Hide the side panel" }));
-    // Folded: closed until the dots are pressed, then closed again once a page is picked.
-    expect(manage.open).toBe(false);
-    await user.click(dots);
-    expect(manage.open).toBe(true);
+    const account = container.querySelector<HTMLDetailsElement>("details.app-nav__account");
+    await user.click(screen.getByTestId("app-account-trigger"));
+    expect(account?.open).toBe(true);
     await user.click(within(manage).getByRole("link", { name: /Usage/ }));
-    expect(manage.open).toBe(false);
+    expect(account?.open).toBe(false);
     setInterfaceMode("simple");
   });
 

@@ -136,17 +136,6 @@
   }
 }
 
-/* The folded sidebar's link labels are pop-outs: glass like the menus, and solid when the
-   reduced-transparency switch or forced colours set --glass-menu-filter to none. */
-[data-theme^="glass"] .app-shell[data-nav="collapsed"] .app-nav__link::after {
-  background: var(--glass-menu);
-  color: var(--text-primary);
-  border: 1px solid var(--glass-edge);
-  box-shadow: var(--glass-shadow);
-  -webkit-backdrop-filter: var(--glass-menu-filter);
-  backdrop-filter: var(--glass-menu-filter);
-}
-
 /* ------------------------------------------------------------------------------------------ */
 /* Owned Radix primitives (Dialogs, Select, Switch, Tabs, Tooltip, Avatar)                    */
 /* ------------------------------------------------------------------------------------------ */
@@ -556,22 +545,6 @@
 
 [data-theme^="glass"]
   .app-shell:not([data-nav="collapsed"])
-  .app-nav__links[data-indicator="ready"]:has(.app-nav__indicator:not([data-empty]))
-  .app-nav__link[aria-current="page"] {
-  box-shadow: none;
-}
-
-[data-theme^="glass"] .app-nav__indicator {
-  background: var(--ug-glass-pill);
-  box-shadow:
-    inset 3px 0 0 var(--glass-highlight),
-    inset 0 1px 0 var(--ug-light-top);
-  transition:
-    transform 240ms var(--ug-ease-spring),
-    width 240ms var(--ug-ease-spring),
-    height 240ms var(--ug-ease-spring),
-    opacity 150ms ease;
-}
 
 [data-theme^="glass"] .settings__nav-indicator {
   background: var(--ug-glass-pill);
@@ -906,9 +879,7 @@
 [data-theme^="glass"]
   :is(
     .theme-toggle__menu,
-    .mention-menu,
-    .app-shell[data-nav="collapsed"] .app-nav__manage .app-nav__list,
-    .app-nav__account-menu
+    .mention-menu
   ) {
   border-color: var(--glass-edge);
   background: var(--glass-menu);
@@ -918,9 +889,9 @@
 
 [data-theme^="glass"] .app-nav__account-menu {
   border-color: color-mix(in srgb, var(--ug-cyan) 24%, var(--glass-edge));
-  background: var(--ug-streak), var(--glass-menu);
-  -webkit-backdrop-filter: var(--glass-menu-filter);
-  backdrop-filter: var(--glass-menu-filter);
+  /* Solid: inside the blurred sidebar a second blur cannot see what is behind the menu, so a
+     see-through menu showed the list's text through it. */
+  background: var(--glass-pane-solid);
   box-shadow:
     inset 0 1px 0 var(--ug-light-top),
     var(--glass-shadow),

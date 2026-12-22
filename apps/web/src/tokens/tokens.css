@@ -407,11 +407,11 @@ body {
   /* Enough to show a few conversations; on a short window the whole menu scrolls instead. */
   min-height: 18rem;
   /* Many groups can still need more than that: scroll here rather than spill over the
-     navigation links below, which made them unclickable. */
+     account button below. */
   overflow-y: auto;
 }
 
-/* Not when collapsed to icons: the link tooltips have to reach outside the sidebar. */
+/* Not when collapsed to icons: the account menu has to reach outside the sidebar. */
 .app-shell:not([data-nav="collapsed"]) .app-nav__menu {
   overflow-y: auto;
 }
@@ -424,43 +424,6 @@ body {
 
 .side-chats:has(.side-groups) > .side-list:not(.side-groups) {
   min-height: 3.5rem;
-}
-
-.app-nav__links {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.app-nav__indicator {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 0;
-  pointer-events: none;
-  border-radius: var(--radius-md);
-  background-color: var(--nav-active-bg);
-  transition: opacity 150ms ease;
-}
-
-.app-nav__indicator[data-empty] {
-  opacity: 0;
-}
-
-.app-shell[data-nav="collapsed"] .app-nav__indicator {
-  display: none;
-}
-
-.app-nav__links .app-nav__link {
-  position: relative;
-  z-index: 1;
-}
-
-/* The links and footer keep their height so the menu scrolls; squeezed, the Manage links ended
-   up underneath the footer. */
-.app-nav__menu > :not(.side-chats) {
-  flex-shrink: 0;
 }
 
 .side-actions {
@@ -501,13 +464,7 @@ body {
   color: var(--nav-active-text);
 }
 
-.app-shell:not([data-nav="collapsed"])
-  .app-nav__links[data-indicator="ready"]:has(.app-nav__indicator:not([data-empty]))
-  .app-nav__link[aria-current="page"]:not(:hover) {
-  background-color: transparent;
-}
-
-.side-search {
+.app-shell:not([data-nav="collapsed"]) .side-search {
   width: 100%;
   min-height: 2.25rem;
   padding: var(--space-1) var(--space-3);
@@ -636,7 +593,7 @@ body {
   cursor: pointer;
 }
 
-.app-nav__account-trigger > span {
+.app-nav__account-trigger > .app-nav__account-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -651,6 +608,8 @@ body {
 }
 
 .app-nav__account-menu {
+  overflow-y: auto;
+  max-height: calc(100dvh - 10rem);
   position: absolute;
   inset-inline: 0;
   bottom: calc(100% + var(--space-2));
@@ -668,16 +627,6 @@ body {
 .app-nav__account[open] .app-nav__account-menu {
   display: grid;
   gap: 2px;
-}
-
-.app-nav__account-heading {
-  overflow: hidden;
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .app-nav__account-link {
@@ -716,6 +665,27 @@ body {
 
 .app-nav__account-tool .theme-toggle {
   margin-inline-start: auto;
+}
+
+/* The page links, in the menu: its colours, not the sidebar's. */
+.app-nav__account-menu :is(.app-nav__link, .app-nav__account-link, .app-nav__account-tool) {
+  min-height: 2rem;
+  padding-inline: var(--space-2);
+  color: inherit;
+}
+
+.app-nav__account-menu .app-nav__link:hover,
+.app-nav__account-menu .app-nav__link[aria-current="page"] {
+  background: var(--bg-subtle);
+  color: inherit;
+}
+
+.app-nav__account-menu .app-nav__list {
+  margin: 0;
+}
+
+.app-nav__account-rule {
+  border-top: 1px solid var(--border-subtle);
 }
 
 .app-nav__account-signout {
@@ -1320,6 +1290,10 @@ body {
     z-index: var(--z-sticky);
   }
 
+  .app-nav__account-menu {
+    max-height: min(60dvh, 19rem);
+  }
+
   .app-nav__menu[data-mobile-open="true"] {
     position: absolute;
     inset-inline: 0;
@@ -1400,51 +1374,28 @@ body {
     display: none;
   }
 
-  /* The rail keeps every page icon; the name appears beside it on hover or focus. */
+  /* The rail keeps the account button; its menu opens beside it. */
   .app-shell[data-nav="collapsed"] .app-nav__menu {
     overflow: visible;
+    justify-content: flex-end;
   }
 
   .app-shell[data-nav="collapsed"] .side-chats,
-  .app-shell[data-nav="collapsed"] .app-nav__footer,
-  .app-shell[data-nav="collapsed"] .app-nav__trailing {
+  .app-shell[data-nav="collapsed"] .app-nav__status,
+  .app-shell[data-nav="collapsed"] .app-nav__account-name,
+  .app-shell[data-nav="collapsed"] .app-nav__account-chevron {
     display: none;
   }
 
-  .app-shell[data-nav="collapsed"] .app-nav__link {
-    position: relative;
+  .app-shell[data-nav="collapsed"] .app-nav__account-trigger {
     justify-content: center;
     padding-inline: 0;
   }
 
-  .app-shell[data-nav="collapsed"] .app-nav__link > span:not([class]) {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-  }
-
-  .app-shell[data-nav="collapsed"] .app-nav__link::after {
-    content: attr(data-label);
-    position: absolute;
-    inset-inline-start: calc(100% + var(--space-2));
-    z-index: 50;
-    padding: var(--space-1) var(--space-2);
-    border-radius: var(--radius-md);
-    background-color: var(--text-primary);
-    color: var(--bg-surface);
-    font-size: var(--text-xs);
-    white-space: nowrap;
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .app-shell[data-nav="collapsed"] .app-nav__link:hover::after,
-  .app-shell[data-nav="collapsed"] .app-nav__link:focus-visible::after {
-    opacity: 1;
+  .app-shell[data-nav="collapsed"] .app-nav__account-menu {
+    inset-inline: calc(100% + var(--space-2)) auto;
+    bottom: 0;
+    width: 16rem;
   }
 
   .app-content {
@@ -1521,24 +1472,10 @@ body {
   min-height: 7rem;
 }
 
-/* Beside the page, the chats take what the links and footer leave. When that is too little the
-   links scroll in their own area, so the footer never leaves the window. */
+/* Beside the page, the chats take everything the account button leaves. */
 @media (min-width: 48rem) {
   .app-shell:not([data-nav="collapsed"]) .side-chats {
     flex-basis: 0;
-  }
-
-  .app-shell:not([data-nav="collapsed"]) .app-nav__menu > .app-nav__links {
-    flex: 0 1 auto;
-    min-height: 4.5rem;
-    overflow-y: auto;
-    scrollbar-width: thin;
-  }
-}
-
-@media (min-width: 48rem) and (max-height: 60rem) {
-  .app-shell:not([data-nav="collapsed"]) .app-nav__links .app-nav__link {
-    min-height: 2rem;
   }
 }
 

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { WALLPAPER_IDS } from "../src/tokens/wallpapers.ts";
-import { openApp, openSidebar, resetE2eServer, runAxeAudit } from "./helpers.ts";
+import { openApp, openSidebar, resetE2eServer, runAxeAudit, openAccountMenu } from "./helpers.ts";
 
 /**
  * The glass themes have to meet the same axe bar as the rest of the app, and a keyboard user
@@ -193,6 +193,7 @@ test.describe("Glass themes", () => {
       }, theme);
       await openApp(page);
       await page.getByRole("button", { name: /hide the side panel/i }).click();
+      await openAccountMenu(page);
       await page.locator(".app-nav__manage summary").click();
       const link = page.getByRole("link", { name: "Usage & Limits" });
       await expect(link).toBeVisible();
@@ -270,9 +271,7 @@ test.describe("Glass themes", () => {
     expect(bodies.filter((body) => body.includes(marker))).toEqual([]);
   });
 
-  test("Glass strength changes the panes, and Glass menus updates the page", async ({
-    page,
-  }) => {
+  test("Glass strength changes the panes, and Glass menus updates the page", async ({ page }) => {
     await page.addInitScript(() => {
       window.localStorage.setItem("uggla.theme", "glass-light");
     });

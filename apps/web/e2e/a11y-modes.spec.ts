@@ -27,19 +27,16 @@ test.describe("Glass in accessibility modes", () => {
     await resetE2eServer(request);
     await page.addInitScript(() => {
       window.localStorage.setItem("uggla.theme", "glass-light");
-      // A collapsed sidebar draws its tooltips as ::after pseudo-elements with a blur.
       window.localStorage.setItem("uggla.nav-collapsed", "1");
     });
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 
-  test("glass blurs panes normally (a pseudo-element among them, so the checks below are not vacuous)", async ({
-    page,
-  }) => {
+  test("glass blurs panes normally, so the checks below are not vacuous", async ({ page }) => {
     await openApp(page);
     await expect(page.locator("html")).toHaveAttribute("data-theme", "glass-light");
     const found = await blurred(page);
-    expect(found.some((line) => line.includes("::after"))).toBe(true);
+    expect(found.some((line) => line.startsWith("aside.app-nav"))).toBe(true);
   });
 
   test("forced colours: nothing is blurred, pseudo-elements included", async ({ page }) => {
