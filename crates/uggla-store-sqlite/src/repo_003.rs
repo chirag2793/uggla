@@ -917,6 +917,76 @@ impl TokenMapRepo for SqliteOrgScope {
     }
 }
 
+impl SqliteOrgScope {
+    /// Holds money on a budget; `over_cap` allows passing its cap.
+    #[allow(clippy::too_many_arguments)]
+    async fn hold_budget(
+        &self,
+        budget_id: Uuid,
+        run_id: Uuid,
+        reservation_id: Uuid,
+        amount_micro_eur: i64,
+        now: DateTime<Utc>,
+        over_cap: bool,
+    ) -> Result<BudgetReservationRecord, StoreError> {
+        if amount_micro_eur < 0 {
+            return Err(StoreError::Constraint("negative budget reservation".into()));
+        }
+        let _guard = self.append_lock.lock().await;
+        let now_str = audit::format_timestamp_rfc3339(now);
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_sqlx_error)?;
+        let upd = sqlx::query(
+            "UPDATE budgets
+             SET reserved_micro_eur = reserved_micro_eur + ?3
+             WHERE org_id = ?1 AND id = ?2
+               AND (?4 OR spent_micro_eur + reserved_micro_eur + ?3 <= cap_micro_eur)",
+        )
+        .bind(self.org_id.as_uuid().as_bytes().as_slice())
+        .bind(budget_id.as_bytes().as_slice())
+        .bind(amount_micro_eur)
+        .bind(over_cap)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        if upd.rows_affected() == 0 {
+            let _ = tx.rollback().await;
+            return Err(if over_cap {
+                StoreError::NotFound
+            } else {
+                StoreError::Conflict("budget_cap_exceeded".into())
+            });
+        }
+
+        sqlx::query(
+            "INSERT INTO budget_reservations (id, budget_id, run_id, amount_micro_eur, state, created_at)
+             VALUES (?1, ?2, ?3, ?4, 'held', ?5)",
+        )
+        .bind(reservation_id.as_bytes().as_slice())
+        .bind(budget_id.as_bytes().as_slice())
+        .bind(run_id.as_bytes().as_slice())
+        .bind(amount_micro_eur)
+        .bind(&now_str)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        tx.commit().await.map_err(map_sqlx_error)?;
+
+        Ok(BudgetReservationRecord {
+            id: reservation_id,
+            budget_id,
+            run_id,
+            amount_micro_eur,
+            state: "held".into(),
+            created_at: audit::normalize_timestamp(now),
+        })
+    }
+}
+
 #[async_trait]
 impl BudgetRepo for SqliteOrgScope {
     async fn upsert(&self, record: BudgetRecord) -> Result<(), StoreError> {
@@ -977,56 +1047,34 @@ impl BudgetRepo for SqliteOrgScope {
         amount_micro_eur: i64,
         now: DateTime<Utc>,
     ) -> Result<BudgetReservationRecord, StoreError> {
-        if amount_micro_eur < 0 {
-            return Err(StoreError::Constraint("negative budget reservation".into()));
-        }
-        let _guard = self.append_lock.lock().await;
-        let now_str = audit::format_timestamp_rfc3339(now);
-        let mut tx = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(map_sqlx_error)?;
-        let upd = sqlx::query(
-            "UPDATE budgets
-             SET reserved_micro_eur = reserved_micro_eur + ?3
-             WHERE org_id = ?1 AND id = ?2
-               AND spent_micro_eur + reserved_micro_eur + ?3 <= cap_micro_eur",
-        )
-        .bind(self.org_id.as_uuid().as_bytes().as_slice())
-        .bind(budget_id.as_bytes().as_slice())
-        .bind(amount_micro_eur)
-        .execute(&mut *tx)
-        .await
-        .map_err(map_sqlx_error)?;
-
-        if upd.rows_affected() == 0 {
-            let _ = tx.rollback().await;
-            return Err(StoreError::Conflict("budget_cap_exceeded".into()));
-        }
-
-        sqlx::query(
-            "INSERT INTO budget_reservations (id, budget_id, run_id, amount_micro_eur, state, created_at)
-             VALUES (?1, ?2, ?3, ?4, 'held', ?5)",
-        )
-        .bind(reservation_id.as_bytes().as_slice())
-        .bind(budget_id.as_bytes().as_slice())
-        .bind(run_id.as_bytes().as_slice())
-        .bind(amount_micro_eur)
-        .bind(&now_str)
-        .execute(&mut *tx)
-        .await
-        .map_err(map_sqlx_error)?;
-        tx.commit().await.map_err(map_sqlx_error)?;
-
-        Ok(BudgetReservationRecord {
-            id: reservation_id,
+        self.hold_budget(
             budget_id,
             run_id,
+            reservation_id,
             amount_micro_eur,
-            state: "held".into(),
-            created_at: audit::normalize_timestamp(now),
-        })
+            now,
+            false,
+        )
+        .await
+    }
+
+    async fn reserve_over_cap(
+        &self,
+        budget_id: Uuid,
+        run_id: Uuid,
+        reservation_id: Uuid,
+        amount_micro_eur: i64,
+        now: DateTime<Utc>,
+    ) -> Result<BudgetReservationRecord, StoreError> {
+        self.hold_budget(
+            budget_id,
+            run_id,
+            reservation_id,
+            amount_micro_eur,
+            now,
+            true,
+        )
+        .await
     }
 
     async fn settle(

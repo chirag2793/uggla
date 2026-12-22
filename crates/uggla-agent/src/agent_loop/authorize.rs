@@ -2,22 +2,24 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
-use uggla_approvals::decision::compute_request_hash;
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use uggla_approvals::decision::{compute_request_hash, verify_decision_signature};
 use uggla_approvals::policy::{
     InitiatorKind, PolicyDecision, PolicyEffect, PolicyInput, RiskClass, evaluate,
 };
+use uggla_approvals::queue::{ApprovalRequestInput, ApprovalService};
 use uggla_core::{ActorId, SubjectId};
 use uggla_llm::ToolCall;
 use uggla_mcp::Connector;
 use uggla_store::{NewAudit, PolicyRuleRecord, RunState};
+use uuid::Uuid;
 
-use super::approval::{Answer, Question};
-use super::run_audit_hmac;
 use super::state::RunCtx;
+use super::{emit, run_audit_hmac};
 use crate::connector_dispatch::{
     ConnectorAuthOutcome, ConnectorDispatchContext, DispatchTarget, PreparedConnectorCall,
 };
+use crate::context::AgentEvent;
 use crate::error::AgentError;
 
 /// A tool call as the model wrote it, before private values go back in, and the step it would
@@ -138,9 +140,7 @@ async fn authorize_search(
         let dec = evaluate_policy(ctx, call, &rules, Some(RiskClass::Read), origin.clone());
         crate::loops::policy::record_rule_hits(ctx.scope, &dec.matched_rule_ids).await;
         decision = match dec.effect {
-            PolicyEffect::Deny => {
-                return refuse(ctx, call, AgentError::PolicyDenied(dec.reason)).await;
-            }
+            PolicyEffect::Deny => return deny(ctx, call, dec.reason).await,
             PolicyEffect::Ask => {
                 match check_or_request_approval(ctx, call, dec.risk_class, origin).await? {
                     ApprovalCheckOutcome::Suspended => return Ok(Authorization::Suspended),
@@ -161,27 +161,14 @@ async fn authorize_built_in(
     ctx: &RunCtx<'_>,
     call: &ProposedCall<'_>,
 ) -> Result<Authorization, AgentError> {
-    let RunCtx { scope, run, .. } = *ctx;
     let tc = call.tc;
     let mut decision = None;
     if ctx.gov.enforce_policy {
         let origin = extract_origin_hint(&tc.arguments_json);
         let dec = evaluate_built_in(ctx, call, origin.clone()).await?;
-        crate::loops::policy::record_rule_hits(scope, &dec.matched_rule_ids).await;
+        crate::loops::policy::record_rule_hits(ctx.scope, &dec.matched_rule_ids).await;
         decision = match dec.effect {
-            PolicyEffect::Deny => {
-                let _ = scope
-                    .audit()
-                    .append(NewAudit {
-                        id: None,
-                        actor_uuid: ActorId::from_uuid(run.bot_id),
-                        action_class: "policy.denied".into(),
-                        payload_hmac: run_audit_hmac(scope.audit(), run.id, &tc.name).await,
-                        created_at: None,
-                    })
-                    .await;
-                return refuse(ctx, call, AgentError::PolicyDenied(dec.reason)).await;
-            }
+            PolicyEffect::Deny => return deny(ctx, call, dec.reason).await,
             PolicyEffect::Ask => {
                 match check_or_request_approval(ctx, call, dec.risk_class, origin).await? {
                     ApprovalCheckOutcome::Suspended => return Ok(Authorization::Suspended),
@@ -196,6 +183,27 @@ async fn authorize_built_in(
         idempotent: ctx.tools.is_idempotent(&tc.name),
         target: CallTarget::BuiltIn,
     })
+}
+
+/// Refuses a call because policy forbids it, and records that. A connector's own check records
+/// its refusals itself.
+async fn deny(
+    ctx: &RunCtx<'_>,
+    call: &ProposedCall<'_>,
+    reason: String,
+) -> Result<Authorization, AgentError> {
+    let RunCtx { scope, run, .. } = *ctx;
+    let _ = scope
+        .audit()
+        .append(NewAudit {
+            id: None,
+            actor_uuid: ActorId::from_uuid(run.bot_id),
+            action_class: "policy.denied".into(),
+            payload_hmac: run_audit_hmac(scope.audit(), run.id, &call.tc.name).await,
+            created_at: None,
+        })
+        .await;
+    refuse(ctx, call, AgentError::PolicyDenied(reason)).await
 }
 
 /// Stores the run as failed and returns why.
@@ -430,4 +438,111 @@ fn extract_origin_hint(args_json: &str) -> Option<String> {
         .or_else(|| val.get("url"))
         .and_then(|v| v.as_str())
         .map(str::to_string)
+}
+
+/// One thing a person must allow. The hash ties their answer to exactly this.
+pub(super) struct Question {
+    pub step_no: u32,
+    pub request_hash: [u8; 32],
+    pub run_tainted: bool,
+    /// Shown with the suspended state while the run waits.
+    pub waiting_reason: &'static str,
+    pub now: DateTime<Utc>,
+}
+
+pub(super) enum Answer {
+    /// Allowed, by the approval with this id.
+    Approved(Uuid),
+    /// Not answered yet. The run is stored as suspended.
+    Suspended,
+}
+
+impl Question {
+    /// The answer so far, or `None` if this was never asked. A refusal or a late answer fails
+    /// the run.
+    pub async fn answer(&self, ctx: &RunCtx<'_>) -> Result<Option<Answer>, AgentError> {
+        let existing = ctx.scope.approvals().list_by_run(ctx.run.id).await?;
+        let Some(appr) = existing
+            .into_iter()
+            .rfind(|a| a.step_no == self.step_no as i32 && a.request_hash == self.request_hash)
+        else {
+            return Ok(None);
+        };
+        if appr.state == "approved" {
+            if let Some(vk) = ctx.gov.approval_verifying_key.as_deref() {
+                verify_decision_signature(vk, &appr).map_err(|e| {
+                    AgentError::PolicyDenied(format!("invalid approval signature: {e}"))
+                })?;
+            }
+            return Ok(Some(Answer::Approved(appr.id)));
+        }
+        if appr.state == "denied" || appr.state == "expired" || appr.expires_at <= self.now {
+            ctx.scope
+                .runs()
+                .update_state(
+                    ctx.run.id,
+                    RunState::Failed,
+                    self.run_tainted,
+                    Some(Utc::now()),
+                )
+                .await?;
+            return Err(AgentError::PolicyDenied(
+                "approval denied or expired".into(),
+            ));
+        }
+        self.suspend(ctx).await.map(Some)
+    }
+
+    pub async fn ask(
+        &self,
+        ctx: &RunCtx<'_>,
+        summary: String,
+        risk_class: String,
+        origin: Option<String>,
+    ) -> Result<Answer, AgentError> {
+        let ttl_secs = if ctx.gov.approval_ttl_secs > 0 {
+            ctx.gov.approval_ttl_secs
+        } else {
+            900
+        };
+        ApprovalService::request_approval(
+            ctx.scope,
+            ApprovalRequestInput {
+                run_id: ctx.run.id,
+                step_no: self.step_no as i32,
+                request_hash: self.request_hash,
+                summary,
+                risk_class,
+                origin,
+                tainted: self.run_tainted,
+                ttl: ChronoDuration::seconds(ttl_secs),
+                actor: SubjectId::from_uuid(ctx.run.bot_id),
+                now: self.now,
+            },
+        )
+        .await
+        .map_err(|e| AgentError::PolicyDenied(e.to_string()))?;
+        self.suspend(ctx).await
+    }
+
+    async fn suspend(&self, ctx: &RunCtx<'_>) -> Result<Answer, AgentError> {
+        ctx.scope
+            .runs()
+            .update_state(
+                ctx.run.id,
+                RunState::SuspendedApproval,
+                self.run_tainted,
+                None,
+            )
+            .await?;
+        emit(
+            ctx.events,
+            AgentEvent::RunState {
+                run_id: ctx.run.id,
+                state: RunState::SuspendedApproval,
+                reason: Some(self.waiting_reason.into()),
+            },
+        );
+        Ok(Answer::Suspended)
+    }
 }

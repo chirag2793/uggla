@@ -416,6 +416,15 @@ pub trait BudgetRepo: Send + Sync {
         amount_micro_eur: i64,
         now: DateTime<Utc>,
     ) -> Result<BudgetReservationRecord, StoreError>;
+    /// Like [`Self::reserve`], but goes through even when it passes the cap.
+    async fn reserve_over_cap(
+        &self,
+        budget_id: Uuid,
+        run_id: Uuid,
+        reservation_id: Uuid,
+        amount_micro_eur: i64,
+        now: DateTime<Utc>,
+    ) -> Result<BudgetReservationRecord, StoreError>;
     async fn settle(
         &self,
         reservation_id: Uuid,
