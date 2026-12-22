@@ -8,10 +8,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use uggla_approvals::decision::{compute_request_hash, verify_decision_signature};
-use uggla_approvals::policy::{
-    InitiatorKind, PolicyDecision, PolicyEffect, PolicyInput, RiskClass, evaluate,
-};
+use uggla_approvals::decision::compute_request_hash;
 use uggla_approvals::queue::{ApprovalRequestInput, ApprovalService};
 use uggla_core::{ActorId, SandboxId, SubjectId};
 use uggla_llm::budget::{BudgetService, OnCapAction, ReserveOutcome};
@@ -28,16 +25,16 @@ use uggla_vault::VaultService;
 use uuid::Uuid;
 
 use crate::checkpoint::{StepIntent, StepKind, StepResult};
-use crate::connector_dispatch::{
-    ConnectorAuthOutcome, ConnectorDispatchContext, DispatchTarget, PreparedConnectorCall,
-};
+use crate::connector_dispatch::ConnectorDispatchContext;
 use crate::context::{AgentEvent, build_steered_request};
 use crate::error::AgentError;
 use crate::lease::ControlLeaseService;
 
+mod authorize;
 mod replay;
 mod state;
 
+use authorize::{Authorization, CallTarget, ProposedCall};
 pub(crate) use replay::append_replay_result;
 use state::{Flow, LoopState, RunCtx};
 
@@ -165,185 +162,6 @@ impl GovernanceContext {
         self.connector_dispatch = Some(dispatch);
         self
     }
-}
-
-enum ApprovalCheckOutcome {
-    Approved(PolicyDecision),
-    Suspended,
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn check_or_request_approval(
-    scope: &dyn uggla_store::OrgScope,
-    gov: &GovernanceContext,
-    run_id: Uuid,
-    bot_id: Uuid,
-    step_no: u32,
-    tc: &ToolCall,
-    risk_class: RiskClass,
-    origin: Option<String>,
-    run_tainted: bool,
-    events: &Option<mpsc::UnboundedSender<AgentEvent>>,
-    now: chrono::DateTime<Utc>,
-) -> Result<ApprovalCheckOutcome, AgentError> {
-    let req_hash = compute_request_hash(
-        run_id,
-        step_no as i32,
-        &tc.name,
-        tc.arguments_json.as_bytes(),
-        origin.as_deref(),
-        run_tainted,
-    );
-    let existing_approvals = scope.approvals().list_by_run(run_id).await?;
-    let matching = existing_approvals
-        .into_iter()
-        .rfind(|a| a.step_no == step_no as i32 && a.request_hash == req_hash);
-    match matching {
-        Some(appr) if appr.state == "approved" => {
-            if let Some(vk) = gov.approval_verifying_key.as_deref() {
-                verify_decision_signature(vk, &appr).map_err(|e| {
-                    AgentError::PolicyDenied(format!("invalid approval signature: {e}"))
-                })?;
-            }
-            Ok(ApprovalCheckOutcome::Approved(PolicyDecision {
-                effect: PolicyEffect::Allow,
-                risk_class,
-                matched_rule_ids: vec![appr.id],
-                reason: "human approved".into(),
-            }))
-        }
-        Some(appr)
-            if appr.state == "denied" || appr.state == "expired" || appr.expires_at <= now =>
-        {
-            scope
-                .runs()
-                .update_state(run_id, RunState::Failed, run_tainted, Some(Utc::now()))
-                .await?;
-            Err(AgentError::PolicyDenied(
-                "approval denied or expired".into(),
-            ))
-        }
-        Some(_) => {
-            scope
-                .runs()
-                .update_state(run_id, RunState::SuspendedApproval, run_tainted, None)
-                .await?;
-            emit(
-                events,
-                AgentEvent::RunState {
-                    run_id,
-                    state: RunState::SuspendedApproval,
-                    reason: Some("awaiting_approval".into()),
-                },
-            );
-            Ok(ApprovalCheckOutcome::Suspended)
-        }
-        None => {
-            let ttl_secs = if gov.approval_ttl_secs > 0 {
-                gov.approval_ttl_secs
-            } else {
-                900
-            };
-            if let Some(files) = &gov.local_files {
-                files
-                    .remember_preview(scope, bot_id, &tc.name, &tc.arguments_json, req_hash)
-                    .await;
-            }
-            ApprovalService::request_approval(
-                scope,
-                ApprovalRequestInput {
-                    run_id,
-                    step_no: step_no as i32,
-                    request_hash: req_hash,
-                    summary: format!(
-                        "Execute tool `{}` (risk={}){}",
-                        tc.name,
-                        risk_class.as_db_str(),
-                        approval_detail(tc)
-                    ),
-                    risk_class: risk_class.as_db_str().into(),
-                    origin,
-                    tainted: run_tainted,
-                    ttl: ChronoDuration::seconds(ttl_secs),
-                    actor: SubjectId::from_uuid(bot_id),
-                    now,
-                },
-            )
-            .await
-            .map_err(|e| AgentError::PolicyDenied(e.to_string()))?;
-            scope
-                .runs()
-                .update_state(run_id, RunState::SuspendedApproval, run_tainted, None)
-                .await?;
-            emit(
-                events,
-                AgentEvent::RunState {
-                    run_id,
-                    state: RunState::SuspendedApproval,
-                    reason: Some("awaiting_approval".into()),
-                },
-            );
-            Ok(ApprovalCheckOutcome::Suspended)
-        }
-    }
-}
-
-/// What an approval for an upload is about, so the person sees which file goes where. Only for
-/// the upload tool: other approvals keep their short summary.
-/// What an approval for a batch of bots is about: how many, and the first few names.
-fn create_bots_detail(tc: &ToolCall) -> String {
-    let Ok(args) = serde_json::from_str::<serde_json::Value>(&tc.arguments_json) else {
-        return String::new();
-    };
-    let Some(list) = args.get("bots").and_then(serde_json::Value::as_array) else {
-        return String::new();
-    };
-    let names: Vec<String> = list
-        .iter()
-        .filter_map(|b| b.get("name").and_then(serde_json::Value::as_str))
-        .map(|n| n.chars().filter(|c| !c.is_control()).take(60).collect())
-        .collect();
-    let shown = names.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
-    let more = names.len().saturating_sub(8);
-    if more > 0 {
-        format!(" — creates {} bots: {shown} and {more} more", names.len())
-    } else {
-        format!(" — creates {} bots: {shown}", names.len())
-    }
-}
-
-fn approval_detail(tc: &ToolCall) -> String {
-    if tc.name == crate::tasks::CREATE_BOTS_TOOL {
-        return create_bots_detail(tc);
-    }
-    if tc.name != crate::workspace_tools::UPLOAD_FILE {
-        return String::new();
-    }
-    let Ok(args) = serde_json::from_str::<serde_json::Value>(&tc.arguments_json) else {
-        return String::new();
-    };
-    let field = |key: &str| -> String {
-        args.get(key)
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("?")
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(200)
-            .collect()
-    };
-    format!(
-        " — sends your workspace file `{}` to {}",
-        field("path"),
-        field("url")
-    )
-}
-
-fn extract_origin_hint(args_json: &str) -> Option<String> {
-    let val: serde_json::Value = serde_json::from_str(args_json).ok()?;
-    val.get("origin")
-        .or_else(|| val.get("url"))
-        .and_then(|v| v.as_str())
-        .map(str::to_string)
 }
 
 static SECRET_RE: LazyLock<Vec<Regex>> = LazyLock::new(|| {
@@ -845,13 +663,6 @@ pub async fn execute_or_resume_run_governed(
         if let Some(mut tc) = st.pending_calls.first().cloned() {
             let step_no = st.next_step_no;
             let now = Utc::now();
-            let mut approved_decision: Option<PolicyDecision> = None;
-            let mut prepared_connector: Option<(
-                Arc<ConnectorDispatchContext>,
-                PreparedConnectorCall,
-            )> = None;
-            let mut dispatch_search: Option<Arc<ConnectorDispatchContext>> = None;
-            let mut is_idem = tools.is_idempotent(&tc.name);
 
             if tc.name == crate::sandbox::ASK_HUMAN_TOOL {
                 let args: serde_json::Value =
@@ -941,313 +752,29 @@ pub async fn execute_or_resume_run_governed(
                 return Ok(RunState::NeedsAttention);
             }
 
-            if let Some(cd) = gov.connector_dispatch.as_ref()
-                && let Some(target) = cd.resolve_target(&tc.name)
-            {
-                match target {
-                    DispatchTarget::Connector {
-                        connector_id,
-                        tool_name,
-                        connector,
-                    } => {
-                        let actor = SubjectId::from_uuid(run.bot_id);
-                        match cd
-                            .authorize_connector_call(
-                                scope,
-                                run,
-                                actor,
-                                &connector_id,
-                                &tool_name,
-                                Arc::clone(&connector),
-                                st.run_tainted,
-                                gov.enforce_policy,
-                                false,
-                                now,
-                            )
-                            .await
-                        {
-                            Ok(ConnectorAuthOutcome::Authorized(prepared)) => {
-                                is_idem = prepared.classified.idempotent;
-                                approved_decision = Some(prepared.decision.clone());
-                                prepared_connector = Some((Arc::clone(cd), *prepared));
-                            }
-                            Ok(ConnectorAuthOutcome::ApprovalRequired {
-                                risk_class,
-                                origin,
-                                reason: _,
-                            }) => {
-                                let eff_origin = extract_origin_hint(&tc.arguments_json).or(origin);
-                                match check_or_request_approval(
-                                    scope,
-                                    gov,
-                                    run_id,
-                                    run.bot_id,
-                                    step_no,
-                                    &tc,
-                                    risk_class,
-                                    eff_origin,
-                                    st.run_tainted,
-                                    events,
-                                    now,
-                                )
-                                .await?
-                                {
-                                    ApprovalCheckOutcome::Suspended => {
-                                        return Ok(RunState::SuspendedApproval);
-                                    }
-                                    ApprovalCheckOutcome::Approved(app_dec) => {
-                                        match cd
-                                            .authorize_connector_call(
-                                                scope,
-                                                run,
-                                                actor,
-                                                &connector_id,
-                                                &tool_name,
-                                                connector,
-                                                st.run_tainted,
-                                                gov.enforce_policy,
-                                                true,
-                                                now,
-                                            )
-                                            .await
-                                        {
-                                            Ok(ConnectorAuthOutcome::Authorized(prepared)) => {
-                                                is_idem = prepared.classified.idempotent;
-                                                approved_decision = Some(app_dec);
-                                                prepared_connector =
-                                                    Some((Arc::clone(cd), *prepared));
-                                            }
-                                            Ok(ConnectorAuthOutcome::ApprovalRequired {
-                                                reason,
-                                                ..
-                                            }) => {
-                                                return Err(AgentError::PolicyDenied(reason));
-                                            }
-                                            Err(err) => {
-                                                scope
-                                                    .runs()
-                                                    .update_state(
-                                                        run_id,
-                                                        RunState::Failed,
-                                                        st.run_tainted,
-                                                        Some(Utc::now()),
-                                                    )
-                                                    .await?;
-                                                return Err(err);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            Err(err) => {
-                                scope
-                                    .runs()
-                                    .update_state(
-                                        run_id,
-                                        RunState::Failed,
-                                        st.run_tainted,
-                                        Some(Utc::now()),
-                                    )
-                                    .await?;
-                                return Err(err);
-                            }
-                        }
-                    }
-                    DispatchTarget::Search { .. } => {
-                        is_idem = true;
-                        if gov.enforce_policy {
-                            let origin = extract_origin_hint(&tc.arguments_json);
-                            let rules = scope
-                                .policy_rules()
-                                .list_applicable(Some(run.bot_id), now)
-                                .await?;
-                            let dec = evaluate(
-                                &rules,
-                                &PolicyInput {
-                                    org_id: scope.org_id(),
-                                    bot_id: run.bot_id,
-                                    tool_name: tc.name.clone(),
-                                    risk_class: Some(RiskClass::Read),
-                                    origin: origin.clone(),
-                                    tainted: st.run_tainted,
-                                    initiator: InitiatorKind::Bot,
-                                    now,
-                                },
-                            );
-                            crate::loops::policy::record_rule_hits(scope, &dec.matched_rule_ids)
-                                .await;
-                            match dec.effect {
-                                PolicyEffect::Deny => {
-                                    scope
-                                        .runs()
-                                        .update_state(
-                                            run_id,
-                                            RunState::Failed,
-                                            st.run_tainted,
-                                            Some(Utc::now()),
-                                        )
-                                        .await?;
-                                    return Err(AgentError::PolicyDenied(dec.reason));
-                                }
-                                PolicyEffect::Ask => {
-                                    match check_or_request_approval(
-                                        scope,
-                                        gov,
-                                        run_id,
-                                        run.bot_id,
-                                        step_no,
-                                        &tc,
-                                        dec.risk_class,
-                                        origin,
-                                        st.run_tainted,
-                                        events,
-                                        now,
-                                    )
-                                    .await?
-                                    {
-                                        ApprovalCheckOutcome::Suspended => {
-                                            return Ok(RunState::SuspendedApproval);
-                                        }
-                                        ApprovalCheckOutcome::Approved(app_dec) => {
-                                            approved_decision = Some(app_dec);
-                                        }
-                                    }
-                                }
-                                PolicyEffect::Allow => {
-                                    approved_decision = Some(dec);
-                                }
-                            }
-                        }
-                        dispatch_search = Some(Arc::clone(cd));
-                    }
-                }
-            } else if gov.enforce_policy {
-                let origin = extract_origin_hint(&tc.arguments_json);
-                let rules = scope
-                    .policy_rules()
-                    .list_applicable(Some(run.bot_id), now)
-                    .await?;
-                let args: serde_json::Value =
-                    serde_json::from_str(&tc.arguments_json).unwrap_or(serde_json::Value::Null);
-                let risk_class = if tc.name == crate::automation::run_context::REMEMBER_TOOL
-                    || tc.name == crate::plan::UPDATE_PLAN_TOOL
-                    || tc.name == crate::session_memory::UPDATE_NOTES_TOOL
-                    || tc.name == crate::pages::PUBLISH_PAGE_TOOL
-                    || tc.name == crate::background_calls::TASK_RESULT_TOOL
-                    || tc.name == crate::ask_user::ASK_USER_TOOL
-                {
-                    Some(RiskClass::Read)
-                } else if let Some(risk) = crate::automation::coworker::tool_risk(&tc.name) {
-                    Some(risk)
-                } else if let Some(risk) = crate::vault_handles::tool_risk(&tc.name) {
-                    Some(risk)
-                } else if let Some(risk) = crate::tasks::tool_risk_for(&tc.name, &args) {
-                    Some(risk)
-                } else if crate::local_files::is_local_files_tool(&tc.name) {
-                    Some(crate::local_files::classify(scope, run.bot_id, &tc.name, &args).await)
-                } else if crate::sandbox::is_computer_tool(&tc.name) {
-                    // The bot's own computer: routine work goes ahead without asking.
-                    Some(RiskClass::Read)
-                } else if crate::sandbox::is_browser_tool(&tc.name) {
-                    // A visible browser on the person's own machine acts as them, so it is held
-                    // to the strict rules; the bot's container browser is not.
-                    let on_users_machine = match gov.local_browser.as_ref() {
-                        Some(browser) => {
-                            let lender = crate::tasks::shared_computer_owner(scope, run_id)
-                                .await?
-                                .unwrap_or(run.bot_id);
-                            browser.is_active(run.bot_id).await || browser.is_active(lender).await
-                        }
-                        None => false,
-                    };
-                    Some(if on_users_machine {
-                        crate::sandbox::classify_browser_tool_risk(&tc.name, &args)
-                    } else {
-                        crate::sandbox::classify_container_browser_risk(&tc.name, &args)
-                    })
-                } else {
-                    None
-                };
-                let dec = crate::local_files::require_asking(
-                    &tc.name,
-                    evaluate(
-                        &rules,
-                        &PolicyInput {
-                            org_id: scope.org_id(),
-                            bot_id: run.bot_id,
-                            tool_name: tc.name.clone(),
-                            risk_class,
-                            origin: origin.clone(),
-                            tainted: st.run_tainted,
-                            initiator: InitiatorKind::Bot,
-                            now,
-                        },
-                    ),
-                );
-                crate::loops::policy::record_rule_hits(scope, &dec.matched_rule_ids).await;
-                match dec.effect {
-                    PolicyEffect::Deny => {
-                        let _ = scope
-                            .audit()
-                            .append(NewAudit {
-                                id: None,
-                                actor_uuid: ActorId::from_uuid(run.bot_id),
-                                action_class: "policy.denied".into(),
-                                payload_hmac: run_audit_hmac(scope.audit(), run_id, &tc.name).await,
-                                created_at: None,
-                            })
-                            .await;
-                        scope
-                            .runs()
-                            .update_state(
-                                run_id,
-                                RunState::Failed,
-                                st.run_tainted,
-                                Some(Utc::now()),
-                            )
-                            .await?;
-                        return Err(AgentError::PolicyDenied(dec.reason));
-                    }
-                    PolicyEffect::Ask => {
-                        match check_or_request_approval(
-                            scope,
-                            gov,
-                            run_id,
-                            run.bot_id,
-                            step_no,
-                            &tc,
-                            dec.risk_class,
-                            origin,
-                            st.run_tainted,
-                            events,
-                            now,
-                        )
-                        .await?
-                        {
-                            ApprovalCheckOutcome::Suspended => {
-                                return Ok(RunState::SuspendedApproval);
-                            }
-                            ApprovalCheckOutcome::Approved(app_dec) => {
-                                approved_decision = Some(app_dec);
-                            }
-                        }
-                    }
-                    PolicyEffect::Allow => {
-                        approved_decision = Some(dec);
-                    }
-                }
-            }
+            let call = ProposedCall {
+                tc: &tc,
+                step_no,
+                run_tainted: st.run_tainted,
+                now,
+            };
+            let (decision, idempotent, target) = match authorize::authorize(&ctx, &call).await? {
+                Authorization::Suspended => return Ok(RunState::SuspendedApproval),
+                Authorization::Authorized {
+                    decision,
+                    idempotent,
+                    target,
+                } => (decision, idempotent, target),
+            };
 
             // Shown in the trace: what the model asked for, before private values go back in.
             let args_shown = redact_tool_args(&tc.arguments_json);
-            if let (Some(vault), Some(dec)) = (gov.vault.as_deref(), approved_decision.as_ref()) {
+            if let (Some(vault), Some(dec)) = (gov.vault.as_deref(), decision.as_ref()) {
                 let rehydrated = rehydrate_text(scope, vault, run_id, &tc.arguments_json, dec)
                     .await
                     .map_err(|e| AgentError::PolicyDenied(e.to_string()))?;
                 st.private_values_shown |= rehydrated != tc.arguments_json;
                 tc.arguments_json = rehydrated;
-            } else {
-                let _ = RiskClass::Read;
             }
 
             st.pending_calls.remove(0);
@@ -1268,7 +795,7 @@ pub async fn execute_or_resume_run_governed(
                     step_no,
                     kind: "tool_call".into(),
                     idempotency_key: idem_key.clone(),
-                    idempotent: is_idem,
+                    idempotent,
                     intent_enc,
                     result_enc: None,
                     started_at: Utc::now(),
@@ -1286,25 +813,27 @@ pub async fn execute_or_resume_run_governed(
                 },
             );
 
-            let mut out = if let Some((cd, prepared)) = prepared_connector {
-                let mut conn_out = cd
-                    .execute_prepared_call(
-                        scope,
-                        run,
-                        SubjectId::from_uuid(run.bot_id),
-                        prepared,
-                        &tc,
-                        Utc::now(),
-                    )
-                    .await?;
-                conn_out.tainted = true;
-                conn_out
-            } else if let Some(cd) = dispatch_search {
-                let mut search_out = cd.execute_search_call(&tc).await?;
-                search_out.tainted = true;
-                search_out
-            } else {
-                tools.execute(&tc, &idem_key).await?
+            let mut out = match target {
+                CallTarget::Connector(cd, prepared) => {
+                    let mut conn_out = cd
+                        .execute_prepared_call(
+                            scope,
+                            run,
+                            SubjectId::from_uuid(run.bot_id),
+                            *prepared,
+                            &tc,
+                            Utc::now(),
+                        )
+                        .await?;
+                    conn_out.tainted = true;
+                    conn_out
+                }
+                CallTarget::Search(cd) => {
+                    let mut search_out = cd.execute_search_call(&tc).await?;
+                    search_out.tainted = true;
+                    search_out
+                }
+                CallTarget::BuiltIn => tools.execute(&tc, &idem_key).await?,
             };
             // A run that keeps getting the same answer to the same call is going in circles.
             if let Some(note) = repeat_nudge(&st.replay_msgs, &tc, &out.summary) {
