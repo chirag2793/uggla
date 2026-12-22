@@ -3,14 +3,14 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::http::{HeaderMap, header};
+use axum::http::{HeaderMap, HeaderValue, header};
 use chrono::Utc;
 use sha2::Sha256;
 use uggla_core::{ActorId, Edition, OrgId, OrgResidency, SubjectId};
 use uggla_store::{NewAudit, OrgScope, StoreError};
 use uuid::Uuid;
 
-use super::{ApiError, ApiState, origin_allowed};
+use super::{ApiError, ApiState};
 
 #[derive(Debug, Clone)]
 pub struct AuthPrincipal {
@@ -153,6 +153,18 @@ pub(crate) async fn append_audit(
         })
         .await?;
     Ok(())
+}
+
+fn origin_allowed(origin_hdr: Option<&HeaderValue>, allowed: &[String]) -> bool {
+    let Some(val) = origin_hdr.and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let normalized = val.trim().trim_end_matches('/');
+    allowed.iter().any(|a| {
+        a.trim()
+            .trim_end_matches('/')
+            .eq_ignore_ascii_case(normalized)
+    })
 }
 
 pub(super) async fn authenticate_ws(
