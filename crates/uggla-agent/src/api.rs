@@ -126,7 +126,9 @@ pub type ModelCache = Option<(std::time::Instant, Vec<uggla_llm::ModelInfo>)>;
 pub struct GovernanceHandles {
     pub signer: Arc<ApprovalSigner>,
     pub vault: Arc<VaultService>,
-    pub enforce_policy: bool,
+    /// Only tests can turn policy off, so production builds do not have this switch at all.
+    #[cfg(any(test, feature = "test-util"))]
+    enforce_policy: bool,
     pub active_run_workers: Arc<AtomicUsize>,
     pub run_models: Arc<Mutex<HashMap<Uuid, String>>>,
     /// Per running execution: cancelling it abandons the execution without touching the run,
@@ -162,8 +164,19 @@ pub struct GovernanceHandles {
 }
 
 impl GovernanceHandles {
+    /// Handles that may leave policy and approvals off. Tests only.
+    #[cfg(any(test, feature = "test-util"))]
     #[must_use]
     pub fn new(enforce_policy: bool) -> Self {
+        Self {
+            enforce_policy,
+            ..Self::enforced()
+        }
+    }
+
+    /// Handles with policy and approvals on: the only kind a production build can make.
+    #[must_use]
+    pub fn enforced() -> Self {
         let mut raw_kek = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut raw_kek);
         let backend = Arc::new(
@@ -173,7 +186,8 @@ impl GovernanceHandles {
         Self {
             signer: Arc::new(ApprovalSigner::generate()),
             vault: Arc::new(VaultService::new(backend, "local://runtime-kek")),
-            enforce_policy,
+            #[cfg(any(test, feature = "test-util"))]
+            enforce_policy: true,
             active_run_workers: Arc::new(AtomicUsize::new(0)),
             run_models: Arc::new(Mutex::new(HashMap::new())),
             run_abandons: Arc::new(Mutex::new(HashMap::new())),
@@ -194,6 +208,19 @@ impl GovernanceHandles {
             local_files: Arc::new(crate::local_files::LocalFiles::new()),
             updates: Arc::new(crate::update_check::UpdateChecker::disabled()),
             harnesses: crate::harness::HarnessManager::with_defaults(),
+        }
+    }
+
+    /// Whether policy, approvals and budgets apply. Always true in production builds.
+    #[must_use]
+    pub fn enforces_policy(&self) -> bool {
+        #[cfg(any(test, feature = "test-util"))]
+        {
+            self.enforce_policy
+        }
+        #[cfg(not(any(test, feature = "test-util")))]
+        {
+            true
         }
     }
 
@@ -750,6 +777,8 @@ pub fn openapi_spec() -> serde_json::Value {
     spec
 }
 
+/// The API with policy and approvals off. Tests only.
+#[cfg(any(test, feature = "test-util"))]
 pub fn build_api_router(state: ApiState) -> Router {
     build_api_router_with_gov(state, Arc::new(GovernanceHandles::new(false)))
 }
@@ -1118,7 +1147,7 @@ fn runtime(
                 (Arc::new(FailClosedProvider), ProviderKind::OpenAiCompat)
             }
         };
-    let mut gov = GovernanceHandles::new(true);
+    let mut gov = GovernanceHandles::enforced();
     gov.updates = Arc::new(crate::update_check::UpdateChecker::from_env());
     // Local edition: the web app can set the provider and key, which win over the environment.
     let provider: Arc<dyn LlmProvider> = if edition == Edition::Local
@@ -1425,7 +1454,7 @@ pub fn build_default_server_router(store: Arc<dyn Store>, edition: Edition) -> R
             ws_hub: Arc::new(WsHub::default()),
             run_cancels: Arc::new(Mutex::new(HashMap::new())),
         },
-        Arc::new(GovernanceHandles::new(true)),
+        Arc::new(GovernanceHandles::enforced()),
     )
     .layer(TraceLayer::new_for_http())
 }
@@ -1829,7 +1858,7 @@ pub(crate) async fn spawn_run_execution(
         counter: Arc::clone(&gov.active_run_workers),
     };
     let verifying_key = gov.signer.verifying_key();
-    let enforce_policy = gov.enforce_policy;
+    let enforce_policy = gov.enforces_policy();
     let vault = Arc::clone(&gov.vault);
     let connector_dispatch = gov.connector_dispatch.clone();
     let local_browser = gov
@@ -2014,12 +2043,12 @@ pub(crate) async fn spawn_run_execution(
                     },
                     sandbox_id: sandbox.as_ref().map(|(_, id)| SandboxId::from_uuid(*id)),
                 };
-                let mut gov_ctx = if enforce_policy {
-                    GovernanceContext::enforced(Some(verifying_key))
-                        .with_vault_tokenization(vault, false)
-                } else {
-                    GovernanceContext::legacy_unrestricted()
-                };
+                let mut gov_ctx = GovernanceContext::enforced(Some(verifying_key))
+                    .with_vault_tokenization(vault, false);
+                #[cfg(any(test, feature = "test-util"))]
+                if !enforce_policy {
+                    gov_ctx = GovernanceContext::legacy_unrestricted();
+                }
                 if let Some(cd) = connector_dispatch {
                     gov_ctx = gov_ctx.with_connector_dispatch(cd);
                 }

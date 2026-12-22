@@ -75,9 +75,11 @@ fn internal_tool_name(name: String) -> String {
 }
 
 /// Governance options controlling `003` policy, taint-gated approvals, tokenization, verification, and `005` connector dispatch.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct GovernanceContext {
-    pub enforce_policy: bool,
+    /// Private, so only the constructors below set it. The one that turns it off exists only in
+    /// tests.
+    enforce_policy: bool,
     pub approval_verifying_key: Option<Vec<u8>>,
     pub approval_ttl_secs: i64,
     pub vault: Option<Arc<VaultService>>,
@@ -105,9 +107,24 @@ pub struct GovernanceContext {
 }
 
 impl GovernanceContext {
+    /// Policy and approvals off. Tests only.
+    #[cfg(any(test, feature = "test-util"))]
     #[must_use]
     pub fn legacy_unrestricted() -> Self {
-        Self::default()
+        Self {
+            enforce_policy: false,
+            approval_verifying_key: None,
+            approval_ttl_secs: 0,
+            vault: None,
+            local_llm_egress: false,
+            connector_dispatch: None,
+            local_browser: None,
+            local_files: None,
+            fallback_models: Vec::new(),
+            tool_followup_model: None,
+            screenshots_to_model: false,
+            context_window_tokens: None,
+        }
     }
 
     #[must_use]
@@ -746,6 +763,8 @@ async fn check_cancel_or_lease(
     Ok(None)
 }
 
+/// Runs with policy and approvals off. Tests only.
+#[cfg(any(test, feature = "test-util"))]
 #[allow(clippy::too_many_arguments)]
 pub async fn execute_or_resume_run(
     scope: &dyn OrgScope,
