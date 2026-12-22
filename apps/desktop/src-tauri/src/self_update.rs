@@ -297,19 +297,21 @@ fn verify_file(path: &Path, expected: &[u8; 32]) -> Result<(), UpdateError> {
 
 /// Starts the installer and returns at once; the caller then exits so the installer can replace
 /// the program files. NSIS: passive progress window, update mode (keeps data), starts the app
-/// again afterwards. MSI: Windows asks for administrator approval.
-pub fn launch_installer(staged: &Staged, flavor: Flavor) -> std::io::Result<()> {
+/// again afterwards. MSI: Windows asks for administrator approval, and the app is started again
+/// from `app_exe` when the installer is done (also if it was declined, so Uggla never just
+/// disappears).
+pub fn launch_installer(
+    staged: &Staged,
+    flavor: Flavor,
+    app_exe: &std::path::Path,
+) -> std::io::Result<()> {
     let mut command = match flavor {
         Flavor::Nsis => {
             let mut c = Command::new(&staged.path);
             c.args(["/P", "/UPDATE", "/R"]);
             c
         }
-        Flavor::Msi => {
-            let mut c = Command::new("msiexec");
-            c.arg("/i").arg(&staged.path).arg("/passive");
-            c
-        }
+        Flavor::Msi => msi_command(&staged.path, app_exe)?,
     };
     command
         .stdin(Stdio::null())
@@ -317,6 +319,40 @@ pub fn launch_installer(staged: &Staged, flavor: Flavor) -> std::io::Result<()> 
         .stderr(Stdio::null())
         .spawn()
         .map(|_| ())
+}
+
+/// Characters that would change what a `cmd` line means; neither path should contain any.
+/// Only the Windows command line uses it, and the tests check it on every system.
+#[cfg(any(windows, test))]
+fn safe_for_cmd(path: &std::path::Path) -> bool {
+    !path
+        .to_string_lossy()
+        .contains(['"', '&', '%', '^', '|', '<', '>'])
+}
+
+#[cfg(windows)]
+fn msi_command(msi: &std::path::Path, app_exe: &std::path::Path) -> std::io::Result<Command> {
+    use std::os::windows::process::CommandExt as _;
+    if !safe_for_cmd(msi) || !safe_for_cmd(app_exe) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "a path has characters that are not allowed",
+        ));
+    }
+    let mut c = Command::new("cmd");
+    c.raw_arg(format!(
+        "/C start \"\" /wait msiexec /i \"{}\" /passive /norestart & start \"\" \"{}\"",
+        msi.display(),
+        app_exe.display()
+    ));
+    Ok(c)
+}
+
+#[cfg(not(windows))]
+fn msi_command(msi: &std::path::Path, _app_exe: &std::path::Path) -> std::io::Result<Command> {
+    let mut c = Command::new("msiexec");
+    c.arg("/i").arg(msi).arg("/passive");
+    Ok(c)
 }
 
 #[cfg(test)]
@@ -555,5 +591,15 @@ mod tests {
         assert!(engine_key(&hex::encode(key().verifying_key().to_bytes())).is_some());
         assert!(engine_key("abcd").is_none());
         assert!(engine_key("zz").is_none());
+    }
+
+    #[test]
+    fn paths_with_shell_characters_are_not_put_on_a_command_line() {
+        assert!(safe_for_cmd(std::path::Path::new(
+            "C:/Program Files/Uggla/u.exe"
+        )));
+        for bad in ["a&b", "a\"b", "%PATH%", "a|b", "a^b", "a>b", "a<b"] {
+            assert!(!safe_for_cmd(std::path::Path::new(bad)), "{bad}");
+        }
     }
 }

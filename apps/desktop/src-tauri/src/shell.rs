@@ -290,7 +290,9 @@ fn start_updater(app: AppHandle) {
                         .kind(MessageDialogKind::Info)
                         .blocking_show();
                     app.state::<ServerChild>().stop();
-                    match self_update::launch_installer(&staged, flavor) {
+                    // nosemgrep: rust.lang.security.current-exe.current-exe -- only names the program to start again after the update; the update itself was verified before this point.
+                    let own_exe = std::env::current_exe().unwrap_or_default();
+                    match self_update::launch_installer(&staged, flavor, &own_exe) {
                         Ok(()) => {
                             update_log("installer started; closing");
                             app.exit(0);
