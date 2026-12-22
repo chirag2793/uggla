@@ -38,13 +38,9 @@ use uggla_sandbox::stream::{
 use uggla_store::{
     ConnectorGrantRecord, ConnectorInstallRecord, ConnectorInstallState, ConnectorListingRecord,
     ConnectorReviewStatus, ConnectorTrust, ConnectorVisibility, ControlLeaseRecord, OrgScope,
-    RunState, SandboxRecord, SecretGrantRecord, SecretMetadataRecord, Store, TrustRootRecord,
-    audit,
+    RunState, SandboxRecord, Store, TrustRootRecord, audit,
 };
-use uggla_vault::{
-    DekScope, ErasureReceipt, ErasureService, InMemoryTombstoneStore, LocalKeySource,
-    LocalKeychainBackend, SecretBytes, TombstoneStore, VaultError, VaultService,
-};
+use uggla_vault::{DekScope, LocalKeySource, LocalKeychainBackend, TombstoneStore, VaultService};
 use uuid::Uuid;
 
 use crate::agent_loop::ToolExecutor;
@@ -65,6 +61,7 @@ mod run_execution;
 mod runs;
 mod sessions;
 mod usage;
+mod vault;
 
 pub use approvals::{ApprovalView, DecideApprovalReq};
 use approvals::{decide_approval, get_approval, get_approval_preview, list_approvals};
@@ -91,6 +88,10 @@ use runs::{cancel_run, get_run, pause_run, post_message, resume_run, start_sessi
 pub use sessions::{CreateSessionReq, MessageView};
 use sessions::{create_session, delete_session, list_messages, list_sessions};
 use usage::{get_usage_limits, list_budgets, list_usage, set_usage_fallback, upsert_budget};
+pub use vault::{GrantSecretReq, PutSecretReq};
+use vault::{
+    grant_secret, list_secrets, map_vault_err, put_secret, request_erasure, revoke_secret_grant,
+};
 
 #[derive(Clone)]
 pub struct ApiState {
@@ -363,26 +364,6 @@ pub struct BotGrantReq {
 pub struct PolicyLockState {
     pub lock: EnterprisePolicyLock,
     pub settings: LocalSurfaceSettings,
-}
-
-#[derive(Deserialize, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
-pub struct PutSecretReq {
-    pub handle: String,
-    #[serde(default = "default_secret_kind")]
-    pub kind: String,
-    pub value: String,
-    pub origin_pattern: String,
-    #[serde(default)]
-    pub scope: Option<String>,
-}
-
-fn default_secret_kind() -> String {
-    "password".to_string()
-}
-
-#[derive(Debug, Deserialize)]
-pub struct GrantSecretReq {
-    pub bot_id: Uuid,
 }
 
 #[derive(Debug, Deserialize)]
@@ -783,154 +764,6 @@ async fn healthz(State(state): State<ApiState>) -> (StatusCode, Json<serde_json:
 
 async fn get_openapi() -> Json<serde_json::Value> {
     Json(openapi_spec())
-}
-
-#[derive(Debug, Deserialize)]
-struct RequestErasureBody {
-    subject_id: Option<Uuid>,
-}
-
-async fn request_erasure(
-    State(state): State<ApiState>,
-    Extension(gov): Extension<Arc<GovernanceHandles>>,
-    headers: HeaderMap,
-    Json(req): Json<RequestErasureBody>,
-) -> Result<(StatusCode, Json<ErasureReceipt>), ApiError> {
-    let (principal, scope) = authenticate(&state, &headers).await?;
-    let target_subject = req
-        .subject_id
-        .map(SubjectId::from_uuid)
-        .unwrap_or(principal.subject_id);
-
-    let fallback_local;
-    let tombstones: &dyn TombstoneStore = if let Some(ts) = gov.tombstone_store.as_deref() {
-        ts
-    } else if state.edition == Edition::Local {
-        fallback_local = InMemoryTombstoneStore::new(principal.org_id);
-        &fallback_local
-    } else {
-        return Err(ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "tombstone store unavailable for GDPR erasure in hosted edition",
-        ));
-    };
-
-    let receipt = ErasureService::erase_subject(
-        &*scope,
-        tombstones,
-        gov.vault.backend(),
-        target_subject,
-        ActorId(principal.subject_id.0),
-        Utc::now(),
-    )
-    .await
-    .map_err(|e| match e {
-        VaultError::BackendUnavailable(msg) => ApiError::new(StatusCode::SERVICE_UNAVAILABLE, msg),
-        other => ApiError::internal(other.to_string()),
-    })?;
-    scope
-        .memories()
-        .tombstone_by_subject(target_subject)
-        .await?;
-    gov.automation
-        .memory
-        .lock()
-        .await
-        .purge_subject(target_subject);
-    crate::computer_api::cleanup_bot_computer(&*scope, gov.sandboxes.as_ref(), target_subject.0)
-        .await;
-    Ok((StatusCode::ACCEPTED, Json(receipt)))
-}
-
-fn map_vault_err(err: VaultError) -> ApiError {
-    match err {
-        VaultError::InvalidInput(m) => ApiError::bad_request(m),
-        VaultError::GrantDenied(m) | VaultError::PolicyDenied(m) => ApiError::forbidden(m),
-        VaultError::OriginMismatch { expected, actual } => ApiError::forbidden(format!(
-            "origin mismatch: expected {expected}, got {actual}"
-        )),
-        VaultError::NotFound => ApiError::not_found("secret not found"),
-        VaultError::Store(e) => e.into(),
-        other => ApiError::internal(other.to_string()),
-    }
-}
-
-async fn list_secrets(
-    State(state): State<ApiState>,
-    headers: HeaderMap,
-) -> Result<Json<Vec<SecretMetadataRecord>>, ApiError> {
-    let (_principal, scope) = authenticate(&state, &headers).await?;
-    let rows = scope.secrets().list().await?;
-    Ok(Json(rows))
-}
-
-async fn put_secret(
-    State(state): State<ApiState>,
-    Extension(gov): Extension<Arc<GovernanceHandles>>,
-    headers: HeaderMap,
-    Json(mut req): Json<PutSecretReq>,
-) -> Result<(StatusCode, Json<SecretMetadataRecord>), ApiError> {
-    let (principal, scope) = authenticate(&state, &headers).await?;
-    let key_scope = match req.scope.as_deref() {
-        Some("org") => DekScope::Org,
-        _ => DekScope::Subject(principal.subject_id),
-    };
-    let secret = SecretBytes::from_vec(std::mem::take(&mut req.value).into_bytes());
-    let meta = gov
-        .vault
-        .put_secret(
-            &*scope,
-            &req.handle,
-            &req.kind,
-            &secret,
-            &req.origin_pattern,
-            key_scope,
-            principal.subject_id,
-            Utc::now(),
-        )
-        .await
-        .map_err(map_vault_err)?;
-    Ok((StatusCode::CREATED, Json(meta)))
-}
-
-async fn grant_secret(
-    State(state): State<ApiState>,
-    Extension(gov): Extension<Arc<GovernanceHandles>>,
-    headers: HeaderMap,
-    Path(secret_id): Path<Uuid>,
-    Json(req): Json<GrantSecretReq>,
-) -> Result<(StatusCode, Json<SecretGrantRecord>), ApiError> {
-    let (principal, scope) = authenticate(&state, &headers).await?;
-    let grant = gov
-        .vault
-        .grant_secret(
-            &*scope,
-            secret_id,
-            req.bot_id,
-            principal.subject_id,
-            Utc::now(),
-        )
-        .await
-        .map_err(map_vault_err)?;
-    Ok((StatusCode::CREATED, Json(grant)))
-}
-
-async fn revoke_secret_grant(
-    State(state): State<ApiState>,
-    Extension(gov): Extension<Arc<GovernanceHandles>>,
-    headers: HeaderMap,
-    Path((_secret_id, grant_id)): Path<(Uuid, Uuid)>,
-) -> Result<StatusCode, ApiError> {
-    let (principal, scope) = authenticate(&state, &headers).await?;
-    let revoked = gov
-        .vault
-        .revoke_secret(&*scope, grant_id, principal.subject_id, Utc::now())
-        .await
-        .map_err(map_vault_err)?;
-    if !revoked {
-        return Err(ApiError::not_found("grant not found or already revoked"));
-    }
-    Ok(StatusCode::NO_CONTENT)
 }
 
 pub(crate) fn map_mcp_api_err(err: McpError) -> ApiError {
