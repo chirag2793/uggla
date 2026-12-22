@@ -1,12 +1,12 @@
 //! Picks a run up from its stored steps.
 
-use chrono::Utc;
 use uggla_core::ActorId;
 use uggla_llm::{ChatMessage, Role};
 use uggla_store::{NewAudit, RunState, RunStepRecord};
 
 use super::state::{Flow, LoopState, RunCtx};
-use super::{check_cancel_or_lease, emit, redact_tool_args, run_audit_hmac, take_tool_image};
+use super::tool_step::store_result;
+use super::{check_cancel_or_lease, emit, redact_tool_args, run_audit_hmac};
 use crate::checkpoint::{
     RecoveryAction, StepIntent, StepKind, StepResult, classify_step_on_resume,
 };
@@ -100,12 +100,7 @@ async fn finish_in_flight(
     intent: StepIntent,
 ) -> Result<Flow, AgentError> {
     let RunCtx {
-        scope,
-        tools,
-        run,
-        events,
-        gov,
-        ..
+        tools, run, events, ..
     } = *ctx;
     let run_id = run.id;
     if let Some(stopped) = check_cancel_or_lease(ctx, st.run_tainted).await? {
@@ -114,7 +109,7 @@ async fn finish_in_flight(
     if intent.kind == StepKind::ToolCall
         && let Some(tc) = intent.tool_call
     {
-        let mut out = tools.execute(&tc, &rec.idempotency_key).await?;
+        let out = tools.execute(&tc, &rec.idempotency_key).await?;
         st.run_tainted |= out.tainted;
         emit(
             events,
@@ -126,26 +121,7 @@ async fn finish_in_flight(
                 tainted: out.tainted,
             },
         );
-        // A screenshot's picture is kept only in memory for the next model steps, never in
-        // the stored step or message.
-        let image = take_tool_image(&mut out.raw_json);
-        let res = StepResult {
-            assistant_text: String::new(),
-            tool_calls: vec![tc],
-            tool_output: Some(out),
-            tainted: st.run_tainted,
-        };
-        let res_enc = scope.seal_interim(&serde_json::to_vec(&res).unwrap())?;
-        scope
-            .steps()
-            .record_result(run_id, rec.step_no, res_enc, Utc::now())
-            .await?;
-        append_replay_result(&mut st.replay_msgs, &res);
-        if let (Some(image), Some(last)) = (image, st.replay_msgs.last_mut())
-            && gov.screenshots_to_model
-        {
-            last.images.push(image);
-        }
+        store_result(ctx, st, rec.step_no, tc, out).await?;
     }
     Ok(Flow::Continue)
 }
