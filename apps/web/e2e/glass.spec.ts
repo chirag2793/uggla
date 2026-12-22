@@ -1,42 +1,18 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openApp, openSidebar, resetE2eServer, runAxeAudit, openAccountMenu } from "./helpers.ts";
+import {
+  openApp,
+  openSidebar,
+  resetE2eServer,
+  runAxeAudit,
+  openAccountMenu,
+  waitForMotionToSettle,
+} from "./helpers.ts";
 
 /**
  * The glass themes have to meet the same axe bar as the rest of the app, and a keyboard user
  * has to see where focus is. Blur and colour live in CSS; this checks the result in a browser.
  */
 const THEMES = ["glass-light", "glass-dark"] as const;
-
-/**
- * Wait until every entrance animation and colour transition on the page has finished.
- * The sidebar rows slide in only once the session list has loaded, so a fixed sleep after the
- * page appears can end while they are still fading, and axe then reads washed-out text.
- * Looping animations (the owl blinking) never finish, so they are left out.
- */
-async function waitForMotionToSettle(page: Page): Promise<void> {
-  await page.evaluate(() => document.fonts.ready);
-  await page.waitForFunction(
-    () =>
-      document
-        .getAnimations()
-        .every(
-          (animation) =>
-            animation.playState === "finished" ||
-            animation.effect?.getComputedTiming().iterations === Number.POSITIVE_INFINITY,
-        ),
-    undefined,
-    { timeout: 10_000 },
-  );
-  // One more frame, so the finished values are what has been painted.
-  await page.evaluate(
-    () =>
-      new Promise((done) =>
-        requestAnimationFrame(() => {
-          done(null);
-        }),
-      ),
-  );
-}
 
 test.describe("Glass themes", () => {
   test.beforeEach(async ({ request }) => {

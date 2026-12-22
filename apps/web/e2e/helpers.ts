@@ -196,6 +196,37 @@ export async function assertNoHorizontalOverflow(page: Page): Promise<void> {
   expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.innerWidth + 1);
 }
 
+/**
+ * Wait until every entrance animation and colour transition on the page has finished.
+ * The sidebar rows slide in only once the session list has loaded, so a fixed sleep after the
+ * page appears can end while they are still fading, and axe then reads washed-out text.
+ * Looping animations (the owl blinking) never finish, so they are left out.
+ */
+export async function waitForMotionToSettle(page: Page): Promise<void> {
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForFunction(
+    () =>
+      document
+        .getAnimations()
+        .every(
+          (animation) =>
+            animation.playState === "finished" ||
+            animation.effect?.getComputedTiming().iterations === Number.POSITIVE_INFINITY,
+        ),
+    undefined,
+    { timeout: 10_000 },
+  );
+  // One more frame, so the finished values are what has been painted.
+  await page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => {
+          done(null);
+        }),
+      ),
+  );
+}
+
 export async function runAxeAudit(page: Page, contextLabel: string): Promise<void> {
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
