@@ -19,6 +19,7 @@ import {
   Files,
   Sparkles,
   CalendarClock,
+  ChevronUp,
   Ellipsis,
   Gauge,
   KeyRound,
@@ -195,15 +196,7 @@ const MANAGE_ITEMS: readonly NavItemConfig[] = [
     icon: Plug,
     requiredRoles: ADMINS,
   },
-  { to: "/settings", testId: "nav-settings", messageId: "nav.settings", icon: Settings },
 ];
-
-const ACCOUNT_ITEM: NavItemConfig = {
-  to: "/auth",
-  testId: "nav-auth",
-  messageId: "nav.account",
-  icon: User,
-};
 
 const CHAT_PATHS: readonly string[] = ["/", "/chat", "/bots"];
 
@@ -269,8 +262,12 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
     }
   });
   const manageRef = React.useRef<HTMLDetailsElement | null>(null);
+  const accountRef = React.useRef<HTMLDetailsElement | null>(null);
   const navLinksRef = React.useRef<HTMLDivElement | null>(null);
   const navIndicatorRef = React.useRef<HTMLSpanElement | null>(null);
+  const closeAccountMenu = (): void => {
+    accountRef.current?.removeAttribute("open");
+  };
   useSlidingIndicator(navLinksRef, navIndicatorRef, {
     selected: '.app-nav__link[aria-current="page"]',
     item: ".app-nav__link",
@@ -406,6 +403,7 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
   const signedIn = Boolean(session?.authenticated);
   const closeMenu = (): void => {
     setMobileMenuOpen(false);
+    closeAccountMenu();
   };
   // Folded, picking a page (or folding the panel) closes the pop-out before paint.
   React.useLayoutEffect(() => {
@@ -413,6 +411,34 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
       manageRef.current?.removeAttribute("open");
     }
   }, [navCollapsed, currentPath]);
+  React.useEffect(() => {
+    closeAccountMenu();
+  }, [currentPath]);
+  React.useEffect(() => {
+    const closeOutside = (event: PointerEvent): void => {
+      const target = event.target as Element;
+      if (
+        accountRef.current?.open &&
+        !accountRef.current.contains(target) &&
+        !target.closest(".theme-toggle__menu")
+      ) {
+        closeAccountMenu();
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent): void => {
+      const account = accountRef.current;
+      if (event.key === "Escape" && account?.open) {
+        closeAccountMenu();
+        account.querySelector<HTMLElement>("summary")?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, []);
   React.useEffect(() => {
     if (!navCollapsed) {
       return;
@@ -535,7 +561,6 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
                   <span ref={navIndicatorRef} className="app-nav__indicator" aria-hidden="true" />
                   <ul className="app-nav__list">
                     {shown(WORK_ITEMS).map(renderNavItem)}
-                    {loginEnabled ? renderNavItem(ACCOUNT_ITEM) : null}
                   </ul>
                   <details
                     ref={manageRef}
@@ -562,58 +587,93 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
                   </details>
                 </div>
                 <div className="app-nav__footer">
-                  <span className="conn" data-state={wsState} data-testid="ws-status-badge">
-                    {wsLabel}
-                  </span>
-                  <span className="app-nav__who">{session?.display_name ?? session?.org_id}</span>
-                  <ThemeToggleButton />
-                  <Tooltip
-                    content={intl.formatMessage(
-                      {
-                        id: "shell.notificationsButton",
-                        defaultMessage: "Notifications ({count})",
-                      },
-                      { count: notifications.length },
-                    )}
-                  >
-                    <button
-                      type="button"
-                      className="icon-button"
-                      aria-expanded={notificationsOpen}
-                      aria-controls="shell-notifications-panel"
-                      aria-label={intl.formatMessage(
-                        {
-                          id: "shell.notificationsButton",
-                          defaultMessage: "Notifications ({count})",
-                        },
-                        { count: notifications.length },
-                      )}
-                      onClick={() => {
-                        setNotificationsOpen((prev) => !prev);
-                        closeMenu();
-                      }}
+                  <div className="app-nav__status">
+                    <span className="conn" data-state={wsState} data-testid="ws-status-badge">
+                      {wsLabel}
+                    </span>
+                  </div>
+                  <details className="app-nav__account" ref={accountRef}>
+                    <summary
+                      className="app-nav__account-trigger"
+                      data-testid="app-account-trigger"
                     >
-                      <Bell size={16} aria-hidden="true" />
-                      {notifications.length > 0 ? (
-                        <span className="app-nav__dot" aria-hidden="true" />
+                      <User size={17} aria-hidden="true" />
+                      <span>{session?.display_name ?? session?.org_id ?? "Uggla"}</span>
+                      <ChevronUp size={15} aria-hidden="true" />
+                    </summary>
+                    <div className="app-nav__account-menu" data-testid="app-account-menu">
+                      <div className="app-nav__account-heading">
+                        {session?.display_name ?? session?.org_id ?? "Uggla"}
+                      </div>
+                      {loginEnabled ? (
+                        <Link
+                          to="/auth"
+                          className="app-nav__account-link"
+                          data-testid="nav-auth"
+                          aria-current={isAuthRoute ? "page" : undefined}
+                          onClick={closeMenu}
+                        >
+                          <User size={16} aria-hidden="true" />
+                          <FormattedMessage id="nav.account" defaultMessage="Account" />
+                        </Link>
                       ) : null}
-                    </button>
-                  </Tooltip>
-                  {loginEnabled && !isAuthRoute ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="side-action app-nav__signout"
-                      data-testid="sign-out-button"
-                      disabled={isSigningOut}
-                      onClick={() => {
-                        void handleSignOut();
-                      }}
-                    >
-                      <LogOut size={15} aria-hidden="true" />
-                      <FormattedMessage id="nav.signOut" />
-                    </Button>
-                  ) : null}
+                      <Link
+                        to="/settings"
+                        className="app-nav__account-link"
+                        data-testid="nav-settings"
+                        aria-current={currentPath === "/settings" ? "page" : undefined}
+                        onClick={closeMenu}
+                      >
+                        <Settings size={16} aria-hidden="true" />
+                        <FormattedMessage id="nav.settings" defaultMessage="Settings" />
+                      </Link>
+                      <div className="app-nav__account-tool">
+                        <span>
+                          <FormattedMessage
+                            id="shell.themeMenu"
+                            defaultMessage="Choose a theme"
+                          />
+                        </span>
+                        <ThemeToggleButton />
+                      </div>
+                      <button
+                        type="button"
+                        className="app-nav__account-link"
+                        aria-expanded={notificationsOpen}
+                        aria-controls="shell-notifications-panel"
+                        onClick={() => {
+                          setNotificationsOpen((prev) => !prev);
+                          closeMenu();
+                        }}
+                      >
+                        <Bell size={16} aria-hidden="true" />
+                        <FormattedMessage
+                          id="shell.notificationsButton"
+                          defaultMessage="Notifications ({count})"
+                          values={{ count: notifications.length }}
+                        />
+                        {notifications.length > 0 ? (
+                          <span className="app-nav__count">{notifications.length}</span>
+                        ) : null}
+                      </button>
+                      {loginEnabled && !isAuthRoute ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          className="app-nav__account-link app-nav__account-signout"
+                          data-testid="sign-out-button"
+                          disabled={isSigningOut}
+                          onClick={() => {
+                            closeMenu();
+                            void handleSignOut();
+                          }}
+                        >
+                          <LogOut size={16} aria-hidden="true" />
+                          <FormattedMessage id="nav.signOut" />
+                        </Button>
+                      ) : null}
+                    </div>
+                  </details>
                 </div>
               </nav>
             </aside>

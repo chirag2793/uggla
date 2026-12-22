@@ -24,6 +24,35 @@ test.describe("Layout", () => {
     await expect.poll(() => onTop(settings)).toBe(true);
   });
 
+  test("account controls open upward and close on Escape or outside click", async ({ page }) => {
+    await openApp(page);
+    await openSidebar(page);
+    const trigger = page.getByTestId("app-account-trigger");
+    const menu = page.getByTestId("app-account-menu");
+    await expect(trigger).toBeVisible();
+    await trigger.click();
+    await expect(menu).toBeVisible();
+    const triggerBox = await trigger.boundingBox();
+    const menuBox = await menu.boundingBox();
+    expect(triggerBox).not.toBeNull();
+    expect(menuBox).not.toBeNull();
+    expect((menuBox?.y ?? Infinity) + (menuBox?.height ?? 0)).toBeLessThanOrEqual(
+      triggerBox?.y ?? 0,
+    );
+
+    await page.getByTestId("theme-menu").click();
+    await page.getByRole("menuitemradio", { name: "Glass dark theme" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "glass-dark");
+    await expect(menu).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await trigger.click();
+    const viewport = page.viewportSize();
+    await page.mouse.click((viewport?.width ?? 1440) - 8, 100);
+    await expect(menu).toBeHidden();
+  });
+
   test("a group keeps its row on a short window", async ({ page, isMobile }) => {
     test.skip(isMobile, "The sidebar is a drop-down menu on a phone.");
     await page.route("**/v1/groups", async (route) => {

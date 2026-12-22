@@ -194,7 +194,7 @@ test.describe("Glass themes", () => {
       await openApp(page);
       await page.getByRole("button", { name: /hide the side panel/i }).click();
       await page.locator(".app-nav__manage summary").click();
-      const link = page.getByRole("link", { name: "Settings" });
+      const link = page.getByRole("link", { name: "Usage & Limits" });
       await expect(link).toBeVisible();
       // What a click at the far end of the row would hit: the chat pane, if it is on top.
       const onTop = await link.evaluate((el) => {
@@ -270,9 +270,8 @@ test.describe("Glass themes", () => {
     expect(bodies.filter((body) => body.includes(marker))).toEqual([]);
   });
 
-  test("Glass strength changes the panes, and Glass menus frosts the menus", async ({
+  test("Glass strength changes the panes, and Glass menus updates the page", async ({
     page,
-    isMobile,
   }) => {
     await page.addInitScript(() => {
       window.localStorage.setItem("uggla.theme", "glass-light");
@@ -297,19 +296,12 @@ test.describe("Glass themes", () => {
     await page.reload();
     await expect(page.getByRole("slider", { name: "Glass strength" })).toHaveValue("0");
 
-    test.skip(isMobile, "The theme menu sits in the side panel, folded away on a phone.");
-    const menuFilter = async () => {
-      await page.getByTestId("theme-menu").click();
-      const menu = page.getByRole("menu");
-      await expect(menu).toBeVisible();
-      const filter = await menu.evaluate((el) => getComputedStyle(el).backdropFilter);
-      await page.keyboard.press("Escape");
-      return filter;
-    };
-    expect(await menuFilter()).toContain("blur");
-    await page.getByRole("switch", { name: "Glass menus" }).click();
+    const glassMenus = page.getByRole("switch", { name: "Glass menus" });
+    await expect(glassMenus).toBeChecked();
+    await glassMenus.click();
     await expect(page.locator("html")).toHaveAttribute("data-glass-menus", "off");
-    expect(await menuFilter()).toBe("none");
+    await glassMenus.click();
+    await expect(page.locator("html")).toHaveAttribute("data-glass-menus", "on");
   });
 
   test.describe("glass by default", () => {

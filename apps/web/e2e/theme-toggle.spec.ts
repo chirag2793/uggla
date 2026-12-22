@@ -14,6 +14,7 @@ test.describe("Sidebar theme toggle", () => {
     });
     await page.reload();
     await openSidebar(page);
+    await page.getByTestId("app-account-trigger").click();
     const toggle = page.getByTestId("theme-toggle");
     await toggle.scrollIntoViewIfNeeded();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
@@ -35,6 +36,7 @@ test.describe("Sidebar theme toggle", () => {
     });
     await page.reload();
     await openSidebar(page);
+    await page.getByTestId("app-account-trigger").click();
     const toggle = page.getByTestId("theme-toggle");
     await toggle.scrollIntoViewIfNeeded();
     await toggle.click();

@@ -267,6 +267,7 @@ describe("AppShell and createAppRouter", () => {
     expect(navEl).toHaveAttribute("data-mobile-open", "true");
 
     // Clicking a nav link closes the mobile menu
+    await user.click(screen.getByTestId("app-account-trigger"));
     await user.click(screen.getByTestId("nav-settings"));
     await waitFor(() => {
       expect(menuButton).toHaveAttribute("aria-expanded", "false");
@@ -279,6 +280,12 @@ describe("AppShell and createAppRouter", () => {
     expect(menuButton).toHaveAttribute("aria-expanded", "false");
 
     // Sign out
+    const accountButton = screen.getByRole("button", { name: "Ada Lovelace" });
+    await user.click(accountButton);
+    expect(screen.getByTestId("sign-out-button")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("sign-out-button")).not.toBeInTheDocument();
+    await user.click(accountButton);
     const signOutBtn = screen.getByTestId("sign-out-button");
     await user.click(signOutBtn);
     expect(await screen.findByRole("heading", { name: /^sign in$/i })).toBeInTheDocument();

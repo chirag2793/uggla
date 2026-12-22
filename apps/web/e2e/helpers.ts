@@ -64,13 +64,25 @@ export async function openSidebar(page: Page): Promise<void> {
   const menu = page.getByRole("button", { name: /open navigation menu/i });
   if (await menu.isVisible()) {
     await menu.click();
+    return;
+  }
+  const expand = page.getByRole("button", { name: /show the side panel/i });
+  if (await expand.isVisible()) {
+    await expand.click();
   }
 }
 
 export async function navigateViaNav(page: Page, linkName: RegExp): Promise<void> {
-  const menuOpenBtn = page.getByRole("button", { name: /open navigation menu/i });
-  if (await menuOpenBtn.isVisible().catch(() => false)) {
-    await menuOpenBtn.click();
+  await openSidebar(page);
+  if (linkName.test("Settings")) {
+    const accountTrigger = page.getByTestId("app-account-trigger");
+    await expect(accountTrigger).toBeVisible();
+    await accountTrigger.scrollIntoViewIfNeeded();
+    await accountTrigger.click();
+    const settings = page.getByTestId("nav-settings");
+    await expect(settings).toBeVisible();
+    await settings.click();
+    return;
   }
   const nav = page.getByRole("navigation", { name: /primary|main navigation/i });
   const link = nav.getByRole("link", { name: linkName }).first();

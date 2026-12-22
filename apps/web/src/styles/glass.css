@@ -907,12 +907,24 @@
   :is(
     .theme-toggle__menu,
     .mention-menu,
-    .app-shell[data-nav="collapsed"] .app-nav__manage .app-nav__list
+    .app-shell[data-nav="collapsed"] .app-nav__manage .app-nav__list,
+    .app-nav__account-menu
   ) {
   border-color: var(--glass-edge);
   background: var(--glass-menu);
   -webkit-backdrop-filter: var(--glass-menu-filter);
   backdrop-filter: var(--glass-menu-filter);
+}
+
+[data-theme^="glass"] .app-nav__account-menu {
+  border-color: color-mix(in srgb, var(--ug-cyan) 24%, var(--glass-edge));
+  background: var(--ug-streak), var(--glass-menu);
+  -webkit-backdrop-filter: var(--glass-menu-filter);
+  backdrop-filter: var(--glass-menu-filter);
+  box-shadow:
+    inset 0 1px 0 var(--ug-light-top),
+    var(--glass-shadow),
+    var(--ug-shadow-glow);
 }
 
 /* ------------------------------------------------------------------------------------------ */

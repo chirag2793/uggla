@@ -592,20 +592,134 @@ body {
 }
 
 .app-nav__footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  position: relative;
+  display: grid;
   gap: var(--space-2);
+  flex: none;
+  min-width: 0;
+}
+
+.app-nav__status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
   font-size: var(--text-xs);
 }
 
-.app-nav__who {
-  /* Room for a name: when there is less, the theme and notification buttons wrap below. */
-  flex: 1 1 7rem;
+.app-nav__account {
+  position: relative;
+  min-width: 0;
+}
+
+.app-nav__account > summary {
+  list-style: none;
+}
+
+.app-nav__account > summary::-webkit-details-marker {
+  display: none;
+}
+
+.app-nav__account-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 2.5rem;
+  padding: var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--nav-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: start;
+  cursor: pointer;
+}
+
+.app-nav__account-trigger > span {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.app-nav__account-trigger:hover,
+.app-nav__account[open] .app-nav__account-trigger {
+  background: var(--nav-active-bg);
+  border-color: var(--glass-line, var(--border-subtle));
+}
+
+.app-nav__account-menu {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(100% + var(--space-2));
+  z-index: var(--z-popover);
+  display: none;
+  min-width: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-lg);
+}
+
+.app-nav__account[open] .app-nav__account-menu {
+  display: grid;
+  gap: 2px;
+}
+
+.app-nav__account-heading {
+  overflow: hidden;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-nav__account-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--touch-target-min);
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.app-nav__account-link:hover,
+.app-nav__account-link[aria-current="page"] {
+  background: var(--bg-subtle);
+}
+
+.app-nav__account-tool {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: var(--touch-target-min);
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+}
+
+.app-nav__account-tool .theme-toggle {
+  margin-inline-start: auto;
+}
+
+.app-nav__account-signout {
+  color: var(--danger-solid);
 }
 
 /* Theme control in the footer, just before the notification bell. The menu opens upward so the
@@ -667,13 +781,6 @@ body {
 .theme-toggle__item:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: 2px;
-}
-
-/* "Connected · Owner": a dot between the two, silent for screen readers. */
-.app-nav__who::before {
-  content: "·" / "";
-  margin-inline: var(--space-1) var(--space-2);
-  color: var(--text-muted);
 }
 
 .conn::before {
