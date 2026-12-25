@@ -2029,7 +2029,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "uggla-core"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "chrono",
  "idna",
@@ -2041,7 +2041,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-desktop"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "chrono",
  "ed25519-dalek",
@@ -2076,7 +2076,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-import"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "chrono",
  "serde",
@@ -2089,7 +2089,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-sandbox"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "async-trait",
  "bollard",
@@ -2119,7 +2119,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-store"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "async-trait",
  "chacha20poly1305",

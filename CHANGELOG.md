@@ -7,6 +7,14 @@ All notable changes to Uggla are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0-beta.4] - 2026-12-25
+
+The first public release since 0.1.0-beta.2, and the first with a Windows app. 0.1.0-beta.3 was never
+published, so everything listed under
+[0.1.0-beta.3](https://github.com/chirag2793/uggla/blob/main/CHANGELOG.md#010-beta3---2026-12-20) is
+new here too: the Windows app, Live View of the whole desktop with Take control, Antigravity, and the
+glass look as the default.
+
 ### Added
 
 - **Coding agents run shut in.** Antigravity, Claude Code and the new Codex start inside the operating
@@ -85,7 +93,7 @@ All notable changes to Uggla are listed here. The format follows
   There is no tool for grants, policy, secrets or sign-in. See `docs/harnesses.md`.
 
 - **Uggla for Windows (beta).** A desktop app with a window, a tray icon and its own local server
-  (`Uggla_0.1.0-beta.3_x64-setup.exe` for one user, no admin rights, or the `.msi` for all users).
+  (`Uggla_0.1.0-beta.4_x64-setup.exe` for one user, no admin rights, or the `.msi` for all users).
   It signs itself in, keeps your data in `%LOCALAPPDATA%\Uggla`, and ends its server when you quit.
   The installers are not code-signed yet, so Windows SmartScreen will warn. See
   [docs/windows.md](docs/windows.md).

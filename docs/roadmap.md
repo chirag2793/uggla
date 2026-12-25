@@ -245,7 +245,7 @@ Whatever the runtime: non-root inside, dropped capabilities, read-only base imag
 
 ## Packaging & distribution
 
-> **Linux beta (`0.1.0-beta.2`)**: install the signed `uggla` `.deb` or tarball from GitHub
+> **Linux beta (`0.1.0-beta.4`)**: install the signed `uggla` `.deb` or tarball from GitHub
 > Releases and follow the [beta guide](beta.md). Changes are in [CHANGELOG.md](../CHANGELOG.md).
 > The desktop shell, Windows/macOS installers and auto-update below are not built yet.
 
