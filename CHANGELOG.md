@@ -49,6 +49,8 @@ All notable changes to Uggla are listed here. The format follows
 - A failed reply still says why after a reload, and one that failed before its first step is shown.
 - A message sent while a run is working is answered even when that run fails.
 - An empty desktop in Live View says so instead of showing only black.
+- With a glass theme, dialogs such as **Add your own server** and the command palette opened below the
+  window, so a button seemed to do nothing. They open in the middle again.
 
 ### Security
 

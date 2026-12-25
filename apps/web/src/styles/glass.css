@@ -139,7 +139,9 @@
   box-shadow: var(--shadow-lg);
 }
 
+/* `.ug-glass` and its children are `relative`; a dialog and its close button must not be. */
 [data-theme^="glass"] .ug-dialog-content {
+  position: fixed;
   --ug-ring: var(--ug-edge-ring);
   border-color: transparent;
   background: var(--ug-streak), var(--ug-glass-elevated);
@@ -177,6 +179,7 @@
 }
 
 [data-theme^="glass"] .ug-dialog-close {
+  position: absolute;
   border-color: var(--glass-line);
   background: var(--ug-glass-pill);
   color: var(--text-secondary);
