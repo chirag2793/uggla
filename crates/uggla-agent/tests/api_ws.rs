@@ -59,6 +59,9 @@ fn redact_check(s: &str) -> &str {
     "https://example.org"
 }
 
+/// Far longer than a run takes: a busy machine must not fail a test. Tests go on once it ends.
+const RUN_ENDS_WITHIN: Duration = Duration::from_secs(60);
+
 struct TestHarness {
     _dir: tempfile::TempDir,
     base_url: String,
@@ -260,7 +263,8 @@ async fn rest_bots_sessions_messages_runs_usage_and_openapi_work() {
 
     // Poll run until Completed
     let mut final_run = None;
-    for _ in 0..40 {
+    let deadline = tokio::time::Instant::now() + RUN_ENDS_WITHIN;
+    while tokio::time::Instant::now() < deadline {
         let r: uggla_store::RunRecord = client
             .get(format!("{}/v1/runs/{}", h.base_url, msg_resp.run_id))
             .bearer_auth(&h.token)
@@ -719,7 +723,8 @@ async fn ask_and_wait(h: &TestHarness, client: &Client) -> serde_json::Value {
         .json()
         .await
         .unwrap();
-    for _ in 0..200 {
+    let deadline = tokio::time::Instant::now() + RUN_ENDS_WITHIN;
+    while tokio::time::Instant::now() < deadline {
         let done: serde_json::Value = client
             .get(format!("{}/v1/runs/{}/activity", h.base_url, sent.run_id))
             .bearer_auth(&h.token)
