@@ -128,6 +128,10 @@ pub trait HarnessAdapter: Send + Sync {
     fn can_sign_in(&self) -> bool {
         true
     }
+    /// What to do when a sign-in fails because the program is shut in, if there is a way.
+    fn confined_sign_in_help(&self) -> Option<String> {
+        None
+    }
     /// Which advertised ACP sign-in method to use, or why Uggla will not start a sign-in.
     fn sign_in_method(&self, shared: bool, offered: &[AcpAuthMethod]) -> Result<String, String>;
 }
@@ -799,7 +803,10 @@ impl HarnessManager {
             }
             Err(message) => {
                 self.remember(id, |k| k.signed_in = Some(false)).await;
-                Err(message)
+                Err(match adapter.confined_sign_in_help() {
+                    Some(help) => format!("{message}\n\n{help}"),
+                    None => message,
+                })
             }
         }
     }

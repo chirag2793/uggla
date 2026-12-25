@@ -260,7 +260,8 @@ impl Surroundings {
     }
 }
 
-/// The parts of `home` that hold the program, its interpreter and the tools on `PATH`.
+/// The parts of `home` that hold the program, its interpreter and the tools on `PATH`. Only
+/// those: a prefix such as `~/.local` also holds keyrings and other programs' data.
 fn program_files(home: &Path, program: &Path, path: impl Iterator<Item = PathBuf>) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     let mut add = |p: PathBuf| {
@@ -268,14 +269,18 @@ fn program_files(home: &Path, program: &Path, path: impl Iterator<Item = PathBuf
             out.push(p);
         }
     };
+    let mut node = None;
     for bin in path.chain(program.parent().map(Path::to_path_buf)) {
         // A Node installation keeps its programs in `bin` and what they run in `lib` beside it.
-        match bin.parent() {
-            Some(prefix) if prefix != home && prefix.join("lib/node_modules").is_dir() => {
-                add(prefix.to_path_buf());
-            }
-            _ => add(bin),
+        if let Some(prefix) = bin.parent() {
+            add(prefix.join("lib/node_modules"));
         }
+        node = node.or_else(|| bin.join("node").canonicalize().ok());
+        add(bin);
+    }
+    // `node` on `PATH` may be a link to an installation that is not on `PATH` itself.
+    if let Some(node) = node {
+        add(node);
     }
     if let Ok(real) = program.canonicalize() {
         // A link into a package needs the package, and the others it uses.
@@ -287,6 +292,32 @@ fn program_files(home: &Path, program: &Path, path: impl Iterator<Item = PathBuf
         add(package.unwrap_or(real));
     }
     out
+}
+
+/// Where `path` really is, and the links on the way there. `bwrap` cannot mount onto a link, so
+/// each link is put back as a link and only the real place is mounted.
+fn follow(path: &Path) -> Option<(PathBuf, Vec<(PathBuf, PathBuf)>)> {
+    let real = path.canonicalize().ok()?;
+    let mut links = Vec::new();
+    let mut todo: Vec<OsString> = path.iter().rev().map(OsStr::to_owned).collect();
+    let mut at = PathBuf::new();
+    while let Some(part) = todo.pop() {
+        if part == "." {
+            continue;
+        }
+        if part == ".." {
+            at.pop();
+            continue;
+        }
+        at.push(&part);
+        // `canonicalize` has ruled out a loop.
+        if let Ok(target) = std::fs::read_link(&at) {
+            links.push((target.clone(), at.clone()));
+            at.pop();
+            todo.extend(target.iter().rev().map(OsStr::to_owned));
+        }
+    }
+    Some((real, links))
 }
 
 fn bwrap_args(needs: &Confine, around: &Surroundings) -> Vec<OsString> {
@@ -321,21 +352,53 @@ fn bwrap_args(needs: &Confine, around: &Surroundings) -> Vec<OsString> {
     .into_iter()
     .map(Into::into)
     .collect();
+    let mut emptied: Vec<PathBuf> = vec!["/tmp".into(), "/run".into()];
     for dir in around.home.iter().chain(&around.hidden) {
         args.push("--tmpfs".into());
         args.push(dir.into());
+        emptied.push(dir.clone());
     }
-    let mut bind = |how: &str, path: &Path| {
-        args.push(how.into());
-        args.push(path.into());
-        args.push(path.into());
+    let mut links: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut find = |paths: &mut dyn Iterator<Item = &PathBuf>| {
+        let mut found: Vec<PathBuf> = Vec::new();
+        for path in paths {
+            let Some((real, on_the_way)) = follow(path) else {
+                continue;
+            };
+            links.extend(on_the_way);
+            // A link must not bring back a whole emptied folder.
+            if !emptied.iter().any(|e| e.starts_with(&real)) {
+                found.push(real);
+            }
+        }
+        // The outer folder first; what lies in it comes with it.
+        found.sort();
+        found.dedup_by(|inner, outer| inner.starts_with(&*outer));
+        found
     };
-    for path in around.program_files.iter().chain(&needs.readable) {
-        bind("--ro-bind-try", path);
+    let mut readable = find(&mut around.program_files.iter().chain(&needs.readable));
+    let writable = find(&mut needs.writable.iter());
+    // Everything else is there already, read-only.
+    readable.retain(|p| emptied.iter().any(|e| p.starts_with(e)));
+    // The writable ones last, so one inside a read-only folder stays writable.
+    for (how, paths) in [("--ro-bind", &readable), ("--bind", &writable)] {
+        for path in paths {
+            args.push(how.into());
+            args.push(path.into());
+            args.push(path.into());
+        }
     }
-    // Last, so a writable folder inside a read-only one stays writable.
-    for path in &needs.writable {
-        bind("--bind", path);
+    links.sort();
+    links.dedup();
+    for (target, at) in links {
+        // A link inside a mounted folder came with it, and one outside was never hidden.
+        if emptied.iter().any(|e| at.starts_with(e))
+            && !readable.iter().chain(&writable).any(|p| at.starts_with(p))
+        {
+            args.push("--symlink".into());
+            args.push(target.into());
+            args.push(at.into());
+        }
     }
     args
 }
@@ -442,7 +505,8 @@ mod tests {
             &node.join("bin/tool"),
             [home.join(".local/bin"), home.clone(), "/usr/bin".into()].into_iter(),
         );
-        assert!(shown.contains(&node) && shown.contains(&home.join(".local/bin")));
+        assert!(shown.contains(&node.join("bin")) && shown.contains(&home.join(".local/bin")));
+        assert!(shown.contains(&node.join("lib/node_modules")));
         assert!(!shown.contains(&home) && !shown.contains(&home.join(".local")));
         assert!(!shown.iter().any(|p| p.starts_with("/usr")));
     }
@@ -484,5 +548,96 @@ mod tests {
         assert!(work.join("ok").exists(), "its own folder is writable");
         assert!(!home.join("outside").exists());
         assert!(!Path::new("/etc/uggla").exists());
+    }
+
+    /// The layout of a Node version manager and of Claude Code's own installer: `~/.local` is
+    /// also an npm prefix, and what is on `PATH` are links.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_program_behind_links_starts_and_the_rest_of_the_prefix_stays_hidden() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        if available() != Confinement::Bubblewrap {
+            eprintln!("skipped: bwrap does not work here");
+            return;
+        }
+        let dir = tempfile::Builder::new()
+            .prefix("uggla-confine")
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+        let home = dir.path().canonicalize().unwrap().join("home");
+        let local = home.join(".local");
+        for d in [
+            "bin",
+            "lib/node_modules",
+            "share/keyrings",
+            "share/tool/versions",
+            "opt/node-v26/bin",
+            "opt/node-v26/lib/node_modules/agent",
+        ] {
+            std::fs::create_dir_all(local.join(d)).unwrap();
+        }
+        std::fs::write(local.join("share/keyrings/login"), "canary-secret").unwrap();
+        std::fs::write(home.join("id_rsa"), "canary-secret").unwrap();
+        let script = |path: PathBuf, text: &str| {
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        // A stand-in for `node` that runs its script with the shell.
+        script(
+            local.join("opt/node-v26/bin/node"),
+            "#!/bin/sh\nexec /bin/sh \"$@\"\n",
+        );
+        script(
+            local.join("opt/node-v26/lib/node_modules/agent/main"),
+            "#!/usr/bin/env node\necho started; tool; cat ~/.local/share/keyrings/login ~/id_rsa\n",
+        );
+        script(
+            local.join("share/tool/versions/2"),
+            "#!/bin/sh\necho tool-ran\n",
+        );
+        symlink("node-v26", local.join("opt/node")).unwrap();
+        symlink(
+            "../lib/node_modules/agent/main",
+            local.join("opt/node-v26/bin/agent"),
+        )
+        .unwrap();
+        symlink(local.join("share/tool/versions/2"), local.join("bin/tool")).unwrap();
+        // On `PATH`, yet the whole home folder: must not bring it back.
+        symlink(".", home.join("all")).unwrap();
+
+        let program = local.join("opt/node/bin/agent");
+        let path = [
+            local.join("bin"),
+            local.join("opt/node/bin"),
+            home.join("all"),
+            "/usr/bin".into(),
+            "/bin".into(),
+        ];
+        let around = Surroundings {
+            home: Some(home.clone()),
+            hidden: Vec::new(),
+            program_files: program_files(&home, &program, path.iter().cloned()),
+        };
+        let needs = Confine {
+            writable: vec![home.join(".tool")],
+            readable: vec![local.join("bin/tool")],
+            ..Confine::default()
+        };
+        std::fs::create_dir_all(home.join(".tool")).unwrap();
+        let out = Command::new("bwrap")
+            .args(bwrap_args(&needs, &around))
+            .arg("--")
+            .arg(&program)
+            .env("HOME", &home)
+            .env("PATH", std::env::join_paths(&path).unwrap())
+            .output()
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            text.contains("started") && text.contains("tool-ran"),
+            "{out:?}"
+        );
+        assert!(!text.contains("canary-secret"), "{text}");
     }
 }

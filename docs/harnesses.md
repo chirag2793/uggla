@@ -30,9 +30,10 @@ What it does not do:
 
 - **The network stays open.** The program must reach its model provider. A harness that was talked
   into it can still send out what it can read, which is the workspace and its own folders.
-- With no session bus, a sign-in that `agy` keeps in a desktop keyring may not be found. This has
-  not been tried with a real signed-in `agy` inside the confinement. `UGGLA_HARNESS_CONFINE=off`
-  is the way out.
+- With no session bus, a sign-in that `agy` keeps in a desktop keyring is not found. Letting it
+  reach the bus would show it every password in the keyring, so on Linux `agy` needs a sign-in of
+  its own, once. **Sign in** in the app shows the command to run in a terminal; `agy` then prints a
+  link and asks for the code. `UGGLA_HARNESS_CONFINE=off` is the other way out.
 - Codex on macOS applies its own Seatbelt profile to commands, which cannot be nested, so there the
   outer one is left off.
 
