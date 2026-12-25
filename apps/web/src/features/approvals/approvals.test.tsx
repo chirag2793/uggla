@@ -176,7 +176,7 @@ describe("ApprovalsView (T013)", () => {
     // Script stripped and secret redacted via SafeMarkdown
     expect(container.querySelector("script")).toBeNull();
     expect(screen.queryByText(/sk-secret12345678/)).not.toBeInTheDocument();
-    expect(screen.getByText(/\[REDACTED\]/)).toBeInTheDocument();
+    expect(screen.getAllByText(/\[REDACTED\]/)[0]).toBeInTheDocument();
 
     // In-app notifications pushed for pending approvals
     const notificationsList = screen.getByTestId("notifications-list");

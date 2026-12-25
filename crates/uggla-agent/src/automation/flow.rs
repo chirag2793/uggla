@@ -25,9 +25,9 @@ use uggla_store::{
 };
 use uuid::Uuid;
 
-use super::derived_id;
 use super::run_context::conversation_tainted;
 use super::scheduler::{append_user_message, ensure_session, fire_key, fire_session_id};
+use super::{derived_id, external};
 use crate::agent_loop::{ToolExecutor, ToolOutput};
 use crate::error::AgentError;
 use crate::loops::{clip, get_doc, list_docs, put_doc};
@@ -716,7 +716,12 @@ async fn start(
                 Ended::Quiet => "finished with nothing to report",
                 Ended::Failure => "failed",
             };
-            let _ = write!(text, "\n\"{}\" {how}.\n{}\n", a.from, a.text);
+            let left = if a.tainted && !a.text.is_empty() {
+                external(&a.from, &a.text)
+            } else {
+                a.text.clone()
+            };
+            let _ = write!(text, "\n\"{}\" {how}.\n{left}\n", a.from);
         }
         let tainted = from.iter().any(|a| a.tainted);
         append_user_message(scope, session_id, text.trim_end(), tainted)

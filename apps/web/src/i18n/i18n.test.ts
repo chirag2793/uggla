@@ -97,6 +97,7 @@ const SAMPLE_ICU_VALUES: Readonly<
   number: 1,
   names: "Watch mail",
   service: "Telegram",
+  account: "uggla_bot",
   removed: 1,
   added: 1,
   timestamp: "Dec 07, 2026, 10:00:00 UTC",

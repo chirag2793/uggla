@@ -40,6 +40,7 @@ mod sessions;
 mod usage;
 mod vault;
 
+pub(crate) use approvals::decide;
 pub use approvals::{ApprovalView, DecideApprovalReq};
 use approvals::{decide_approval, get_approval, get_approval_preview, list_approvals};
 pub use auth::{AuthPrincipal, AuthVerifier, StaticTokenVerifier, verifier_from_env};
@@ -73,9 +74,9 @@ pub(crate) use run_execution::{
     RUN_LEASE_SECS, bot_system_prompt, keep_lease, role_note, run_model, spawn_run_boxed,
     spawn_run_execution,
 };
-pub(crate) use runs::stop_run;
 pub use runs::{PostMessageReq, PostMessageResp};
-use runs::{cancel_run, get_run, pause_run, post_message, resume_run, start_session_run};
+use runs::{cancel_run, get_run, pause_run, post_message, resume_run};
+pub(crate) use runs::{start_session_run, stop_run};
 pub use sandbox_stream::AcquireLeaseReq;
 use sandbox_stream::{
     acquire_lease, publish_lease_state, release_lease, sandbox_stream_upgrade,
@@ -653,6 +654,7 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
         .merge(crate::groups::routes())
         .merge(crate::mcp_servers_api::routes())
         .merge(crate::automation::coworker::routes())
+        .merge(crate::automation::relay::routes())
         .layer(Extension(gov))
         .with_state(state)
 }

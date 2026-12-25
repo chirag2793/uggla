@@ -56,7 +56,7 @@ pub use api::{
     PolicyLockState, StaticTokenVerifier, bind_addr, build_default_server_router,
     build_governed_api_router, build_runtime_router, openapi_spec, run_worker, verifier_from_env,
 };
-pub use automation::{Automation, run_due_work};
+pub use automation::{Automation, run_due_work, run_relays_once};
 pub use checkpoint::{RecoveryAction, StepIntent, StepKind, StepResult, classify_step_on_resume};
 pub use connector_dispatch::{
     ConnectorAuthOutcome, ConnectorDispatchContext, ConnectorToolExecutor, DispatchTarget,

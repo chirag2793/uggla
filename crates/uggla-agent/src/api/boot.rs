@@ -332,6 +332,10 @@ pub async fn build_runtime_router(
     crate::runtime::spawn_maintenance(Arc::clone(&state.store));
     tokio::spawn(recovery_loop(state.clone(), Arc::clone(&gov)));
     tokio::spawn(scheduler::run_loop(state.clone(), Arc::clone(&gov)));
+    tokio::spawn(crate::automation::relay::run_loop(
+        state.clone(),
+        Arc::clone(&gov),
+    ));
     let auth = Arc::clone(&state.auth);
     let api = build_governed_api_router(state, gov);
     let web_dir = std::env::var_os("UGGLA_WEB_DIR").map(std::path::PathBuf::from);

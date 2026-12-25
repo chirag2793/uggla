@@ -13,7 +13,7 @@ use uggla_store::{ApprovalRecord, OrgScope, RunState};
 use uuid::Uuid;
 
 use super::{
-    ApiError, ApiState, GovernanceHandles, RUN_LEASE_SECS, authenticate, run_model,
+    ApiError, ApiState, AuthPrincipal, GovernanceHandles, RUN_LEASE_SECS, authenticate, run_model,
     spawn_run_execution,
 };
 use crate::automation::receipts;
@@ -157,6 +157,19 @@ pub(super) async fn decide_approval(
     Json(req): Json<DecideApprovalReq>,
 ) -> Result<Json<ApprovalView>, ApiError> {
     let (principal, scope) = authenticate(&state, &headers).await?;
+    let decided = decide(&state, &gov, scope.as_ref(), &principal, approval_id, &req).await?;
+    Ok(Json(ApprovalView::from(decided)))
+}
+
+/// Records a person's decision and lets the run that waited for it go on, or ends it.
+pub(crate) async fn decide(
+    state: &ApiState,
+    gov: &Arc<GovernanceHandles>,
+    scope: &dyn OrgScope,
+    principal: &AuthPrincipal,
+    approval_id: Uuid,
+    req: &DecideApprovalReq,
+) -> Result<ApprovalRecord, ApiError> {
     let existing = scope
         .approvals()
         .get(approval_id)
@@ -189,7 +202,7 @@ pub(super) async fn decide_approval(
         .as_deref()
         .map(|tg| (tg, req.origin_matcher.as_deref()));
     let decided = ApprovalService::decide_approval(
-        &*scope,
+        scope,
         approval_id,
         req.approve,
         &req.scope,
@@ -214,7 +227,7 @@ pub(super) async fn decide_approval(
         && !gov.harnesses.owns_run(run.id)
     {
         if req.approve {
-            let Some(model) = run_model(&gov, &*scope, &run).await else {
+            let Some(model) = run_model(gov, scope, &run).await else {
                 return Err(ApiError::internal("cannot tell which model the run used"));
             };
             // Claim before queueing, so recovery cannot start the run a second time.
@@ -230,8 +243,8 @@ pub(super) async fn decide_approval(
             if claimed {
                 spawn_run_execution(
                     state.clone(),
-                    Arc::clone(&gov),
-                    principal,
+                    Arc::clone(gov),
+                    principal.clone(),
                     run.session_id,
                     run.id,
                     model,
@@ -255,10 +268,10 @@ pub(super) async fn decide_approval(
                     },
                 )
                 .await;
-            receipts::settle_quietly(&*scope, &gov.automation, run.id).await;
-            tasks::report_quietly(&*scope, run.id).await;
+            receipts::settle_quietly(scope, &gov.automation, run.id).await;
+            tasks::report_quietly(scope, run.id).await;
         }
     }
 
-    Ok(Json(ApprovalView::from(decided)))
+    Ok(decided)
 }

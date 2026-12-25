@@ -148,6 +148,15 @@ pub(crate) async fn notify(
             }
         }
     }
+    for (service, arrived) in
+        super::relay::tell(scope, &format!("{bot_name}: {title}\n\n{message}")).await
+    {
+        delivered.push(if arrived {
+            service.into()
+        } else {
+            format!("{service}:failed")
+        });
+    }
     let note = Notification {
         bot_id,
         bot_name: bot_name.to_string(),
@@ -441,7 +450,7 @@ pub(crate) fn definitions() -> Vec<ToolDefinition> {
         def(
             NOTIFY_TOOL,
             "Tell the person something now, where they work: the app's notifications, and \
-             Slack or email if they set those up. Use it for results they asked to hear about \
+             Slack, email, Telegram or Discord if they set those up. Use it for results they asked to hear about \
              or anything that needs them; not for chatter.",
             json!({"type":"object","properties":{
                 "title":{"type":"string"},

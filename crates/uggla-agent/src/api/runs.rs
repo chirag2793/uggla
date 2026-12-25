@@ -35,7 +35,7 @@ pub struct PostMessageResp {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn start_session_run(
+pub(crate) async fn start_session_run(
     state: &ApiState,
     gov: &Arc<GovernanceHandles>,
     scope: &dyn OrgScope,

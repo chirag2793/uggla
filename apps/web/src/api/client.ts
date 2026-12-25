@@ -167,6 +167,35 @@ export interface ChannelSettings {
   slack_webhook_url?: string | null;
   email?: { host: string; port: number; from: string; to: string } | null;
 }
+export type ChatAppService = "telegram" | "slack" | "discord";
+/** One chat app as the server knows it; never the token. */
+export type ChatAppView =
+  | { readonly service: ChatAppService; readonly connected: false }
+  | {
+      readonly service: ChatAppService;
+      readonly connected: true;
+      /** The bot's name on the service. */
+      readonly account: string;
+      readonly person: string | null;
+      readonly api_url: string | null;
+      readonly bot_id: string;
+      readonly approvals: boolean;
+      readonly notifications: boolean;
+      readonly paired: boolean;
+      /** To be sent to the bot from the owner's own account; null once paired or expired. */
+      readonly code: string | null;
+      readonly code_until: string | null;
+      readonly trouble: string | null;
+    };
+export interface SaveChatAppReq {
+  readonly token?: string;
+  readonly person?: string;
+  readonly api_url?: string;
+  readonly bot_id: string;
+  readonly approvals: boolean;
+  readonly notifications: boolean;
+  readonly pair_again?: boolean;
+}
 export interface WorkItemView {
   id: string;
   bot_id: string;
@@ -870,6 +899,18 @@ export class UgglaApiClient {
     return this.request<RoutineView>("POST", `/v1/routines/${encodeSegment(routineId)}/toggle`, {
       body: req,
     });
+  }
+
+  listChatApps(): Promise<readonly ChatAppView[]> {
+    return this.request<readonly ChatAppView[]>("GET", "/v1/settings/chat-apps");
+  }
+
+  saveChatApp(service: ChatAppService, req: SaveChatAppReq): Promise<ChatAppView> {
+    return this.request<ChatAppView>("PUT", "/v1/settings/chat-apps/" + service, { body: req });
+  }
+
+  removeChatApp(service: ChatAppService): Promise<void> {
+    return this.request<void>("DELETE", "/v1/settings/chat-apps/" + service);
   }
 
   /** Creates a routine. A cron trigger may carry a plain-English "when" the server turns into cron. */

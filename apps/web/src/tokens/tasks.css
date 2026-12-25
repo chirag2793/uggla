@@ -950,6 +950,52 @@ button.run-results__card:focus-visible {
   gap: var(--space-1);
 }
 
+.approval-item__summary {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+/* A phone: what is asked, then the answer under the thumb. The answer stays in view while the
+   request is read, and the hash, which nobody compares on a phone, waits in the details. */
+@media (max-width: 40rem) {
+  .approvals-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .approval-item .mono-break {
+    display: none;
+  }
+
+  .approval-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin-inline: calc(-1 * var(--space-2));
+    padding: var(--space-2);
+    padding-bottom: max(var(--space-2), env(safe-area-inset-bottom));
+    background-color: var(--surface-card);
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .approval-actions > button {
+    flex: 1 1 40%;
+    min-height: 2.75rem;
+  }
+}
+
+.chat-app > summary {
+  cursor: pointer;
+}
+
+.chat-app__code {
+  font-size: var(--text-lg);
+  user-select: all;
+}
+
 .routine-run-card {
   padding: var(--space-3);
 }

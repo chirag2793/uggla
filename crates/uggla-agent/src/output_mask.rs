@@ -32,9 +32,13 @@ pub(crate) fn new() -> StreamMask {
     )
 }
 
+/// `text` as it may be shown.
+pub(crate) fn masked(text: &str) -> String {
+    let mut mask = new();
+    mask.push(text) + &mask.finish()
+}
+
 /// Whether `text` holds something the mask would hide.
 pub(crate) fn masks(text: &str) -> bool {
-    let mut mask = new();
-    let shown = mask.push(text) + &mask.finish();
-    shown != text
+    masked(text) != text
 }
