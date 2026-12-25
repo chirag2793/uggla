@@ -12,6 +12,7 @@
 //! Local edition only: a hosted server runs several copies and serves several people, and
 //! neither fits a loop that reads one owner's chat.
 
+mod markup;
 pub(crate) mod service;
 
 use std::collections::HashMap;
@@ -558,7 +559,7 @@ impl Chat<'_> {
             };
             self.progress.waiting.retain(|w| *w != id);
             self.save().await?;
-            self.say(&text).await?;
+            self.client.write(&self.progress.chat, &text).await?;
         }
         if busy {
             // Only a sign that it is working: without it the answer still comes.
@@ -734,7 +735,7 @@ pub(super) async fn tell(scope: &dyn OrgScope, message: &str) -> Vec<(&'static s
         let Ok(http) = http() else { continue };
         let sent = config
             .client(service, &http)
-            .send(&progress.chat, message, &[])
+            .write(&progress.chat, message)
             .await;
         if let Err(err) = &sent {
             tracing::warn!(%err, service = service.name(), "a notification did not arrive");

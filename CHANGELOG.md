@@ -28,8 +28,8 @@ All notable changes to Uggla are listed here. The format follows
 - **Quiet routines** that stay silent when there is nothing to report, and **routines that start after
   others** and hand over checked fields.
 - **Chat apps:** talk to a bot and approve its actions from Telegram, Slack or Discord. Pairing takes
-  you through it step by step, and for Telegram one press sends the code. The approvals page and the
-  installed web app fit a phone.
+  you through it step by step, and for Telegram one press sends the code. Answers keep their headings,
+  bold text, lists and code. The approvals page and the installed web app fit a phone.
 - **Bot computers in Firecracker microVMs** for a self-hosted Linux server with KVM
   (`UGGLA_SANDBOX=firecracker`, not in the release builds). A bot can be allowed to be root in its own
   machine and install system packages.

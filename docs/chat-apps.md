@@ -42,11 +42,11 @@ into a chat, an issue or a screenshot.
 
 Then write to it as you would in Uggla:
 
-![A Telegram chat: a question about a pull request, and the start of the bot's answer](media/chat-apps/telegram-answer.png)
+![A Telegram chat: the bot answers with a heading, a bold sentence and a list](media/chat-apps/telegram-answer.png)
 
-The same conversation is in Uggla, under the bot, as **From Telegram**:
+What you write there is in Uggla as well, under the bot, as **From Telegram**:
 
-![Uggla with the conversation "From Telegram" open: the same question and answer](media/chat-apps/uggla-from-telegram.png)
+![Uggla with the conversation "From Telegram" open: a question about a pull request and the answer](media/chat-apps/uggla-from-telegram.png)
 
 ## Slack
 
@@ -148,7 +148,9 @@ This has been tested only against a stand-in server.
 
 ## Using it
 
-Write a message to talk to the bot.
+Write a message to talk to the bot. Its headings, bold text, lists and code are shown the way each service
+does it, and a link always shows its address. What it asks you to approve is shown as plain text, so
+nothing in it can be hidden (in Discord, Markdown in it still shows as formatting).
 
 | Send | What it does |
 | --- | --- |

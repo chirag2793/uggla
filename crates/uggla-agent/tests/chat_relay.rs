@@ -417,10 +417,14 @@ async fn telegrams_own_link_brings_the_code_along() {
 #[tokio::test]
 async fn a_message_reaches_the_bot_and_its_answer_comes_back() {
     let app = App::paired().await;
-    app.model.push_response(says("The build is green.")).await;
+    app.model
+        .push_response(says("## Build\n**The build is green.**"))
+        .await;
     app.write("How is the build?").await;
     let answer = app.hears("The build is green.").await;
     assert_eq!(answer["chat_id"], OWNER);
+    assert_eq!(answer["parse_mode"], "HTML");
+    assert_eq!(answer["text"], "<b>Build</b>\n<b>The build is green.</b>");
     let seen = format!("{:?}", app.model.recorded_calls().await[0].messages);
     assert!(seen.contains("How is the build?"));
 
@@ -434,7 +438,7 @@ async fn a_message_reaches_the_bot_and_its_answer_comes_back() {
     app.model.push_response(says("I need to know.")).await;
     app.write("Pick a door").await;
     let asked = app.hears("Which one?").await.to_string();
-    assert!(asked.contains("- left") && asked.contains("- right"));
+    assert!(asked.contains("• left") && asked.contains("• right"));
 
     app.write("/bots").await;
     assert!(app.last().await.contains("Pip (this one)"));

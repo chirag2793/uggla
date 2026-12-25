@@ -8,7 +8,10 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::markup::{self, Notation};
+
 const TIMEOUT: Duration = Duration::from_secs(15);
+const REFUSED: &str = "the service refused the request";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -193,7 +196,7 @@ impl Client<'_> {
             });
         }
         if status >= 300 {
-            return Err(Failed::Other("the service refused the request"));
+            return Err(Failed::Other(REFUSED));
         }
         Ok(body)
     }
@@ -377,6 +380,47 @@ impl Client<'_> {
         self.call(req).await.map(|_| ())
     }
 
+    /// Sends what a bot wrote, with its Markdown in the service's own notation.
+    pub async fn write(&self, chat: &str, message: &str) -> Result<(), Failed> {
+        let notation = match self.service {
+            Service::Telegram => Notation::Html,
+            Service::Slack => Notation::Slack,
+            // Discord reads Markdown itself.
+            Service::Discord => return self.send(chat, message, &[]).await,
+        };
+        let parts = split(message, self.service.longest());
+        for (shown, plain) in markup::translate(&parts, notation).iter().zip(&parts) {
+            if shown.trim().is_empty() {
+                continue;
+            }
+            let sent = match notation {
+                Notation::Html => {
+                    let body = json!({ "chat_id": chat, "text": shown, "parse_mode": "HTML",
+                        "link_preview_options": { "is_disabled": true } });
+                    let req = self.http.post(self.telegram("sendMessage")).json(&body);
+                    self.call(req).await
+                }
+                Notation::Slack => self.call(self.slack_message(chat, shown, true)).await,
+            };
+            match sent {
+                // An answer that looks plain is better than none.
+                Err(Failed::Other(REFUSED)) => self.send(chat, plain, &[]).await?,
+                other => {
+                    other?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `shown` has to be escaped already.
+    fn slack_message(&self, chat: &str, shown: &str, mrkdwn: bool) -> reqwest::RequestBuilder {
+        self.http
+            .post(format!("{}/chat.postMessage", self.base))
+            .json(&json!({ "channel": chat, "text": shown, "mrkdwn": mrkdwn,
+                "unfurl_links": false, "unfurl_media": false }))
+    }
+
     /// Sends plain text, in parts if it is long. Buttons go under the last part.
     pub async fn send(&self, chat: &str, message: &str, buttons: &[Button]) -> Result<(), Failed> {
         let parts = split(message, self.service.longest());
@@ -400,10 +444,7 @@ impl Client<'_> {
                         .replace('&', "&amp;")
                         .replace('<', "&lt;")
                         .replace('>', "&gt;");
-                    self.http
-                        .post(format!("{}/chat.postMessage", self.base))
-                        .json(&json!({ "channel": chat, "text": shown, "mrkdwn": false,
-                            "unfurl_links": false, "unfurl_media": false }))
+                    self.slack_message(chat, &shown, false)
                 }
                 Service::Discord => self
                     .http
