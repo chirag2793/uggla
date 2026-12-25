@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use uggla_core::SandboxId;
 use uggla_sandbox::cdp::CdpActionKind;
+use uggla_sandbox::computer::ComputerDriver as _;
 use uggla_sandbox::container::ContainerDriver;
 use uggla_sandbox::driver::{SandboxDriver, SandboxQuota, SandboxSpec};
 use uggla_sandbox::egress::{EgressDecision, EgressLogEntry, EgressPolicyConfig};

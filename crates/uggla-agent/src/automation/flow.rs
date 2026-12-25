@@ -248,7 +248,7 @@ fn starts_of(id: Uuid, before: &HashMap<Uuid, Vec<Uuid>>) -> HashSet<Uuid> {
 }
 
 /// The routines that start after `id`.
-pub(crate) fn followers<'a>(id: Uuid, routines: &'a [RoutineRecord]) -> Vec<&'a RoutineRecord> {
+pub(crate) fn followers(id: Uuid, routines: &[RoutineRecord]) -> Vec<&RoutineRecord> {
     routines
         .iter()
         .filter(|r| after_of(&r.trigger).is_some_and(|a| a.routines.contains(&id)))
@@ -577,11 +577,11 @@ pub(crate) async fn advance(scope: &dyn OrgScope) -> Result<(), AgentError> {
             continue;
         };
         for from in after.routines.iter().filter_map(|id| by_id.get(id)) {
-            if !fires.contains_key(&from.id) {
+            if let std::collections::hash_map::Entry::Vacant(slot) = fires.entry(from.id) {
                 let mut all = scope.routines().list_fires(from.id).await?;
                 all.sort_by_key(|f| std::cmp::Reverse(f.due_at));
                 all.truncate(RECENT_FIRES);
-                fires.insert(from.id, all);
+                slot.insert(all);
             }
             for fire in fires[&from.id].iter().rev() {
                 if let Err(err) = follow(scope, to, &after, from, fire).await {

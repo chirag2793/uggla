@@ -910,7 +910,7 @@ export class UgglaApiClient {
   }
 
   removeChatApp(service: ChatAppService): Promise<void> {
-    return this.request<void>("DELETE", "/v1/settings/chat-apps/" + service);
+    return this.requestNoContent("DELETE", "/v1/settings/chat-apps/" + service);
   }
 
   /** Creates a routine. A cron trigger may carry a plain-English "when" the server turns into cron. */
