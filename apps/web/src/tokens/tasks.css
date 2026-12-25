@@ -1000,7 +1000,53 @@ button.run-results__card:focus-visible {
 
 .chat-app__code {
   font-size: var(--text-lg);
+  letter-spacing: 0.08em;
   user-select: all;
+}
+
+.chat-app__pairing {
+  padding: var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-subtle);
+}
+
+.chat-app .ui-banner__content {
+  flex: 1 1 12rem;
+}
+
+.chat-app__waiting,
+.chat-app__done {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.chat-app__waiting {
+  font-weight: var(--font-semibold);
+}
+
+.chat-app__left {
+  margin-inline-start: auto;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  font-weight: normal;
+}
+
+.chat-app__open {
+  align-self: flex-start;
+}
+
+.chat-app__done > svg {
+  color: var(--status-success-text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chat-app__done > svg {
+    animation: orc-pop-in 300ms var(--ease-spring) both;
+  }
 }
 
 .routine-run-card {

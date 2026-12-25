@@ -362,6 +362,21 @@ impl Client<'_> {
         Ok(batch)
     }
 
+    /// Shows "typing" for a few seconds, where the service has that for bots.
+    pub async fn typing(&self, chat: &str) -> Result<(), Failed> {
+        let req = match self.service {
+            Service::Telegram => self
+                .http
+                .post(self.telegram("sendChatAction"))
+                .json(&json!({ "chat_id": chat, "action": "typing" })),
+            Service::Discord => self
+                .http
+                .post(format!("{}/channels/{chat}/typing", self.base)),
+            Service::Slack => return Ok(()),
+        };
+        self.call(req).await.map(|_| ())
+    }
+
     /// Sends plain text, in parts if it is long. Buttons go under the last part.
     pub async fn send(&self, chat: &str, message: &str, buttons: &[Button]) -> Result<(), Failed> {
         let parts = split(message, self.service.longest());

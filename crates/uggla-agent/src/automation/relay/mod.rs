@@ -98,6 +98,10 @@ struct Progress {
     session: Option<Uuid>,
     waiting: Vec<Uuid>,
     trouble: Option<String>,
+    /// Something other than the code was sent while waiting for it. The chat gets no answer, so
+    /// the app says it.
+    #[serde(default)]
+    missed: bool,
 }
 
 fn doc_id(service: Service) -> Uuid {
@@ -208,6 +212,7 @@ async fn pass(
             session: None,
             waiting: Vec::new(),
             trouble: None,
+            missed: false,
         }),
     };
     let before = chat.progress.trouble.clone();
@@ -320,10 +325,19 @@ impl Chat<'_> {
     }
 
     async fn pair(&mut self, m: &Incoming) -> Result<(), Trouble> {
-        let right = Utc::now() < self.config.code_until
-            && m.text.trim().eq_ignore_ascii_case(&self.config.code)
-            && self.config.person.as_ref().is_none_or(|p| *p == m.user);
+        if self.config.person.as_ref().is_some_and(|p| *p != m.user) {
+            return Ok(());
+        }
+        let said = m.text.trim();
+        // Telegram's own link to a bot sends the code this way.
+        let said = said.strip_prefix("/start ").unwrap_or(said).trim();
+        let right =
+            Utc::now() < self.config.code_until && said.eq_ignore_ascii_case(&self.config.code);
         if !right {
+            if !self.progress.missed {
+                self.progress.missed = true;
+                self.save().await?;
+            }
             return Ok(());
         }
         self.progress.user = Some(m.user.clone());
@@ -525,6 +539,7 @@ impl Chat<'_> {
 
     /// Sends the answers of runs that have ended.
     async fn report(&mut self) -> Result<(), Trouble> {
+        let mut busy = false;
         for id in self.progress.waiting.clone() {
             let Some(run) = self.scope.runs().get(id).await? else {
                 self.progress.waiting.retain(|w| *w != id);
@@ -535,11 +550,19 @@ impl Chat<'_> {
                 RunState::Failed => "That did not work out. Uggla shows what happened.".into(),
                 RunState::Cancelled => "That was stopped.".into(),
                 RunState::NeedsAttention => "This one needs you. Open Uggla to see why.".into(),
+                RunState::Queued | RunState::Running => {
+                    busy = true;
+                    continue;
+                }
                 _ => continue,
             };
             self.progress.waiting.retain(|w| *w != id);
             self.save().await?;
             self.say(&text).await?;
+        }
+        if busy {
+            // Only a sign that it is working: without it the answer still comes.
+            let _ = self.client.typing(&self.progress.chat).await;
         }
         Ok(())
     }
@@ -780,6 +803,7 @@ async fn view(scope: &dyn OrgScope, service: Service) -> Result<Value, ApiError>
         "paired": paired,
         "code": waits.then_some(c.code),
         "code_until": waits.then_some(c.code_until),
+        "missed": waits && p.as_ref().is_some_and(|p| p.missed),
         "trouble": p.and_then(|p| p.trouble),
     }))
 }

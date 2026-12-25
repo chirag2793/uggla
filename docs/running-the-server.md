@@ -235,8 +235,10 @@ its actions from your phone. Local edition only. You make a bot on that service 
 the server asks the service for new messages, so it needs no public address and no open port.
 
 1. Paste the token (and, for Slack and Discord, your own member id).
-2. Send the code Uggla shows, from your own account, in a direct chat with that bot. It works once,
-   for 15 minutes. From then on only you, in that chat, get an answer.
+2. For Telegram, press **Open Telegram** and then **Start**: that sends the code for you. Otherwise send
+   the code Uggla shows, from your own account, in a direct chat with that bot. It works once, for
+   15 minutes. From then on only you, in that chat, get an answer. Until then the bot stays silent;
+   if something else arrives, Uggla says so.
 
 Commands: `/bots`, `/bot NAME`, `/new`, `/stop`, `/pending`, `approve CODE`, `deny CODE`.
 

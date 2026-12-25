@@ -377,6 +377,12 @@ async fn only_the_person_with_the_code_is_ever_answered() {
     .await;
     app.pass().await;
     assert!(app.wire.lock().await.sent.is_empty());
+    // The chat stays silent, so the app says that something else arrived.
+    let (_, list) = app
+        .send(Method::GET, "/v1/settings/chat-apps", json!({}))
+        .await;
+    assert_eq!(view["missed"], false);
+    assert_eq!(list[0]["missed"], true);
 
     app.write(view["code"].as_str().unwrap()).await;
     assert!(app.last().await.contains("Paired"));
@@ -395,6 +401,17 @@ async fn only_the_person_with_the_code_is_ever_answered() {
     app.pass().await;
     assert_eq!(app.wire.lock().await.sent.len(), before);
     assert!(app.model.recorded_calls().await.is_empty());
+}
+
+#[tokio::test]
+async fn telegrams_own_link_brings_the_code_along() {
+    let app = App::start().await;
+    let view = app.connect("telegram", None).await;
+    app.write("/start").await;
+    assert!(app.wire.lock().await.sent.is_empty());
+    app.write(&format!("/start {}", view["code"].as_str().unwrap()))
+        .await;
+    assert!(app.last().await.contains("Paired"));
 }
 
 #[tokio::test]

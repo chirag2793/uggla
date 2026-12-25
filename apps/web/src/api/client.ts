@@ -185,6 +185,8 @@ export type ChatAppView =
       /** To be sent to the bot from the owner's own account; null once paired or expired. */
       readonly code: string | null;
       readonly code_until: string | null;
+      /** Something that was not the code arrived while waiting for it. */
+      readonly missed?: boolean;
       readonly trouble: string | null;
     };
 export interface SaveChatAppReq {

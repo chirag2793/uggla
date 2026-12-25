@@ -98,6 +98,34 @@ describe("ChatApps", () => {
     expect(violations).toEqual([]);
   });
 
+  it("leads through pairing: a link that brings the code, what went wrong, and the end", async () => {
+    const user = userEvent.setup();
+    const { api } = mount({ ...WAITING, missed: true });
+    const card = within(await screen.findByTestId("chat-app-telegram"));
+    expect(card.getByText("Waiting for the code in Telegram")).toBeTruthy();
+    expect(card.getByRole("link", { name: "Open Telegram" }).getAttribute("href")).toBe(
+      "https://t.me/uggla_bot?start=ABCDEFGH23",
+    );
+    expect(card.getByText(/it was not the code/)).toBeTruthy();
+    await user.click(card.getByRole("button", { name: "Copy code" }));
+    expect(await navigator.clipboard.readText()).toBe("ABCDEFGH23");
+
+    vi.spyOn(api, "saveChatApp").mockResolvedValue({ ...WAITING, paired: true, code: null });
+    await user.click(card.getByText("Change the settings"));
+    await user.click(card.getByRole("button", { name: "Save" }));
+    expect(await card.findByText(/Connected\. Write to/)).toBeTruthy();
+    expect(card.queryByText("ABCDEFGH23")).toBeNull();
+  });
+
+  it("offers a new code when the old one is over", async () => {
+    const { api } = mount({ ...WAITING, code: null, code_until: null });
+    const save = vi.spyOn(api, "saveChatApp").mockResolvedValue(WAITING);
+    const card = within(await screen.findByTestId("chat-app-telegram"));
+    await userEvent.click(card.getByRole("button", { name: "Make a new code" }));
+    expect(save).toHaveBeenCalledWith("telegram", expect.objectContaining({ pair_again: true }));
+    expect(await card.findByText("ABCDEFGH23")).toBeTruthy();
+  });
+
   it("asks Slack users for their member id, and says what went wrong", async () => {
     const { api } = mount(WAITING);
     vi.spyOn(api, "saveChatApp").mockRejectedValue(
