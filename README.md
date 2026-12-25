@@ -23,7 +23,8 @@ What Uggla gives each bot:
 - **Memory and skills.** Bots can remember facts and reuse skills, including skills taught by demonstration. Changes that matter wait for your approval.
 - **Connectors.** Bots reach outside tools through MCP servers, from the built-in catalog or your own server. Saved logins stay in an encrypted vault and are never shown to the model.
 - **Looks.** Light and dark glass that follows your system, switched from the account menu, and a high-contrast mode in Settings that also turns on when your system asks for more contrast.
-- **Your own coding agent, if you want it.** Chat can be answered by Google's Antigravity (`agy`) under your own Google sign-in, with Uggla asking you before it writes a file or runs a command. Uggla lends it the bot's memory and skills, lets it list your bots and groups, and, each time you approve, create a bot or a group or use the bot's computer. See [docs/harnesses.md](docs/harnesses.md).
+- **From your phone.** Connect Telegram, Slack or Discord to talk to a bot and approve its actions, or install the web app on your home screen.
+- **Your own coding agent, if you want it.** Chat can be answered by Google's Antigravity (`agy`) under your own Google sign-in, by Claude Code with an API key, or by Codex, each shut in by the operating system on Linux, with Uggla asking you before it writes a file or runs a command. Uggla lends it the bot's memory and skills, lets it list your bots and groups, and, each time you approve, create a bot or a group or use the bot's computer. See [docs/harnesses.md](docs/harnesses.md).
 - **Human approvals.** Sending, posting, spending, deleting, using a secret and similar actions stop and ask you first.
 
 Uggla is planned in two editions from one codebase: a **self-hosted** edition that runs on your own machine, and a **hosted** multi-tenant service. Created by [Chirag Panchal](https://github.com/chirag2793).
@@ -31,13 +32,13 @@ Uggla is planned in two editions from one codebase: a **self-hosted** edition th
 ## Status
 
 > [!WARNING]
-> **Uggla is in beta.** The latest public beta, [v0.1.0-beta.2](https://github.com/chirag2793/uggla/releases/tag/v0.1.0-beta.2), is for Linux; a Windows beta (installer, desktop window, bot computers through Docker Desktop) is described in [docs/windows.md](docs/windows.md). **A macOS app will come in a future release.** Interfaces and behaviour will change, there has been no independent security review, and it is not ready for production use.
+> **Uggla is in beta.** The latest public beta, [v0.1.0-beta.2](https://github.com/chirag2793/uggla/releases/tag/v0.1.0-beta.2), is for Linux. A Windows beta (installer, desktop window, bot computers through Docker Desktop) comes with v0.1.0-beta.3 and is described in [docs/windows.md](docs/windows.md). **A macOS app will come in a future release.** Interfaces and behaviour will change, there has been no independent security review, and it is not ready for production use.
 
-- **Linux x86-64 is the supported platform** (Debian 13+, Ubuntu 24.04+, or another distribution that new). There is no native desktop app yet, and no ARM, Windows or macOS builds.
+- **Linux x86-64 is the supported platform** (Debian 13+, Ubuntu 24.04+, or another distribution that new). Windows x86-64 is in beta, with installers that are not code-signed yet. There are no ARM or macOS builds.
 - **The self-hosted (local) edition is what the beta ships.** It has one owner account. The hosted edition exists in the code but has not been run against real cloud infrastructure.
 - **Bot computers run in containers** (Docker or Podman). Containers are fine for your own use, but they share the host kernel and are **not** suitable for untrusted users.
-- **Stronger isolation with microVMs (Firecracker or Kata)** is planned before any untrusted tenant is allowed. It is not built yet.
-- Model providers connect with **API keys** (or a local OpenAI-compatible server). **Antigravity** can answer chat through your own Google sign-in; it is checked against `agy` 1.6.1 on Linux. A Claude Code adapter exists but has not been run yet.
+- **Stronger isolation with Firecracker microVMs** can be tried on your own Linux server with KVM. It is new, not in the release builds, and has been run end to end only under emulation. An outside security review comes before any untrusted tenant is allowed. See [docs/running-the-server.md](docs/running-the-server.md#bot-computers-in-microvms).
+- Model providers connect with **API keys** (or a local OpenAI-compatible server). **Antigravity** can answer chat through your own Google sign-in; it is checked against `agy` 1.6.1 on Linux. Claude Code and Codex adapters exist; both real programs start and open a session, but no answer from either has been checked yet.
 
 Uggla sends nothing to the project: no analytics or telemetry. Your data stays on your machine except what goes to the services you configure; see the [privacy policy](docs/privacy.md).
 
@@ -49,7 +50,7 @@ The [beta guide](docs/beta.md) lists the known limitations, and the [roadmap](do
 | --- | --- | --- |
 | Debian 13+, Ubuntu 24.04+ (x86-64) | `.deb`, with an entry in the applications menu | Available now |
 | Other Linux that new (x86-64) | `.tar.gz` | Available now |
-| Windows | App and installer | Future release |
+| Windows (x86-64) | `.exe` or `.msi` installer, not code-signed yet | Beta; see [docs/windows.md](docs/windows.md) |
 | macOS | App and installer | Future release |
 | iOS, Android | Mobile apps | Future release |
 

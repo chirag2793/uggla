@@ -7,6 +7,38 @@ All notable changes to Uggla are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Coding agents run shut in.** Antigravity, Claude Code and the new Codex start inside the operating
+  system's sandbox (bubblewrap on Linux, Seatbelt on macOS), without your home folder and without the
+  server's keys. `UGGLA_HARNESS_CONFINE` can make this required or switch it off. The network stays
+  open to them.
+- **Chat can be answered by Codex**, through `codex app-server`, with your own sign-in or an API key.
+- **Claude Code is held to managed settings**, so hooks and "always allow" rules in a project don't
+  apply.
+- **A coding agent can look up more tools**: the browser of the bot's computer and your connectors,
+  under the same rules and approvals.
+- **A message sent while a coding agent is answering reaches it**, and a turn waits a short while when
+  the agent's quota is about to come back.
+- **Long runs summarise their older steps** before they outgrow the model's window.
+- **More than one API key per provider, and a backup provider.** A key that is nearly out of quota
+  rests until its limit resets.
+- **Bots can suggest what to remember and which skill to keep** after longer work. Off by default;
+  nothing is used until you approve it.
+- **Quiet routines** that stay silent when there is nothing to report, and **routines that start after
+  others** and hand over checked fields.
+- **Chat apps:** talk to a bot and approve its actions from Telegram, Slack or Discord. The approvals
+  page and the installed web app fit a phone.
+- **Bot computers in Firecracker microVMs** for a self-hosted Linux server with KVM
+  (`UGGLA_SANDBOX=firecracker`, not in the release builds). A bot can be allowed to be root in its own
+  machine and install system packages.
+
+### Security
+
+- A click in the browser is stopped when something else has moved in front of the element.
+- Keys are masked in streamed text even when they arrive split over several pieces.
+- Keys are masked in the list of approvals, not only in the detail.
+
 ## [0.1.0-beta.3] - 2026-12-20
 
 ### Fixed

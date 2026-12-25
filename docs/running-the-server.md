@@ -84,8 +84,13 @@ and calls to the connectors and websites your bots use, subject to the approvals
 | `UGGLA_LLM_API_KEY` | none | Provider key. |
 | `UGGLA_LLM_BASE_URL` | vendor address | Required for `openai-compat`. `nvidia` defaults to `https://integrate.api.nvidia.com/v1`; set it to use a self-hosted NIM instead. Plain `http` is accepted on localhost only. |
 | `UGGLA_LLM_REGION` | unknown | Region of the provider endpoint. |
+| `UGGLA_LLM_EXTRA_API_KEYS` | none | More keys of yours for the same provider, separated by commas or new lines. See [When a model keeps failing](#when-a-model-keeps-failing). |
+| `UGGLA_LLM_QUOTA_MARGIN_PERCENT` | `10` | A key with less than this share of its limit left is rested until the limit resets, if another key can take over. |
+| `UGGLA_LLM_BACKUP_PROVIDER`, `UGGLA_LLM_BACKUP_MODEL`, `UGGLA_LLM_BACKUP_API_KEY`, `UGGLA_LLM_BACKUP_BASE_URL`, `UGGLA_LLM_BACKUP_REGION` | none | A second provider for runs when the first has nothing left. It passes the same residency rules. |
+| `UGGLA_HARNESS_CONFINE` | `auto` | Whether a coding agent (Antigravity, Claude Code, Codex) is shut in by the operating system: `auto`, `required` or `off`. See [harnesses.md](harnesses.md). |
+| `UGGLA_HARNESS_MAX_QUOTA_WAIT_SECS` | `600` | Longest a chat turn waits for a coding agent's quota to come back. `0` never waits. |
 | `UGGLA_ORG_RESIDENCY` | `eu` | `eu` or `other`. |
-| `UGGLA_SANDBOX` | off | `docker` or `podman` gives each bot its own computer (local edition only). `firecracker` is refused for now: the microVM driver is not wired into bot computers yet, and Uggla never falls back to containers when it is asked for. Podman is reached through its Docker-compatible socket: `DOCKER_HOST`, else `$XDG_RUNTIME_DIR/podman/podman.sock`, else `/run/podman/podman.sock`. |
+| `UGGLA_SANDBOX` | off | `docker` or `podman` gives each bot its own computer (local edition only). `firecracker` gives each one a virtual machine of its own; see [Bot computers in microVMs](#bot-computers-in-microvms). If the host can't do that, no bot computers start: Uggla never falls back to containers. Podman is reached through its Docker-compatible socket: `DOCKER_HOST`, else `$XDG_RUNTIME_DIR/podman/podman.sock`, else `/run/podman/podman.sock`. |
 | `UGGLA_SANDBOX_IMAGE` | release builds: the published image, pinned by digest; development builds: `uggla/guest:013` (`s1` when browser mode is off) | Guest image. Only an image named by digest (`name@sha256:…`) is downloaded automatically; a missing tag must be built with `scripts/build-guest-image.sh`. |
 | `UGGLA_SANDBOX_BROWSER` | on | `0` runs terminal-only computers: the `s1` image and the plain container profile, with no browser. |
 | `UGGLA_SANDBOX_BROWSER_ON_DESKTOP` | off | `1` shows each computer's browser on its desktop, so it appears in Live View with the other windows. Off, the browser runs headless as before. See "The desktop". |
@@ -137,6 +142,51 @@ proxy (see below). Each computer also has a real browser and a graphical desktop
 
 Container isolation is meant for your own use, not for untrusted users.
 
+### Bot computers in microVMs
+
+With `UGGLA_SANDBOX=firecracker` each bot computer is a virtual machine with its own kernel, and a
+bot can be allowed to be root in it and install system packages. It is for a Linux x86-64 host with
+`/dev/kvm`, needs a build with the driver in it, and **the server must run as root**, because
+Firecracker's jailer does. That is a real cost: everything else the server does then runs as root
+too. Use a machine that does nothing else.
+
+```sh
+cargo build --release -p server-local --features uggla-agent/microvm
+scripts/build-guest-image.sh
+scripts/build-microvm-image.sh rootfs.ext4 --from uggla/guest:013   # prints its SHA-256
+sudo install -m 644 rootfs.ext4 /srv/images/rootfs.ext4
+```
+
+You also need the `firecracker` and `jailer` binaries, `mkfs.ext4`, and an uncompressed guest kernel.
+Firecracker publishes kernels for its own tests; 6.1 has what is needed (ext4, overlayfs, vsock).
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `UGGLA_FC_KERNEL`, `UGGLA_FC_KERNEL_SHA256` | required | The guest kernel and its digest, checked before every start. |
+| `UGGLA_FC_ROOTFS`, `UGGLA_FC_ROOTFS_SHA256` | required | The guest system and its digest. |
+| `UGGLA_FC_BOT_ROOT` | off | `1` lets the bot be root in its own machine (`sudo apk add …`). |
+| `UGGLA_FC_BIN`, `UGGLA_FC_JAILER` | `/usr/local/bin/…` | The two binaries. |
+| `UGGLA_FC_CHROOT_BASE` | `/srv/uggla-jailer` | Where the jails are. It must exist. One server at a time uses it. |
+| `UGGLA_FC_VOLUME_DIR` | `volumes` in it | The bots' disks, on the same filesystem. |
+| `UGGLA_FC_UID_BASE`, `UGGLA_FC_MAX_VMS` | `900000`, `64` | Each machine runs as a user of its own from this range. |
+| `UGGLA_FC_BOOT_TIMEOUT_SECS` | `30` | How long a guest may take to answer. |
+
+What is different from a container:
+
+- A bot's files are on its own disk, not in a folder on the host. The Files page, uploads and
+  downloads go through the guest and start the computer if it is asleep. A bot moved from
+  containers starts with an empty disk. The disks are **not encrypted** by Uggla.
+- With `UGGLA_FC_BOT_ROOT=1`, what the bot changes outside `/workspace` is on a second disk laid over
+  the read-only system. If it breaks its system, delete `<bot id>.system.ext4` in the volume folder
+  while its computer is stopped; its files stay.
+- There is still no network interface, for root either. Everything goes through the filtered proxy.
+- Docker inside the machine is not set up or tested.
+
+The driver, kernel, guest and channel are tested together under emulation
+(`tests/firecracker_emulated.rs`), and an earlier version of the driver was booted on real KVM. The
+version described here has **not** been run with Firecracker itself. See
+`specs/008-multitenant-hardening/isolation-status.md`.
+
 ## Background tasks
 
 A bot can hand longer work to a background task. The chat shows how many are running; open one to
@@ -176,6 +226,31 @@ Check a receipt with `receipt-verify receipt.json --pubkey key-file`.
 
 A routine that was due while the server was stopped follows its catch-up setting: run the latest
 missed time once (default), run the latest few, or skip.
+
+### Chat apps
+
+Under **Work → Chat apps** you can connect Telegram, Slack or Discord, then talk to a bot and approve
+its actions from your phone. Local edition only. You make a bot on that service and paste its token;
+the server asks the service for new messages, so it needs no public address and no open port.
+
+1. Paste the token (and, for Slack and Discord, your own member id).
+2. Send the code Uggla shows, from your own account, in a direct chat with that bot. It works once,
+   for 15 minutes. From then on only you, in that chat, get an answer.
+
+Commands: `/bots`, `/bot NAME`, `/new`, `/stop`, `/pending`, `approve CODE`, `deny CODE`.
+
+- **Approving there is off until you switch it on.** Each approval is for one action, once. Spending,
+  using a secret and deleting can only be approved in the app. Anyone holding your unlocked phone can
+  approve the rest.
+- **A forwarded message counts as somebody else's words**, so writes that follow it ask first.
+- **What you write there also goes through that service.** Keys in a card are masked, but do not use
+  this for anything the service must not see.
+- After a crash a message can be lost; it is never handled twice.
+- This has been tested against stand-in servers, not yet against the real services. Slack limits how
+  often some apps may read messages; an app made for your own workspace is what this expects.
+
+The approvals page is made for a phone too, and the web app can be installed to the home screen. It
+sends no push notifications itself; the chat apps do that.
 
 ### Webhooks
 
@@ -492,11 +567,20 @@ can't be tokenized, so anything on screen reaches the model provider as is.
 
 Before each step, the request is checked against the model's context window. When it would not
 fit, older tool output is cut first, then screenshots, then the newest tool output, then older
-messages; the person's last message is never cut. Known models have their window built in; for any
+messages; the person's last message is never cut. Before it comes to that, at 80% of the window, the
+older steps of a long run are folded into a summary by the cheaper model. The summary is kept with
+the run, so a resumed run sees the same thing. Known models have their window built in; for any
 other model (a local one, say) Uggla assumes 32,000 tokens unless the bot sets
 `"context_window_tokens"` in its `config`.
 
 ## When a model keeps failing
+
+With more than one key of your own for the same provider (**Settings → Models**, or
+`UGGLA_LLM_EXTRA_API_KEYS`), a key that is out of quota rests until its limit resets and another takes
+over before any output has started. Uggla reads the limits the provider reports with each answer and
+changes over a little before a key is empty. When every key is empty, a backup provider answers if you
+named one. The backup is used for runs only, not for summaries, loops or background review. These are
+API keys; Uggla never pools consumer sign-ins. Check that your provider's terms allow several keys.
 
 If you approve a fallback chain in **Usage & Limits**, a run whose model keeps failing with a
 temporary error (after its normal retries) tries the other approved models on the same provider,

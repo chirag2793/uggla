@@ -72,6 +72,30 @@ posted there. `UGGLA_OTLP_AUTH_HEADER` sets the request's `Authorization` header
 untainted runs, is never taint-safe, and expires after 90 days. `.../dismiss` hides the
 suggestion for good.
 
+## Learning from finished work
+
+Off until you switch on **Let {bot} suggest what to remember** under **Skills**. After longer work
+the bot looks back once, off the reply path and with the cheaper model, and may suggest a few facts
+and at most one skill, new or improved (`automation/review.rs`).
+
+- It only suggests. A fact is stored as pending and a skill as a proposal. Neither reaches a prompt
+  until you approve it.
+- A suggested change that would drop more than a quarter of a skill's instructions is refused.
+- It is skipped when a budget is at its cap.
+- Only runs of Uggla's own loop are looked at, not the answers of a harness.
+
+## Quiet routines and routines that follow each other
+
+- **Quiet.** A routine marked quiet may end its run with "nothing to report". That run stays out of
+  the conversation list, sends no notification and starts nothing after it. It is still in the
+  routine's history.
+- **After another routine.** A routine can start when others finish: after success, failure or
+  either, and after any or all of them. Circles are refused, at most 8 can lead into one, and a
+  chain is at most 10 long.
+- **What is passed on** is the earlier answer. If the earlier routine names its output fields, the
+  bot fills them in and the server checks each one's type, so the next routine gets data, not prose.
+- If the earlier run read untrusted content, so did the next one: its writes ask first.
+
 ## Evaluations and experiments
 
 `POST /v1/evals/replay` reruns recorded runs of a bot and scores them against their goals. By
