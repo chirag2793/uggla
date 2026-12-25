@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://www.rust-lang.org"><img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust%20%F0%9F%A6%80-dea584?logo=rust&logoColor=white"></a>
-  <a href="https://github.com/chirag2793/uggla/releases/tag/v0.1.0-beta.2"><img alt="Release: v0.1.0-beta.2" src="https://img.shields.io/badge/release-v0.1.0--beta.2-orange"></a>
+  <a href="https://github.com/chirag2793/uggla/releases/tag/v0.1.0-beta.4"><img alt="Release: v0.1.0-beta.4" src="https://img.shields.io/badge/release-v0.1.0--beta.4-orange"></a>
   <img alt="Platform: Linux" src="https://img.shields.io/badge/platform-Linux-blue">
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
 </p>
@@ -32,7 +32,7 @@ Uggla is planned in two editions from one codebase: a **self-hosted** edition th
 ## Status
 
 > [!WARNING]
-> **Uggla is in beta.** The latest public beta, [v0.1.0-beta.2](https://github.com/chirag2793/uggla/releases/tag/v0.1.0-beta.2), is for Linux. A Windows beta (installer, desktop window, bot computers through Docker Desktop) comes with v0.1.0-beta.3 and is described in [docs/windows.md](docs/windows.md). **A macOS app will come in a future release.** Interfaces and behaviour will change, there has been no independent security review, and it is not ready for production use.
+> **Uggla is in beta.** The latest public beta, [v0.1.0-beta.4](https://github.com/chirag2793/uggla/releases/tag/v0.1.0-beta.4), is for Linux and Windows. The Windows app (installer, desktop window, bot computers through Docker Desktop) is new and described in [docs/windows.md](docs/windows.md). **A macOS app will come in a future release.** Interfaces and behaviour will change, there has been no independent security review, and it is not ready for production use.
 
 - **Linux x86-64 is the supported platform** (Debian 13+, Ubuntu 24.04+, or another distribution that new). Windows x86-64 is in beta, with installers that are not code-signed yet. There are no ARM or macOS builds.
 - **The self-hosted (local) edition is what the beta ships.** It has one owner account. The hosted edition exists in the code but has not been run against real cloud infrastructure.

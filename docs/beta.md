@@ -1,9 +1,9 @@
 # Uggla on Linux — beta guide
 
-> **Windows?** `0.1.0-beta.3` also has a Windows app (installer, window and tray, bot computers
+> **Windows?** `0.1.0-beta.4` also has a Windows app (installer, window and tray, bot computers
 > through Docker Desktop). It is covered in [windows.md](windows.md); this page is for Linux.
 
-Uggla `0.1.0-beta.2` is the second public beta. It runs on your own Linux machine as a service and
+Uggla `0.1.0-beta.4` is the third public beta (beta.3 was not published). It runs on your own Linux machine as a service and
 you use it in a browser, or from the applications menu after a `.deb` install. This page covers installing, upgrading, removing, backing up, and what to
 do when something goes wrong. For every setting, see [running-the-server.md](running-the-server.md).
 
@@ -38,8 +38,8 @@ notice, not an error: the file is in a folder that `apt`'s own user cannot read.
 **Other distributions (tarball)**
 
 ```bash
-tar -xzf uggla-local-0.1.0-beta.2-linux-x86_64.tar.gz
-cd uggla-0.1.0-beta.2
+tar -xzf uggla-local-0.1.0-beta.4-linux-x86_64.tar.gz
+cd uggla-0.1.0-beta.4
 sudo ./install.sh install --pubkey ../uggla-release.pub
 ```
 
@@ -163,8 +163,8 @@ sudo apt install ./uggla_<new-version>_amd64.deb                      # .deb
 sudo ./install.sh upgrade --pubkey uggla-release.pub                  # tarball, from the new bundle
 ```
 
-Data, settings and secrets are kept; going from 0.1.0-beta.1 to 0.1.0-beta.2 has no database
-changes. Running jobs stop for the restart and continue from their
+Data, settings and secrets are kept; going from 0.1.0-beta.2 to 0.1.0-beta.4 updates the
+database by itself at the first start. Running jobs stop for the restart and continue from their
 last step afterwards. The tarball keeps the previous version: `sudo ./install.sh rollback`.
 
 ## Back up and restore
