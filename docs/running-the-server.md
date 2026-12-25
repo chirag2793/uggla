@@ -231,26 +231,11 @@ missed time once (default), run the latest few, or skip.
 ### Chat apps
 
 Under **Work → Chat apps** you can connect Telegram, Slack or Discord, then talk to a bot and approve
-its actions from your phone. Local edition only. You make a bot on that service and paste its token;
-the server asks the service for new messages, so it needs no public address and no open port.
+its actions from your phone. Local edition only. The server asks the service for new messages, so it
+needs no public address and no open port.
 
-1. Paste the token (and, for Slack and Discord, your own member id).
-2. For Telegram, press **Open Telegram** and then **Start**: that sends the code for you. Otherwise send
-   the code Uggla shows, from your own account, in a direct chat with that bot. It works once, for
-   15 minutes. From then on only you, in that chat, get an answer. Until then the bot stays silent;
-   if something else arrives, Uggla says so.
-
-Commands: `/bots`, `/bot NAME`, `/new`, `/stop`, `/pending`, `approve CODE`, `deny CODE`.
-
-- **Approving there is off until you switch it on.** Each approval is for one action, once. Spending,
-  using a secret and deleting can only be approved in the app. Anyone holding your unlocked phone can
-  approve the rest.
-- **A forwarded message counts as somebody else's words**, so writes that follow it ask first.
-- **What you write there also goes through that service.** Keys in a card are masked, but do not use
-  this for anything the service must not see.
-- After a crash a message can be lost; it is never handled twice.
-- This has been tested against stand-in servers, not yet against the real services. Slack limits how
-  often some apps may read messages; an app made for your own workspace is what this expects.
+[Chat apps](chat-apps.md) has the steps for each service: making the Telegram bot or the Slack app,
+pairing, the commands, approving, and what to do when it does not work.
 
 The approvals page is made for a phone too, and the web app can be installed to the home screen. It
 sends no push notifications itself; the chat apps do that.

@@ -23,7 +23,7 @@ What Uggla gives each bot:
 - **Memory and skills.** Bots can remember facts and reuse skills, including skills taught by demonstration. Changes that matter wait for your approval.
 - **Connectors.** Bots reach outside tools through MCP servers, from the built-in catalog or your own server. Saved logins stay in an encrypted vault and are never shown to the model.
 - **Looks.** Light and dark glass that follows your system, switched from the account menu, and a high-contrast mode in Settings that also turns on when your system asks for more contrast.
-- **From your phone.** Connect Telegram, Slack or Discord to talk to a bot and approve its actions, or install the web app on your home screen.
+- **From your phone.** Connect Telegram, Slack or Discord to talk to a bot and approve its actions, or install the web app on your home screen. See [docs/chat-apps.md](docs/chat-apps.md).
 - **Your own coding agent, if you want it.** Chat can be answered by Google's Antigravity (`agy`) under your own Google sign-in, by Claude Code with an API key, or by Codex, each shut in by the operating system on Linux, with Uggla asking you before it writes a file or runs a command. Uggla lends it the bot's memory and skills, lets it list your bots and groups, and, each time you approve, create a bot or a group or use the bot's computer. See [docs/harnesses.md](docs/harnesses.md).
 - **Human approvals.** Sending, posting, spending, deleting, using a secret and similar actions stop and ask you first.
 
@@ -158,6 +158,7 @@ flowchart LR
 | [Roadmap and design plan](docs/roadmap.md) | The full v0.1.0 design, architecture, build stages and open questions |
 | [Architecture notes (S0–S1)](docs/architecture-s0-s1.md) | Two-edition wiring, stores, sandbox channel, AWS foundation |
 | [Interactive architecture view](.archify/architecture-uggla-20261211-102743/uggla-architecture.html) | Linux-beta architecture diagram (download and open locally if GitHub shows the source) |
+| [Chat apps](docs/chat-apps.md) | Connecting Telegram, Slack or Discord step by step, and approving from your phone |
 | [Harnesses](docs/harnesses.md) | Answering chat with Antigravity, how its tool requests become approvals, and the Uggla tools it can use |
 | [Loops](docs/loops.md) | The verification, policy and evaluation loops around the agent loop |
 | [Threat model](docs/threat-model.md) and [per-feature threat models](docs/threat-models) | Trust boundaries, STRIDE analysis and open controls |
