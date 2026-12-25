@@ -102,6 +102,41 @@ pub(crate) struct After {
     pub join: Join,
 }
 
+/// Reads an `after` trigger from a request: only the fields it has, and no more routines than may
+/// be followed.
+pub(crate) fn requested_after(requested: &Value) -> Result<After, String> {
+    let ids = requested
+        .get("routines")
+        .and_then(Value::as_array)
+        .ok_or("an after trigger needs `routines`, a list of ids")?;
+    if ids.is_empty() || ids.len() > MAX_UPSTREAM {
+        return Err(format!("choose 1 to {MAX_UPSTREAM} routines to follow"));
+    }
+    let routines = ids
+        .iter()
+        .map(|id| id.as_str().and_then(|s| Uuid::parse_str(s).ok()))
+        .collect::<Option<Vec<_>>>()
+        .ok_or("`routines` must be a list of routine ids")?;
+    // Absent means the default; anything else that is not a known word is refused.
+    let word = |key: &str| requested.get(key).map(|v| v.as_str().unwrap_or_default());
+    let when = match word("when") {
+        None | Some("success") => When::Success,
+        Some("failure") => When::Failure,
+        Some("always") => When::Always,
+        Some(_) => return Err("`when` must be success, failure or always".into()),
+    };
+    let join = match word("join") {
+        None | Some("any") => Join::Any,
+        Some("all") => Join::All,
+        Some(_) => return Err("`join` must be any or all".into()),
+    };
+    Ok(After {
+        routines,
+        when,
+        join,
+    })
+}
+
 pub(crate) fn after_of(trigger: &Value) -> Option<After> {
     if trigger.get("kind").and_then(Value::as_str) != Some("after") {
         return None;
@@ -737,6 +772,39 @@ async fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_requested_after_trigger_is_read_field_by_field() {
+        let id = Uuid::new_v4();
+        let read = |more: Value| {
+            let mut t = json!({"kind": "after", "routines": [id]});
+            for (k, v) in more.as_object().unwrap() {
+                t[k] = v.clone();
+            }
+            requested_after(&t)
+        };
+        let plain = read(json!({})).unwrap();
+        assert_eq!(plain.routines, [id]);
+        assert_eq!((plain.when, plain.join), (When::Success, Join::Any));
+        // Every stored form reads back the same.
+        for when in [When::Success, When::Failure, When::Always] {
+            for join in [Join::Any, Join::All] {
+                let got = read(json!({"when": when, "join": join})).unwrap();
+                assert_eq!((got.when, got.join), (when, join));
+            }
+        }
+        for bad in [
+            json!({"when": "sometimes"}),
+            json!({"when": 1}),
+            json!({"join": null}),
+            json!({"routines": "all"}),
+            json!({"routines": []}),
+            json!({"routines": ["../x"]}),
+            json!({"routines": vec![id; MAX_UPSTREAM + 1]}),
+        ] {
+            assert!(read(bad.clone()).is_err(), "{bad}");
+        }
+    }
 
     fn routine(id: Uuid, after: Option<After>) -> RoutineRecord {
         let trigger = match after {

@@ -412,9 +412,11 @@ pub(crate) async fn clear_bot_profile(
     AxumPath(bot_id): AxumPath<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     let (principal, scope) = authenticate(&state, &headers).await?;
-    if scope.bots().get(bot_id).await?.is_none() {
+    let Some(bot) = scope.bots().get(bot_id).await? else {
         return Err(ApiError::not_found("bot not found"));
-    }
+    };
+    // The stored id names the files to delete, not the one from the request.
+    let bot_id = bot.id;
     let _ = scope.computer().delete_browser_profile(bot_id).await?;
     if let Some(ref sb) = gov.sandboxes {
         sb.clear_browser_profile(&*scope, bot_id)

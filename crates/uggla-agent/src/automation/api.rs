@@ -348,8 +348,7 @@ fn parse_trigger(
             json!({ "kind": "event", "subscription_id": id, "connector": connector })
         }
         Some("after") => {
-            let after: flow::After = serde_json::from_value(requested.clone())
-                .map_err(|e| invalid(format!("an after trigger needs `routines`: {e}")))?;
+            let after = flow::requested_after(requested).map_err(invalid)?;
             let mut stored = serde_json::to_value(after).map_err(internal)?;
             stored["kind"] = json!("after");
             stored
