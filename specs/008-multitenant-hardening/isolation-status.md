@@ -55,7 +55,20 @@ egress check from inside the guest; a terminal; Chromium with its sandbox on, an
 image); root, a package installed with `apk`, and both disks kept over a restart; the image unchanged.
 It needs its images named in the environment, so CI compiles it and skips it.
 
-**Not run with Firecracker itself since this wiring**: the boot on KVM below was the earlier version.
+**Run in the app on real KVM, since the wiring** (2026-12-25, Firecracker 1.19 with its jailer, guest
+kernel 6.1.155, one x86-64 host, the bots' tool calls from a stand-in model). Checked by hand:
+
+- An ordinary user by default, only loopback, and installing refused.
+- A public page loads through the proxy; the metadata address, the router and the host are refused.
+- Live View's desktop, browser and terminal, and taking control; a file uploaded and downloaded unchanged.
+- Files kept over sleep, and with `UGGLA_FC_BOT_ROOT=1` a package installed with `apk` too. Waking took
+  about 20 seconds.
+- A process that used all the VM's memory was ended inside the VM; the VM and the server kept running.
+- After `kill -9` on the server its VMs were gone, the next start cleaned up after them, and files were kept.
+- A second server on the same jail folder refused to start.
+- The system image's SHA-256 did not change.
+
+The two `firecracker_kvm` tests below also pass with Firecracker 1.19.
 
 **Booted on real KVM, before the wiring** (Firecracker 1.18.0, guest kernel 6.1.155, x86-64 host): the
 `firecracker_kvm` tests boot the guest through the jailer (as root) and without it (no root).
@@ -64,8 +77,8 @@ runs as an ordinary user with a writable workspace and a read-only root. The gue
 from `scripts/build-microvm-image.sh` and has no browser. Without `/dev/kvm` or the `UGGLA_FC_*`
 settings both tests skip, as they do in CI.
 
-Not checked on real hardware yet: the cgroup limits and seccomp filter actually in force, killing a
-VM and cleaning up after a crash, and everything the emulated boot covers.
+Not checked on real hardware yet: the cgroup limits and seccomp filter actually in force, a real model
+driving a VM, and any other host.
 
 Not done in this slice: the host agent and its mTLS link, image signatures, volume encryption,
 snapshots, and the 001 conformance suite against this driver. Without the host agent the whole server

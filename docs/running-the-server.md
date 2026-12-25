@@ -183,9 +183,9 @@ What is different from a container:
 - There is still no network interface, for root either. Everything goes through the filtered proxy.
 - Docker inside the machine is not set up or tested.
 
-The driver, kernel, guest and channel are tested together under emulation
-(`tests/firecracker_emulated.rs`), and an earlier version of the driver was booted on real KVM. The
-version described here has **not** been run with Firecracker itself. See
+This was run in the app with Firecracker 1.19 and its jailer on one x86-64 Linux machine with KVM,
+with a stand-in model: the screen, terminal and files, blocked addresses, sleep and wake, root for the
+bot, and recovery after the server was killed. CI has no KVM, so it does not repeat this. See
 `specs/008-multitenant-hardening/isolation-status.md`.
 
 ## Background tasks
