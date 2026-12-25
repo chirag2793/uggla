@@ -44,6 +44,10 @@ Then write to it as you would in Uggla:
 
 ![A Telegram chat: a question about a pull request, and the start of the bot's answer](media/chat-apps/telegram-answer.png)
 
+The same conversation is in Uggla, under the bot, as **From Telegram**:
+
+![Uggla with the conversation "From Telegram" open: the same question and answer](media/chat-apps/uggla-from-telegram.png)
+
 ## Slack
 
 You need a workspace where you may install apps. Make the app for that workspace only: Slack limits how
@@ -113,6 +117,10 @@ the bot's.
 Then write to it as you would in Uggla:
 
 ![A Slack chat with the Uggla app: a request to review a pull request, and the start of the answer](media/chat-apps/slack-answer.png)
+
+The same conversation is in Uggla, under the bot, as **From Slack**:
+
+![Uggla with the conversation "From Slack" open: the same question and answer](media/chat-apps/uggla-from-slack.png)
 
 ## Discord
 
