@@ -40,6 +40,10 @@ into a chat, an issue or a screenshot.
    If Telegram is on another device, search for your bot's username there and send the code as a message.
 6. The bot answers "Paired", and Uggla shows **Connected**.
 
+Then write to it as you would in Uggla:
+
+![A Telegram chat: a question about a pull request, and the start of the bot's answer](media/chat-apps/telegram-answer.png)
+
 ## Slack
 
 You need a workspace where you may install apps. Make the app for that workspace only: Slack limits how
@@ -105,6 +109,10 @@ the bot's.
    Send me the code that Uggla shows you."
 6. Answer there with only the code. Uggla does not read channels.
 7. The bot answers "Paired", and Uggla shows **Connected**.
+
+Then write to it as you would in Uggla:
+
+![A Slack chat with the Uggla app: a request to review a pull request, and the start of the answer](media/chat-apps/slack-answer.png)
 
 ## Discord
 
