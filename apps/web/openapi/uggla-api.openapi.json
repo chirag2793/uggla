@@ -4811,6 +4811,10 @@
           "reply": {
             "type": ["string", "null"]
           },
+          "failure": {
+            "type": ["string", "null"],
+            "description": "Why it stopped, when it failed and the reason was recorded."
+          },
           "outputs": {
             "type": "array",
             "items": {

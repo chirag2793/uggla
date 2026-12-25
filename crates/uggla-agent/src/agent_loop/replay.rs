@@ -50,7 +50,13 @@ pub(super) async fn replay(ctx: &RunCtx<'_>, st: &mut LoopState) -> Result<Flow,
             {
                 super::compaction::replay(st, &res);
             }
+            RecoveryAction::SkipCompleted(_)
+                if step.kind == crate::run_failure::FAILED_STEP_KIND => {}
             RecoveryAction::SkipCompleted(res) => {
+                // The model was asked again, so calls still open here were skipped.
+                if res.tool_output.is_none() {
+                    st.skip_pending();
+                }
                 st.run_tainted |= res.tainted;
                 append_replay_result(&mut st.replay_msgs, &res);
                 if res.tool_output.is_some() {
@@ -109,7 +115,12 @@ pub(super) async fn replay(ctx: &RunCtx<'_>, st: &mut LoopState) -> Result<Flow,
                 }
                 true
             }
-            (StepKind::LlmCall, _) => st.pending_calls.is_empty(),
+            (StepKind::LlmCall, _) => {
+                if rec.step_no >= st.step_cap {
+                    st.skip_pending();
+                }
+                st.pending_calls.is_empty()
+            }
             // A goal check is made again as a new step, after a new answer.
             _ => false,
         };

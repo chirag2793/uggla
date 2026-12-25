@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   decodeScreenFrame,
   fitContain,
+  isAllBlack,
   onPicture,
   toScreenPoint,
   wheelPixels,
@@ -22,6 +23,16 @@ function frame(source: number, format: number, w: number, h: number, image: numb
     ...image,
   ]);
 }
+
+describe("isAllBlack", () => {
+  const pixels = (...rgb: number[][]) => Uint8ClampedArray.from(rgb.flatMap((c) => [...c, 255]));
+
+  it("is true only when nothing at all is drawn", () => {
+    expect(isAllBlack(pixels([0, 0, 0], [3, 2, 4]))).toBe(true);
+    expect(isAllBlack(pixels([0, 0, 0], [0, 0, 90]))).toBe(false);
+    expect(isAllBlack(pixels())).toBe(false);
+  });
+});
 
 describe("decodeScreenFrame", () => {
   it("reads a desktop JPEG frame and its size", () => {

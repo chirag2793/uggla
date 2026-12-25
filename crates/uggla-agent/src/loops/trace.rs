@@ -83,6 +83,7 @@ pub async fn run_trace(scope: &dyn OrgScope, run: &RunRecord) -> Result<Value, A
             }
             Some(StepKind::Verify) => "goal_check".to_string(),
             Some(StepKind::Compact) => "context_compaction".to_string(),
+            Some(StepKind::Failed) => "run_failed".to_string(),
             None => step.kind.clone(),
         };
         let mut error = false;

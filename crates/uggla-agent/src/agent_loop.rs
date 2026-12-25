@@ -542,6 +542,12 @@ pub async fn execute_or_resume_run_governed(
             return Ok(stopped);
         }
 
+        // The last step is for the answer. Calls that would take it are not run: a model that asks
+        // for several at once could otherwise use up the run without ever being told to answer.
+        if st.next_step_no >= st.step_cap && !st.step_is_open {
+            st.skip_pending();
+        }
+
         // The calls the model asked for run one at a time; then it is asked for the next step.
         let flow = if let Some(tc) = st.pending_calls.first().cloned() {
             tool_step::run(&ctx, &mut st, tc).await?
@@ -559,6 +565,12 @@ pub async fn execute_or_resume_run_governed(
         }
     }
 
+    let reason = format!(
+        "step limit reached ({} steps) without a final answer",
+        st.step_cap
+    );
+    // First the reason, so nobody finds a failed run without one.
+    crate::tasks::record_failure(scope, run_id, &reason).await;
     scope
         .runs()
         .update_state(run_id, RunState::Failed, st.run_tainted, Some(Utc::now()))
@@ -568,10 +580,7 @@ pub async fn execute_or_resume_run_governed(
         AgentEvent::RunState {
             run_id,
             state: RunState::Failed,
-            reason: Some(format!(
-                "step limit reached ({} steps) without a final answer",
-                st.step_cap
-            )),
+            reason: Some(reason),
         },
     );
     Ok(RunState::Failed)

@@ -428,7 +428,8 @@ async fn agent_loop_taints_run_from_browser_open_and_asks_on_write_or_pauses_on_
         },
         model: "fake-eu".into(),
         system_prompt: None,
-        max_steps: 4,
+        // The last step is kept for the answer.
+        max_steps: 5,
         sandbox_id: Some(sbx_id),
     };
     let (ev_tx, _ev_rx) = tokio::sync::mpsc::unbounded_channel();

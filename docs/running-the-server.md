@@ -101,6 +101,7 @@ and calls to the connectors and websites your bots use, subject to the approvals
 | `UGGLA_LOCAL_BROWSER_HEADLESS` | off | `1` hides the window (tests, machines without a display). |
 | `UGGLA_SANDBOX_MAX` | `4` | Most computers running at once. |
 | `UGGLA_SANDBOX_IDLE_SECS` | `900` | A computer unused this long is removed. Its files are kept. |
+| `UGGLA_MAX_STEPS` | `100` | Steps one run may take, from 4 to 1000. Model calls and tool calls both count. The last step is kept for the answer. There is no "unlimited": a bot going in circles would keep spending. |
 | `UGGLA_EVENT_POLL_SECS` | `60` | How often connected apps are checked for new events. |
 | `UGGLA_LOG_FORMAT` | `text` on a terminal, else `json` | Log format. `RUST_LOG` sets the level (default `info`). |
 

@@ -33,6 +33,19 @@ All notable changes to Uggla are listed here. The format follows
   (`UGGLA_SANDBOX=firecracker`, not in the release builds). A bot can be allowed to be root in its own
   machine and install system packages.
 
+### Changed
+
+- A run may take 100 steps instead of 24. `UGGLA_MAX_STEPS` changes it.
+- An unfinished task list from earlier is continued only when the newest message asks for it.
+
+### Fixed
+
+- A bot that asked for several tools at once could use up its steps and stop without an answer. The
+  last step is now always kept for one.
+- A failed reply still says why after a reload, and one that failed before its first step is shown.
+- A message sent while a run is working is answered even when that run fails.
+- An empty desktop in Live View says so instead of showing only black.
+
 ### Security
 
 - A click in the browser is stopped when something else has moved in front of the element.

@@ -1,6 +1,7 @@
 import { ComputerCard } from "./ComputerCard";
 import { controlState, livePhase, screenChoice, type LivePhase } from "./liveState";
 import {
+  imageIsBlack,
   decodeScreenFrame,
   fitContain,
   onPicture,
@@ -410,6 +411,7 @@ export function LiveViewPanel({
   // The computer sends a one-pixel placeholder until a browser page is open; that is not a
   // picture of anything.
   const [frameBlank, setFrameBlank] = React.useState(false);
+  const [frameBlack, setFrameBlack] = React.useState(false);
   const previousObjectUrlRef = React.useRef<string | null>(null);
   const externalSurfaceRef = React.useRef<HTMLDivElement | null>(null);
   // The remote screen element, kept in state so key capture attaches when the Screen tab mounts.
@@ -1170,6 +1172,14 @@ export function LiveViewPanel({
                       />
                     </p>
                   ) : null}
+                  {frameSrc && frameBlack && screenSource === "desktop" ? (
+                    <p className="liveview__switch-note" data-testid="liveview-desktop-empty">
+                      <FormattedMessage
+                        id="liveview.desktopEmpty"
+                        defaultMessage="Nothing is open on the desktop. Choose Browser to see the bot's browser."
+                      />
+                    </p>
+                  ) : null}
                   {fullScreenSupported ? (
                     <Button
                       variant="ghost"
@@ -1275,6 +1285,7 @@ export function LiveViewPanel({
                       draggable={false}
                       onLoad={(e) => {
                         setFrameBlank(e.currentTarget.naturalWidth <= 1);
+                        setFrameBlack(screenSource === "desktop" && imageIsBlack(e.currentTarget));
                       }}
                       alt={
                         screenSource === "desktop"

@@ -205,7 +205,7 @@ function liveTurn(run: RunStreamState, toolCalls: readonly ToolCallEntry[]): Run
     steps,
     reply,
     tainted: run.tainted,
-    error: run.error,
+    error: run.error ?? (run.state === "failed" ? run.reason : null),
   };
 }
 
@@ -991,7 +991,8 @@ function ChatScreen({
     }));
     // Steps of replies the live stream no longer holds, for instance after a restart.
     for (const run of stored) {
-      if (!liveIds.has(run.run_id) && run.steps.length > 0) {
+      // One that failed before its first step still has to say so, or the question looks ignored.
+      if (!liveIds.has(run.run_id) && (run.steps.length > 0 || run.state === "failed")) {
         turns.push({
           turn: {
             runId: run.run_id,
@@ -999,7 +1000,7 @@ function ChatScreen({
             steps: run.steps,
             reply: run.reply ?? "",
             tainted: run.tainted,
-            error: null,
+            error: run.failure ?? null,
           },
           timestamp: run.created_at,
         });

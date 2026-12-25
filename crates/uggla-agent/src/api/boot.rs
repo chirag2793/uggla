@@ -231,6 +231,12 @@ pub(super) async fn recover_runs(state: &ApiState, gov: &Arc<GovernanceHandles>)
             };
             let Some(model) = run_model(gov, &*scope, &run).await else {
                 tracing::warn!(run_id = %run.id, "cannot recover a run with no known model");
+                crate::tasks::record_failure(
+                    &*scope,
+                    run.id,
+                    "the server restarted, and the model this run used is no longer known",
+                )
+                .await;
                 mark_run_failed(state, org_id, run.id).await;
                 continue;
             };

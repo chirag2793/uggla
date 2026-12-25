@@ -177,8 +177,6 @@ pub(crate) async fn may_resume_now(
 }
 const MAX_TITLE_CHARS: usize = 120;
 const MAX_INSTRUCTION_CHARS: usize = 8_000;
-/// A task has no one to prompt it onwards, so it gets more steps than a chat reply.
-pub(crate) const TASK_MAX_STEPS: u32 = 24;
 
 /// Adds `start_background_task` to a conversation's tools. Never given to a task itself.
 pub(crate) struct TaskTools {
@@ -1278,9 +1276,12 @@ async fn failure_reason(
         .map(str::to_string))
 }
 
-/// Notes in a failed task's own conversation why it stopped, so the reason can be shown on the
-/// task and reported to whoever asked for it. Does nothing for a run that is not a task.
+/// Keeps why a run failed. For a background task the reason is also noted in the task's own
+/// conversation, so it can be shown on the task and reported to whoever asked for it.
 pub(crate) async fn record_failure(scope: &dyn OrgScope, run_id: Uuid, reason: &str) {
+    if let Err(err) = crate::run_failure::record(scope, run_id, reason).await {
+        tracing::warn!(%run_id, %err, "could not record why a run failed");
+    }
     let result: Result<(), AgentError> = async {
         let Some(task) = scope.background_tasks().get(run_id).await? else {
             return Ok(());
@@ -1672,6 +1673,8 @@ struct RunActivityView {
     steps: Vec<ActivityStep>,
     /// The closing reply, also stored as a message.
     reply: Option<String>,
+    /// Why it stopped, when it failed and the reason was recorded.
+    failure: Option<String>,
     /// Files it wrote and pages it published (spec 017 results).
     outputs: Vec<crate::long_running::JobOutput>,
     /// Web links in its closing reply.
@@ -1701,6 +1704,7 @@ pub(crate) fn tool_failed(out: &crate::agent_loop::ToolOutput) -> bool {
 async fn activity(scope: &dyn OrgScope, run: RunRecord) -> Result<RunActivityView, AgentError> {
     let mut steps = Vec::new();
     let mut reply = None;
+    let mut failure = None;
     let mut requested: HashMap<String, String> = HashMap::new();
     let mut outputs: Vec<crate::long_running::JobOutput> = Vec::new();
     for step in scope.steps().list_steps(run.id).await? {
@@ -1711,7 +1715,9 @@ async fn activity(scope: &dyn OrgScope, run: RunRecord) -> Result<RunActivityVie
             Some(sealed) => serde_json::from_slice(&scope.unseal_interim(sealed)?).ok(),
             None => None,
         };
-        if intent.kind == StepKind::ToolCall {
+        if intent.kind == StepKind::Failed {
+            failure = result.and_then(|r| r.tool_output).map(|o| o.summary);
+        } else if intent.kind == StepKind::ToolCall {
             let Some(call) = intent.tool_call else {
                 continue;
             };
@@ -1767,6 +1773,7 @@ async fn activity(scope: &dyn OrgScope, run: RunRecord) -> Result<RunActivityVie
             .map(crate::long_running::links_in)
             .unwrap_or_default(),
         reply,
+        failure,
         outputs,
     })
 }

@@ -24,7 +24,32 @@ use crate::tasks;
 
 /// Steps one chat request may take; every model call and every tool call is a step. Eight
 /// was too few for browsing: open, read, open, read used them all.
-const INTERACTIVE_MAX_STEPS: u32 = 24;
+/// Model calls and tool calls both count. Reading a page or two in a browser takes about twenty.
+const DEFAULT_MAX_STEPS: u32 = 100;
+/// There is always a limit: a bot going in circles would otherwise spend money until it is noticed.
+const MOST_MAX_STEPS: u32 = 1_000;
+
+/// `UGGLA_MAX_STEPS`: how many steps one run may take before it has to answer.
+fn max_steps() -> u32 {
+    max_steps_from(std::env::var("UGGLA_MAX_STEPS").ok().as_deref())
+}
+
+fn max_steps_from(value: Option<&str>) -> u32 {
+    let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return DEFAULT_MAX_STEPS;
+    };
+    match value.parse::<u32>() {
+        // Fewer leaves no room for a tool and an answer.
+        Ok(n) => n.clamp(4, MOST_MAX_STEPS),
+        Err(_) => {
+            tracing::warn!(
+                value,
+                "UGGLA_MAX_STEPS is not a whole number; using the default"
+            );
+            DEFAULT_MAX_STEPS
+        }
+    }
+}
 
 struct WorkerSlotGuard {
     counter: Arc<AtomicUsize>,
@@ -279,11 +304,7 @@ pub(crate) async fn spawn_run_execution(
                     },
                     model: model_owned,
                     system_prompt,
-                    max_steps: if is_task {
-                        tasks::TASK_MAX_STEPS
-                    } else {
-                        INTERACTIVE_MAX_STEPS
-                    },
+                    max_steps: max_steps(),
                     sandbox_id: sandbox.as_ref().map(|(_, id)| SandboxId::from_uuid(*id)),
                 };
                 let mut gov_ctx = GovernanceContext::enforced(Some(verifying_key))
@@ -376,10 +397,10 @@ pub(crate) async fn spawn_run_execution(
 
         if let Err(err) = outcome {
             tracing::warn!(%run_id, %err, "run failed");
-            mark_run_failed(&state, principal.org_id, run_id).await;
             if let Ok(scope) = state.store.scope(principal.org_id).await {
                 tasks::record_failure(scope.as_ref(), run_id, &err.to_string()).await;
             }
+            mark_run_failed(&state, principal.org_id, run_id).await;
             let _ = tx.send(AgentEvent::Error {
                 run_id,
                 message: err.to_string(),
@@ -598,6 +619,15 @@ pub(super) async fn mark_run_failed(state: &ApiState, org_id: OrgId, run_id: Uui
 #[cfg(test)]
 mod working_method_tests {
     use super::*;
+
+    #[test]
+    fn the_step_limit_can_be_set_but_not_removed() {
+        assert_eq!(max_steps_from(None), DEFAULT_MAX_STEPS);
+        assert_eq!(max_steps_from(Some(" 250 ")), 250);
+        assert_eq!(max_steps_from(Some("0")), 4);
+        assert_eq!(max_steps_from(Some("999999")), MOST_MAX_STEPS);
+        assert_eq!(max_steps_from(Some("unlimited")), DEFAULT_MAX_STEPS);
+    }
 
     #[test]
     fn the_bots_own_prompt_comes_first_and_is_kept() {

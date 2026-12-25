@@ -29,6 +29,7 @@ pub mod oauth_flow;
 pub(crate) mod output_mask;
 pub(crate) mod pages;
 pub(crate) mod plan;
+mod run_failure;
 pub mod runtime;
 pub mod sandbox;
 pub mod scheduler_hooks;

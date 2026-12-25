@@ -1053,6 +1053,31 @@ describe("BotsAndChatView", () => {
     expect(screen.queryByText("raw tool text")).toBeNull();
   });
 
+  it("says why a stored reply failed, also when it never took a step", async () => {
+    const harness = createTestHarness({ messages: [] });
+    const failed = {
+      state: "failed" as const,
+      tainted: false,
+      steps: [],
+      reply: null,
+      outputs: [],
+      links: [],
+    };
+    vi.spyOn(harness.api, "listSessionRuns").mockResolvedValue([
+      {
+        ...failed,
+        run_id: "run-1",
+        created_at: "2026-01-10T12:00:01Z",
+        failure: "step limit reached (100 steps) without a final answer",
+      },
+      { ...failed, run_id: "run-2", created_at: "2026-01-10T12:00:02Z" },
+    ]);
+    renderChatView(harness, { initialBotId: BOT_1.id, initialSessionId: SESSION_1.id });
+
+    expect(await screen.findByText(/step limit reached \(100 steps\)/)).toBeTruthy();
+    expect(screen.getAllByText(/without a reason from the bot/)).toHaveLength(1);
+  });
+
   it("draws nothing for a note of only line breaks", async () => {
     const harness = createTestHarness();
     vi.spyOn(harness.api, "listSessionRuns").mockResolvedValue([

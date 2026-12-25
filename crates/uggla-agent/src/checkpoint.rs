@@ -14,6 +14,8 @@ pub enum StepKind {
     Verify,
     /// A summary that stands in for the run's older steps.
     Compact,
+    /// Why the run failed. Always its last step.
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -977,6 +977,7 @@
   "liveview.showLabel": "Anzeigen",
   "liveview.showDesktop": "Desktop",
   "liveview.showBrowser": "Browser",
+  "liveview.desktopEmpty": "Auf dem Desktop ist nichts geöffnet. Wählen Sie Browser, um den Browser des Bots zu sehen.",
   "liveview.desktopNotRunning": "Es läuft noch kein Desktop, deshalb wird die Browserseite angezeigt.",
   "liveview.captureOn": "Sie haben die Steuerung. Tasten und Klicks gehen an den Computer des Bots. Drücken Sie Escape, um die Tastatur freizugeben.",
   "liveview.captureOff": "Sie haben die Steuerung. Klicken Sie auf den Bildschirm, um wieder darauf zu tippen.",

@@ -3,7 +3,7 @@
 //!
 //! The message is stored in the conversation like any other. The running bot reads it before
 //! its next model call (see `context::build_steered_request`). If the run is already on its last
-//! step, a follow-up run answers it, so no message is left without an answer.
+//! step, or fails, a follow-up run answers it, so no message is left without an answer.
 
 use std::sync::Arc;
 
@@ -73,18 +73,25 @@ pub(crate) async fn follow_up_if_missed(
     let Some(run) = scope.runs().get(run_id).await? else {
         return Ok(());
     };
-    if run.state != RunState::Completed {
+    // A cancelled run is left alone: the person stopped it.
+    if !matches!(run.state, RunState::Completed | RunState::Failed) {
         return Ok(());
     }
-    let last_call = scope
+    let calls: Vec<DateTime<Utc>> = scope
         .steps()
         .list_steps(run_id)
         .await?
         .iter()
         .filter(|s| s.kind == "llm_call")
         .map(|s| s.started_at)
-        .chain(read_until)
-        .max();
+        .collect();
+    let last_call = if run.state == RunState::Failed {
+        // It answered nothing it read on the way. What came before its first call is its own
+        // question, which is not asked again: a routine stores that after the run.
+        calls.into_iter().min().or(read_until).or(run.finished_at)
+    } else {
+        calls.into_iter().chain(read_until).max()
+    };
     let later_runs: Vec<DateTime<Utc>> = scope
         .runs()
         .list_by_session(session_id)

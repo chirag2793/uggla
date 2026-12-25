@@ -2302,6 +2302,8 @@ export interface components {
             finished_at?: string | null;
             steps: components["schemas"]["ActivityStep"][];
             reply?: string | null;
+            /** @description Why it stopped, when it failed and the reason was recorded. */
+            failure?: string | null;
             outputs: components["schemas"]["JobOutput"][];
             links: string[];
         };

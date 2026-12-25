@@ -129,7 +129,7 @@ pub(super) async fn run(
     };
     record_usage(ctx, reply.provider, &reply.model, reply.usage, &held).await?;
 
-    let calls: Vec<ToolCall> = reply
+    let mut calls: Vec<ToolCall> = reply
         .tool_calls
         .into_values()
         .map(|(id, name, arguments_json)| ToolCall {
@@ -138,6 +138,13 @@ pub(super) async fn run(
             arguments_json,
         })
         .collect();
+
+    // No tools were offered on the last step, but some models ask for one all the same. What it
+    // said with that is the best answer there is.
+    let ran_out = step_no >= st.step_cap && !reply.text.trim().is_empty();
+    if ran_out {
+        calls.clear();
+    }
 
     let step_res = StepResult {
         assistant_text: reply.text.clone(),
@@ -155,7 +162,7 @@ pub(super) async fn run(
         super::compaction::store(ctx, st, plan, summary).await?;
     }
 
-    if calls.is_empty() && reply.finish_reason != FinishReason::ToolUse {
+    if calls.is_empty() && (ran_out || reply.finish_reason != FinishReason::ToolUse) {
         return Ok(ModelStep::Answer(reply.text));
     }
     st.pending_calls = calls;
