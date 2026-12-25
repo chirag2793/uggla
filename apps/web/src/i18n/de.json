@@ -529,6 +529,7 @@
   "chat.runWaiting": "Wartet auf Freigabe",
   "chat.runPaused": "Pausiert, solange Sie die Steuerung haben",
   "chat.runWorking": "Arbeitet …",
+  "chat.answeredBy": "Beantwortet von {model}, weil das übliche Modell es nicht konnte",
   "chat.runFailedNoReason": "Dieser Lauf wurde beendet, bevor er fertig war, ohne Begründung des Bots. Senden Sie Ihre Nachricht erneut, um es noch einmal zu versuchen.",
   "chat.runNoReply": "Beendet, ohne eine Antwort zu schreiben.",
   "chat.copy": "Kopieren",

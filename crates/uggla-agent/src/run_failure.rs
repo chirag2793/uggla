@@ -43,6 +43,7 @@ pub(crate) async fn record(
             tainted: false,
         }),
         tainted: false,
+        answered_by: None,
     };
     let now = Utc::now();
     scope

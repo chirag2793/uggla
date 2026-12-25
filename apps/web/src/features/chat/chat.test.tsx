@@ -1078,6 +1078,26 @@ describe("BotsAndChatView", () => {
     expect(screen.getAllByText(/without a reason from the bot/)).toHaveLength(1);
   });
 
+  it("says when another model answered, also for a reply without steps", async () => {
+    const harness = createTestHarness({ messages: [] });
+    vi.spyOn(harness.api, "listSessionRuns").mockResolvedValue([
+      {
+        run_id: "run-1",
+        state: "completed",
+        tainted: false,
+        created_at: "2026-01-10T12:00:01Z",
+        steps: [],
+        reply: "Here it is.",
+        answered_by: "other-model",
+        outputs: [],
+        links: [],
+      },
+    ]);
+    renderChatView(harness, { initialBotId: BOT_1.id, initialSessionId: SESSION_1.id });
+
+    expect(await screen.findByText(/Answered by other-model/)).toBeTruthy();
+  });
+
   it("draws nothing for a note of only line breaks", async () => {
     const harness = createTestHarness();
     vi.spyOn(harness.api, "listSessionRuns").mockResolvedValue([

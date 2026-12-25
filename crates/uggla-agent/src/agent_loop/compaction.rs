@@ -252,6 +252,7 @@ pub(super) async fn store(
             tainted: st.run_tainted,
         }),
         tainted: st.run_tainted,
+        answered_by: None,
     };
     ctx.scope
         .steps()

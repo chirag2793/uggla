@@ -35,6 +35,10 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Changed
 
+- A reply may take up to 16,384 tokens instead of 2,048, thinking included, less for a small model. A
+  reasoning model could spend all of it thinking, and the run ended with nothing. One that says
+  nothing is now asked again, and the run fails with a reason if that doesn't help.
+- The chat says so when a fallback or the backup model answered.
 - A run may take 100 steps instead of 24. `UGGLA_MAX_STEPS` changes it.
 - An unfinished task list from earlier is continued only when the newest message asks for it.
 

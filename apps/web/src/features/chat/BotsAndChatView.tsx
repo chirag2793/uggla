@@ -172,6 +172,8 @@ interface RunTurn {
   readonly reply: string;
   readonly tainted: boolean;
   readonly error: string | null;
+  /** The model that answered, when the one asked could not. */
+  readonly answeredBy: string | null;
 }
 
 /** Text after the last tool call is the reply; earlier text stays in its place. */
@@ -206,6 +208,7 @@ function liveTurn(run: RunStreamState, toolCalls: readonly ToolCallEntry[]): Run
     reply,
     tainted: run.tainted,
     error: run.error ?? (run.state === "failed" ? run.reason : null),
+    answeredBy: run.answeredBy,
   };
 }
 
@@ -621,6 +624,15 @@ const TimelineRunRow = React.memo(function TimelineRunRow({
             <RunStatus state={run.state} />
           </span>
           <Timestamp iso={timestamp} timeZone={timeZone} />
+          {run.answeredBy !== null ? (
+            <span>
+              <FormattedMessage
+                id="chat.answeredBy"
+                defaultMessage="Answered by {model}, because the usual model could not"
+                values={{ model: run.answeredBy }}
+              />
+            </span>
+          ) : null}
           {copyLabels && run.reply.length > 0 && !isRunActive(run.state) ? (
             <CopyButton text={run.reply} labels={copyLabels} />
           ) : null}
@@ -992,7 +1004,11 @@ function ChatScreen({
     // Steps of replies the live stream no longer holds, for instance after a restart.
     for (const run of stored) {
       // One that failed before its first step still has to say so, or the question looks ignored.
-      if (!liveIds.has(run.run_id) && (run.steps.length > 0 || run.state === "failed")) {
+      // So does one that another model answered.
+      if (
+        !liveIds.has(run.run_id) &&
+        (run.steps.length > 0 || run.state === "failed" || run.answered_by)
+      ) {
         turns.push({
           turn: {
             runId: run.run_id,
@@ -1001,6 +1017,7 @@ function ChatScreen({
             reply: run.reply ?? "",
             tainted: run.tainted,
             error: run.failure ?? null,
+            answeredBy: run.answered_by ?? null,
           },
           timestamp: run.created_at,
         });

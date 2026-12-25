@@ -188,6 +188,7 @@ async fn store_result(
         tool_calls: vec![tc],
         tool_output: Some(out),
         tainted: st.run_tainted,
+        answered_by: None,
     };
     let res_enc = scope.seal_interim(&serde_json::to_vec(&res).unwrap())?;
     scope
@@ -287,6 +288,7 @@ async fn ask_human(
             tainted: false,
         }),
         tainted: st.run_tainted,
+        answered_by: None,
     };
     let res_enc = scope.seal_interim(&serde_json::to_vec(&res).unwrap())?;
     scope

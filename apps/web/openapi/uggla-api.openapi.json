@@ -4815,6 +4815,10 @@
             "type": ["string", "null"],
             "description": "Why it stopped, when it failed and the reason was recorded."
           },
+          "answered_by": {
+            "type": ["string", "null"],
+            "description": "The model that answered, when the one asked could not."
+          },
           "outputs": {
             "type": "array",
             "items": {

@@ -529,6 +529,7 @@
   "chat.runWaiting": "Waiting for approval",
   "chat.runPaused": "Paused while you have control",
   "chat.runWorking": "Working…",
+  "chat.answeredBy": "Answered by {model}, because the usual model could not",
   "chat.runFailedNoReason": "This run stopped before it finished, without a reason from the bot. Send your message again to retry.",
   "chat.runNoReply": "Finished without writing a reply.",
   "chat.copy": "Copy",

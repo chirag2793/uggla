@@ -76,8 +76,7 @@ proptest! {
                             idempotent: *idempotent,
                             tainted: true,
                         }),
-                        tainted: true,
-                    };
+                        tainted: true, answered_by: None, };
                     Some(scope.seal_interim(&serde_json::to_vec(&res).unwrap()).unwrap())
                 } else {
                     None

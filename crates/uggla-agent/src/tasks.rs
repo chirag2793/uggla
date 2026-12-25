@@ -1675,6 +1675,8 @@ struct RunActivityView {
     reply: Option<String>,
     /// Why it stopped, when it failed and the reason was recorded.
     failure: Option<String>,
+    /// The model that answered, when the one asked could not.
+    answered_by: Option<String>,
     /// Files it wrote and pages it published (spec 017 results).
     outputs: Vec<crate::long_running::JobOutput>,
     /// Web links in its closing reply.
@@ -1705,6 +1707,7 @@ async fn activity(scope: &dyn OrgScope, run: RunRecord) -> Result<RunActivityVie
     let mut steps = Vec::new();
     let mut reply = None;
     let mut failure = None;
+    let mut answered_by = None;
     let mut requested: HashMap<String, String> = HashMap::new();
     let mut outputs: Vec<crate::long_running::JobOutput> = Vec::new();
     for step in scope.steps().list_steps(run.id).await? {
@@ -1750,6 +1753,9 @@ async fn activity(scope: &dyn OrgScope, run: RunRecord) -> Result<RunActivityVie
             for call in &result.tool_calls {
                 requested.insert(call.id.clone(), redact_tool_args(&call.arguments_json));
             }
+            if result.answered_by.is_some() {
+                answered_by = result.answered_by;
+            }
             if !result.assistant_text.is_empty() {
                 if result.tool_calls.is_empty() {
                     reply = Some(result.assistant_text);
@@ -1774,6 +1780,7 @@ async fn activity(scope: &dyn OrgScope, run: RunRecord) -> Result<RunActivityVie
             .unwrap_or_default(),
         reply,
         failure,
+        answered_by,
         outputs,
     })
 }

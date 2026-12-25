@@ -263,6 +263,7 @@ async fn open_model_stream(
                     stream,
                     provider: provider.kind(),
                     model: req.model,
+                    stands_in: false,
                 });
             }
             Err(err) => err,
@@ -299,12 +300,14 @@ async fn open_model_stream(
             ));
             let mut other = req.clone();
             other.model.clone_from(model);
+            limit_reply(&mut other);
             match first_chunk(provider, ctx, other, cancel).await {
                 Ok(stream) => {
                     return Ok(Answering {
                         stream,
                         provider: provider.kind(),
                         model: model.clone(),
+                        stands_in: true,
                     });
                 }
                 Err(LlmError::Cancelled) => return Err(LlmError::Cancelled),
@@ -331,6 +334,7 @@ async fn open_model_stream(
         ));
         let mut other = req;
         other.model.clone_from(model);
+        limit_reply(&mut other);
         // It may see less at once than the first model, or no pictures.
         other.fit_to(&to.provider.capabilities(), true);
         crate::context_window::fit_to_window(
@@ -343,6 +347,7 @@ async fn open_model_stream(
                     stream,
                     provider: to.provider.kind(),
                     model: model.clone(),
+                    stands_in: true,
                 });
             }
             Err(LlmError::Cancelled) => return Err(LlmError::Cancelled),
@@ -352,11 +357,20 @@ async fn open_model_stream(
     Err(err)
 }
 
+/// Keeps the reply within what the request's model, which was not the one asked first, allows.
+fn limit_reply(req: &mut CompletionRequest) {
+    let window = crate::context_window::model_window(&req.model);
+    let most = crate::context_window::reply_limit(&req.model, window);
+    req.max_tokens = req.max_tokens.map(|n| n.min(most));
+}
+
 /// An answer that has begun, and who gives it: usage is priced and recorded for that model.
 struct Answering {
     stream: DeltaStream,
     provider: uggla_llm::ProviderKind,
     model: String,
+    /// Not the model that was asked, which could not answer.
+    stands_in: bool,
 }
 
 /// Opens the stream and waits for its first piece, so an error before any output can be told
@@ -555,6 +569,11 @@ pub async fn execute_or_resume_run_governed(
             match model_step::run(&ctx, &mut st, &tool_defs).await? {
                 ModelStep::Stopped(state) => Flow::Finish(state),
                 ModelStep::Calls => Flow::Continue,
+                ModelStep::NoAnswer => {
+                    let reason = "the model used its whole reply for thinking and gave no answer; \
+                                  ask again, or for less at once";
+                    return fail(&ctx, &st, reason.into()).await;
+                }
                 ModelStep::Answer(text) => {
                     finish::finish(&ctx, &mut st, goal.as_ref(), text).await?
                 }
@@ -569,14 +588,20 @@ pub async fn execute_or_resume_run_governed(
         "step limit reached ({} steps) without a final answer",
         st.step_cap
     );
+    fail(&ctx, &st, reason).await
+}
+
+/// Ends the run without an answer, and says why.
+async fn fail(ctx: &RunCtx<'_>, st: &LoopState, reason: String) -> Result<RunState, AgentError> {
+    let run_id = ctx.run.id;
     // First the reason, so nobody finds a failed run without one.
-    crate::tasks::record_failure(scope, run_id, &reason).await;
-    scope
+    crate::tasks::record_failure(ctx.scope, run_id, &reason).await;
+    ctx.scope
         .runs()
         .update_state(run_id, RunState::Failed, st.run_tainted, Some(Utc::now()))
         .await?;
     emit(
-        events,
+        ctx.events,
         AgentEvent::RunState {
             run_id,
             state: RunState::Failed,
@@ -733,6 +758,7 @@ mod retry_tests {
         )
         .await
         .unwrap();
+        assert!(got.stands_in && got.model == "other");
         assert_eq!(got.model, "other");
         assert_eq!(collected(got.stream).await, "from the backup");
         assert!(begun.elapsed().as_secs() < 1);

@@ -1097,6 +1097,7 @@ async fn a_help_request_cut_off_by_a_crash_still_waits_for_the_person() {
         tool_calls: vec![help.clone()],
         tool_output: None,
         tainted: false,
+        answered_by: None,
     };
     w.store_step(1, StepKind::LlmCall, None, Some(asked)).await;
     w.store_step(2, StepKind::ToolCall, Some(help), None).await;
@@ -1124,6 +1125,7 @@ async fn an_old_open_model_step_does_not_hide_the_steps_after_it() {
         tool_calls: vec![call],
         tool_output: None,
         tainted: false,
+        answered_by: None,
     };
     w.store_step(1, StepKind::LlmCall, None, None).await;
     w.store_step(2, StepKind::LlmCall, None, Some(asked)).await;

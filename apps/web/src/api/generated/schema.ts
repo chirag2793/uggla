@@ -2304,6 +2304,8 @@ export interface components {
             reply?: string | null;
             /** @description Why it stopped, when it failed and the reason was recorded. */
             failure?: string | null;
+            /** @description The model that answered, when the one asked could not. */
+            answered_by?: string | null;
             outputs: components["schemas"]["JobOutput"][];
             links: string[];
         };

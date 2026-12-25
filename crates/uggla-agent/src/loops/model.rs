@@ -66,7 +66,7 @@ impl OneShot<'_> {
                 images: Vec::new(),
             }],
             tools: Vec::new(),
-            max_tokens: Some(max_tokens),
+            max_tokens: Some(crate::context_window::side_job_limit(model, max_tokens)),
             temperature: Some(0.0),
             enable_vision: false,
         };

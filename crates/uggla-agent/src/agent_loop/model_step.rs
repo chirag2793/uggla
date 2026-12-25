@@ -17,7 +17,7 @@ use uggla_tools::tokenize::Tokenizer;
 use uuid::Uuid;
 
 use super::authorize::{Answer, Question};
-use super::replay::append_replay_result;
+use super::replay::{append_replay_result, empty_replies, said_nothing};
 use super::state::{LoopState, RunCtx};
 use super::{emit, open_model_stream, stop_cancelled};
 use crate::checkpoint::{StepIntent, StepKind, StepResult};
@@ -32,7 +32,12 @@ pub(super) enum ModelStep {
     Calls,
     /// The model answered, with this text.
     Answer(String),
+    /// It used up its replies without saying anything, asked again or not.
+    NoAnswer,
 }
+
+/// How many empty replies in a row a run puts up with.
+const MAX_EMPTY_REPLIES: usize = 3;
 
 /// Runs one model step: intent stored before the call, result after.
 pub(super) async fn run(
@@ -151,6 +156,7 @@ pub(super) async fn run(
         tool_calls: calls.clone(),
         tool_output: None,
         tainted: st.run_tainted,
+        answered_by: reply.stands_in.then(|| reply.model.clone()),
     };
     let res_enc = scope.seal_interim(&serde_json::to_vec(&step_res).unwrap())?;
     scope
@@ -162,6 +168,17 @@ pub(super) async fn run(
         super::compaction::store(ctx, st, plan, summary).await?;
     }
 
+    if said_nothing(&reply.text, &calls) {
+        // Asked again with a reminder, which the next request carries.
+        if empty_replies(&st.replay_msgs) < MAX_EMPTY_REPLIES && step_no < st.step_cap {
+            return Ok(ModelStep::Calls);
+        }
+        // Cut off is a failure. A model that ends on nothing of its own accord has just nothing
+        // to add, for instance after its tools did the work.
+        if reply.finish_reason == FinishReason::Length {
+            return Ok(ModelStep::NoAnswer);
+        }
+    }
     if calls.is_empty() && (ran_out || reply.finish_reason != FinishReason::ToolUse) {
         return Ok(ModelStep::Answer(reply.text));
     }
@@ -196,6 +213,11 @@ async fn assemble_request(
         &st.replay_msgs,
     )
     .await?;
+
+    let window = gov
+        .context_window_tokens
+        .unwrap_or_else(|| crate::context_window::model_window(step_model));
+    req.max_tokens = Some(crate::context_window::reply_limit(step_model, window));
 
     // The last steps of a run offer no tools, so a run that is still working when it runs
     // low on steps ends with an answer about what it found instead of a bare failure.
@@ -497,6 +519,8 @@ struct Reply {
     /// Who answered, which is not always who was asked first.
     provider: ProviderKind,
     model: String,
+    /// The model that was asked could not answer; this one did.
+    stands_in: bool,
 }
 
 /// Opens the stream and reads it to the end.
@@ -515,6 +539,7 @@ async fn read_reply(ctx: &RunCtx<'_>, req: CompletionRequest) -> Result<Reply, L
         stream: mut delta_stream,
         provider: answered_by,
         model: answered_with,
+        stands_in,
     } = open_model_stream(
         provider,
         &cfg.provider_ctx,
@@ -525,6 +550,16 @@ async fn read_reply(ctx: &RunCtx<'_>, req: CompletionRequest) -> Result<Reply, L
         gov,
     )
     .await?;
+    if stands_in {
+        emit(
+            events,
+            AgentEvent::RunState {
+                run_id,
+                state: RunState::Running,
+                reason: Some(format!("answered_by: {answered_with}")),
+            },
+        );
+    }
 
     let mut assistant_text = String::new();
     let mut tool_builders: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
@@ -588,6 +623,7 @@ async fn read_reply(ctx: &RunCtx<'_>, req: CompletionRequest) -> Result<Reply, L
         finish_reason,
         provider: answered_by,
         model: answered_with,
+        stands_in,
     })
 }
 
