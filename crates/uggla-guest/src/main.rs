@@ -95,6 +95,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => BrowserEngine::Disabled,
     };
 
+    // Shell tools need the way out through the host's proxy too. With Chromium it is started
+    // along with the browser.
+    if !matches!(engine, BrowserEngine::Chromium(_))
+        && let Ok(listen) = std::env::var("UGGLA_PROXY_LISTEN")
+    {
+        uggla_guest::proxy_bridge::serve_loopback_proxy_bridge(
+            &listen,
+            endpoint.clone(),
+            sandbox_id,
+            start_token,
+        )
+        .await?;
+    }
+
     let channel_socket = match &endpoint {
         ChannelEndpoint::Unix(path) => path.clone(),
         ChannelEndpoint::Vsock { .. } => PathBuf::from("/nonexistent-vsock-guest"),

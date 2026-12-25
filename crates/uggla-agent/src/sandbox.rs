@@ -17,8 +17,9 @@ use uggla_sandbox::browser_logs::{
     BrowserLogKind, BrowserLogLevel, BrowserLogsOutput, MAX_BROWSER_LOGS_PER_READ,
 };
 use uggla_sandbox::cdp::{CdpActionKind, ElementRef};
+use uggla_sandbox::computer::ComputerDriver;
 use uggla_sandbox::container::ContainerDriver;
-use uggla_sandbox::driver::{DriverError, SandboxDriver, SandboxQuota, SandboxSpec};
+use uggla_sandbox::driver::{DriverError, SandboxQuota, SandboxSpec, TenantTrustTier};
 use uggla_sandbox::egress::EgressPolicyConfig;
 use uggla_store::{BrowserProfileRecord, NewAudit, OrgScope, Store};
 use uggla_vault::{DekScope, Envelope, VaultError, VaultService, open_with_dek, seal_with_dek};
@@ -352,7 +353,7 @@ pub(crate) fn browser_open_outcome(
 
 /// Tools that act only inside the bot's own computer: its container's shell and files, and its
 /// virtual desktop. The container has no network interface of its own, a read-only root, and no
-/// root user, so none of these reach the person's machine or accounts and they just run.
+/// root user; a microVM where the bot may be root has its own kernel instead. So none of these reach the person's machine or accounts and they just run.
 #[must_use]
 pub fn is_computer_tool(tool_name: &str) -> bool {
     matches!(tool_name, "shell_exec" | "read_file" | "write_file")
@@ -378,8 +379,35 @@ const MAX_UNDO_BYTES: usize = 1 << 20;
 /// Set by the release build to the published guest image, `name@sha256:...`.
 const RELEASE_GUEST_IMAGE: Option<&str> = option_env!("UGGLA_RELEASE_GUEST_IMAGE");
 
+/// Most files listed from one guest workspace.
+const MAX_GUEST_FILES: usize = 1000;
+
+/// One file of a workspace that is not on this machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuestFile {
+    /// Path inside the workspace.
+    pub path: String,
+    pub size: u64,
+    pub modified_at: chrono::DateTime<Utc>,
+}
+
+impl GuestFile {
+    /// Reads one `size seconds ./path` line; anything else is dropped.
+    fn parse(line: &str) -> Option<Self> {
+        let mut parts = line.splitn(3, ' ');
+        let size = parts.next()?.parse().ok()?;
+        let seconds = parts.next()?.parse().ok()?;
+        let path = parts.next()?.strip_prefix("./")?;
+        (!path.is_empty()).then_some(Self {
+            path: path.to_string(),
+            size,
+            modified_at: chrono::DateTime::from_timestamp(seconds, 0)?,
+        })
+    }
+}
+
 pub struct SandboxManager {
-    driver: ContainerDriver,
+    driver: Arc<dyn ComputerDriver>,
     image: String,
     /// Persistent bot workspaces.
     workspaces: PathBuf,
@@ -438,48 +466,51 @@ fn private_dir(path: &Path, mode: u32) -> Result<(), DriverError> {
     Ok(())
 }
 
-/// Why `UGGLA_SANDBOX=firecracker` does not start, and what would be needed. The microVM
-/// driver exists (spec 008 T005) but bot computers still use container-only features (live
-/// terminal, browser, host-side workspace files), so selecting it is always an error for now:
-/// the host's own gaps first, then the wiring gap.
-fn microvm_refusal() -> String {
+/// The driver for `UGGLA_SANDBOX=firecracker`, or every reason this host can't run it. The
+/// caller reports the error and starts no bot computers: a person who asked for VM isolation
+/// never gets a weaker sandbox instead.
+fn microvm_driver() -> Result<Arc<dyn ComputerDriver>, String> {
     const TAIL: &str = "Bot computers were not started; Uggla does not fall back to containers \
                         when microVM isolation is asked for.";
     #[cfg(all(feature = "microvm", target_os = "linux"))]
     {
-        use uggla_sandbox::drivers::firecracker::FirecrackerConfig;
-        match FirecrackerConfig::from_env().and_then(|cfg| cfg.preflight()) {
-            Err(e) => format!("UGGLA_SANDBOX=firecracker: {e}. {TAIL}"),
-            Ok(()) => format!(
-                "UGGLA_SANDBOX=firecracker: this host can run microVMs, but bot computers can't \
-                 use the microVM driver yet (spec 008: terminal, browser and file tools still \
-                 need wiring over vsock, and an external review comes first). {TAIL}"
-            ),
-        }
+        use uggla_sandbox::drivers::firecracker::{FirecrackerConfig, FirecrackerDriver};
+        FirecrackerConfig::from_env()
+            .and_then(FirecrackerDriver::new)
+            .map(|driver| Arc::new(driver) as Arc<dyn ComputerDriver>)
+            .map_err(|e| format!("UGGLA_SANDBOX=firecracker: {e}. {TAIL}"))
     }
     #[cfg(all(not(feature = "microvm"), target_os = "linux"))]
     {
-        format!(
+        Err(format!(
             "UGGLA_SANDBOX=firecracker: this build does not include the microVM driver \
              (build with `--features uggla-agent/microvm`). {TAIL}"
-        )
+        ))
     }
     #[cfg(not(target_os = "linux"))]
     {
-        format!("UGGLA_SANDBOX=firecracker: microVMs need a Linux host with KVM. {TAIL}")
+        Err(format!(
+            "UGGLA_SANDBOX=firecracker: microVMs need a Linux host with KVM. {TAIL}"
+        ))
     }
 }
 
+/// Which driver `UGGLA_SANDBOX` asks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DriverChoice {
+    Docker,
+    Podman,
+    MicroVm,
+}
+
 impl SandboxManager {
-    /// `Some` when `UGGLA_SANDBOX` is `docker` or `podman`. `workspaces` is where bot files are kept.
+    /// `Some` when `UGGLA_SANDBOX` is `docker`, `podman` or `firecracker`. `workspaces` is where bot files are kept.
     pub fn from_env(workspaces: PathBuf) -> Result<Option<Arc<Self>>, String> {
-        let podman = match std::env::var("UGGLA_SANDBOX").ok().as_deref() {
+        let choice = match std::env::var("UGGLA_SANDBOX").ok().as_deref() {
             None | Some("") => return Ok(None),
-            Some("docker") => false,
-            Some("podman") => true,
-            // Never falls back to containers: a person who asked for VM isolation gets an
-            // error, not a weaker sandbox.
-            Some("firecracker" | "microvm") => return Err(microvm_refusal()),
+            Some("docker") => DriverChoice::Docker,
+            Some("podman") => DriverChoice::Podman,
+            Some("firecracker" | "microvm") => DriverChoice::MicroVm,
             Some(other) => {
                 return Err(format!(
                     "unknown UGGLA_SANDBOX `{other}`: use docker, podman or firecracker"
@@ -506,26 +537,30 @@ impl SandboxManager {
             None => "uggla/guest:s1",
         };
         let workspaces = std::path::absolute(workspaces).map_err(|e| e.to_string())?;
-        let driver = if podman {
-            ContainerDriver::connect_podman()
-        } else {
-            ContainerDriver::connect_local_defaults()
+        let container = |driver: Result<ContainerDriver, DriverError>| {
+            let on_desktop = browser
+                && browser_on_desktop(
+                    std::env::var("UGGLA_SANDBOX_BROWSER_ON_DESKTOP")
+                        .ok()
+                        .as_deref(),
+                );
+            driver
+                .map(|d| {
+                    Arc::new(d.with_browser(browser).with_browser_on_desktop(on_desktop))
+                        as Arc<dyn ComputerDriver>
+                })
+                .map_err(|e| e.to_string())
         };
+        let driver = match choice {
+            DriverChoice::Docker => container(ContainerDriver::connect_local_defaults()),
+            DriverChoice::Podman => container(ContainerDriver::connect_podman()),
+            DriverChoice::MicroVm => microvm_driver(),
+        }?;
         let manager = Arc::new(Self {
             local_browser: crate::local_browser::LocalBrowserManager::from_env(
                 workspaces.join("local-browser"),
             ),
-            driver: driver
-                .map_err(|e| e.to_string())?
-                .with_browser(browser)
-                .with_browser_on_desktop(
-                    browser
-                        && browser_on_desktop(
-                            std::env::var("UGGLA_SANDBOX_BROWSER_ON_DESKTOP")
-                                .ok()
-                                .as_deref(),
-                        ),
-                ),
+            driver,
             image: std::env::var("UGGLA_SANDBOX_IMAGE").unwrap_or_else(|_| default_image.into()),
             undo: crate::undo_journal::UndoJournal::new(workspaces.join(".undo"), MAX_UNDO_PER_BOT),
             workspaces,
@@ -549,7 +584,7 @@ impl SandboxManager {
 
     #[must_use]
     pub fn new_with_driver(
-        driver: ContainerDriver,
+        driver: impl ComputerDriver + 'static,
         workspaces: PathBuf,
         channels: PathBuf,
         max_running: u32,
@@ -561,7 +596,7 @@ impl SandboxManager {
                 None,
                 true,
             ),
-            driver,
+            driver: Arc::new(driver),
             image: "uggla/guest:s1".into(),
             undo: crate::undo_journal::UndoJournal::new(workspaces.join(".undo"), MAX_UNDO_PER_BOT),
             workspaces,
@@ -724,6 +759,9 @@ impl SandboxManager {
         self.driver.remove_stale(id).await;
         self.running.lock().await.remove(&bot_id);
         self.current_origins.lock().await.remove(&bot_id);
+        if let Err(e) = self.driver.forget_bot(bot_id).await {
+            tracing::error!(%bot_id, %e, "a deleted bot's disks could not be removed");
+        }
         let _ = std::fs::remove_dir_all(self.workspace_dir_for(bot_id));
         let _ = std::fs::remove_dir_all(self.channel_dir_for(bot_id));
         let _ = std::fs::remove_file(self.profile_blob_path(bot_id));
@@ -881,11 +919,20 @@ impl SandboxManager {
         self.driver.remove_stale(id).await;
         let channel_dir = self.channel_dir_for(bot_id);
         let workspace_dir = self.workspace_dir_for(bot_id);
-        private_dir(&channel_dir, 0o700)?;
-        // Writable by the container's unprivileged user; its parent is private.
-        private_dir(&workspace_dir, 0o777)?;
-        // Where installs and builds put temporary files: `/tmp` in the container is `noexec`.
-        private_dir(&workspace_dir.join(".tmp"), 0o777)?;
+        // Bot computers exist only in the self-hosted edition, so this is always the owner's
+        // own bot. A hosted tenant would name its tier here and be refused a container.
+        uggla_sandbox::driver::check_driver_admission(
+            TenantTrustTier::SelfHostLocal,
+            self.driver.isolation(),
+        )
+        .map_err(|why| DriverError::Runtime(why.into()))?;
+        if self.files_on_host() {
+            private_dir(&channel_dir, 0o700)?;
+            // Writable by the container's unprivileged user; its parent is private.
+            private_dir(&workspace_dir, 0o777)?;
+            // Where installs and builds put temporary files: `/tmp` is `noexec` there.
+            private_dir(&workspace_dir.join(".tmp"), 0o777)?;
+        }
         let mut start_token = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut start_token);
         self.driver
@@ -914,8 +961,117 @@ impl SandboxManager {
     }
 
     #[must_use]
-    pub fn driver(&self) -> &ContainerDriver {
-        &self.driver
+    pub fn driver(&self) -> &dyn ComputerDriver {
+        &*self.driver
+    }
+
+    /// Whether bots' files are folders on this machine ([`Self::workspace_dir_for`]). When they
+    /// are not, use [`Self::list_files`], [`Self::read_file`] and [`Self::write_file`].
+    #[must_use]
+    pub fn files_on_host(&self) -> bool {
+        self.driver.workspace_on_host()
+    }
+
+    /// Starts the bot's computer if it is asleep, with its current site rules.
+    async fn wake(&self, scope: &dyn OrgScope, bot_id: Uuid) -> Result<SandboxId, DriverError> {
+        self.prepare(scope, bot_id).await?;
+        self.ensure(bot_id).await
+    }
+
+    /// The files in a workspace that only the guest can see, as `find` and `stat` report them:
+    /// size, time of the last change (seconds) and path. Hidden files and the folders in `skip`
+    /// are left out. It is what the guest says, so it is only ever shown, never trusted.
+    pub async fn list_files(
+        &self,
+        scope: &dyn OrgScope,
+        bot_id: Uuid,
+        skip: &[&str],
+        max_depth: usize,
+    ) -> Result<Vec<GuestFile>, DriverError> {
+        let id = self.wake(scope, bot_id).await?;
+        // The names to skip come from this program, never from a request.
+        let skipped: String = skip.iter().map(|n| format!(" -o -name '{n}'")).collect();
+        let script = format!(
+            "find . -mindepth 1 -maxdepth {max_depth} \\( -name '.*'{skipped} \\) -prune \
+             -o -type f -exec stat -c '%s %Y %n' {{}} + | head -n {MAX_GUEST_FILES}"
+        );
+        let out = self
+            .driver
+            .exec(
+                id,
+                "/bin/sh",
+                &["-c".to_string(), script],
+                BTreeMap::new(),
+                None,
+                COMMAND_TIMEOUT_MS,
+                None,
+            )
+            .await?;
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(GuestFile::parse)
+            .collect())
+    }
+
+    /// Reads one file through the guest, which keeps the path inside the workspace.
+    pub async fn read_file(
+        &self,
+        scope: &dyn OrgScope,
+        bot_id: Uuid,
+        path: &str,
+    ) -> Result<Vec<u8>, DriverError> {
+        let id = self.wake(scope, bot_id).await?;
+        self.driver.get_file(id, path).await
+    }
+
+    /// Writes one file through the guest.
+    pub async fn write_file(
+        &self,
+        scope: &dyn OrgScope,
+        bot_id: Uuid,
+        path: &str,
+        bytes: &[u8],
+    ) -> Result<(), DriverError> {
+        let id = self.wake(scope, bot_id).await?;
+        self.driver.put_file(id, path, bytes).await
+    }
+
+    /// Removes the browser's saved logins from the bot's computer.
+    pub async fn clear_browser_profile(
+        &self,
+        scope: &dyn OrgScope,
+        bot_id: Uuid,
+    ) -> Result<(), DriverError> {
+        let _ = std::fs::remove_file(self.profile_blob_path(bot_id));
+        if self.files_on_host() {
+            let profile = self.workspace_dir_for(bot_id).join(".chrome-profile");
+            return match std::fs::remove_dir_all(&profile) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(DriverError::Runtime(
+                    format!("removing {}: {e}", profile.display()),
+                )),
+                _ => Ok(()),
+            };
+        }
+        let id = self.wake(scope, bot_id).await?;
+        let out = self
+            .driver
+            .exec(
+                id,
+                "rm",
+                &["-rf".to_string(), ".chrome-profile".to_string()],
+                BTreeMap::new(),
+                None,
+                COMMAND_TIMEOUT_MS,
+                None,
+            )
+            .await?;
+        if out.exit_code == 0 {
+            Ok(())
+        } else {
+            Err(DriverError::Runtime(
+                String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            ))
+        }
     }
 }
 
@@ -974,7 +1130,7 @@ impl SandboxTools {
     /// Changes part of a file in the bot's computer and records what it held, so it can be undone.
     async fn edit_file(
         &self,
-        driver: &ContainerDriver,
+        driver: &dyn ComputerDriver,
         id: SandboxId,
         args: &Value,
     ) -> Result<String, String> {
@@ -1425,17 +1581,26 @@ impl ToolExecutor for SandboxTools {
                 "required": fields,
             }),
         };
+        let installs = if self.manager.driver().bot_can_be_root() {
+            "You can install system packages with `sudo apk add NAME`; they are kept. Use sudo \
+             only for that and for system settings."
+        } else {
+            "You cannot install system packages; install into your workspace instead (`pip \
+             install --user`, `npm install`, or a virtualenv)."
+        };
+        let shell = format!(
+            "Run a shell command in your own computer. It reaches the internet through a filtered \
+                 proxy (private networks are blocked), so git, curl, pip and npm work. {installs} \
+                 Servers you start inside the computer can be reached from the shell on localhost. \
+                 For scripted browser tests, \
+                 playwright-core is installed: launch Chromium with `chromium.launch({{ \
+                 executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }})`. That \
+                 browser has no saved logins; use a test account, never a saved secret."
+        );
         let mut defs = vec![
             tool(
                 "shell_exec",
-                "Run a shell command in your own computer. It reaches the internet through a filtered \
-                 proxy (private networks are blocked), so git, curl, pip and npm work. You cannot \
-                 install system packages; install into your workspace instead (`pip install \
-                 --user`, `npm install`, or a virtualenv). Servers you start inside the computer \
-                 can be reached from the shell on localhost. For scripted browser tests, \
-                 playwright-core is installed: launch Chromium with `chromium.launch({ \
-                 executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })`. That \
-                 browser has no saved logins; use a test account, never a saved secret.",
+                &shell,
                 &["command"],
             ),
             ToolDefinition {
@@ -1657,7 +1822,10 @@ pub(crate) fn render_snapshot(snap: &uggla_sandbox::cdp::AxSnapshot) -> String {
 mod egress_policy_tests {
     #[test]
     fn asking_for_microvms_never_falls_back_to_containers() {
-        let msg = super::microvm_refusal();
+        // Neither the test machines nor a build without the driver can run them.
+        let Err(msg) = super::microvm_driver() else {
+            return;
+        };
         assert!(msg.starts_with("UGGLA_SANDBOX=firecracker: "), "{msg}");
         assert!(msg.contains("does not fall back to containers"), "{msg}");
     }

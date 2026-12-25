@@ -63,6 +63,31 @@ impl LocalVmHost {
     }
 }
 
+/// The uid this VM runs as: the owner its jail was given. The VMM can write to its jail but
+/// cannot change who owns it, so unlike the pid file this can be trusted.
+fn vm_uid(layout: &VmLayout) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt as _;
+    std::fs::metadata(&layout.root)
+        .ok()
+        .map(|m| m.uid())
+        .filter(|uid| *uid != 0)
+}
+
+/// The real uid of a live process, or `None` when it is gone (or only waits to be reaped).
+fn process_uid(pid: i32) -> Option<u32> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let field = |name: &str| {
+        status
+            .lines()
+            .find_map(|l| l.strip_prefix(name))
+            .and_then(|rest| rest.split_whitespace().next())
+    };
+    if field("State:") == Some("Z") {
+        return None;
+    }
+    field("Uid:")?.parse().ok()
+}
+
 #[async_trait]
 impl VmHost for LocalVmHost {
     async fn format_volume(&self, volume: &Path) -> Result<(), DriverError> {
@@ -124,21 +149,38 @@ impl VmHost for LocalVmHost {
             .ok()
             .and_then(|s| s.trim().parse::<i32>().ok())
             .filter(|p| *p > 1);
-        if let Some(pid) = pid {
-            let _ = kill(Pid::from_raw(pid), Signal::SIGKILL);
-            let proc_dir = PathBuf::from(format!("/proc/{pid}"));
-            for _ in 0..50 {
-                if !proc_dir.exists() {
-                    break;
+        let killed = match (pid, vm_uid(layout)) {
+            (Some(pid), Some(uid)) => {
+                let mut gone = false;
+                // The jailer drops to the VM's uid a moment after it writes the pid file.
+                for _ in 0..50 {
+                    match process_uid(pid) {
+                        None => {
+                            gone = true;
+                            break;
+                        }
+                        Some(owner) if owner == uid => {
+                            let _ = kill(Pid::from_raw(pid), Signal::SIGKILL);
+                        }
+                        Some(_) => {}
+                    }
+                    tokio::time::sleep(Duration::from_millis(40)).await;
                 }
-                tokio::time::sleep(Duration::from_millis(40)).await;
+                if gone {
+                    Ok(())
+                } else {
+                    Err(DriverError::Runtime(format!(
+                        "process {pid} is not this microVM or did not stop"
+                    )))
+                }
             }
-        }
+            _ => Ok(()),
+        };
         if let Some(mut child) = self.children.lock().await.remove(&layout.sandbox_id) {
             let _ = child.start_kill();
             let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
         }
-        Ok(())
+        killed
     }
 
     async fn cleanup(&self, layout: &VmLayout) -> Result<(), DriverError> {
@@ -161,5 +203,36 @@ impl VmHost for LocalVmHost {
             let _ = std::fs::remove_dir(cg);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::drivers::firecracker::config::test_config;
+
+    #[tokio::test]
+    async fn a_pid_file_that_names_somebody_elses_process_kills_nothing() {
+        // The VMM owns its jail, so it could write any pid there, and a pid can be reused after
+        // a crash. The server runs as root: it must check whose process that is.
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = test_config(dir.path());
+        let layout = VmLayout::new(&cfg, SandboxId::new(), uuid::Uuid::new_v4(), 0);
+        std::fs::create_dir_all(&layout.root).unwrap();
+        if std::os::unix::fs::chown(&layout.root, Some(layout.uid), None).is_err() {
+            eprintln!("skipping: giving a folder to another user needs root");
+            return;
+        }
+        let mut bystander = tokio::process::Command::new("sleep")
+            .arg("60")
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let pid = bystander.id().unwrap();
+        let pid_file = layout.pid_file(&cfg);
+        std::fs::write(&pid_file, pid.to_string()).unwrap();
+        let err = LocalVmHost::new().kill(&layout, &pid_file).await;
+        assert!(err.is_err());
+        assert!(bystander.try_wait().unwrap().is_none(), "still running");
     }
 }

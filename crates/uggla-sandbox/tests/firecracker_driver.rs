@@ -18,6 +18,7 @@ use serde_json::Value;
 use sha2::Digest as _;
 use uggla_core::SandboxId;
 use uggla_guest::{GuestConfig, serve_channel};
+use uggla_sandbox::computer::ComputerDriver as _;
 use uggla_sandbox::driver::{
     DriverError, IsolationKind, SandboxDriver, SandboxQuota, SandboxSpec, TenantTrustTier,
     admit_driver,
@@ -202,6 +203,7 @@ fn fixture() -> Fixture {
         max_vms: 2,
         boot_args: "reboot=k panic=1 pci=off".into(),
         boot_timeout: Duration::from_secs(5),
+        bot_root: false,
     };
     Fixture { dir, cfg }
 }
@@ -427,4 +429,67 @@ async fn each_vm_gets_its_own_uid_and_the_host_limit_holds() {
     // A freed slot is reused.
     driver.destroy(ida).await.unwrap();
     driver.create(c).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_bot_that_may_be_root_keeps_its_system_disk_until_it_is_deleted() {
+    let mut fx = fixture();
+    fx.cfg.bot_root = true;
+    let token = [4u8; 32];
+    let host = MockHost::new(token, fx.dir.path().join("ws"));
+    let driver = FirecrackerDriver::with_host(fx.cfg.clone(), host.clone()).unwrap();
+    assert!(driver.bot_can_be_root());
+    assert!(!driver.workspace_on_host());
+    let spec = spec(token);
+    let (id, bot) = (spec.sandbox_id, spec.bot_id);
+    driver.create(spec).await.unwrap();
+    driver.start(id).await.unwrap();
+    let layout = driver.layout(id).await.unwrap();
+    assert!(layout.root.join("system.ext4").exists());
+    assert!(
+        host.events()
+            .iter()
+            .any(|e| e
+                == "grant:910000:root,workspace.ext4,system.ext4,boot-config.img,v.sock_10240")
+    );
+    assert_eq!(host.count("format"), 2);
+
+    driver.remove_stale(id).await;
+    driver.remove_stale(id).await;
+    assert!(!layout.jail_dir.exists());
+    assert!(layout.volume.exists() && layout.system_volume.exists());
+
+    driver.forget_bot(bot).await.unwrap();
+    driver.forget_bot(bot).await.unwrap();
+    assert!(!layout.volume.exists() && !layout.system_volume.exists());
+}
+
+#[tokio::test]
+async fn vms_a_crashed_server_left_behind_go_before_the_first_start() {
+    let fx = fixture();
+    let token = [5u8; 32];
+    let jails = fx.cfg.chroot_base.join("firecracker");
+    let old = jails.join(uuid::Uuid::new_v4().to_string());
+    let not_a_vm = jails.join("notes");
+    std::fs::create_dir_all(old.join("root")).unwrap();
+    std::fs::create_dir_all(&not_a_vm).unwrap();
+    let host = MockHost::new(token, fx.dir.path().join("ws"));
+    let driver = FirecrackerDriver::with_host(fx.cfg.clone(), host.clone()).unwrap();
+    let spec = spec(token);
+    let id = spec.sandbox_id;
+    driver.create(spec).await.unwrap();
+    driver.start(id).await.unwrap();
+    assert!(!old.exists());
+    assert!(
+        not_a_vm.exists(),
+        "only folders named like a VM are touched"
+    );
+    let ev = host.events();
+    assert_eq!(ev[0], "kill");
+    assert_eq!(ev[1], "cleanup");
+
+    // Once is enough: later starts never touch running VMs.
+    driver.stop(id).await.unwrap();
+    driver.start(id).await.unwrap();
+    assert_eq!(host.count("kill"), 2);
 }

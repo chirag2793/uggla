@@ -1,9 +1,8 @@
 //! Firecracker microVM driver (spec 008 Phase B, T005), behind the same [`SandboxDriver`]
 //! trait as the container driver.
 //!
-//! **Status: built and unit-tested against a mocked Firecracker and host; never booted on KVM.**
-//! It is not wired into bot computers and must not admit untrusted tenants before the
-//! external review that constitution principle III requires.
+//! Bot computers of a self-hosted server can use it (`UGGLA_SANDBOX=firecracker`). It must not
+//! admit untrusted tenants before the external review that constitution principle III requires.
 //!
 //! One VM per sandbox, each in its own jail:
 //!
@@ -18,6 +17,8 @@
 //!   connection to a Unix socket in the jail, where the host serves the same authenticated
 //!   control protocol and the same egress-checked tunnels ([`HostChannelListener`]) as the
 //!   container driver. The guest has no other way out.
+//! - With `bot_root` the bot may become root in its VM. What it changes outside its workspace
+//!   lands on a second disk of its own, laid over the pinned read-only image.
 //! - Fail closed: [`FirecrackerDriver::new`] refuses to build without KVM, the binaries, the
 //!   images or root, and a VM that does not authenticate in time is killed.
 
@@ -40,9 +41,10 @@ use uggla_core::SandboxId;
 pub use self::config::{FirecrackerConfig, PinnedImage};
 pub use self::host::{LocalVmHost, VmHost};
 use self::jailer::{
-    BOOT_CONFIG_FILE, KERNEL_FILE, ROOTFS_FILE, VmLayout, VmSizing, WORKSPACE_FILE, instance_start,
-    jailer_args, machine_requests,
+    BOOT_CONFIG_FILE, KERNEL_FILE, ROOTFS_FILE, SYSTEM_FILE, VmLayout, VmSizing, WORKSPACE_FILE,
+    instance_start, jailer_args, machine_requests,
 };
+use crate::computer::ComputerDriver;
 use crate::driver::{
     DriverError, IsolationKind, SandboxDriver, SandboxSpec, validate_no_secret_env,
 };
@@ -53,6 +55,8 @@ use crate::protocol::{ExecResult, HealthResult};
 
 /// How long Firecracker has to open its API socket after the jailer starts.
 const API_SOCKET_WAIT: Duration = Duration::from_secs(5);
+/// How long a guest gets to write its disks before its VM is killed.
+const FLUSH_WAIT: Duration = Duration::from_secs(6);
 /// `EXDEV`: a hard link across filesystems.
 const CROSS_DEVICE: i32 = 18;
 
@@ -68,6 +72,11 @@ pub struct FirecrackerDriver {
     cfg: FirecrackerConfig,
     host: Arc<dyn VmHost>,
     vms: Mutex<HashMap<SandboxId, ManagedVm>>,
+    /// Set once the VMs a crashed server left behind are gone. Nothing starts before that: they
+    /// may still run under a uid a new VM would get, with a bot's disk attached.
+    swept: tokio::sync::OnceCell<()>,
+    /// Held for the life of the driver, so two servers never manage the same jails.
+    _lock: Option<std::fs::File>,
 }
 
 fn unavailable(msg: impl Into<String>) -> DriverError {
@@ -119,13 +128,47 @@ fn check_image_owner(path: &Path) -> Result<(), DriverError> {
     Ok(())
 }
 
+/// Asks the guest to write what it holds in memory to its disks. Killing a VM is pulling its
+/// plug: without this the last files a bot wrote could be lost. A guest that is busy or gone is
+/// not waited for.
+async fn flush_disks(session: &Mutex<HostChannelSession>) {
+    let flush = async {
+        let mut guest = session.lock().await;
+        let _ = guest
+            .exec("sync", &[], BTreeMap::new(), None, 5_000, None)
+            .await;
+    };
+    let _ = tokio::time::timeout(FLUSH_WAIT, flush).await;
+}
+
+/// Takes the lock that says "this server manages these jails". It goes when the process does.
+fn lock_jails(chroot_base: &Path) -> Result<std::fs::File, DriverError> {
+    let path = chroot_base.join(".uggla.lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| io_err("opening", &path, &e))?;
+    file.try_lock().map_err(|_| {
+        unavailable(format!(
+            "another server already runs microVMs under {}",
+            chroot_base.display()
+        ))
+    })?;
+    Ok(file)
+}
+
 impl FirecrackerDriver {
     /// The real driver. Fails closed (with every reason) when this host cannot run jailed
     /// microVMs; callers must surface that error, never fall back to containers.
     pub fn new(cfg: FirecrackerConfig) -> Result<Self, DriverError> {
         cfg.validate()?;
         cfg.preflight()?;
-        Self::with_host(cfg, Arc::new(LocalVmHost::new()))
+        let lock = lock_jails(&cfg.chroot_base)?;
+        let mut driver = Self::with_host(cfg, Arc::new(LocalVmHost::new()))?;
+        driver._lock = Some(lock);
+        Ok(driver)
     }
 
     /// A driver over another [`VmHost`] (tests, or a future host agent). Skips the host
@@ -136,20 +179,75 @@ impl FirecrackerDriver {
             cfg,
             host,
             vms: Mutex::new(HashMap::new()),
+            swept: tokio::sync::OnceCell::new(),
+            _lock: None,
         })
     }
 
-    /// Replaces a running VM's egress rules; the next tunnel uses them.
-    pub async fn set_egress_policy(
-        &self,
-        sandbox_id: SandboxId,
-        policy: EgressPolicyConfig,
-    ) -> bool {
-        let map = self.vms.lock().await;
-        let Some(vm) = map.get(&sandbox_id) else {
-            return false;
+    /// Kills and removes every VM found under the chroot base. Only ever run before this driver
+    /// has started one, so all of them are left over from an earlier process.
+    async fn sweep(&self) -> Result<(), DriverError> {
+        let probe = VmLayout::new(&self.cfg, SandboxId::new(), uuid::Uuid::nil(), 0);
+        let Some(jails) = probe.jail_dir.parent() else {
+            return Ok(());
         };
-        vm.live_policy.write().map(|mut p| *p = policy).is_ok()
+        let entries = match std::fs::read_dir(jails) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(io_err("reading", jails, &e)),
+        };
+        for entry in entries.flatten() {
+            let Some(id) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| uuid::Uuid::parse_str(name).ok())
+            else {
+                continue;
+            };
+            let id = SandboxId::from_uuid(id);
+            tracing::warn!(sandbox_id = %id, "removing a microVM an earlier server left behind");
+            let layout = VmLayout::new(&self.cfg, id, uuid::Uuid::nil(), 0);
+            self.teardown(&layout).await?;
+        }
+        Ok(())
+    }
+
+    /// Creates a bot's disk if it does not exist yet and links it into the jail.
+    async fn attach_volume(
+        &self,
+        volume: &Path,
+        in_jail: &Path,
+        disk_bytes: u64,
+    ) -> Result<(), DriverError> {
+        if !volume.exists() {
+            let file = {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(volume)
+            }
+            .map_err(|e| io_err("creating", volume, &e))?;
+            file.set_len(disk_bytes)
+                .map_err(|e| io_err("sizing", volume, &e))?;
+            drop(file);
+            if let Err(e) = self.host.format_volume(volume).await {
+                let _ = std::fs::remove_file(volume);
+                return Err(e);
+            }
+        }
+        std::fs::hard_link(volume, in_jail).map_err(|e| {
+            // A copy would boot, then silently throw the bot's work away at stop.
+            if e.raw_os_error() == Some(CROSS_DEVICE) {
+                unavailable(
+                    "the volume dir must be on the same filesystem as the chroot base \
+                     (volumes are hard-linked into the jail, never copied)",
+                )
+            } else {
+                io_err("linking", volume, &e)
+            }
+        })
     }
 
     /// Where a sandbox's files are (for operators and tests).
@@ -211,35 +309,15 @@ impl FirecrackerDriver {
             .mode(0o700)
             .create(&self.cfg.volume_dir)
             .map_err(|e| io_err("creating", &self.cfg.volume_dir, &e))?;
-        if !layout.volume.exists() {
-            let file = {
-                use std::os::unix::fs::OpenOptionsExt as _;
-                std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(0o600)
-                    .open(&layout.volume)
-            }
-            .map_err(|e| io_err("creating", &layout.volume, &e))?;
-            file.set_len(sizing.disk_bytes)
-                .map_err(|e| io_err("sizing", &layout.volume, &e))?;
-            drop(file);
-            if let Err(e) = self.host.format_volume(&layout.volume).await {
-                let _ = std::fs::remove_file(&layout.volume);
-                return Err(e);
-            }
-        }
         let ws = layout.in_root(WORKSPACE_FILE);
-        if let Err(e) = std::fs::hard_link(&layout.volume, &ws) {
-            // A copy would boot, then silently throw the bot's work away at stop.
-            return Err(if e.raw_os_error() == Some(CROSS_DEVICE) {
-                unavailable(
-                    "the volume dir must be on the same filesystem as the chroot base \
-                     (volumes are hard-linked into the jail, never copied)",
-                )
-            } else {
-                io_err("linking", &layout.volume, &e)
-            });
+        self.attach_volume(&layout.volume, &ws, sizing.disk_bytes)
+            .await?;
+        let mut owned = vec![layout.root.clone(), ws];
+        if self.cfg.bot_root {
+            let system = layout.in_root(SYSTEM_FILE);
+            self.attach_volume(&layout.system_volume, &system, sizing.disk_bytes)
+                .await?;
+            owned.push(system);
         }
 
         let boot = MicroVmBootConfig::new(spec.sandbox_id, &spec.start_token)
@@ -248,7 +326,8 @@ impl FirecrackerDriver {
         let boot_path = layout.in_root(BOOT_CONFIG_FILE);
         write_private(&boot_path, &boot).map_err(|e| io_err("writing", &boot_path, &e))?;
 
-        Ok(vec![layout.root.clone(), ws, boot_path])
+        owned.push(boot_path);
+        Ok(owned)
     }
 
     async fn boot(
@@ -292,17 +371,6 @@ impl FirecrackerDriver {
         let cleaned = self.host.cleanup(layout).await;
         killed.and(cleaned)
     }
-
-    async fn session_for(
-        &self,
-        sandbox_id: SandboxId,
-    ) -> Result<Arc<Mutex<HostChannelSession>>, DriverError> {
-        let map = self.vms.lock().await;
-        let vm = map
-            .get(&sandbox_id)
-            .ok_or(DriverError::NotFound(sandbox_id))?;
-        vm.session.clone().ok_or(DriverError::Disconnected)
-    }
 }
 
 #[async_trait]
@@ -341,6 +409,7 @@ impl SandboxDriver for FirecrackerDriver {
     }
 
     async fn start(&self, sandbox_id: SandboxId) -> Result<(), DriverError> {
+        self.swept.get_or_try_init(|| self.sweep()).await?;
         let (spec, slot, policy) = {
             let map = self.vms.lock().await;
             let vm = map
@@ -401,20 +470,22 @@ impl SandboxDriver for FirecrackerDriver {
     }
 
     async fn stop(&self, sandbox_id: SandboxId) -> Result<(), DriverError> {
-        let layout = {
+        let (layout, session) = {
             let mut map = self.vms.lock().await;
             let vm = map
                 .get_mut(&sandbox_id)
                 .ok_or(DriverError::NotFound(sandbox_id))?;
-            let was_running = vm.session.take().is_some();
+            let session = vm.session.take();
             if let Some(t) = vm.tunnels.take() {
                 t.abort();
             }
-            if !was_running {
+            let Some(session) = session else {
                 return Ok(());
-            }
-            VmLayout::new(&self.cfg, sandbox_id, vm.spec.bot_id, vm.slot)
+            };
+            let layout = VmLayout::new(&self.cfg, sandbox_id, vm.spec.bot_id, vm.slot);
+            (layout, session)
         };
+        flush_disks(&session).await;
         self.teardown(&layout).await
     }
 
@@ -478,6 +549,57 @@ impl SandboxDriver for FirecrackerDriver {
     }
 }
 
+#[async_trait]
+impl ComputerDriver for FirecrackerDriver {
+    /// Replaces a running VM's egress rules; the next tunnel uses them.
+    async fn set_egress_policy(&self, sandbox_id: SandboxId, policy: EgressPolicyConfig) -> bool {
+        let map = self.vms.lock().await;
+        let Some(vm) = map.get(&sandbox_id) else {
+            return false;
+        };
+        vm.live_policy.write().map(|mut p| *p = policy).is_ok()
+    }
+
+    async fn session_for(
+        &self,
+        sandbox_id: SandboxId,
+    ) -> Result<Arc<Mutex<HostChannelSession>>, DriverError> {
+        let map = self.vms.lock().await;
+        let vm = map
+            .get(&sandbox_id)
+            .ok_or(DriverError::NotFound(sandbox_id))?;
+        vm.session.clone().ok_or(DriverError::Disconnected)
+    }
+
+    async fn remove_stale(&self, sandbox_id: SandboxId) {
+        // A VM of an earlier process is not in the map; the sweep before the first start
+        // removes those.
+        if let Err(e) = self.destroy(sandbox_id).await
+            && !matches!(e, DriverError::NotFound(_))
+        {
+            tracing::warn!(%sandbox_id, %e, "a microVM could not be removed cleanly");
+        }
+    }
+
+    fn bot_can_be_root(&self) -> bool {
+        self.cfg.bot_root
+    }
+
+    async fn forget_bot(&self, bot_id: uuid::Uuid) -> Result<(), DriverError> {
+        for volume in [
+            jailer::workspace_volume(&self.cfg, bot_id),
+            jailer::system_volume(&self.cfg, bot_id),
+        ] {
+            match std::fs::remove_file(&volume) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(io_err("removing", &volume, &e)),
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -493,6 +615,16 @@ mod tests {
             matches!(&err, DriverError::IsolationUnavailable(m) if m.contains("KVM")),
             "{err:?}"
         );
+    }
+
+    #[test]
+    fn two_servers_cannot_manage_the_same_jails() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = lock_jails(dir.path()).unwrap();
+        let err = lock_jails(dir.path()).unwrap_err().to_string();
+        assert!(err.contains("another server"), "{err}");
+        drop(held);
+        lock_jails(dir.path()).unwrap();
     }
 
     #[test]

@@ -9,8 +9,8 @@ license.workspace = true
 workspace = true
 
 [features]
-# Compiles the Firecracker microVM driver in (Linux). Selecting it with
-# UGGLA_SANDBOX=firecracker still refuses to start bot computers until it is wired in.
+# Compiles the Firecracker microVM driver in (Linux).
+# A server started with UGGLA_SANDBOX=firecracker uses it, as root on a Linux host with KVM.
 microvm = ["uggla-sandbox/firecracker"]
 # Compiles in ways to run the agent with policy and approvals off, for tests. Enable it only from
 # [dev-dependencies]: it must never be enabled by a binary.

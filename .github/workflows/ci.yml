@@ -85,7 +85,7 @@ jobs:
       - name: MicroVM driver (clippy and mocked tests)
         run: |
           cargo clippy --locked -p uggla-sandbox -p uggla-agent --features uggla-sandbox/firecracker,uggla-agent/microvm --all-targets -- -D warnings
-          cargo test --locked -p uggla-sandbox --features firecracker --lib --test firecracker_driver --test firecracker_kvm
+          cargo test --locked -p uggla-sandbox --features firecracker --lib --test firecracker_driver --test firecracker_emulated --test firecracker_kvm
       - name: Build hosted edition
         run: |
           cargo build --no-default-features --features edition-hosted -p server-hosted

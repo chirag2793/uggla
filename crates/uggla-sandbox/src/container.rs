@@ -13,7 +13,10 @@ use sha2::Digest as _;
 use tokio::sync::Mutex;
 use uggla_core::SandboxId;
 
+use crate::computer::ComputerDriver;
 use crate::driver::{DriverError, SandboxDriver, SandboxSpec};
+#[allow(unused_imports)]
+use crate::egress::EgressPolicyConfig;
 use crate::egress::{EgressProxy, HickoryDnsResolver};
 use crate::host_channel::{HostChannelListener, HostChannelSession, MuxAcceptor};
 use crate::mux::Mux;
@@ -246,26 +249,6 @@ impl ContainerDriver {
             *opt = format!("seccomp={}", path.display());
         }
         Ok(())
-    }
-
-    /// Replaces a running computer's egress policy. It applies to every tunnel opened after
-    /// this call. Returns `false` when the sandbox is not known to this driver.
-    pub async fn set_egress_policy(
-        &self,
-        sandbox_id: SandboxId,
-        policy: crate::egress::EgressPolicyConfig,
-    ) -> bool {
-        let map = self.sandboxes.lock().await;
-        let Some(entry) = map.get(&sandbox_id) else {
-            return false;
-        };
-        match entry.live_policy.write() {
-            Ok(mut live) => {
-                *live = policy;
-                true
-            }
-            Err(_) => false,
-        }
     }
 
     /// Creates guests with the Chromium container profile (narrow seccomp allowing the
@@ -722,9 +705,34 @@ impl SandboxDriver for ContainerDriver {
     }
 }
 
-impl ContainerDriver {
+#[async_trait]
+impl ComputerDriver for ContainerDriver {
+    fn workspace_on_host(&self) -> bool {
+        true
+    }
+
+    /// Replaces a running computer's egress policy. It applies to every tunnel opened after
+    /// this call. Returns `false` when the sandbox is not known to this driver.
+    async fn set_egress_policy(
+        &self,
+        sandbox_id: SandboxId,
+        policy: crate::egress::EgressPolicyConfig,
+    ) -> bool {
+        let map = self.sandboxes.lock().await;
+        let Some(entry) = map.get(&sandbox_id) else {
+            return false;
+        };
+        match entry.live_policy.write() {
+            Ok(mut live) => {
+                *live = policy;
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
     /// Removes a container left behind by an earlier process, if there is one.
-    pub async fn remove_stale(&self, sandbox_id: SandboxId) {
+    async fn remove_stale(&self, sandbox_id: SandboxId) {
         let _ = self
             .docker
             .remove_container(
@@ -735,251 +743,19 @@ impl ContainerDriver {
         self.sandboxes.lock().await.remove(&sandbox_id);
     }
 
-    pub async fn pty_open(
+    async fn session_for(
         &self,
         sandbox_id: SandboxId,
-        session_id: uuid::Uuid,
-    ) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.pty_open(session_id, 120, 32).await
+    ) -> Result<Arc<Mutex<HostChannelSession>>, DriverError> {
+        let map = self.sandboxes.lock().await;
+        let entry = map
+            .get(&sandbox_id)
+            .ok_or(DriverError::NotFound(sandbox_id))?;
+        entry.session.clone().ok_or(DriverError::Disconnected)
     }
+}
 
-    pub async fn pty_input(
-        &self,
-        sandbox_id: SandboxId,
-        session_id: uuid::Uuid,
-        data: Vec<u8>,
-    ) -> Result<Vec<u8>, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.pty_input(session_id, data).await
-    }
-
-    pub async fn pty_read(
-        &self,
-        sandbox_id: SandboxId,
-        session_id: uuid::Uuid,
-    ) -> Result<Vec<u8>, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.pty_read(session_id).await
-    }
-
-    pub async fn pty_close(
-        &self,
-        sandbox_id: SandboxId,
-        session_id: uuid::Uuid,
-    ) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.pty_close(session_id).await
-    }
-
-    pub async fn browser_open(
-        &self,
-        sandbox_id: SandboxId,
-        url: &str,
-        max_tabs: u32,
-    ) -> Result<crate::host_channel::BrowserOpenOutput, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_open(url, max_tabs).await
-    }
-
-    pub async fn browser_back(
-        &self,
-        sandbox_id: SandboxId,
-    ) -> Result<crate::host_channel::BrowserOpenOutput, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_back().await
-    }
-
-    pub async fn browser_read(
-        &self,
-        sandbox_id: SandboxId,
-        offset: u64,
-        limit: u64,
-    ) -> Result<crate::host_channel::BrowserReadOutput, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_read(offset, limit).await
-    }
-
-    pub async fn browser_snapshot(
-        &self,
-        sandbox_id: SandboxId,
-        page_id: &str,
-    ) -> Result<crate::cdp::AxSnapshot, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_snapshot(page_id).await
-    }
-
-    pub async fn browser_act(
-        &self,
-        sandbox_id: SandboxId,
-        element_ref: crate::cdp::ElementRef,
-        action: crate::cdp::CdpActionKind,
-    ) -> Result<String, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_act(element_ref, action).await
-    }
-
-    /// [`Self::browser_act`] with a cap on how long the guest waits for the element to be
-    /// ready. The session stays locked for the wait, so Live View frames pause during it.
-    pub async fn browser_act_within(
-        &self,
-        sandbox_id: SandboxId,
-        element_ref: crate::cdp::ElementRef,
-        action: crate::cdp::CdpActionKind,
-        wait_ms: Option<u32>,
-    ) -> Result<String, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_act_within(element_ref, action, wait_ms).await
-    }
-
-    pub async fn browser_logs(
-        &self,
-        sandbox_id: SandboxId,
-        since: u64,
-        max: u32,
-        min_level: crate::browser_logs::BrowserLogLevel,
-    ) -> Result<crate::browser_logs::BrowserLogsOutput, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_logs(since, max, min_level).await
-    }
-
-    pub async fn browser_qa(
-        &self,
-        sandbox_id: SandboxId,
-        op: crate::browser_qa::BrowserQaOp,
-    ) -> Result<crate::browser_qa::BrowserQaOutput, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_qa(op).await
-    }
-
-    pub async fn desktop_input_pointer(
-        &self,
-        sandbox_id: SandboxId,
-        x: u32,
-        y: u32,
-        button: u8,
-    ) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.desktop_input_pointer(x, y, button).await
-    }
-
-    pub async fn desktop_input_key(
-        &self,
-        sandbox_id: SandboxId,
-        key: &str,
-        pressed: bool,
-    ) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.desktop_input_key(key, pressed).await
-    }
-
-    pub async fn desktop_input_scroll(
-        &self,
-        sandbox_id: SandboxId,
-        dx: i32,
-        dy: i32,
-    ) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.desktop_input_scroll(dx, dy).await
-    }
-
-    pub async fn desktop_input_release(&self, sandbox_id: SandboxId) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.desktop_input_release().await
-    }
-
-    pub async fn browser_input_pointer(
-        &self,
-        sandbox_id: SandboxId,
-        x: u32,
-        y: u32,
-        button: u8,
-    ) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_input_pointer(x, y, button).await
-    }
-
-    pub async fn browser_input_key(
-        &self,
-        sandbox_id: SandboxId,
-        key: &str,
-        pressed: bool,
-    ) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_input_key(key, pressed).await
-    }
-
-    pub async fn browser_input_scroll(
-        &self,
-        sandbox_id: SandboxId,
-        dx: i32,
-        dy: i32,
-    ) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_input_scroll(dx, dy).await
-    }
-
-    /// The whole virtual desktop as a JPEG (see [`HostChannelSession::desktop_screenshot`]).
-    pub async fn desktop_screenshot(
-        &self,
-        sandbox_id: SandboxId,
-        force: bool,
-    ) -> Result<crate::stream::DesktopScreen, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.desktop_screenshot(force).await
-    }
-
-    pub async fn profile_seal(&self, sandbox_id: SandboxId) -> Result<Vec<u8>, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.profile_seal().await
-    }
-
-    pub async fn profile_restore(
-        &self,
-        sandbox_id: SandboxId,
-        archive_bytes: Vec<u8>,
-    ) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.profile_restore(archive_bytes).await
-    }
-
-    pub async fn fill_secret(
-        &self,
-        sandbox_id: SandboxId,
-        element_ref: crate::cdp::ElementRef,
-        bound_origin: String,
-        nonce: [u8; 16],
-        secret_bytes: Vec<u8>,
-    ) -> Result<(bool, String), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard
-            .fill_secret(element_ref, bound_origin, nonce, secret_bytes)
-            .await
-    }
-
+impl ContainerDriver {
     /// Registers an already-connected host channel session (for local/test runners without Docker).
     pub async fn register_connected_session(
         &self,
@@ -999,17 +775,6 @@ impl ContainerDriver {
                 tunnels: None,
             },
         );
-    }
-
-    async fn session_for(
-        &self,
-        sandbox_id: SandboxId,
-    ) -> Result<Arc<Mutex<HostChannelSession>>, DriverError> {
-        let map = self.sandboxes.lock().await;
-        let entry = map
-            .get(&sandbox_id)
-            .ok_or(DriverError::NotFound(sandbox_id))?;
-        entry.session.clone().ok_or(DriverError::Disconnected)
     }
 }
 

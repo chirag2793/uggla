@@ -19,6 +19,7 @@ use crate::microvm_boot::CHANNEL_VSOCK_PORT;
 pub const KERNEL_FILE: &str = "vmlinux";
 pub const ROOTFS_FILE: &str = "rootfs.ext4";
 pub const WORKSPACE_FILE: &str = "workspace.ext4";
+pub const SYSTEM_FILE: &str = "system.ext4";
 pub const BOOT_CONFIG_FILE: &str = "boot-config.img";
 pub const API_SOCKET_FILE: &str = "firecracker.socket";
 pub const VSOCK_FILE: &str = "v.sock";
@@ -38,8 +39,18 @@ pub struct VmLayout {
     pub root: PathBuf,
     /// The bot's persistent workspace volume, outside the jail.
     pub volume: PathBuf,
+    /// What the bot changed outside its workspace, when it may be root. Outside the jail too.
+    pub system_volume: PathBuf,
     pub uid: u32,
     pub gid: u32,
+}
+
+pub(super) fn workspace_volume(cfg: &FirecrackerConfig, bot_id: uuid::Uuid) -> PathBuf {
+    cfg.volume_dir.join(format!("{bot_id}.ext4"))
+}
+
+pub(super) fn system_volume(cfg: &FirecrackerConfig, bot_id: uuid::Uuid) -> PathBuf {
+    cfg.volume_dir.join(format!("{bot_id}.system.ext4"))
 }
 
 impl VmLayout {
@@ -63,7 +74,8 @@ impl VmLayout {
             sandbox_id,
             root: jail_dir.join("root"),
             jail_dir,
-            volume: cfg.volume_dir.join(format!("{bot_id}.ext4")),
+            volume: workspace_volume(cfg, bot_id),
+            system_volume: system_volume(cfg, bot_id),
             uid: id,
             gid: id,
         }
@@ -178,7 +190,13 @@ pub fn jailer_args(cfg: &FirecrackerConfig, layout: &VmLayout, sizing: &VmSizing
 /// no `/network-interfaces` and no `/mmds` request.
 #[must_use]
 pub fn machine_requests(cfg: &FirecrackerConfig, sizing: &VmSizing) -> Vec<(String, Value)> {
-    vec![
+    let mut boot_args = format!("{} uggla.boot_config=/dev/vdc", cfg.boot_args.trim());
+    // Drives are named in the order they are added, so the system disk is always the fourth.
+    let system = cfg.bot_root.then(|| {
+        boot_args.push_str(" uggla.system=/dev/vdd");
+        drive("system", SYSTEM_FILE, false, false)
+    });
+    let mut requests = vec![
         (
             "/machine-config".into(),
             json!({
@@ -192,17 +210,19 @@ pub fn machine_requests(cfg: &FirecrackerConfig, sizing: &VmSizing) -> Vec<(Stri
             "/boot-source".into(),
             json!({
                 "kernel_image_path": format!("/{KERNEL_FILE}"),
-                "boot_args": format!("{} uggla.boot_config=/dev/vdc", cfg.boot_args.trim()),
+                "boot_args": boot_args,
             }),
         ),
         drive("rootfs", ROOTFS_FILE, true, true),
         drive("workspace", WORKSPACE_FILE, false, false),
         drive("bootcfg", BOOT_CONFIG_FILE, false, true),
-        (
-            "/vsock".into(),
-            json!({ "guest_cid": GUEST_CID, "uds_path": format!("/{VSOCK_FILE}") }),
-        ),
-    ]
+    ];
+    requests.extend(system);
+    requests.push((
+        "/vsock".into(),
+        json!({ "guest_cid": GUEST_CID, "uds_path": format!("/{VSOCK_FILE}") }),
+    ));
+    requests
 }
 
 fn drive(id: &str, file: &str, root: bool, read_only: bool) -> (String, Value) {
@@ -324,6 +344,28 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(args.ends_with("uggla.boot_config=/dev/vdc"), "{args}");
+    }
+
+    #[test]
+    fn a_bot_that_may_be_root_gets_a_system_disk_and_still_a_read_only_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = test_config(dir.path());
+        cfg.bot_root = true;
+        let reqs = machine_requests(&cfg, &VmSizing::from_quota(&SandboxQuota::default()));
+        let drives: Vec<&str> = reqs
+            .iter()
+            .filter_map(|(p, _)| p.strip_prefix("/drives/"))
+            .collect();
+        assert_eq!(drives, ["rootfs", "workspace", "bootcfg", "system"]);
+        let get = |p: &str| &reqs.iter().find(|(q, _)| q == p).unwrap().1;
+        assert_eq!(get("/drives/rootfs")["is_read_only"], true);
+        assert_eq!(get("/drives/system")["is_read_only"], false);
+        let args = get("/boot-source")["boot_args"].as_str().unwrap();
+        assert!(
+            args.ends_with("uggla.boot_config=/dev/vdc uggla.system=/dev/vdd"),
+            "{args}"
+        );
+        assert!(!reqs.iter().any(|(p, _)| p.contains("network")));
     }
 
     #[test]

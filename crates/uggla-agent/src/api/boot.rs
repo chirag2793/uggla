@@ -175,6 +175,7 @@ fn runtime(
             ),
         }
         if let Some(manager) = gov.sandboxes.as_ref()
+            && manager.files_on_host()
             && let Some(root) = manager.workspace_dir_for(Uuid::nil()).parent()
         {
             gov.local_files.set_workspaces_root(root.to_path_buf());

@@ -37,7 +37,13 @@ pub struct FirecrackerConfig {
     pub boot_args: String,
     /// How long a booted guest has to dial back and authenticate.
     pub boot_timeout: Duration,
+    /// Lets the bot become root in its own VM and install system packages. What it changes is
+    /// kept on a second disk per bot; the root image itself stays read-only and pinned.
+    pub bot_root: bool,
 }
+
+/// Longest path a Unix socket can have on Linux.
+const MAX_SOCKET_PATH: usize = 107;
 
 pub const DEFAULT_BOOT_ARGS: &str = "reboot=k panic=1 pci=off quiet init=/sbin/uggla-init";
 
@@ -59,6 +65,24 @@ fn env_number(name: &str, default: u32) -> Result<u32, DriverError> {
             .parse()
             .map_err(|_| DriverError::IsolationUnavailable(format!("{name} must be a number"))),
         Err(_) => Ok(default),
+    }
+}
+
+/// A setting that is off unless it is clearly on. A typo is an error, not a silent "off".
+fn env_switch(name: &str) -> Result<bool, DriverError> {
+    match std::env::var(name) {
+        Err(_) => Ok(false),
+        Ok(raw) => parse_switch(&raw).ok_or_else(|| {
+            DriverError::IsolationUnavailable(format!("{name} must be 1 or 0, not `{raw}`"))
+        }),
+    }
+}
+
+fn parse_switch(raw: &str) -> Option<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "on" => Some(true),
+        "" | "0" | "false" | "off" => Some(false),
+        _ => None,
     }
 }
 
@@ -98,6 +122,7 @@ impl FirecrackerConfig {
                 "UGGLA_FC_BOOT_TIMEOUT_SECS",
                 30,
             )?)),
+            bot_root: env_switch("UGGLA_FC_BOT_ROOT")?,
         };
         cfg.validate()?;
         Ok(cfg)
@@ -133,6 +158,20 @@ impl FirecrackerConfig {
         }
         if self.max_vms == 0 || self.uid_base.checked_add(self.max_vms).is_none() {
             return bad("UGGLA_FC_MAX_VMS must be at least 1 and fit after the uid base".into());
+        }
+        let socket = super::jailer::VmLayout::new(
+            self,
+            uggla_core::SandboxId::from_uuid(uuid::Uuid::nil()),
+            uuid::Uuid::nil(),
+            0,
+        )
+        .channel_socket();
+        if socket.as_os_str().len() > MAX_SOCKET_PATH {
+            return bad(format!(
+                "UGGLA_FC_CHROOT_BASE is too long: a VM's socket would be {} bytes, and Unix \
+                 allows {MAX_SOCKET_PATH}",
+                socket.as_os_str().len()
+            ));
         }
         if self.boot_args.chars().any(|c| c.is_control()) {
             return bad("boot args must be a single line".into());
@@ -217,6 +256,7 @@ pub(crate) fn test_config(dir: &Path) -> FirecrackerConfig {
         max_vms: 4,
         boot_args: DEFAULT_BOOT_ARGS.into(),
         boot_timeout: Duration::from_secs(5),
+        bot_root: false,
     }
 }
 
@@ -253,6 +293,10 @@ mod tests {
                 Box::new(|c| c.boot_args = "a\ninit=/bin/sh".into()),
             ),
             (
+                "chroot base too deep",
+                Box::new(|c| c.chroot_base = Path::new("/").join("x".repeat(60))),
+            ),
+            (
                 "zero timeout",
                 Box::new(|c| c.boot_timeout = Duration::ZERO),
             ),
@@ -279,6 +323,13 @@ mod tests {
         assert!(msg.contains("jailer not found"), "{msg}");
         assert!(msg.contains("kernel image missing"), "{msg}");
         assert!(msg.contains("chroot base"), "{msg}");
+    }
+
+    #[test]
+    fn a_switch_is_on_off_or_an_error() {
+        assert_eq!(parse_switch(" On "), Some(true));
+        assert_eq!(parse_switch("0"), Some(false));
+        assert_eq!(parse_switch("yep"), None);
     }
 
     #[test]
