@@ -1355,11 +1355,12 @@ async fn a_paused_task_gives_up_its_slot_and_waits_its_turn_when_resumed() {
     let (_bot, session) = app.conversation().await;
     app.model.chat.push_response(start_tasks(4)).await;
     app.model.chat.push_response(say("Started.")).await;
-    // Each running task writes one plan update slowly, so a pause lands during that step;
+    // Each running task writes one plan update slowly, so a pause lands during that step, also
+    // on a slow machine that needs seconds to create the four tasks;
     // every later model call is slow enough to keep its slot for the whole test.
     let plan = json!({"items": [{"text": "work", "status": "in_progress"}]});
     for _ in 0..3 {
-        let mut deltas = vec![Delta::Text("thinking ".into()); 10];
+        let mut deltas = vec![Delta::Text("thinking ".into()); 40];
         deltas.extend([
             Delta::ToolCallStart {
                 index: 0,
