@@ -58,7 +58,7 @@ fn unseal(scope: &dyn OrgScope, sealed: &[u8]) -> Result<String, AgentError> {
 }
 
 /// Trims, and cuts to `max` characters on a character boundary.
-fn bounded(text: &str, max: usize) -> String {
+pub(crate) fn bounded(text: &str, max: usize) -> String {
     text.trim().chars().take(max).collect()
 }
 
@@ -241,7 +241,6 @@ pub(crate) async fn maybe_summarise(
     let session = scope.sessions().get(session_id).await?;
     let bot_id = session.as_ref().map(|s| s.bot_id);
     let subject = session.map_or_else(|| SubjectId::from_uuid(run_id), |s| s.subject_id);
-    let now = Utc::now();
     let mut tainted = previous.as_ref().is_some_and(|p| p.tainted);
     let mut transcript = String::new();
     if let Some(p) = &previous {
@@ -262,102 +261,25 @@ pub(crate) async fn maybe_summarise(
         let text: String = unseal(scope, &m.content_enc)?.chars().take(4_000).collect();
         transcript.push_str(&format!("{who}: {text}\n\n"));
     }
-    // Same rule as a run: private values are swapped for tokens before leaving the server.
-    if let Some(vault) = vault {
-        transcript = Tokenizer::tokenize_and_persist(
-            scope,
-            vault,
-            run_id,
-            subject,
-            &transcript,
-            now + chrono::Duration::hours(24),
-            now,
-        )
-        .await
-        .map_err(|e| AgentError::PolicyDenied(e.to_string()))?;
+    let asked = Summariser {
+        scope,
+        provider,
+        vault,
+        ctx,
+        price_table,
+        session_id,
+        run_id,
+        bot_id,
+        subject,
+        model,
+        enforce_budgets,
+        cancel: tokio_util::sync::CancellationToken::new(),
     }
-    let req = CompletionRequest {
-        model: model.to_string(),
-        system: Some(SUMMARY_INSTRUCTIONS.into()),
-        messages: vec![ChatMessage {
-            role: Role::User,
-            content: transcript,
-            tool_call_id: None,
-            tool_calls: Vec::new(),
-            images: Vec::new(),
-        }],
-        tools: Vec::new(),
-        max_tokens: Some(900),
-        temperature: Some(0.0),
-        enable_vision: false,
+    .write(SUMMARY_INSTRUCTIONS, transcript, 900)
+    .await?;
+    let Some(text) = asked else {
+        return Ok(false);
     };
-    // Reserve the expected cost first, like a run does (T017). A summary is optional, so a
-    // budget at its cap skips it instead of stopping or asking.
-    let held = if enforce_budgets {
-        let estimate = summary_estimate(price_table, provider.kind(), model, &req);
-        match reserve_for_summary(scope, run_id, session_id, bot_id, estimate, subject).await? {
-            Some(held) => held,
-            None => return Ok(false),
-        }
-    } else {
-        Vec::new()
-    };
-    let called = async {
-        let mut stream = stream_with_guard(
-            provider,
-            ctx,
-            req,
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await?;
-        let mut text = String::new();
-        let mut usage = uggla_llm::TokenUsage::default();
-        while let Some(item) = stream.next().await {
-            match item? {
-                Delta::Text(chunk) => text.push_str(&chunk),
-                Delta::Usage(u) => usage = u,
-                _ => {}
-            }
-        }
-        Ok::<_, AgentError>((text, usage))
-    }
-    .await;
-    let (text, usage) = match called {
-        Ok(done) => done,
-        Err(err) => {
-            for rid in &held {
-                let _ = BudgetService::release(scope, *rid).await;
-            }
-            return Err(err);
-        }
-    };
-    let summary_cost = usage_from_response(provider.kind(), model, None, usage, price_table);
-    for rid in &held {
-        let _ = BudgetService::settle(scope, *rid, summary_cost.cost_micro_eur.unwrap_or(0)).await;
-    }
-    scope
-        .usage()
-        .record(UsageRecord {
-            id: Uuid::new_v4(),
-            org_id: scope.org_id(),
-            run_id: Some(run_id),
-            provider: serde_json::to_string(&provider.kind())
-                .unwrap_or_default()
-                .trim_matches('"')
-                .to_string(),
-            model: model.to_string(),
-            input_tokens: Some(usage.input_tokens as i64),
-            output_tokens: Some(usage.output_tokens as i64),
-            figure_kind: if summary_cost.cost_micro_eur.is_some() {
-                "estimated".into()
-            } else {
-                "computed".into()
-            },
-            cost_micro_eur: summary_cost.cost_micro_eur,
-            price_table_version: summary_cost.price_table_version.clone(),
-            created_at: Utc::now(),
-        })
-        .await?;
     let text = bounded(&text, MAX_SUMMARY_CHARS);
     if text.is_empty() {
         return Ok(false);
@@ -375,6 +297,143 @@ pub(crate) async fn maybe_summarise(
         })
         .await?;
     Ok(true)
+}
+
+/// One request to turn text into shorter text: private values are swapped for tokens, the cost is
+/// held on every budget first and recorded after. Shared by the conversation's summary and by the
+/// one a long run makes of its own steps.
+pub(crate) struct Summariser<'a> {
+    pub scope: &'a dyn OrgScope,
+    pub provider: &'a dyn LlmProvider,
+    /// `None` when the model runs on this machine, so nothing needs hiding from it.
+    pub vault: Option<&'a VaultService>,
+    pub ctx: &'a ProviderCallContext,
+    pub price_table: &'a uggla_llm::PriceTable,
+    pub session_id: Uuid,
+    pub run_id: Uuid,
+    pub bot_id: Option<Uuid>,
+    pub subject: SubjectId,
+    pub model: &'a str,
+    pub enforce_budgets: bool,
+    pub cancel: tokio_util::sync::CancellationToken,
+}
+
+impl Summariser<'_> {
+    /// `None` when a budget is at its cap: a summary is optional, so it is skipped.
+    pub(crate) async fn write(
+        &self,
+        instructions: &str,
+        mut transcript: String,
+        max_tokens: u32,
+    ) -> Result<Option<String>, AgentError> {
+        let Self {
+            scope,
+            provider,
+            vault,
+            ctx,
+            price_table,
+            session_id,
+            run_id,
+            bot_id,
+            subject,
+            model,
+            enforce_budgets,
+            ..
+        } = *self;
+        let now = Utc::now();
+        // Same rule as a run: private values are swapped for tokens before leaving the server.
+        if let Some(vault) = vault {
+            transcript = Tokenizer::tokenize_and_persist(
+                scope,
+                vault,
+                run_id,
+                subject,
+                &transcript,
+                now + chrono::Duration::hours(24),
+                now,
+            )
+            .await
+            .map_err(|e| AgentError::PolicyDenied(e.to_string()))?;
+        }
+        let req = CompletionRequest {
+            model: model.to_string(),
+            system: Some(instructions.into()),
+            messages: vec![ChatMessage {
+                role: Role::User,
+                content: transcript,
+                tool_call_id: None,
+                tool_calls: Vec::new(),
+                images: Vec::new(),
+            }],
+            tools: Vec::new(),
+            max_tokens: Some(max_tokens),
+            temperature: Some(0.0),
+            enable_vision: false,
+        };
+        // Reserve the expected cost first, like a run does (T017). A summary is optional, so a
+        // budget at its cap skips it instead of stopping or asking.
+        let held = if enforce_budgets {
+            let estimate = summary_estimate(price_table, provider.kind(), model, &req);
+            match reserve_for_summary(scope, run_id, session_id, bot_id, estimate, subject).await? {
+                Some(held) => held,
+                None => return Ok(None),
+            }
+        } else {
+            Vec::new()
+        };
+        let called = async {
+            let mut stream = stream_with_guard(provider, ctx, req, self.cancel.clone()).await?;
+            let mut text = String::new();
+            let mut usage = uggla_llm::TokenUsage::default();
+            while let Some(item) = stream.next().await {
+                match item? {
+                    Delta::Text(chunk) => text.push_str(&chunk),
+                    Delta::Usage(u) => usage = u,
+                    _ => {}
+                }
+            }
+            Ok::<_, AgentError>((text, usage))
+        }
+        .await;
+        let (text, usage) = match called {
+            Ok(done) => done,
+            Err(err) => {
+                for rid in &held {
+                    let _ = BudgetService::release(scope, *rid).await;
+                }
+                return Err(err);
+            }
+        };
+        let summary_cost = usage_from_response(provider.kind(), model, None, usage, price_table);
+        for rid in &held {
+            let _ =
+                BudgetService::settle(scope, *rid, summary_cost.cost_micro_eur.unwrap_or(0)).await;
+        }
+        scope
+            .usage()
+            .record(UsageRecord {
+                id: Uuid::new_v4(),
+                org_id: scope.org_id(),
+                run_id: Some(run_id),
+                provider: serde_json::to_string(&provider.kind())
+                    .unwrap_or_default()
+                    .trim_matches('"')
+                    .to_string(),
+                model: model.to_string(),
+                input_tokens: Some(usage.input_tokens as i64),
+                output_tokens: Some(usage.output_tokens as i64),
+                figure_kind: if summary_cost.cost_micro_eur.is_some() {
+                    "estimated".into()
+                } else {
+                    "computed".into()
+                },
+                cost_micro_eur: summary_cost.cost_micro_eur,
+                price_table_version: summary_cost.price_table_version.clone(),
+                created_at: Utc::now(),
+            })
+            .await?;
+        Ok(Some(text))
+    }
 }
 
 /// What a summary call is expected to cost: the transcript at about four characters a token

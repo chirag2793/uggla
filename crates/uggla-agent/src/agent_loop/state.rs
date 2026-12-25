@@ -42,6 +42,8 @@ pub(super) struct LoopState {
     pub step_cap: u32,
     /// Goal checks already made by this run (spec 018).
     pub gate_history: crate::loops::gate::History,
+    /// How many attempts in a row to summarise older steps have failed.
+    pub compaction_failures: u32,
 }
 
 impl LoopState {
@@ -55,6 +57,7 @@ impl LoopState {
             step_is_open: false,
             step_cap: cfg.max_steps.max(1),
             gate_history: crate::loops::gate::History::default(),
+            compaction_failures: 0,
         }
     }
 

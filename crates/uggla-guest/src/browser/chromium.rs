@@ -320,6 +320,54 @@ const HIT_INSIDE_JS: &str = r#"function (target) {
            role: el.getAttribute('role') || '' };
 }"#;
 
+/// Run on the target in the isolated world just before a click. The hit test and the press are
+/// separate moments, and a dialog can open between them. This listens at the window, in the
+/// capture phase, so it runs before anything on the page below it: a real pointer event whose
+/// path does not include the target is stopped there and noted, and nothing is pressed.
+/// It removes itself with [`PRESS_GUARD_END_JS`], or after five seconds.
+const PRESS_GUARD_JS: &str = r#"function () {
+  const target = this;
+  const win = target.ownerDocument.defaultView;
+  if (globalThis.__ugglaPressGuard) globalThis.__ugglaPressGuard.remove();
+  const kinds = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick'];
+  const guard = { blocked: null, down: false };
+  const onEvent = (e) => {
+    if (!e.isTrusted) return;
+    if (e.composedPath().includes(target)) {
+      if (e.type === 'pointerdown') guard.down = true;
+      return;
+    }
+    // Once the press itself landed on the target, what the page does with it (move it, open a
+    // menu under the pointer) is its own business.
+    if (guard.down) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!guard.blocked) {
+      const el = e.composedPath().find((n) => n.nodeType === 1);
+      guard.blocked = el ? { tag: el.localName || '', id: el.id || '',
+        cls: typeof el.className === 'string' ? el.className : '',
+        role: el.getAttribute('role') || '' } : { tag: '', id: '', cls: '', role: '' };
+    }
+  };
+  for (const k of kinds) win.addEventListener(k, onEvent, { capture: true, passive: false });
+  guard.remove = () => {
+    for (const k of kinds) win.removeEventListener(k, onEvent, { capture: true });
+    win.clearTimeout(timer);
+  };
+  const timer = win.setTimeout(() => guard.remove(), 5000);
+  globalThis.__ugglaPressGuard = guard;
+  return true;
+}"#;
+
+/// Takes the guard away and says what it stopped, if anything.
+const PRESS_GUARD_END_JS: &str = r#"(() => {
+  const guard = globalThis.__ugglaPressGuard;
+  if (!guard) return null;
+  guard.remove();
+  delete globalThis.__ugglaPressGuard;
+  return guard.blocked;
+})()"#;
+
 const ISOLATED_WORLD: &str = "uggla_actionability";
 const OBJECT_GROUP: &str = "uggla-actionability";
 
@@ -1242,7 +1290,65 @@ impl ChromiumSession {
             Some(p) => p,
             None => self.node_center(backend_node_id).await?,
         };
-        self.click_at(x, y, 0).await
+        let guard = self.arm_press_guard(backend_node_id).await?;
+        let clicked = self.click_at(x, y, 0).await;
+        let blocked = self.disarm_press_guard(guard).await;
+        clicked?;
+        match blocked {
+            Some(by) => Err(actionability::timeout_message(
+                ActionCheck::Click,
+                role,
+                name,
+                wait_ms,
+                &NotReady::Covered(by),
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// Puts [`PRESS_GUARD_JS`] on the page. Returns the world it lives in. A page that cannot
+    /// be guarded is not clicked, except that a target gone meanwhile says so.
+    async fn arm_press_guard(&mut self, backend_node_id: i64) -> Result<i64, String> {
+        let context = self.isolated_context().await?;
+        let target = self
+            .resolve_isolated(backend_node_id, context)
+            .await?
+            .ok_or_else(|| NotReady::Detached.explain())?;
+        self.call_on(&target, PRESS_GUARD_JS, None).await?;
+        Ok(context)
+    }
+
+    /// Takes the guard away. `Some` names what the press would have landed on. The click may
+    /// have navigated, which takes the guard's world with it: then the press went through.
+    async fn disarm_press_guard(&mut self, context: i64) -> Option<String> {
+        let reply = self
+            .call(
+                "Runtime.evaluate",
+                json!({
+                    "expression": PRESS_GUARD_END_JS,
+                    "contextId": context,
+                    "returnByValue": true,
+                    "silent": true,
+                }),
+            )
+            .await;
+        let _ = self
+            .call(
+                "Runtime.releaseObjectGroup",
+                json!({ "objectGroup": OBJECT_GROUP }),
+            )
+            .await;
+        let blocked = reply.ok()?.pointer("/result/value").cloned()?;
+        if blocked.is_null() {
+            return None;
+        }
+        let text = |k: &str| blocked.get(k).and_then(Value::as_str).unwrap_or("");
+        Some(actionability::describe_element(
+            text("tag"),
+            text("id"),
+            text("cls"),
+            text("role"),
+        ))
     }
 
     /// Waits for the field to accept text, then types into it (the text is never logged).
@@ -2148,5 +2254,96 @@ mod tests {
             .unwrap();
         assert_eq!(got.as_deref(), Some("hello"));
         let _ = child.wait().await;
+    }
+}
+
+#[cfg(test)]
+mod press_guard_tests {
+    use super::*;
+    use crate::browser::logs::LogBuffer;
+
+    /// A page whose button can be covered by a dialog. With `ambush` the dialog opens as the
+    /// pointer arrives, which is after the hit test and before the press.
+    fn page(ambush: bool) -> String {
+        let open = if ambush {
+            "addEventListener('mousemove', () => { d.style.display = 'block'; });"
+        } else {
+            ""
+        };
+        format!(
+            "data:text/html,<body><button id=ok onclick=\"document.title='saved'\" \
+             style='position:absolute;left:100px;top:100px;width:200px;height:60px'>Save</button>\
+             <div id=d onclick=\"document.title='WRONG'\" onpointerdown=\"document.title='WRONG'\" \
+             style='display:none;position:fixed;inset:0;z-index:9'>Buy</div>\
+             <script>const d=document.getElementById('d');{open}</script>"
+        )
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a Chromium: set UGGLA_TEST_CHROMIUM to its path; run with --ignored"]
+    async fn a_dialog_that_opens_under_the_pointer_does_not_get_the_click() {
+        let bin = std::env::var("UGGLA_TEST_CHROMIUM").expect("UGGLA_TEST_CHROMIUM");
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("p").display().to_string();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut s = ChromiumSession::launch(
+            Path::new(&bin),
+            vec![
+                "--headless=new".into(),
+                "--no-sandbox".into(),
+                "--disable-gpu".into(),
+                format!("--user-data-dir={profile}"),
+                format!("--remote-debugging-port={port}"),
+                "about:blank".into(),
+            ],
+            &profile,
+            DevtoolsLink::Port(port),
+            dir.path(),
+            None,
+            Arc::new(Mutex::new(LogBuffer::new())),
+        )
+        .await
+        .unwrap();
+        for (ambush, title) in [(false, "saved"), (true, "")] {
+            s.call("Page.navigate", json!({ "url": page(ambush) }))
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let doc = s.call("DOM.getDocument", json!({})).await.unwrap();
+            let found = s
+                .call(
+                    "DOM.querySelector",
+                    json!({ "nodeId": doc.pointer("/root/nodeId").unwrap(), "selector": "#ok" }),
+                )
+                .await
+                .unwrap();
+            let node = s
+                .call("DOM.describeNode", json!({ "nodeId": found["nodeId"] }))
+                .await
+                .unwrap()
+                .pointer("/node/backendNodeId")
+                .and_then(Value::as_i64)
+                .unwrap();
+            let clicked = s.click_node_when_ready(node, 2_000, "button", "Save").await;
+            if ambush {
+                let why = clicked.unwrap_err();
+                assert!(why.contains("covers it: <div id=\"d\">"), "{why}");
+            } else {
+                clicked.unwrap();
+            }
+            let now = s
+                .call(
+                    "Runtime.evaluate",
+                    json!({ "expression": "document.title", "returnByValue": true }),
+                )
+                .await
+                .unwrap();
+            assert_eq!(now.pointer("/result/value").unwrap(), title);
+        }
+        s.shutdown().await;
     }
 }

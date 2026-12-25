@@ -327,6 +327,7 @@ async fn run_turn(
     let prompt = client.prompt(&acp_session, &text, TURN_TIMEOUT);
     tokio::pin!(prompt);
     let mut reply = String::new();
+    let mut mask = crate::output_mask::new();
     // Step numbers when Uggla's tools are not on offer.
     let local_step = AtomicI32::new(0);
     let mut refused: Vec<String> = Vec::new();
@@ -336,7 +337,7 @@ async fn run_turn(
     let result = loop {
         tokio::select! {
             res = &mut prompt => break res,
-            Some(ev) = events.recv() => forward(run_id, ev, &mut reply, &mut open_calls, tx),
+            Some(ev) = events.recv() => forward(run_id, ev, &mut reply, &mut mask, &mut open_calls, tx),
             Some(ask) = asks.recv() => {
                 let kind = ask.kind.clone().unwrap_or_default();
                 let allow = if read_roots.iter().any(|r| reads_inside(&ask, Some(r)))
@@ -373,8 +374,9 @@ async fn run_turn(
     client.set_permission_handler(None);
     // The agent's messages for this turn all arrive before its answer to the prompt.
     while let Ok(ev) = events.try_recv() {
-        forward(run_id, ev, &mut reply, &mut open_calls, tx);
+        forward(run_id, ev, &mut reply, &mut mask, &mut open_calls, tx);
     }
+    say(run_id, mask.finish(), &mut reply, tx);
     client.put_events(events).await;
     // A refused or stopped tool never reports back; close it so the chat stops showing it busy.
     for (call_id, tool) in open_calls {
@@ -402,18 +404,24 @@ async fn run_turn(
     Ok(TurnEnd::Replied(reply))
 }
 
+/// Show and keep a piece of the reply.
+fn say(run_id: Uuid, text: String, reply: &mut String, tx: &mpsc::UnboundedSender<AgentEvent>) {
+    if !text.is_empty() {
+        reply.push_str(&text);
+        let _ = tx.send(AgentEvent::Delta { run_id, text });
+    }
+}
+
 fn forward(
     run_id: Uuid,
     ev: AcpEvent,
     reply: &mut String,
+    mask: &mut uggla_redactor::stream::StreamMask,
     open_calls: &mut Vec<(String, String)>,
     tx: &mpsc::UnboundedSender<AgentEvent>,
 ) {
     match ev {
-        AcpEvent::TextDelta { text } => {
-            reply.push_str(&text);
-            let _ = tx.send(AgentEvent::Delta { run_id, text });
-        }
+        AcpEvent::TextDelta { text } => say(run_id, mask.push(&text), reply, tx),
         AcpEvent::ToolCall { id, name, input } => {
             // The chat drops a call without an id.
             let id = if id.is_empty() {
@@ -805,8 +813,9 @@ mod tests {
             name: "File a.txt".into(),
             input: json!({}),
         };
-        forward(run, call("c1"), &mut reply, &mut open, &tx);
-        forward(run, call(""), &mut reply, &mut open, &tx);
+        let mut mask = crate::output_mask::new();
+        forward(run, call("c1"), &mut reply, &mut mask, &mut open, &tx);
+        forward(run, call(""), &mut reply, &mut mask, &mut open, &tx);
         forward(
             run,
             AcpEvent::ToolCallDone {
@@ -814,6 +823,7 @@ mod tests {
                 status: "completed".into(),
             },
             &mut reply,
+            &mut mask,
             &mut open,
             &tx,
         );

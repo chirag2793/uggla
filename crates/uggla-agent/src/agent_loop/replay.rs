@@ -45,6 +45,11 @@ pub(super) async fn replay(ctx: &RunCtx<'_>, st: &mut LoopState) -> Result<Flow,
                     st.gate_history.absorb(&v);
                 }
             }
+            RecoveryAction::SkipCompleted(res)
+                if step.kind == super::compaction::COMPACT_STEP_KIND =>
+            {
+                super::compaction::replay(st, &res);
+            }
             RecoveryAction::SkipCompleted(res) => {
                 st.run_tainted |= res.tainted;
                 append_replay_result(&mut st.replay_msgs, &res);

@@ -48,8 +48,6 @@ pub(super) async fn run(
         ..
     } = *ctx;
     let run_id = run.id;
-    let (step_no, open) = st.take_step();
-    let idem_key = format!("{run_id}:{step_no}");
     // A step that only digests tool output can use the bot's cheaper model, if it has one.
     let step_model = crate::model_routing::step_model(
         &cfg.model,
@@ -57,6 +55,16 @@ pub(super) async fn run(
         st.replay_msgs.last().is_some_and(|m| m.role == Role::Tool),
     )
     .to_string();
+    let mut req = assemble_request(ctx, st, tool_defs, st.next_step_no, &step_model).await?;
+    let mut compacting = super::compaction::plan(ctx, st, &req);
+    // A reopened step already has its number, so nothing can be stored before it.
+    if let Some(plan) = compacting.take_if(|p| p.urgent && !st.step_is_open) {
+        let summary = super::compaction::summarise(ctx, &plan).await;
+        super::compaction::store(ctx, st, &plan, summary).await?;
+        req = assemble_request(ctx, st, tool_defs, st.next_step_no, &step_model).await?;
+    }
+    let (step_no, open) = st.take_step();
+    let idem_key = format!("{run_id}:{step_no}");
     if !open {
         let intent = StepIntent {
             kind: StepKind::LlmCall,
@@ -83,7 +91,7 @@ pub(super) async fn run(
 
     // The order matters: whatever is added or shortened is tokenized, and only a request that
     // may be sent holds money.
-    let mut req = build_request(ctx, st, tool_defs, step_no, &step_model).await?;
+    fit_request(ctx, &mut req, step_no);
     tokenize_request(ctx, &mut req).await?;
     use_wire_tool_names(&mut req);
     check_residency(ctx).await?;
@@ -91,7 +99,14 @@ pub(super) async fn run(
         Budget::Held(held) => held,
         Budget::Suspended => return Ok(ModelStep::Stopped(RunState::SuspendedApproval)),
     };
-    let reply = match read_reply(ctx, req).await {
+    // Older steps are summarised while the model works, so the run does not wait for it.
+    let (reply, summary) = tokio::join!(read_reply(ctx, req), async {
+        match &compacting {
+            Some(plan) => super::compaction::summarise(ctx, plan).await,
+            None => None,
+        }
+    });
+    let reply = match reply {
         Ok(reply) => reply,
         Err(err) => {
             release(scope, &held).await;
@@ -136,6 +151,9 @@ pub(super) async fn run(
         .record_result(run_id, step_no, res_enc, Utc::now())
         .await?;
     append_replay_result(&mut st.replay_msgs, &step_res);
+    if let Some(plan) = &compacting {
+        super::compaction::store(ctx, st, plan, summary).await?;
+    }
 
     if calls.is_empty() && reply.finish_reason != FinishReason::ToolUse {
         return Ok(ModelStep::Answer(reply.text));
@@ -144,8 +162,8 @@ pub(super) async fn run(
     Ok(ModelStep::Calls)
 }
 
-/// The next request: the conversation, this run's steps, and what still fits.
-async fn build_request(
+/// The next request: the conversation and this run's steps, before any check of its size.
+async fn assemble_request(
     ctx: &RunCtx<'_>,
     st: &LoopState,
     tool_defs: &[ToolDefinition],
@@ -161,7 +179,6 @@ async fn build_request(
         steer_after,
         ..
     } = *ctx;
-    let run_id = run.id;
     let mut req = build_steered_request(
         scope,
         run.session_id,
@@ -202,11 +219,18 @@ async fn build_request(
         &provider.capabilities(),
         gov.screenshots_to_model && !st.private_values_shown,
     );
+    Ok(req)
+}
+
+/// Shortens the request if it would not fit the model's window.
+fn fit_request(ctx: &RunCtx<'_>, req: &mut CompletionRequest, step_no: u32) {
+    let run_id = ctx.run.id;
     // Every step re-sends the history, so check it still fits the model's window.
-    let window = gov
+    let window = ctx
+        .gov
         .context_window_tokens
         .unwrap_or_else(|| crate::context_window::model_window(&req.model));
-    match crate::context_window::fit_to_window(&mut req, window) {
+    match crate::context_window::fit_to_window(req, window) {
         crate::context_window::Fit::Fits => {}
         crate::context_window::Fit::Shortened { before, after } => tracing::info!(
             %run_id, step_no, window, before, after,
@@ -217,7 +241,6 @@ async fn build_request(
             "request is still estimated larger than the model's context window; sending it anyway"
         ),
     }
-    Ok(req)
 }
 
 /// Swaps private values for tokens, unless the model runs on this machine.
@@ -493,10 +516,18 @@ async fn read_reply(ctx: &RunCtx<'_>, req: CompletionRequest) -> Result<Reply, L
     let mut tool_builders: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
     let mut usage_tokens = TokenUsage::default();
     let mut finish_reason = FinishReason::Stop;
+    // A key the model repeats (from a file it read, say) is neither shown nor stored, even when
+    // it arrives in two pieces. Tool arguments are left as they are: masking them would change
+    // what the tool does, and they are redacted where they are shown.
+    let mut mask = crate::output_mask::new();
 
     while let Some(item) = delta_stream.next().await {
         match item? {
             Delta::Text(chunk) => {
+                let chunk = mask.push(&chunk);
+                if chunk.is_empty() {
+                    continue;
+                }
                 assistant_text.push_str(&chunk);
                 emit(
                     events,
@@ -528,6 +559,12 @@ async fn read_reply(ctx: &RunCtx<'_>, req: CompletionRequest) -> Result<Reply, L
                 finish_reason = reason;
             }
         }
+    }
+
+    let rest = mask.finish();
+    if !rest.is_empty() {
+        assistant_text.push_str(&rest);
+        emit(events, AgentEvent::Delta { run_id, text: rest });
     }
 
     Ok(Reply {

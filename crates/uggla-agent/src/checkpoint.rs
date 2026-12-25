@@ -12,6 +12,8 @@ pub enum StepKind {
     ToolCall,
     /// A goal check (spec 018): the result holds the verdict.
     Verify,
+    /// A summary that stands in for the run's older steps.
+    Compact,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

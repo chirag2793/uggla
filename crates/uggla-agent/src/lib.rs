@@ -26,6 +26,7 @@ pub mod mcp_servers_api;
 pub(crate) mod model_routing;
 pub mod model_settings;
 pub mod oauth_flow;
+pub(crate) mod output_mask;
 pub(crate) mod pages;
 pub(crate) mod plan;
 pub mod runtime;

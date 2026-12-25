@@ -38,6 +38,7 @@ uggla-mcp.workspace = true
 uggla-mcp-first.workspace = true
 uggla-memory.workspace = true
 uggla-receipts.workspace = true
+uggla-redactor.workspace = true
 uggla-guest.workspace = true
 uggla-sandbox.workspace = true
 uggla-scheduler.workspace = true
@@ -68,7 +69,6 @@ zeroize.workspace = true
 criterion.workspace = true
 ed25519-dalek.workspace = true
 uggla-agent = { path = ".", features = ["test-util"] }
-uggla-redactor.workspace = true
 uggla-store-sqlite.workspace = true
 uggla-stt.workspace = true
 proptest.workspace = true

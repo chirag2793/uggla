@@ -22,6 +22,7 @@ use crate::error::AgentError;
 use crate::lease::ControlLeaseService;
 
 mod authorize;
+mod compaction;
 mod finish;
 mod model_step;
 mod replay;
