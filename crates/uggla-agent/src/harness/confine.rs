@@ -1,0 +1,488 @@
+//! Runs a harness program shut in: it sees the system read-only, none of the person's home folder
+//! but what it needs, and none of the server's own keys.
+//!
+//! A harness runs its own tools on this computer. Asking before each one is the first guard, but
+//! an approved command, or a harness that does not ask, could still read SSH keys or Uggla's own
+//! database. So the whole program is started inside the operating system's sandbox:
+//!
+//! - **Linux:** `bwrap` (bubblewrap): read-only system, an empty home folder with only the
+//!   listed folders put back, its own process list, and no `/run` (so no Docker socket and no
+//!   session bus, through which a program could start others outside the sandbox).
+//! - **macOS:** `sandbox-exec` (Seatbelt), with the same rules for files.
+//! - **Elsewhere:** nothing to use, so only the environment is cleaned.
+//!
+//! The network stays open: the program must reach its model provider and Uggla on this computer.
+//!
+//! `UGGLA_HARNESS_CONFINE` is `auto` (the default: confine where this computer can), `required`
+//! (refuse to start a harness otherwise) or `off`. A shared server is always `required`.
+
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use serde::{Deserialize, Serialize};
+use tokio::process::Command;
+
+use super::acp::AcpSpawnSpec;
+
+/// What a harness program may touch besides the system.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Confine {
+    /// Folders it may change, created if missing.
+    pub writable: Vec<PathBuf>,
+    /// Files and folders in the home folder it may read.
+    pub readable: Vec<PathBuf>,
+    /// The program puts its own operating-system sandbox around every command it runs, and that
+    /// sandbox cannot start inside another one here (Seatbelt does not nest).
+    pub nests_seatbelt: bool,
+}
+
+/// How a harness is shut in on this computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Confinement {
+    Bubblewrap,
+    Seatbelt,
+    /// The program's own sandbox, around the commands it runs.
+    Own,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Auto,
+    Required,
+    Off,
+}
+
+fn mode_from(value: Option<&str>) -> Mode {
+    match value.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        None | Some("" | "auto") => Mode::Auto,
+        Some("off") => Mode::Off,
+        // A value nobody understands must not quietly mean "off".
+        Some(_) => Mode::Required,
+    }
+}
+
+fn mode() -> Mode {
+    mode_from(std::env::var("UGGLA_HARNESS_CONFINE").ok().as_deref())
+}
+
+/// The sandbox this computer can use, tried once.
+fn available() -> Confinement {
+    static FOUND: OnceLock<Confinement> = OnceLock::new();
+    *FOUND.get_or_init(probe)
+}
+
+#[cfg(target_os = "linux")]
+fn probe() -> Confinement {
+    // Installed is not enough: some systems forbid the user namespaces it needs.
+    let works = std::process::Command::new("bwrap")
+        .args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"])
+        .args(["--unshare-pid", "--", "true"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if works {
+        Confinement::Bubblewrap
+    } else {
+        Confinement::None
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn probe() -> Confinement {
+    if Path::new(SEATBELT).is_file() {
+        Confinement::Seatbelt
+    } else {
+        Confinement::None
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn probe() -> Confinement {
+    Confinement::None
+}
+
+/// How a program with these needs would be shut in if started now.
+#[must_use]
+pub fn planned(needs: &Confine) -> Confinement {
+    if mode() == Mode::Off {
+        return Confinement::None;
+    }
+    match available() {
+        Confinement::Seatbelt if needs.nests_seatbelt => Confinement::Own,
+        other => other,
+    }
+}
+
+/// Whether a harness may be used here. On a shared server it must be confined.
+pub(super) fn allowed(planned: Confinement, shared: bool) -> Result<(), String> {
+    if planned != Confinement::None || !(shared || mode() == Mode::Required) {
+        return Ok(());
+    }
+    Err(
+        "Uggla could not shut the harness in, and this server requires it. On Linux install \
+         bubblewrap (`bwrap`) and allow unprivileged user namespaces. See docs/harnesses.md."
+            .into(),
+    )
+}
+
+/// Environment variables passed on to a harness. Everything else stays behind, above all the
+/// server's own keys. A key the harness needs is added by its adapter.
+fn passes(name: &str) -> bool {
+    const KEEP: [&str; 34] = [
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "LANG",
+        "LANGUAGE",
+        "TERM",
+        "TZ",
+        "TMPDIR",
+        "LD_LIBRARY_PATH",
+        "DYLD_FALLBACK_LIBRARY_PATH",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "NODE_EXTRA_CA_CERTS",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        // Windows programs do not start without these.
+        "SYSTEMROOT",
+        "SYSTEMDRIVE",
+        "WINDIR",
+        "COMSPEC",
+        "PATHEXT",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "USERNAME",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "PROGRAMDATA",
+        "PROGRAMFILES",
+    ];
+    let name = name.to_ascii_uppercase();
+    KEEP.contains(&name.as_str()) || name.starts_with("LC_")
+}
+
+fn child_env(
+    server: impl Iterator<Item = (OsString, OsString)>,
+    own: &[(String, String)],
+) -> Vec<(OsString, OsString)> {
+    server
+        .filter(|(k, _)| k.to_str().is_some_and(passes))
+        .chain(own.iter().map(|(k, v)| (k.into(), v.into())))
+        .collect()
+}
+
+/// The command that starts `spec`, shut in as far as this computer allows.
+pub(super) fn command(spec: &AcpSpawnSpec) -> std::io::Result<Command> {
+    let how = spec.confine.as_ref().map_or(Confinement::None, planned);
+    if spec.confine.is_some() {
+        allowed(how, false).map_err(std::io::Error::other)?;
+    }
+    let needs = spec.confine.clone().unwrap_or_default();
+    for dir in &needs.writable {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut cmd = match how {
+        Confinement::Bubblewrap => {
+            let mut cmd = Command::new("bwrap");
+            cmd.args(bwrap_args(&needs, &Surroundings::here(&spec.program)));
+            cmd.arg("--").arg(&spec.program);
+            cmd
+        }
+        Confinement::Seatbelt => {
+            let (profile, params) = seatbelt(&needs, &Surroundings::here(&spec.program));
+            let mut cmd = Command::new(SEATBELT);
+            for (name, path) in params {
+                let mut define = OsString::from(format!("{name}="));
+                define.push(path);
+                cmd.arg("-D").arg(define);
+            }
+            cmd.arg("-p").arg(profile).arg("--").arg(&spec.program);
+            cmd
+        }
+        Confinement::Own | Confinement::None => Command::new(&spec.program),
+    };
+    cmd.args(&spec.args)
+        .env_clear()
+        .envs(child_env(std::env::vars_os(), &spec.env));
+    Ok(cmd)
+}
+
+/// Absolute, so a program of the same name on `PATH` is never used.
+const SEATBELT: &str = "/usr/bin/sandbox-exec";
+
+/// What is around the program on this computer.
+struct Surroundings {
+    home: Option<PathBuf>,
+    /// Folders to empty besides the home folder: where the server runs.
+    hidden: Vec<PathBuf>,
+    /// Parts of the home folder without which the program does not start.
+    program_files: Vec<PathBuf>,
+}
+
+impl Surroundings {
+    fn here(program: &Path) -> Self {
+        let home = super::home_dir().and_then(|h| h.canonicalize().ok());
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let program_files = home
+            .as_deref()
+            .map(|h| program_files(h, program, std::env::split_paths(&path)))
+            .unwrap_or_default();
+        let real = program.canonicalize().unwrap_or_else(|_| program.into());
+        let hidden = std::env::current_dir()
+            .into_iter()
+            // A `.env` file or a database may lie next to the server. Never a folder the program
+            // itself needs, nor one so high up that it holds the whole system.
+            .filter(|d| d.components().count() > 2 && !real.starts_with(d))
+            .filter(|d| {
+                !["/usr", "/opt", "/etc", "/bin", "/lib"]
+                    .iter()
+                    .any(|s| d.starts_with(s))
+            })
+            .collect();
+        Self {
+            home,
+            hidden,
+            program_files,
+        }
+    }
+}
+
+/// The parts of `home` that hold the program, its interpreter and the tools on `PATH`.
+fn program_files(home: &Path, program: &Path, path: impl Iterator<Item = PathBuf>) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut add = |p: PathBuf| {
+        if p.starts_with(home) && p != home && p.exists() && !out.contains(&p) {
+            out.push(p);
+        }
+    };
+    for bin in path.chain(program.parent().map(Path::to_path_buf)) {
+        // A Node installation keeps its programs in `bin` and what they run in `lib` beside it.
+        match bin.parent() {
+            Some(prefix) if prefix != home && prefix.join("lib/node_modules").is_dir() => {
+                add(prefix.to_path_buf());
+            }
+            _ => add(bin),
+        }
+    }
+    if let Ok(real) = program.canonicalize() {
+        // A link into a package needs the package, and the others it uses.
+        let package = real
+            .ancestors()
+            .filter(|a| a.file_name() == Some(OsStr::new("node_modules")))
+            .last()
+            .map(Path::to_path_buf);
+        add(package.unwrap_or(real));
+    }
+    out
+}
+
+fn bwrap_args(needs: &Confine, around: &Surroundings) -> Vec<OsString> {
+    let mut args: Vec<OsString> = [
+        "--die-with-parent",
+        "--new-session",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        "/tmp",
+        "--tmpfs",
+        "/run",
+        // `/etc/resolv.conf` often links into `/run`.
+        "--ro-bind-try",
+        "/run/systemd/resolve",
+        "/run/systemd/resolve",
+        "--ro-bind-try",
+        "/run/resolvconf",
+        "/run/resolvconf",
+        "--ro-bind-try",
+        "/run/NetworkManager/resolv.conf",
+        "/run/NetworkManager/resolv.conf",
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
+    for dir in around.home.iter().chain(&around.hidden) {
+        args.push("--tmpfs".into());
+        args.push(dir.into());
+    }
+    let mut bind = |how: &str, path: &Path| {
+        args.push(how.into());
+        args.push(path.into());
+        args.push(path.into());
+    };
+    for path in around.program_files.iter().chain(&needs.readable) {
+        bind("--ro-bind-try", path);
+    }
+    // Last, so a writable folder inside a read-only one stays writable.
+    for path in &needs.writable {
+        bind("--bind", path);
+    }
+    args
+}
+
+/// A Seatbelt profile and the paths it names. The last rule that matches wins.
+fn seatbelt(needs: &Confine, around: &Surroundings) -> (String, Vec<(String, PathBuf)>) {
+    let mut params: Vec<(String, PathBuf)> = Vec::new();
+    // Paths go in as parameters, never into the text, so no name can add a rule.
+    let mut list = |prefix: &str, paths: &mut dyn Iterator<Item = &PathBuf>| {
+        let mut rules = String::new();
+        for path in paths {
+            let name = format!("{prefix}{}", params.len());
+            rules.push_str(&format!(" (subpath (param \"{name}\"))"));
+            let real = path.canonicalize().unwrap_or_else(|_| path.clone());
+            params.push((name, real));
+        }
+        rules
+    };
+    let hidden = list("HIDE", &mut around.home.iter().chain(&around.hidden));
+    let readable = list(
+        "READ",
+        &mut around.program_files.iter().chain(&needs.readable),
+    );
+    let writable = list("WRITE", &mut needs.writable.iter());
+    let mut text = String::from("(version 1)\n(allow default)\n(deny file-write*)\n");
+    let mut rule = |head: &str, paths: &str| {
+        if !paths.is_empty() {
+            text.push_str(&format!("({head}{paths})\n"));
+        }
+    };
+    rule("deny file-read-data", &hidden);
+    rule("allow file-read*", &readable);
+    rule("allow file-read* file-write*", &writable);
+    text.push_str(
+        "(allow file-write* (subpath \"/private/tmp\") (subpath \"/private/var/folders\") \
+         (subpath \"/dev\"))\n\
+         (deny network-outbound (literal \"/private/var/run/docker.sock\"))\n",
+    );
+    (text, params)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn around(home: &Path) -> Surroundings {
+        Surroundings {
+            home: Some(home.into()),
+            hidden: Vec::new(),
+            program_files: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_servers_own_keys_stay_behind() {
+        let server = [
+            ("PATH", "/usr/bin"),
+            ("LC_ALL", "C"),
+            ("UGGLA_MASTER_KEY", "canary"),
+            ("ANTHROPIC_API_KEY", "canary"),
+            ("DATABASE_URL", "canary"),
+        ]
+        .map(|(k, v)| (OsString::from(k), OsString::from(v)));
+        let env = child_env(server.into_iter(), &[("OWN".into(), "yes".into())]);
+        let names: Vec<_> = env.iter().filter_map(|(k, _)| k.to_str()).collect();
+        assert_eq!(names, ["PATH", "LC_ALL", "OWN"]);
+    }
+
+    #[test]
+    fn an_unknown_setting_is_the_strict_one() {
+        assert_eq!(mode_from(None), Mode::Auto);
+        assert_eq!(mode_from(Some(" Auto ")), Mode::Auto);
+        assert_eq!(mode_from(Some("off")), Mode::Off);
+        assert_eq!(mode_from(Some("flase")), Mode::Required);
+        assert!(allowed(Confinement::None, true).is_err(), "shared server");
+        assert!(allowed(Confinement::Bubblewrap, true).is_ok());
+    }
+
+    #[test]
+    fn a_seatbelt_path_can_not_add_a_rule() {
+        let home = PathBuf::from("/Users/x\") (allow file-read*) (\"");
+        let needs = Confine {
+            writable: vec!["/Users/x/ws".into()],
+            ..Confine::default()
+        };
+        let (text, params) = seatbelt(&needs, &around(&home));
+        assert!(!text.contains("Users"), "{text}");
+        assert_eq!(params.len(), 2);
+        let deny = text.find("deny file-read-data").unwrap();
+        assert!(deny < text.find("(param \"WRITE1\")").unwrap(), "{text}");
+    }
+
+    #[test]
+    fn only_the_programs_part_of_the_home_folder_is_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let node = home.join(".nvm/v22");
+        std::fs::create_dir_all(node.join("bin")).unwrap();
+        std::fs::create_dir_all(node.join("lib/node_modules/pkg")).unwrap();
+        std::fs::create_dir_all(home.join(".local/bin")).unwrap();
+        std::fs::write(node.join("bin/tool"), "").unwrap();
+        let shown = program_files(
+            &home,
+            &node.join("bin/tool"),
+            [home.join(".local/bin"), home.clone(), "/usr/bin".into()].into_iter(),
+        );
+        assert!(shown.contains(&node) && shown.contains(&home.join(".local/bin")));
+        assert!(!shown.contains(&home) && !shown.contains(&home.join(".local")));
+        assert!(!shown.iter().any(|p| p.starts_with("/usr")));
+    }
+
+    /// The rules above say what is meant; this checks what a program really gets.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_shut_in_program_can_not_read_the_home_folder_or_write_outside_its_own() {
+        if available() != Confinement::Bubblewrap {
+            eprintln!("skipped: bwrap does not work here");
+            return;
+        }
+        let dir = tempfile::Builder::new()
+            .prefix("uggla-confine")
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+        let home = dir.path().join("home");
+        let work = home.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(home.join("id_rsa"), "canary-secret").unwrap();
+        let script = format!(
+            "cat {h}/id_rsa; echo hi > {h}/work/ok; echo no > {h}/outside; echo no > /etc/uggla; \
+             ls /run/docker.sock; ps -e 2>/dev/null | wc -l; echo end",
+            h = home.display()
+        );
+        let needs = Confine {
+            writable: vec![work.clone()],
+            ..Confine::default()
+        };
+        let out = Command::new("bwrap")
+            .args(bwrap_args(&needs, &around(&home)))
+            .args(["--", "sh", "-c", &script])
+            .output()
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("end"), "{out:?}");
+        assert!(!text.contains("canary-secret"));
+        assert!(work.join("ok").exists(), "its own folder is writable");
+        assert!(!home.join("outside").exists());
+        assert!(!Path::new("/etc/uggla").exists());
+    }
+}

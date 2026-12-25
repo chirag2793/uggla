@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use super::acp::{AcpAuthMethod, AcpError, AcpSpawnSpec};
+use super::acp::{AcpAuthMethod, AcpError, AcpSpawnSpec, Dialect};
+use super::confine::Confine;
 use super::{HarnessAdapter, HarnessDiscovery, discover_via_acp, find_on_path};
 
 pub const AGY_BINARY_ENV: &str = "UGGLA_AGY_BIN";
@@ -148,8 +149,18 @@ impl HarnessAdapter for AntigravityAdapter {
                 "--app-data-dir".into(),
                 AGY_APP_DATA_DIR.into(),
             ],
-            env: Vec::new(),
+            // Only its own key: nothing else of the server's reaches it.
+            env: super::own_env(&["GEMINI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"]),
             cwd: None,
+            dialect: Dialect::Acp,
+            confine: Some(Confine {
+                writable: vec![gemini, super::default_workspace().map_err(AcpError::Spawn)?],
+                readable: std::env::var_os("GOOGLE_APPLICATION_CREDENTIALS")
+                    .map(PathBuf::from)
+                    .into_iter()
+                    .collect(),
+                nests_seatbelt: false,
+            }),
         })
     }
 

@@ -1,6 +1,6 @@
-//! Uggla's tools offered to Antigravity over MCP on HTTP, from the server Uggla already runs.
+//! Uggla's tools offered to a harness over MCP on HTTP, from the server Uggla already runs.
 //!
-//! Antigravity is given this endpoint and a per-run token when a turn starts. Every request
+//! A harness is given this endpoint and a token when a turn starts. Every request
 //! carries that token; it is checked on each call by [`super::mcp_server::dispatch`], which also
 //! holds a write until the person approves it. The tools run Uggla's own functions for the run's
 //! bot, so memory behaves exactly as it does for Uggla's own loop. Design: `docs/harnesses.md`.
@@ -22,14 +22,13 @@ use tokio_util::sync::CancellationToken;
 use uggla_core::Edition;
 use uuid::Uuid;
 
-use super::mcp_server::{Dispatched, RunGrant, RunTokens, UgglaTools, dispatch};
+use super::mcp_server::{Dispatched, RunGrant, RunTokens, SessionToken, UgglaTools, dispatch};
 use super::mcp_tools::{LiveGate, LiveTools};
 use crate::api::{ApiState, AuthPrincipal, GovernanceHandles};
 use crate::context::AgentEvent;
 
-/// The name Antigravity shows for this server.
+/// The name a harness shows for this server.
 pub(crate) const SERVER_NAME: &str = "uggla";
-/// A token outlives its turn by a margin only; the turn's end revokes it sooner.
 /// The largest JSON-RPC message this endpoint reads.
 const MAX_MESSAGE_BYTES: usize = 256 * 1024;
 
@@ -68,7 +67,10 @@ struct RpcParams {
     arguments: Option<serde_json::Map<String, Value>>,
 }
 
-const TOKEN_TTL: Duration = Duration::from_secs(45 * 60);
+/// A token outlives its turn by a margin only; the turn's end revokes it sooner.
+fn token_ttl() -> Duration {
+    super::chat::longest_turn() + Duration::from_secs(15 * 60)
+}
 
 /// What the endpoint needs to know about a run it serves.
 pub(crate) struct RunLive {
@@ -78,6 +80,10 @@ pub(crate) struct RunLive {
     pub cancel: CancellationToken,
     /// Shared with the turn's own approvals, so step numbers never repeat within a run.
     pub step: AtomicI32,
+    /// The harness's name, for the approval cards.
+    pub harness: String,
+    /// Text to show the person in the middle of the turn.
+    pub say: mpsc::UnboundedSender<String>,
 }
 
 impl RunLive {
@@ -94,13 +100,33 @@ pub struct McpHub {
 }
 
 impl McpHub {
+    /// A token for a harness session (see [`SessionToken`]).
+    pub(crate) fn session_token(&self) -> SessionToken {
+        SessionToken::new(Arc::clone(&self.tokens))
+    }
+
+    /// Start serving `grant`'s run on a session's token.
+    pub(crate) fn begin_on(
+        &self,
+        session: &SessionToken,
+        grant: RunGrant,
+        live: RunLive,
+    ) -> Arc<RunLive> {
+        let live = Arc::new(live);
+        if let Ok(mut map) = self.live.lock() {
+            map.insert(grant.run_id, Arc::clone(&live));
+        }
+        session.bind(grant);
+        live
+    }
+
     /// Start serving `grant`'s run. Returns its token and its shared state.
     pub(crate) fn begin(&self, grant: RunGrant, live: RunLive) -> (String, Arc<RunLive>) {
         let live = Arc::new(live);
         if let Ok(mut map) = self.live.lock() {
             map.insert(grant.run_id, Arc::clone(&live));
         }
-        (self.tokens.mint(grant, TOKEN_TTL), live)
+        (self.tokens.mint(grant, token_ttl()), live)
     }
 
     /// The run is over: its token stops working at once.
@@ -175,7 +201,7 @@ pub(crate) async fn handle(
     let Some(token) = bearer(&headers).map(str::to_string) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    if hub.tokens.resolve(&token).is_none() {
+    if !hub.tokens.known(&token) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     // Only a holder of a live run token gets this far, and its message is read into a fixed

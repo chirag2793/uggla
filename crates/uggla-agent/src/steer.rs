@@ -39,9 +39,11 @@ pub(crate) fn missed_by_run(
         && later_runs.iter().all(|started| *started <= sent)
 }
 
-/// The run now working in `session`, if one is.
+/// The run now working in `session`, if one is. One a harness holds counts while it waits for an
+/// approval too: the harness keeps its conversation open and takes the message afterwards.
 pub(crate) async fn active_run(
     scope: &dyn OrgScope,
+    harnesses: &crate::harness::HarnessManager,
     session_id: Uuid,
 ) -> Result<Option<RunRecord>, AgentError> {
     Ok(scope
@@ -49,10 +51,15 @@ pub(crate) async fn active_run(
         .list_by_session(session_id)
         .await?
         .into_iter()
-        .find(|r| is_steerable(r.state)))
+        .find(|r| {
+            is_steerable(r.state)
+                || (r.state == RunState::SuspendedApproval && harnesses.owns_run(r.id))
+        }))
 }
 
 /// Starts a run to answer messages sent after `run_id`'s last model call, if there are any.
+/// `read_until` is when the last message was sent that the run read by other means: a harness
+/// makes its model calls itself.
 pub(crate) async fn follow_up_if_missed(
     state: &ApiState,
     gov: &Arc<GovernanceHandles>,
@@ -60,6 +67,7 @@ pub(crate) async fn follow_up_if_missed(
     model: &str,
     session_id: Uuid,
     run_id: Uuid,
+    read_until: Option<DateTime<Utc>>,
 ) -> Result<(), AgentError> {
     let scope = state.store.scope(principal.org_id).await?;
     let Some(run) = scope.runs().get(run_id).await? else {
@@ -75,6 +83,7 @@ pub(crate) async fn follow_up_if_missed(
         .iter()
         .filter(|s| s.kind == "llm_call")
         .map(|s| s.started_at)
+        .chain(read_until)
         .max();
     let later_runs: Vec<DateTime<Utc>> = scope
         .runs()
@@ -108,7 +117,10 @@ pub(crate) async fn follow_up_if_missed(
         return Ok(());
     }
     // Someone else may already be answering.
-    if active_run(scope.as_ref(), session_id).await?.is_some() {
+    if active_run(scope.as_ref(), &gov.harnesses, session_id)
+        .await?
+        .is_some()
+    {
         return Ok(());
     }
     let follow_up = Uuid::new_v4();

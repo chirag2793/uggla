@@ -253,6 +253,7 @@ fn mock_spec(signed_in: bool) -> AcpSpawnSpec {
             if signed_in { "signed-in" } else { "signed-out" }.into(),
         )],
         cwd: None,
+        ..AcpSpawnSpec::default()
     }
 }
 
