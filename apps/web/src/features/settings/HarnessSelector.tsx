@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, Copy, Cpu, Info, Plus, RotateCcw, Sparkles, Terminal } from "lucide-react";
+import { Check, Code2, Copy, Cpu, Info, Plus, RotateCcw, Sparkles, Terminal } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { HarnessInfo, HarnessesView, HarnessLoginResp } from "../../api/types";
 import { copyText } from "../../components/copyText";
@@ -20,11 +20,12 @@ interface HarnessVisual {
 
 /**
  * Pluggable registry mapping harness IDs to their visual metadata.
- * Adding future harnesses (e.g. `pi`, `codex`) only requires a new entry here.
+ * Adding future harnesses only requires a new entry here.
  */
 const HARNESS_VISUALS: Readonly<Record<string, HarnessVisual>> = {
   antigravity: { icon: Sparkles, accentClass: "harness-card__icon--antigravity" },
   "claude-code": { icon: Terminal, accentClass: "harness-card__icon--claude" },
+  codex: { icon: Code2, accentClass: "harness-card__icon--default" },
 };
 
 const DEFAULT_VISUAL: HarnessVisual = { icon: Cpu, accentClass: "harness-card__icon--default" };
@@ -72,6 +73,35 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
   React.useEffect(() => {
     void load();
   }, [load]);
+
+  // A sign-in finished on another page ends in the background: look until the card says so. The
+  // server gives up after fifteen minutes, and so does this.
+  const pendingId = loginInfo?.ok === true && loginInfo.url !== undefined ? loginInfo.id : null;
+  React.useEffect(() => {
+    if (pendingId === null) return;
+    let looks = 0;
+    const timer = window.setInterval(() => {
+      looks += 1;
+      if (looks > 180) {
+        window.clearInterval(timer);
+        return;
+      }
+      api
+        .listHarnesses()
+        .then((next) => {
+          setView(next);
+          const done = next.harnesses.find((h) => h.id === pendingId)?.account !== undefined;
+          if (done) {
+            setLoginInfo(null);
+            onChanged?.();
+          }
+        })
+        .catch(() => undefined);
+    }, 5000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [api, onChanged, pendingId]);
 
   // Antigravity can also be chosen or stopped in the provider list below; follow it there.
   React.useEffect(() => {
@@ -191,7 +221,7 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
           <Banner variant="warning" role="alert" data-testid="harness-shared-warning">
             <FormattedMessage
               id="settings.harness.sharedWarning"
-              defaultMessage="Shared server mode detected: each harness requires an explicit API key (GEMINI_API_KEY / ADC for Antigravity, ANTHROPIC_API_KEY for Claude Code) so coworkers do not share a personal subscription."
+              defaultMessage="Shared server mode detected: each harness requires an explicit API key (GEMINI_API_KEY / ADC for Antigravity, ANTHROPIC_API_KEY for Claude Code, OPENAI_API_KEY for Codex) so coworkers do not share a personal subscription."
             />
           </Banner>
         ) : null}
@@ -238,6 +268,15 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
                 <a href={loginInfo.url} target="_blank" rel="noreferrer noopener">
                   {loginInfo.url}
                 </a>
+              ) : null}
+              {loginInfo.code ? (
+                <span data-testid="harness-login-code">
+                  <FormattedMessage
+                    id="settings.harness.loginCode"
+                    defaultMessage="Code: {code}"
+                    values={{ code: <strong>{loginInfo.code}</strong> }}
+                  />
+                </span>
               ) : null}
             </div>
           </Banner>
@@ -312,6 +351,14 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
                             id="settings.harness.modelCount"
                             defaultMessage="{count, plural, one {# model} other {# models}}"
                             values={{ count: harness.models.length }}
+                          />
+                        </span>
+                      ) : null}
+                      {harness.confinement === "none" && harness.status !== "not_installed" ? (
+                        <span className="harness-card__status-text harness-card__status-text--warn">
+                          <FormattedMessage
+                            id="settings.harness.unconfined"
+                            defaultMessage="Runs without a sandbox on this computer"
                           />
                         </span>
                       ) : null}

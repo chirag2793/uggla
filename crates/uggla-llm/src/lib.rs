@@ -6,6 +6,7 @@ pub mod budget;
 pub mod error;
 pub mod fake;
 pub mod fallback;
+pub mod pool;
 pub mod pricing;
 pub mod residency;
 pub mod types;

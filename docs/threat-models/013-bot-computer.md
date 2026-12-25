@@ -45,6 +45,8 @@
 | RR-013-01 | Decrypted Chromium profile state is readable in plaintext inside the running guest container until stopped (mitigated at rest by per-bot DEK sealing and workspace isolation; TEEs planned later). | `@chirag2793` | `2027-03-01` |
 | RR-013-02 | A website receives the plaintext secret when `FillSecret` injects a credential into an approved origin's DOM field (inherent browser capability; gated by origin pin + human approval). | `@chirag2793` | `2027-03-01` |
 | RR-013-03 | Chromium inside a Linux container shares the host kernel until 008 Firecracker/Kata microVMs are enabled for untrusted public tenants (Constitution III). | `@chirag2793` | `2027-03-01` |
+| RR-013-05 | With `UGGLA_FC_BOT_ROOT=1` the bot controls everything in its VM, the guest daemon included, and what it changes lasts until its system disk is deleted. A saved login filled in that VM's browser is then readable by the bot. Off by default. The VM, the missing network interface and the host's egress check are the boundary. | `@chirag2793` | `2027-03-01` |
+| RR-013-06 | A self-hosted server that uses microVMs runs as root for the jailer, until the host agent of spec 008 exists. | `@chirag2793` | `2027-03-01` |
 | RR-013-04 | Ubuntu 24.04+ hosts with `kernel.apparmor_restrict_unprivileged_userns=1` require AppArmor profile allowance or Firecracker/Kata microVM for Chromium's unprivileged `userns` without relaxing container hardening. | `@chirag2793` | `2027-03-01` |
 
 ## Findings from live verification (2026-12-09)

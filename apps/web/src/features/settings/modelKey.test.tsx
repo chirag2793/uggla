@@ -44,6 +44,8 @@ const NONE: ModelSettingsView = {
   providers: ["anthropic", "openai", "gemini", "deepseek", "nvidia", "openai-compat"],
   residency: "other",
   residency_waiver_at: null,
+  keys: [],
+  backup: null,
 };
 
 function ws(): UgglaWsClient {

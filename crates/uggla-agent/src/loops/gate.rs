@@ -479,6 +479,7 @@ pub(crate) async fn record(
             tainted,
         }),
         tainted,
+        answered_by: None,
     };
     scope
         .steps()
@@ -588,6 +589,7 @@ mod tests {
                 tainted: false,
             }),
             tainted: false,
+            answered_by: None,
         };
         assert_eq!(verdict_of(&res), Some(v));
     }

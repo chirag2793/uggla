@@ -150,6 +150,7 @@ fn runtime(
     } else {
         provider
     };
+    gov.env_backup = crate::runtime::backup_from_env()?;
     gov.vault = Arc::clone(&keys.vault);
     gov.signer = keys.signer;
     gov.automation = Arc::new(Automation::derive(&keys.automation_seed));
@@ -174,6 +175,7 @@ fn runtime(
             ),
         }
         if let Some(manager) = gov.sandboxes.as_ref()
+            && manager.files_on_host()
             && let Some(root) = manager.workspace_dir_for(Uuid::nil()).parent()
         {
             gov.local_files.set_workspaces_root(root.to_path_buf());
@@ -229,6 +231,12 @@ pub(super) async fn recover_runs(state: &ApiState, gov: &Arc<GovernanceHandles>)
             };
             let Some(model) = run_model(gov, &*scope, &run).await else {
                 tracing::warn!(run_id = %run.id, "cannot recover a run with no known model");
+                crate::tasks::record_failure(
+                    &*scope,
+                    run.id,
+                    "the server restarted, and the model this run used is no longer known",
+                )
+                .await;
                 mark_run_failed(state, org_id, run.id).await;
                 continue;
             };
@@ -331,6 +339,10 @@ pub async fn build_runtime_router(
     crate::runtime::spawn_maintenance(Arc::clone(&state.store));
     tokio::spawn(recovery_loop(state.clone(), Arc::clone(&gov)));
     tokio::spawn(scheduler::run_loop(state.clone(), Arc::clone(&gov)));
+    tokio::spawn(crate::automation::relay::run_loop(
+        state.clone(),
+        Arc::clone(&gov),
+    ));
     let auth = Arc::clone(&state.auth);
     let api = build_governed_api_router(state, gov);
     let web_dir = std::env::var_os("UGGLA_WEB_DIR").map(std::path::PathBuf::from);

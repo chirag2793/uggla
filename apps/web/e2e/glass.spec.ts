@@ -77,6 +77,37 @@ test.describe("Glass themes", () => {
   }
 
   for (const theme of ["glass-light", "glass-dark", "high-contrast"]) {
+    test(`${theme}: a dialog opens in the window, not below the page`, async ({
+      page,
+      request,
+    }) => {
+      await resetE2eServer(request, {
+        policyLock: {
+          lock: {
+            disable_local_pc: false,
+            disable_chrome_ext: false,
+            require_verified_marketplace: false,
+            disable_cloud_stt: false,
+          },
+          settings: { local_pc_enabled: true, chrome_ext_enabled: true, cloud_stt_enabled: true },
+        },
+      });
+      await page.addInitScript((name) => {
+        window.localStorage.setItem("uggla.theme", name);
+      }, theme);
+      await openApp(page);
+      await page.goto("/connectors");
+      await page.getByRole("button", { name: "Add your own server" }).click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog).toBeInViewport({ ratio: 1 });
+      const close = dialog.getByRole("button", { name: "Close dialog" });
+      await expect(close).toBeInViewport({ ratio: 1 });
+      await close.click();
+      await expect(dialog).toHaveCount(0);
+    });
+  }
+
+  for (const theme of ["glass-light", "glass-dark", "high-contrast"]) {
     test(`${theme}: a dropdown inside a dialog opens above it and can be used`, async ({
       page,
     }) => {

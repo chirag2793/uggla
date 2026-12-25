@@ -293,3 +293,71 @@ async fn the_model_list_follows_the_provider_chosen_in_the_app_at_once() {
     assert_eq!(ids(&view), ["llama-3.1", "mistral-small"]);
     assert_eq!(view["default_model"], "llama-3.1");
 }
+
+#[tokio::test]
+async fn more_keys_and_a_backup_are_kept_sealed_and_end_with_the_provider_they_fit() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = start(dir.path()).await;
+    let send = |method: reqwest::Method, path: String, body: Value| {
+        s.http
+            .request(method, format!("{}/v1/settings/model{path}", s.base))
+            .header("cookie", &s.cookie)
+            .header("x-csrf-token", &s.csrf)
+            .json(&body)
+            .send()
+    };
+    let post = reqwest::Method::POST;
+    let refused = send(post.clone(), "/keys".into(), json!({"api_key": "k"}))
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), 400, "a provider comes first");
+    let main = json!({
+        "provider": "openai-compat",
+        "base_url": "http://127.0.0.1:9",
+        "api_key": "canary-first-1111",
+    });
+    assert_eq!(s.put(main).await.status(), 200);
+    let extra = json!({"api_key": "canary-second-2222"});
+    let added: Value = send(post.clone(), "/keys".into(), extra.clone())
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let keys = added["settings"]["keys"].as_array().unwrap();
+    assert_eq!(keys.len(), 2, "{added}");
+    assert_eq!(keys[1]["hint"], "…2222");
+    assert_eq!(keys[1]["state"], "ready");
+    let twice = send(post, "/keys".into(), extra).await.unwrap();
+    assert_eq!(twice.status(), 400);
+    let backup = json!({
+        "provider": "openai-compat",
+        "base_url": "http://127.0.0.1:9",
+        "model": "other-model",
+        "api_key": "canary-backup-3333",
+    });
+    let res = send(reqwest::Method::PUT, "/backup".into(), backup)
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+
+    let file = std::fs::read_to_string(dir.path().join("m.model.json")).unwrap();
+    let after = start(dir.path()).await.get().await;
+    for text in [file, after.to_string()] {
+        assert!(!text.contains("canary"), "a key is readable: {text}");
+    }
+    assert_eq!(after["keys"].as_array().unwrap().len(), 2);
+    assert_eq!(after["backup"]["model"], "other-model");
+    assert_eq!(after["backup"]["key_hint"], "…3333");
+
+    // Another address is another server: its keys go, the backup stays.
+    let moved = json!({"provider": "openai-compat", "base_url": "http://127.0.0.1:10"});
+    assert_eq!(s.put(moved).await.status(), 200);
+    let now = s.get().await;
+    assert_eq!(now["keys"].as_array().unwrap().len(), 1);
+    assert_eq!(now["backup"]["model"], "other-model");
+    let gone = send(reqwest::Method::DELETE, "/backup".into(), json!({}))
+        .await
+        .unwrap();
+    assert_eq!(gone.json::<Value>().await.unwrap()["backup"], Value::Null);
+}

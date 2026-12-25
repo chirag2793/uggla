@@ -32,7 +32,7 @@ use uuid::Uuid;
 use super::scheduler::{
     append_user_message, dispatch_due, ensure_session, fire_key, fire_session_id,
 };
-use super::{derived_id, events, receipts};
+use super::{derived_id, events, flow, receipts};
 use crate::api::{
     ApiError, ApiState, GovernanceHandles, append_audit, authenticate, stop_run, token_org_id,
 };
@@ -47,6 +47,7 @@ type Gov = Extension<Arc<GovernanceHandles>>;
 
 pub(crate) fn routes() -> Router<ApiState> {
     Router::new()
+        .merge(super::review::routes())
         .route("/v1/routines", get(list_routines).post(create_routine))
         .route("/v1/routines/schedule-preview", post(schedule_preview))
         .route("/v1/routines/{id}", delete(delete_routine))
@@ -151,6 +152,10 @@ pub(crate) fn openapi_paths() -> Value {
         "/v1/bots/{id}/skills/{skill_id}": {
             "delete": {"summary": "Remove a skill from a bot"}
         },
+        "/v1/bots/{id}/learning": {
+            "get": {"summary": "Whether a bot may suggest memories and skills"},
+            "put": {"summary": "Let a bot suggest memories and skills, or stop it"}
+        },
         "/v1/bots/{id}/teach": {
             "post": {"summary": "Turn recorded actions into a skill proposal"}
         },
@@ -205,6 +210,10 @@ struct RoutineView {
     skill_ids: Vec<Uuid>,
     catchup: RoutineCatchup,
     max_concurrent: i32,
+    /// A run may end without telling anyone, when there is nothing to tell.
+    quiet: bool,
+    /// The fields a run hands to the routines after it.
+    output: Vec<flow::Field>,
 }
 
 impl From<RoutineRecord> for RoutineView {
@@ -225,9 +234,17 @@ impl From<RoutineRecord> for RoutineView {
                 shown["schedule"] = json!(format!("new {} items", connector.unwrap_or("app")));
                 shown
             }
+            "after" => json!({
+                "kind": "after",
+                "routines": r.trigger.get("routines"),
+                "when": r.trigger.get("when"),
+                "join": r.trigger.get("join"),
+            }),
             _ => json!({}),
         };
         Self {
+            quiet: flow::is_quiet(&r.trigger),
+            output: flow::output_of(&r.trigger),
             id: r.id,
             org_id: r.org_id.as_uuid(),
             bot_id: r.bot_id,
@@ -330,15 +347,22 @@ fn parse_trigger(
             });
             json!({ "kind": "event", "subscription_id": id, "connector": connector })
         }
+        Some("after") => {
+            let after = flow::requested_after(requested).map_err(invalid)?;
+            let mut stored = serde_json::to_value(after).map_err(internal)?;
+            stored["kind"] = json!("after");
+            stored
+        }
         _ => {
             return Err(invalid(
-                "`trigger.kind` must be cron, webhook, event or manual",
+                "`trigger.kind` must be cron, webhook, event, after or manual",
             ));
         }
     };
     if text("when_full") == Some("skip") {
         stored["when_full"] = json!("skip");
     }
+    flow::take_options(requested, &mut stored).map_err(invalid)?;
     Ok((stored, subscription))
 }
 
@@ -401,6 +425,9 @@ async fn create_routine(
     let tz = req.tz.unwrap_or_else(|| "UTC".into());
     CronSchedule::parse("0 0 * * *", &tz).map_err(invalid)?;
     let (trigger, subscription) = parse_trigger(&req.trigger, &tz, id, principal.org_id)?;
+    if let Some(after) = flow::after_of(&trigger) {
+        flow::check_edges(id, &after, &scope.routines().list(false).await?).map_err(invalid)?;
+    }
     let record = RoutineRecord {
         id,
         org_id: principal.org_id,
@@ -442,6 +469,16 @@ async fn delete_routine(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     let (principal, scope) = authenticate(&state, &headers).await?;
+    let all = scope.routines().list(false).await?;
+    if let Some(next) = flow::followers(id, &all).first() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            format!(
+                "\"{}\" starts after this routine; delete it first",
+                next.name
+            ),
+        ));
+    }
     match scope.routines().delete(id, Utc::now()).await? {
         RoutineDeletion::Deleted => {}
         RoutineDeletion::NotFound => return Err(ApiError::not_found("routine not found")),
@@ -537,6 +574,13 @@ async fn run_view(
         Some(id) => scope.runs().get(id).await?,
         None => None,
     };
+    let quiet = match fire.run_id {
+        Some(id) => flow::quiet_run(scope, id)
+            .await
+            .map_err(internal)?
+            .map(|q| q.reason),
+        None => None,
+    };
     let (state, error) = match (fire.state, run.as_ref().map(|r| r.state)) {
         (RoutineFireState::Skipped, _) => ("skipped", None),
         (RoutineFireState::Pending, _) => ("pending", None),
@@ -555,6 +599,9 @@ async fn run_view(
         }
         (RoutineFireState::Started, Some(RunState::NeedsAttention)) => {
             ("running", Some("needs your attention"))
+        }
+        (RoutineFireState::Started, Some(RunState::Completed)) if quiet.is_some() => {
+            ("quiet", quiet.as_deref())
         }
         (RoutineFireState::Started, Some(RunState::Completed)) => ("completed", None),
         (RoutineFireState::Started, Some(RunState::Failed)) => ("failed", Some("the run failed")),
@@ -1293,7 +1340,12 @@ async fn list_proposals(
         let bundle = ProposalService::read_bundle(scope.as_ref(), &gov.vault, &proposal)
             .await
             .ok();
+        let change = match &bundle {
+            Some(b) => super::review::describe(scope.as_ref(), &gov.vault, &proposal, b).await,
+            None => None,
+        };
         out.push(json!({
+            "change": change,
             "id": proposal.id,
             "kind": proposal.kind,
             "bot_id": proposal.target_id,
@@ -1321,15 +1373,8 @@ async fn decide_proposal(
     let (principal, scope) = authenticate(&state, &headers).await?;
     let conflict = |_| ApiError::new(StatusCode::CONFLICT, "the proposal is not open");
     let body = if req.approve {
-        let version = ProposalService::approve_teach_skill(
-            scope.as_ref(),
-            &gov.vault,
-            id,
-            principal.subject_id,
-            Utc::now(),
-        )
-        .await
-        .map_err(conflict)?;
+        let version =
+            super::review::approve(scope.as_ref(), &gov.vault, id, principal.subject_id).await?;
         json!({ "approved": true, "skill_id": version.skill_id, "version_id": version.id })
     } else {
         let rejected =
@@ -1374,6 +1419,14 @@ pub(crate) async fn insert_routine(
     CronSchedule::parse("0 0 * * *", &tz).map_err(|e| e.to_string())?;
     let (trigger, subscription) =
         parse_trigger(trigger, &tz, id, principal.org_id).map_err(|e| e.message())?;
+    if let Some(after) = flow::after_of(&trigger) {
+        let known = scope
+            .routines()
+            .list(false)
+            .await
+            .map_err(|e| e.to_string())?;
+        flow::check_edges(id, &after, &known)?;
+    }
     let record = RoutineRecord {
         id,
         org_id: principal.org_id,
@@ -1430,6 +1483,7 @@ pub(crate) fn describe_trigger(trigger: &Value) -> String {
             .unwrap_or("on a schedule")
             .to_string(),
         Some("webhook") => "when its webhook is called".into(),
+        Some("after") => "after another routine".into(),
         Some("event") => format!(
             "on new {} activity",
             text("connector").unwrap_or("connector")

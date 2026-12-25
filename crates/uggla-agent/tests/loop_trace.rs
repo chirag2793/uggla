@@ -310,6 +310,9 @@ impl World {
                     let there = match during {
                         Crash::ToolCall => !self.ran().await.is_empty(),
                         Crash::ModelCall => self.provider.recorded_calls().await.len() > seen,
+                        Crash::LastAnswer => {
+                            self.provider.recorded_calls().await.len() > seen + 1
+                        }
                     };
                     if there {
                         break;
@@ -415,6 +418,7 @@ impl World {
 enum Crash {
     ToolCall,
     ModelCall,
+    LastAnswer,
 }
 
 /// A price for the fake model, so what it uses costs something.
@@ -865,7 +869,12 @@ async fn a_cancel_during_the_stream_ends_like_one_between_steps() {
 
 #[tokio::test]
 async fn a_run_that_uses_up_its_steps_fails_and_says_how_many() {
-    let mut w = World::new(vec![calls(&[("c1", "read_a", "{}")])]).await;
+    // Even on its last step, with no tools on offer, it only asks for more.
+    let mut w = World::new(vec![
+        calls(&[("c1", "read_a", "{}")]),
+        calls(&[("c2", "read_a", "{}")]),
+    ])
+    .await;
     w.max_steps = 2;
     let t = w.run().await;
     assert_eq!(t.outcome.unwrap(), RunState::Failed);
@@ -874,14 +883,17 @@ async fn a_run_that_uses_up_its_steps_fails_and_says_how_many() {
         [
             "Running",
             "usage",
-            "call c1 read_a {}",
-            "result c1 read_a ok tainted=false",
+            "usage",
             "Failed: step limit reached (2 steps) without a final answer",
         ]
     );
     assert_eq!(
         w.steps().await,
-        ["1 llm_call idempotent done", "2 tool_call idempotent done"]
+        [
+            "1 llm_call idempotent done",
+            "2 llm_call idempotent done",
+            "3 failed idempotent done",
+        ]
     );
     assert_eq!(w.state().await, RunState::Failed);
 }
@@ -910,6 +922,29 @@ async fn a_tool_call_cut_off_by_a_crash_is_finished_once() {
             "4 llm_call idempotent done",
         ]
     );
+    let sent = w.provider.recorded_calls().await.pop().unwrap();
+    let answered: Vec<_> = sent
+        .messages
+        .iter()
+        .filter_map(|m| m.tool_call_id.as_deref())
+        .collect();
+    assert_eq!(answered, ["c1", "c2"], "one result per call");
+}
+
+/// The crash comes during the last step, after a call was skipped to make room for it.
+#[tokio::test]
+async fn a_run_cut_off_while_it_writes_its_last_answer_still_answers() {
+    let mut w = World::new(vec![
+        calls(&[("c1", "read_a", "{}"), ("c2", "read_b", "{}")]),
+        silence(),
+        answer("What I found."),
+    ])
+    .await;
+    w.max_steps = 3;
+    w.crash(Crash::LastAnswer).await;
+    let t = w.run().await;
+    assert_eq!(t.outcome.unwrap(), RunState::Completed);
+    assert_eq!(w.ran().await, ["read_a {} step2"], "the second never runs");
     let sent = w.provider.recorded_calls().await.pop().unwrap();
     let answered: Vec<_> = sent
         .messages
@@ -1062,6 +1097,7 @@ async fn a_help_request_cut_off_by_a_crash_still_waits_for_the_person() {
         tool_calls: vec![help.clone()],
         tool_output: None,
         tainted: false,
+        answered_by: None,
     };
     w.store_step(1, StepKind::LlmCall, None, Some(asked)).await;
     w.store_step(2, StepKind::ToolCall, Some(help), None).await;
@@ -1089,6 +1125,7 @@ async fn an_old_open_model_step_does_not_hide_the_steps_after_it() {
         tool_calls: vec![call],
         tool_output: None,
         tainted: false,
+        answered_by: None,
     };
     w.store_step(1, StepKind::LlmCall, None, None).await;
     w.store_step(2, StepKind::LlmCall, None, Some(asked)).await;

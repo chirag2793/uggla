@@ -7,6 +7,58 @@ All notable changes to Uggla are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Coding agents run shut in.** Antigravity, Claude Code and the new Codex start inside the operating
+  system's sandbox (bubblewrap on Linux, Seatbelt on macOS), without your home folder and without the
+  server's keys. `UGGLA_HARNESS_CONFINE` can make this required or switch it off. The network stays
+  open to them.
+- **Chat can be answered by Codex**, through `codex app-server`, with your own sign-in or an API key.
+- **Claude Code is held to managed settings**, so hooks and "always allow" rules in a project don't
+  apply.
+- **A coding agent can look up more tools**: the browser of the bot's computer and your connectors,
+  under the same rules and approvals.
+- **A message sent while a coding agent is answering reaches it**, and a turn waits a short while when
+  the agent's quota is about to come back.
+- **Long runs summarise their older steps** before they outgrow the model's window.
+- **More than one API key per provider, and a backup provider.** A key that is nearly out of quota
+  rests until its limit resets.
+- **Bots can suggest what to remember and which skill to keep** after longer work. Off by default;
+  nothing is used until you approve it.
+- **Quiet routines** that stay silent when there is nothing to report, and **routines that start after
+  others** and hand over checked fields.
+- **Chat apps:** talk to a bot and approve its actions from Telegram, Slack or Discord. Pairing takes
+  you through it step by step, and for Telegram one press sends the code. Answers keep their headings,
+  bold text, lists and code. The approvals page and the installed web app fit a phone.
+- **Bot computers in Firecracker microVMs** for a self-hosted Linux server with KVM
+  (`UGGLA_SANDBOX=firecracker`, not in the release builds). A bot can be allowed to be root in its own
+  machine and install system packages.
+
+### Changed
+
+- A reply may take up to 16,384 tokens instead of 2,048, thinking included, less for a small model. A
+  reasoning model could spend all of it thinking, and the run ended with nothing. One that says
+  nothing is now asked again, and the run fails with a reason if that doesn't help.
+- The chat says so when a fallback or the backup model answered.
+- A run may take 100 steps instead of 24. `UGGLA_MAX_STEPS` changes it.
+- An unfinished task list from earlier is continued only when the newest message asks for it.
+
+### Fixed
+
+- A bot that asked for several tools at once could use up its steps and stop without an answer. The
+  last step is now always kept for one.
+- A failed reply still says why after a reload, and one that failed before its first step is shown.
+- A message sent while a run is working is answered even when that run fails.
+- An empty desktop in Live View says so instead of showing only black.
+- With a glass theme, dialogs such as **Add your own server** and the command palette opened below the
+  window, so a button seemed to do nothing. They open in the middle again.
+
+### Security
+
+- A click in the browser is stopped when something else has moved in front of the element.
+- Keys are masked in streamed text even when they arrive split over several pieces.
+- Keys are masked in the list of approvals, not only in the detail.
+
 ## [0.1.0-beta.3] - 2026-12-20
 
 ### Fixed

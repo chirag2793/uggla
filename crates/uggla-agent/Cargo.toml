@@ -9,8 +9,8 @@ license.workspace = true
 workspace = true
 
 [features]
-# Compiles the Firecracker microVM driver in (Linux). Selecting it with
-# UGGLA_SANDBOX=firecracker still refuses to start bot computers until it is wired in.
+# Compiles the Firecracker microVM driver in (Linux).
+# A server started with UGGLA_SANDBOX=firecracker uses it, as root on a Linux host with KVM.
 microvm = ["uggla-sandbox/firecracker"]
 # Compiles in ways to run the agent with policy and approvals off, for tests. Enable it only from
 # [dev-dependencies]: it must never be enabled by a binary.
@@ -38,6 +38,7 @@ uggla-mcp.workspace = true
 uggla-mcp-first.workspace = true
 uggla-memory.workspace = true
 uggla-receipts.workspace = true
+uggla-redactor.workspace = true
 uggla-guest.workspace = true
 uggla-sandbox.workspace = true
 uggla-scheduler.workspace = true
@@ -68,7 +69,6 @@ zeroize.workspace = true
 criterion.workspace = true
 ed25519-dalek.workspace = true
 uggla-agent = { path = ".", features = ["test-util"] }
-uggla-redactor.workspace = true
 uggla-store-sqlite.workspace = true
 uggla-stt.workspace = true
 proptest.workspace = true

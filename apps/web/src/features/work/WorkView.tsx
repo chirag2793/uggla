@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Bell, CheckSquare } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
+import { ChatApps } from "./ChatApps";
 import type { ChannelSettings, NotificationView, WorkItemView } from "../../api/client";
 import { EmptyState } from "../../components/EmptyState";
 import { Badge, Banner, Button, Card, Input, Skeleton } from "../../components/ui";
@@ -397,6 +398,7 @@ export function WorkView(): React.ReactElement {
           {status ? <p role="status">{status}</p> : null}
         </div>
       </Card>
+      <ChatApps />
     </section>
   );
 }

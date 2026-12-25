@@ -134,8 +134,9 @@ pub(crate) async fn carried_over(
                 return None;
             }
             return Some(format!(
-                "Your task list from earlier in this conversation (update it with update_plan \
-                 if you continue it):\n{}",
+                "Your task list from earlier in this conversation. The person's newest message \
+                 comes first: go on with this list only if that message asks for it, and update \
+                 it with update_plan if you do.\n{}",
                 render(&plan)
             ));
         }

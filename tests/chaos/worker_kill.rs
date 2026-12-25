@@ -261,6 +261,7 @@ async fn run_chaos_shard(start: usize, end: usize) -> usize {
         if i % 5 == 1 {
             // Simulate Worker A crashing after committing step 1 LLM + step 2 idempotent tool intent
             let step1_res = uggla_agent::StepResult {
+                answered_by: None,
                 assistant_text: String::new(),
                 tool_calls: vec![ToolCall {
                     id: "tc1".into(),

@@ -217,6 +217,47 @@ describe("OAuthSetupGuide", () => {
   });
 });
 
+describe("NewRoutineForm chain", () => {
+  it("starts after another routine, stays quiet and names what it hands over", async () => {
+    const api = createApiClient({ baseUrl: "http://api.test" });
+    vi.spyOn(api, "listBots").mockResolvedValue([BOT]);
+    const create = vi
+      .spyOn(api, "createRoutine")
+      .mockResolvedValue({ id: "r2", name: "Tell me" } as unknown as RoutineView);
+    const before = { id: "r1", name: "Watch mail" } as unknown as RoutineView;
+    const done = vi.fn();
+    mount(api, <NewRoutineForm routines={[before]} onCreated={done} onCancel={vi.fn()} />);
+    await userEvent.type(screen.getByLabelText("Name"), "Tell me");
+    await userEvent.type(screen.getByLabelText("What should the bot do?"), "Write it up");
+    await userEvent.click(screen.getByRole("combobox", { name: /^Runs/ }));
+    await userEvent.click(await screen.findByRole("option", { name: "After another routine" }));
+    const submit = screen.getByRole("button", { name: "Create routine" });
+    expect(submit).toHaveProperty("disabled", true);
+    await userEvent.click(screen.getByRole("switch", { name: "Watch mail" }));
+    await userEvent.click(screen.getByRole("switch", { name: /Stay quiet/ }));
+    await userEvent.click(screen.getByText(/Fields for the next routine/));
+    await userEvent.click(screen.getByRole("button", { name: "Add a field" }));
+    expect(submit).toHaveProperty("disabled", true);
+    await userEvent.type(screen.getByLabelText("Name of field 1"), "Mail Count");
+    await userEvent.click(submit);
+    await waitFor(() => {
+      expect(done).toHaveBeenCalled();
+    });
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trigger: {
+          kind: "after",
+          routines: ["r1"],
+          when: "success",
+          join: "any",
+          quiet: true,
+          output: [{ name: "mail_count", type: "text" }],
+        },
+      }),
+    );
+  });
+});
+
 describe("NewRoutineForm webhook", () => {
   it("creates a webhook routine and shows its URL with the secret hidden", async () => {
     const api = createApiClient({ baseUrl: "http://api.test" });
@@ -229,7 +270,7 @@ describe("NewRoutineForm webhook", () => {
       secret: "s3cr3t-value",
     });
     const done = vi.fn();
-    mount(api, <NewRoutineForm onCreated={done} onCancel={vi.fn()} />);
+    mount(api, <NewRoutineForm routines={[]} onCreated={done} onCancel={vi.fn()} />);
     await userEvent.type(screen.getByLabelText("Name"), "On deploy");
     await userEvent.type(screen.getByLabelText("What should the bot do?"), "Check the deploy");
     await waitFor(() => {

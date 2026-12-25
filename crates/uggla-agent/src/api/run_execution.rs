@@ -24,7 +24,32 @@ use crate::tasks;
 
 /// Steps one chat request may take; every model call and every tool call is a step. Eight
 /// was too few for browsing: open, read, open, read used them all.
-const INTERACTIVE_MAX_STEPS: u32 = 24;
+/// Model calls and tool calls both count. Reading a page or two in a browser takes about twenty.
+const DEFAULT_MAX_STEPS: u32 = 100;
+/// There is always a limit: a bot going in circles would otherwise spend money until it is noticed.
+const MOST_MAX_STEPS: u32 = 1_000;
+
+/// `UGGLA_MAX_STEPS`: how many steps one run may take before it has to answer.
+fn max_steps() -> u32 {
+    max_steps_from(std::env::var("UGGLA_MAX_STEPS").ok().as_deref())
+}
+
+fn max_steps_from(value: Option<&str>) -> u32 {
+    let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return DEFAULT_MAX_STEPS;
+    };
+    match value.parse::<u32>() {
+        // Fewer leaves no room for a tool and an answer.
+        Ok(n) => n.clamp(4, MOST_MAX_STEPS),
+        Err(_) => {
+            tracing::warn!(
+                value,
+                "UGGLA_MAX_STEPS is not a whole number; using the default"
+            );
+            DEFAULT_MAX_STEPS
+        }
+    }
+}
 
 struct WorkerSlotGuard {
     counter: Arc<AtomicUsize>,
@@ -214,13 +239,25 @@ pub(crate) async fn spawn_run_execution(
                     .flatten()
                     .is_some();
                 // No nesting, and nothing unattended starts more unattended work.
-                let from_routine = bg_scope
+                let fire = bg_scope
                     .routines()
                     .get_fire_by_run(run_id)
                     .await
                     .ok()
-                    .flatten()
-                    .is_some();
+                    .flatten();
+                let from_routine = fire.is_some();
+                let routine = match fire {
+                    Some(f) => bg_scope.routines().get(f.routine_id).await.ok().flatten(),
+                    None => None,
+                };
+                tools = crate::automation::flow::FlowTools::wrap(
+                    tools,
+                    Arc::clone(&state.store),
+                    principal.org_id,
+                    session_id,
+                    run_id,
+                    routine.as_ref(),
+                );
                 if enforce_policy
                     && !is_task
                     && !from_routine
@@ -267,11 +304,7 @@ pub(crate) async fn spawn_run_execution(
                     },
                     model: model_owned,
                     system_prompt,
-                    max_steps: if is_task {
-                        tasks::TASK_MAX_STEPS
-                    } else {
-                        INTERACTIVE_MAX_STEPS
-                    },
+                    max_steps: max_steps(),
                     sandbox_id: sandbox.as_ref().map(|(_, id)| SandboxId::from_uuid(*id)),
                 };
                 let mut gov_ctx = GovernanceContext::enforced(Some(verifying_key))
@@ -308,6 +341,22 @@ pub(crate) async fn spawn_run_execution(
                             cached_tokens: None,
                         },
                     );
+                }
+                let backup = match &gov.model_settings {
+                    Some(settings) => settings.backup().await,
+                    None => None,
+                };
+                if let Some(to) = backup.or_else(|| gov.env_backup.clone()) {
+                    let kind = to.provider.kind();
+                    gov_ctx.backup = Some(crate::agent_loop::Backup {
+                        to,
+                        ctx: ProviderCallContext {
+                            org_residency: principal.residency,
+                            waiver: crate::model_settings::stored_waiver(bg_scope.as_ref(), kind)
+                                .await,
+                            now: Utc::now(),
+                        },
+                    });
                 }
                 if unattended {
                     gov_ctx.approval_ttl_secs = run_context::ROUTINE_APPROVAL_TTL_SECS;
@@ -348,10 +397,10 @@ pub(crate) async fn spawn_run_execution(
 
         if let Err(err) = outcome {
             tracing::warn!(%run_id, %err, "run failed");
-            mark_run_failed(&state, principal.org_id, run_id).await;
             if let Ok(scope) = state.store.scope(principal.org_id).await {
                 tasks::record_failure(scope.as_ref(), run_id, &err.to_string()).await;
             }
+            mark_run_failed(&state, principal.org_id, run_id).await;
             let _ = tx.send(AgentEvent::Error {
                 run_id,
                 message: err.to_string(),
@@ -386,6 +435,10 @@ pub(crate) async fn spawn_run_execution(
                     &state, &gov, &principal, session_id, run_id, &model,
                 )
                 .await;
+                crate::automation::review::review_quietly(
+                    &state, &gov, &principal, session_id, run_id, &model,
+                )
+                .await;
             });
         }
         if let Err(err) =
@@ -400,6 +453,7 @@ pub(crate) async fn spawn_run_execution(
             &model_for_wake,
             session_id,
             run_id,
+            None,
         )
         .await
         {
@@ -565,6 +619,15 @@ pub(super) async fn mark_run_failed(state: &ApiState, org_id: OrgId, run_id: Uui
 #[cfg(test)]
 mod working_method_tests {
     use super::*;
+
+    #[test]
+    fn the_step_limit_can_be_set_but_not_removed() {
+        assert_eq!(max_steps_from(None), DEFAULT_MAX_STEPS);
+        assert_eq!(max_steps_from(Some(" 250 ")), 250);
+        assert_eq!(max_steps_from(Some("0")), 4);
+        assert_eq!(max_steps_from(Some("999999")), MOST_MAX_STEPS);
+        assert_eq!(max_steps_from(Some("unlimited")), DEFAULT_MAX_STEPS);
+    }
 
     #[test]
     fn the_bots_own_prompt_comes_first_and_is_kept() {

@@ -10,7 +10,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uggla_core::SandboxId;
-use uggla_sandbox::driver::SandboxDriver;
+use uggla_sandbox::driver::DriverError;
 use uggla_store::{
     BotEgressRuleRecord, BotFileDirection, BotFileRecord, EgressRuleEffect, HelpRequestRecord,
     HelpRequestState, RunState,
@@ -94,6 +94,30 @@ pub(crate) fn host_workspace_dir(
     }
     private_root(&fallback_workspaces_root()).map_err(|e| ApiError::internal(e.to_string()))?;
     Ok(fallback_workspace_dir(bot_id))
+}
+
+/// The bot computers, when only the guest can see a bot's files (a microVM's own disk).
+pub(crate) fn guest_only_files(gov: &GovernanceHandles) -> Option<&Arc<SandboxManager>> {
+    gov.sandboxes.as_ref().filter(|sb| !sb.files_on_host())
+}
+
+/// A file could not be reached through the guest: it is not there, or the computer did not start.
+pub(crate) fn computer_unavailable(err: DriverError) -> ApiError {
+    use uggla_sandbox::protocol::ProtocolErrorCode;
+    match err {
+        DriverError::Protocol {
+            code: ProtocolErrorCode::Timeout,
+            message,
+        } => ApiError::new(StatusCode::GATEWAY_TIMEOUT, message),
+        DriverError::Protocol { .. } => ApiError::not_found("file not found"),
+        other => {
+            tracing::warn!(%other, "a bot's files could not be reached");
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the bot's computer is not available right now",
+            )
+        }
+    }
 }
 
 fn ensure_confined_child(root: &Path, filename: &str) -> Result<PathBuf, ApiError> {
@@ -282,11 +306,17 @@ pub(crate) async fn upload_bot_file(
         ));
     }
 
-    let workspace = host_workspace_dir(&gov, bot_id)?;
-    let path = ensure_confined_child(&workspace, &safe_name)?;
-    std::fs::write(&path, &bytes).map_err(|e| ApiError::internal(e.to_string()))?;
+    if let Some(sb) = guest_only_files(&gov) {
+        sb.write_file(&*scope, bot_id, &safe_name, &bytes)
+            .await
+            .map_err(computer_unavailable)?;
+    } else {
+        let workspace = host_workspace_dir(&gov, bot_id)?;
+        let path = ensure_confined_child(&workspace, &safe_name)?;
+        std::fs::write(&path, &bytes).map_err(|e| ApiError::internal(e.to_string()))?;
+    }
 
-    if let Some(ref sb) = gov.sandboxes {
+    if let Some(sb) = gov.sandboxes.as_ref().filter(|sb| sb.files_on_host()) {
         let sbx_id = SandboxId::from_uuid(bot_id);
         if sb.driver().health(sbx_id).await.is_ok() {
             let _ = sb.driver().put_file(sbx_id, &safe_name, &bytes).await;
@@ -332,7 +362,11 @@ pub(crate) async fn download_bot_file(
     }
     let safe_name = sanitize_bot_filename(&rec.name).map_err(ApiError::bad_request)?;
 
-    let bytes = if let Some(ref sb) = gov.sandboxes {
+    let bytes = if let Some(sb) = guest_only_files(&gov) {
+        sb.read_file(&*scope, bot_id, &safe_name)
+            .await
+            .map_err(computer_unavailable)?
+    } else if let Some(ref sb) = gov.sandboxes {
         let sbx_id = SandboxId::from_uuid(bot_id);
         match sb.driver().get_file(sbx_id, &safe_name).await {
             Ok(b) => b,
@@ -378,14 +412,16 @@ pub(crate) async fn clear_bot_profile(
     AxumPath(bot_id): AxumPath<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     let (principal, scope) = authenticate(&state, &headers).await?;
-    if scope.bots().get(bot_id).await?.is_none() {
+    let Some(bot) = scope.bots().get(bot_id).await? else {
         return Err(ApiError::not_found("bot not found"));
-    }
+    };
+    // The stored id names the files to delete, not the one from the request.
+    let bot_id = bot.id;
     let _ = scope.computer().delete_browser_profile(bot_id).await?;
     if let Some(ref sb) = gov.sandboxes {
-        let profile_dir = sb.workspace_dir_for(bot_id).join(".chrome-profile");
-        let _ = std::fs::remove_dir_all(profile_dir);
-        let _ = std::fs::remove_file(sb.profile_blob_path(bot_id));
+        sb.clear_browser_profile(&*scope, bot_id)
+            .await
+            .map_err(computer_unavailable)?;
     }
     append_audit(
         &*scope,

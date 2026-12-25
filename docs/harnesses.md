@@ -1,14 +1,41 @@
-# ACP harnesses (Antigravity and Claude Code)
+# Harnesses (Antigravity, Claude Code and Codex)
 
 Uggla can start a local agent program and talk to it over **ACP** (the Agent Client Protocol: JSON-RPC 2.0, one message per line on stdin and stdout). Antigravity is also in **Settings → Models → Model provider and key**, as "Antigravity (agy, your Google sign-in)": choosing it and clicking **Use Antigravity** signs in through `agy` if needed and makes chat answer with it. Saving any other provider there puts chat back on that provider. The **Harness** card above it shows the same state.
 
-> **Status:** With a harness chosen, chat turns go to it, and each tool it asks to run shows up in the chat for **Approve once** or **Deny**. Checked end to end with agy 1.6.1. Claude Code has not been run yet.
+> **Status:** With a harness chosen, chat turns go to it, and each tool it asks to run shows up in the chat for **Approve once** or **Deny**. Checked end to end with agy 1.6.1. The real Claude Code adapter (0.119.2) and the real Codex (0.180.0) have each started, spoken the protocol and opened a session inside the confinement below, but no model has answered through them yet: that needs an API key.
 
 ## What Uggla never does
 
 - It never reads, stores, logs or forwards a Google or Anthropic sign-in token, cookie or keyring entry. The harness program signs in by itself.
 - It never mixes anything into the protocol stream. `stdout` carries only JSON-RPC; `stderr` goes to debug logs.
 - It never lets the agent use Uggla's own files or terminals through ACP: the handshake declares `fs` and `terminal` as unsupported, so `agy` uses its own tools here (each asking first). The bot's sandbox computer reaches it only through the MCP tools below, each write needing an approval.
+
+## Shut in by the operating system
+
+Asking before each tool is the first guard. The second is that the whole harness program runs
+inside the operating system's own sandbox (`harness/confine.rs`), so a command that was approved
+by mistake, or a tool that never asked, still cannot read your SSH keys or Uggla's database.
+
+| Host | How | What the program sees |
+|---|---|---|
+| Linux | `bwrap` (install the `bubblewrap` package) | The system read-only, an empty home folder with only the harness's own folders put back, its own process list, no `/run` (so no Docker socket and no session bus) |
+| macOS | `sandbox-exec` | The same rules for files. Written from the documentation and unit-tested as text; **not run on a Mac yet** |
+| Windows | nothing | Only the environment is cleaned |
+
+`UGGLA_HARNESS_CONFINE` is `auto` (the default: confine where the host can), `required` (start no
+harness otherwise) or `off`. A shared server is always `required`. In every mode the server's own
+keys and tokens are removed from the program's environment.
+
+What it does not do:
+
+- **The network stays open.** The program must reach its model provider. A harness that was talked
+  into it can still send out what it can read, which is the workspace and its own folders.
+- With no session bus, a sign-in that `agy` keeps in a desktop keyring is not found. Letting it
+  reach the bus would show it every password in the keyring, so on Linux `agy` needs a sign-in of
+  its own, once. **Sign in** in the app shows the command to run in a terminal; `agy` then prints a
+  link and asks for the code. `UGGLA_HARNESS_CONFINE=off` is the other way out.
+- Codex on macOS applies its own Seatbelt profile to commands, which cannot be nested, so there the
+  outer one is left off.
 
 ## Antigravity (`agy`)
 
@@ -44,7 +71,9 @@ Uggla can start a local agent program and talk to it over **ACP** (the Agent Cli
 - **Stop** sends `session/cancel`.
 - Background tasks and routines still run on Uggla's own model: they rely on Uggla's tools.
 - The composer shows the harness's name in place of the model. **Settings → Harness → Stop using** puts chat back on Uggla's own model and stops `agy`.
-- Not done yet: a message sent while `agy` is still answering is not passed into that turn; it gets a turn of its own afterwards. Token usage is not recorded.
+- **A message sent while it is still answering** goes into the running turn when the harness can take it. If it refuses, the message gets a turn of its own afterwards, so none is lost.
+- **Out of quota.** When the harness says its quota is used up and when it comes back ("Resets in 12m"), the turn waits and tries again, at most three times and at most `UGGLA_HARNESS_MAX_QUOTA_WAIT_SECS` each. A longer wait ends the turn and says when to come back.
+- Token usage is not recorded.
 
 ## Claude Code
 
@@ -54,7 +83,16 @@ Uggla can start a local agent program and talk to it over **ACP** (the Agent Cli
   npm install -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp
   ```
 - **Overrides:** `UGGLA_CLAUDE_ACP_BIN` and `CLAUDE_CODE_EXECUTABLE`.
-- **Not yet verified:** this adapter has not been run against the real `claude-agent-acp`.
+- **Strictest settings:** each session is opened with managed settings, the layer nothing in a project or in your own Claude settings can undo. Only managed hooks run (`allowManagedHooksOnly`), only managed permission rules count, and skipping permissions is disabled. Your own Claude settings are not read; it uses a folder of Uggla's own, `~/.uggla/claude-config`.
+- **Checked:** the real adapter 0.119.2 opens a session with these settings inside the confinement. Not checked: a real answer, or that a project hook is in fact refused.
+
+## Codex
+
+- **How Uggla talks to it:** `codex app-server`, which has a protocol of its own. `harness/codex.rs` translates it, so chat, approvals and Stop work the same as for the others.
+- **Setup:** install the `codex` CLI, or set `UGGLA_CODEX_BIN`. Sign in with your own ChatGPT account through Codex's own page, or set `OPENAI_API_KEY`. A key is kept in memory only. A shared server accepts the key only.
+- **Asks first:** every conversation starts with approval policy `untrusted` and the `workspace-write` sandbox without network. Each request becomes a card and is only ever accepted once.
+- **Its own home folder:** `~/.uggla/codex-home`, so your own Codex settings, rules and plugins do not apply here, and signing in there is separate.
+- **Checked:** the real Codex 0.180.0 opens a thread inside the confinement. Not checked: a real answer.
 
 ## Shared server mode
 
@@ -62,6 +100,7 @@ On a hosted server (`Edition::Hosted`), nobody's personal account may be shared 
 
 - **Antigravity:** `GEMINI_API_KEY` or `GOOGLE_APPLICATION_CREDENTIALS`
 - **Claude Code:** `ANTHROPIC_API_KEY`
+- **Codex:** `OPENAI_API_KEY`
 
 ## Endpoints
 
@@ -80,7 +119,7 @@ The active harness is kept in memory for the whole server, like the model settin
 - **Against the installed `agy`:** set `UGGLA_TEST_REAL_AGY=1`. `real_agy_speaks_acp` runs only the handshake. `real_agy_answers_as_the_named_bot` opens one session with a "Pip the Owl … end every reply with HOOT" system prompt and checks the reply has both. Both pass against agy 1.6.1.
 - The mock agent returns, as its session id, the text it received in `_meta`, so the mock tests can see exactly what `session/new` carried (and that `None` sends no `_meta`). `a_changed_bot_prompt_opens_a_new_session_…` covers reuse and replacement.
 
-## Uggla's own tools for agy, over MCP
+## Uggla's own tools for the harness, over MCP
 
 agy runs its own loop and tools. Uggla only offers it extra tools, served from the Uggla server itself over HTTP (`harness/mcp_http.rs`, route `POST /v1/harness/mcp`). No second process, so there is nothing to call back into.
 
@@ -99,6 +138,16 @@ agy runs its own loop and tools. Uggla only offers it extra tools, served from t
 
 The bot's computer is the sandbox Uggla's loop uses, with the bot's own limits on where it may connect. Its output is outside content: it comes back wrapped as untrusted and marks the run tainted. Where the server has no sandbox, the computer tools answer that it is not enabled. Nothing is offered for grants, policy, secrets or sign-in, and `agy` cannot change who may do what. Every action is done as the person the run is for. Notes, tasks and pages are **not** offered.
 
+**Everything else is looked up.** The browser of the bot's computer and your connectors can come to a hundred tools. Listing them all would fill the harness's context, so three small tools find them:
+
+| Tool | Does |
+|---|---|
+| `tool_search` | finds tools by what they do |
+| `tool_describe` | the arguments of one tool |
+| `tool_call` | runs it |
+
+`tool_call` decides nothing new. The tool it names goes through the same policy, connector grants and approvals as when Uggla's own loop calls it, and its result is outside content. Browser screenshots come back as text only.
+
 A write is checked before it asks: a group with a bot that does not exist, or a call without its required argument, is refused with no card.
 
 **Tested against agy 1.6.1** (throwaway server and the real `agy`, not mocks):
@@ -116,4 +165,4 @@ A write is checked before it asks: a group with a bot that does not exist, or a 
 
 **Slow approvals.** A write waits for the person inside the tool call. Tried with the real agy: waits of 90 s and 150 s both completed and saved the fact (not tried beyond that; the card itself expires after 15 minutes). A harness turn keeps the run's lease (`api::keep_lease`, as Uggla's own loop does) for as long as it runs. Without it, a turn that ran more than 30 s could be taken over by the recovery pass and answered by Uggla's own model; a slow approval hit that once on the scratch server. If an approval arrives after the run has ended, the tool does not run.
 
-**Not tested.** Waits longer than 150 s; a skill with real content through `agy` (skills are covered by the integration test only); the Claude Code harness is not given these tools.
+**Not tested.** Waits longer than 150 s; a skill with real content through `agy` (skills are covered by the integration test only). The lookup tools are covered by the integration tests with a mock connector, not by a real harness.

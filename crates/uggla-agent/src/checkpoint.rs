@@ -12,6 +12,10 @@ pub enum StepKind {
     ToolCall,
     /// A goal check (spec 018): the result holds the verdict.
     Verify,
+    /// A summary that stands in for the run's older steps.
+    Compact,
+    /// Why the run failed. Always its last step.
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +31,9 @@ pub struct StepResult {
     pub tool_calls: Vec<ToolCall>,
     pub tool_output: Option<ToolOutput>,
     pub tainted: bool,
+    /// The model that answered, when it was not the one asked: a fallback or the backup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

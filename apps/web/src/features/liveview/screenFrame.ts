@@ -18,6 +18,31 @@ export interface ScreenFrame {
   readonly image: Uint8Array;
 }
 
+/** Whether every pixel is black: a desktop with no window on it. False when it cannot be read. */
+export function isAllBlack(pixels: Uint8ClampedArray): boolean {
+  for (let i = 0; i < pixels.length; i += 4) {
+    if ((pixels[i] ?? 0) > 8 || (pixels[i + 1] ?? 0) > 8 || (pixels[i + 2] ?? 0) > 8) {
+      return false;
+    }
+  }
+  return pixels.length > 0;
+}
+
+export function imageIsBlack(image: HTMLImageElement): boolean {
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = 160;
+    canvas.height = 100;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return false;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return isAllBlack(ctx.getImageData(0, 0, canvas.width, canvas.height).data);
+  } catch {
+    return false;
+  }
+}
+
 const MAGIC = [0x55, 0x53, 0x46, 0x31]; // "USF1"
 const HEADER_BYTES = 10;
 

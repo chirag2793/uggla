@@ -9,15 +9,15 @@ use uggla_core::{ActorId, SubjectId};
 use uggla_llm::budget::{BudgetService, OnCapAction, ReserveOutcome};
 use uggla_llm::residency::decide_and_audit_provider_from_store;
 use uggla_llm::{
-    ChatMessage, CompletionRequest, Delta, FinishReason, LlmError, Role, TokenUsage, ToolCall,
-    ToolDefinition, usage_from_response,
+    ChatMessage, CompletionRequest, Delta, FinishReason, LlmError, ProviderKind, Role, TokenUsage,
+    ToolCall, ToolDefinition, usage_from_response,
 };
 use uggla_store::{OrgScope, RunState, RunStepRecord, UsageRecord};
 use uggla_tools::tokenize::Tokenizer;
 use uuid::Uuid;
 
 use super::authorize::{Answer, Question};
-use super::replay::append_replay_result;
+use super::replay::{append_replay_result, empty_replies, said_nothing};
 use super::state::{LoopState, RunCtx};
 use super::{emit, open_model_stream, stop_cancelled};
 use crate::checkpoint::{StepIntent, StepKind, StepResult};
@@ -32,7 +32,12 @@ pub(super) enum ModelStep {
     Calls,
     /// The model answered, with this text.
     Answer(String),
+    /// It used up its replies without saying anything, asked again or not.
+    NoAnswer,
 }
+
+/// How many empty replies in a row a run puts up with.
+const MAX_EMPTY_REPLIES: usize = 3;
 
 /// Runs one model step: intent stored before the call, result after.
 pub(super) async fn run(
@@ -48,8 +53,6 @@ pub(super) async fn run(
         ..
     } = *ctx;
     let run_id = run.id;
-    let (step_no, open) = st.take_step();
-    let idem_key = format!("{run_id}:{step_no}");
     // A step that only digests tool output can use the bot's cheaper model, if it has one.
     let step_model = crate::model_routing::step_model(
         &cfg.model,
@@ -57,6 +60,16 @@ pub(super) async fn run(
         st.replay_msgs.last().is_some_and(|m| m.role == Role::Tool),
     )
     .to_string();
+    let mut req = assemble_request(ctx, st, tool_defs, st.next_step_no, &step_model).await?;
+    let mut compacting = super::compaction::plan(ctx, st, &req);
+    // A reopened step already has its number, so nothing can be stored before it.
+    if let Some(plan) = compacting.take_if(|p| p.urgent && !st.step_is_open) {
+        let summary = super::compaction::summarise(ctx, &plan).await;
+        super::compaction::store(ctx, st, &plan, summary).await?;
+        req = assemble_request(ctx, st, tool_defs, st.next_step_no, &step_model).await?;
+    }
+    let (step_no, open) = st.take_step();
+    let idem_key = format!("{run_id}:{step_no}");
     if !open {
         let intent = StepIntent {
             kind: StepKind::LlmCall,
@@ -83,7 +96,7 @@ pub(super) async fn run(
 
     // The order matters: whatever is added or shortened is tokenized, and only a request that
     // may be sent holds money.
-    let mut req = build_request(ctx, st, tool_defs, step_no, &step_model).await?;
+    fit_request(ctx, &mut req, step_no);
     tokenize_request(ctx, &mut req).await?;
     use_wire_tool_names(&mut req);
     check_residency(ctx).await?;
@@ -91,7 +104,14 @@ pub(super) async fn run(
         Budget::Held(held) => held,
         Budget::Suspended => return Ok(ModelStep::Stopped(RunState::SuspendedApproval)),
     };
-    let reply = match read_reply(ctx, req).await {
+    // Older steps are summarised while the model works, so the run does not wait for it.
+    let (reply, summary) = tokio::join!(read_reply(ctx, req), async {
+        match &compacting {
+            Some(plan) => super::compaction::summarise(ctx, plan).await,
+            None => None,
+        }
+    });
+    let reply = match reply {
         Ok(reply) => reply,
         Err(err) => {
             release(scope, &held).await;
@@ -112,9 +132,9 @@ pub(super) async fn run(
             };
         }
     };
-    record_usage(ctx, &step_model, reply.usage, &held).await?;
+    record_usage(ctx, reply.provider, &reply.model, reply.usage, &held).await?;
 
-    let calls: Vec<ToolCall> = reply
+    let mut calls: Vec<ToolCall> = reply
         .tool_calls
         .into_values()
         .map(|(id, name, arguments_json)| ToolCall {
@@ -124,11 +144,19 @@ pub(super) async fn run(
         })
         .collect();
 
+    // No tools were offered on the last step, but some models ask for one all the same. What it
+    // said with that is the best answer there is.
+    let ran_out = step_no >= st.step_cap && !reply.text.trim().is_empty();
+    if ran_out {
+        calls.clear();
+    }
+
     let step_res = StepResult {
         assistant_text: reply.text.clone(),
         tool_calls: calls.clone(),
         tool_output: None,
         tainted: st.run_tainted,
+        answered_by: reply.stands_in.then(|| reply.model.clone()),
     };
     let res_enc = scope.seal_interim(&serde_json::to_vec(&step_res).unwrap())?;
     scope
@@ -136,16 +164,30 @@ pub(super) async fn run(
         .record_result(run_id, step_no, res_enc, Utc::now())
         .await?;
     append_replay_result(&mut st.replay_msgs, &step_res);
+    if let Some(plan) = &compacting {
+        super::compaction::store(ctx, st, plan, summary).await?;
+    }
 
-    if calls.is_empty() && reply.finish_reason != FinishReason::ToolUse {
+    if said_nothing(&reply.text, &calls) {
+        // Asked again with a reminder, which the next request carries.
+        if empty_replies(&st.replay_msgs) < MAX_EMPTY_REPLIES && step_no < st.step_cap {
+            return Ok(ModelStep::Calls);
+        }
+        // Cut off is a failure. A model that ends on nothing of its own accord has just nothing
+        // to add, for instance after its tools did the work.
+        if reply.finish_reason == FinishReason::Length {
+            return Ok(ModelStep::NoAnswer);
+        }
+    }
+    if calls.is_empty() && (ran_out || reply.finish_reason != FinishReason::ToolUse) {
         return Ok(ModelStep::Answer(reply.text));
     }
     st.pending_calls = calls;
     Ok(ModelStep::Calls)
 }
 
-/// The next request: the conversation, this run's steps, and what still fits.
-async fn build_request(
+/// The next request: the conversation and this run's steps, before any check of its size.
+async fn assemble_request(
     ctx: &RunCtx<'_>,
     st: &LoopState,
     tool_defs: &[ToolDefinition],
@@ -161,7 +203,6 @@ async fn build_request(
         steer_after,
         ..
     } = *ctx;
-    let run_id = run.id;
     let mut req = build_steered_request(
         scope,
         run.session_id,
@@ -172,6 +213,11 @@ async fn build_request(
         &st.replay_msgs,
     )
     .await?;
+
+    let window = gov
+        .context_window_tokens
+        .unwrap_or_else(|| crate::context_window::model_window(step_model));
+    req.max_tokens = Some(crate::context_window::reply_limit(step_model, window));
 
     // The last steps of a run offer no tools, so a run that is still working when it runs
     // low on steps ends with an answer about what it found instead of a bare failure.
@@ -202,11 +248,18 @@ async fn build_request(
         &provider.capabilities(),
         gov.screenshots_to_model && !st.private_values_shown,
     );
+    Ok(req)
+}
+
+/// Shortens the request if it would not fit the model's window.
+fn fit_request(ctx: &RunCtx<'_>, req: &mut CompletionRequest, step_no: u32) {
+    let run_id = ctx.run.id;
     // Every step re-sends the history, so check it still fits the model's window.
-    let window = gov
+    let window = ctx
+        .gov
         .context_window_tokens
         .unwrap_or_else(|| crate::context_window::model_window(&req.model));
-    match crate::context_window::fit_to_window(&mut req, window) {
+    match crate::context_window::fit_to_window(req, window) {
         crate::context_window::Fit::Fits => {}
         crate::context_window::Fit::Shortened { before, after } => tracing::info!(
             %run_id, step_no, window, before, after,
@@ -217,7 +270,6 @@ async fn build_request(
             "request is still estimated larger than the model's context window; sending it anyway"
         ),
     }
-    Ok(req)
 }
 
 /// Swaps private values for tokens, unless the model runs on this machine.
@@ -464,6 +516,11 @@ struct Reply {
     tool_calls: BTreeMap<usize, (String, String, String)>,
     usage: TokenUsage,
     finish_reason: FinishReason,
+    /// Who answered, which is not always who was asked first.
+    provider: ProviderKind,
+    model: String,
+    /// The model that was asked could not answer; this one did.
+    stands_in: bool,
 }
 
 /// Opens the stream and reads it to the end.
@@ -478,25 +535,48 @@ async fn read_reply(ctx: &RunCtx<'_>, req: CompletionRequest) -> Result<Reply, L
         ..
     } = *ctx;
     let run_id = run.id;
-    let mut delta_stream = open_model_stream(
+    let super::Answering {
+        stream: mut delta_stream,
+        provider: answered_by,
+        model: answered_with,
+        stands_in,
+    } = open_model_stream(
         provider,
         &cfg.provider_ctx,
         req,
         cancel,
         events,
         run_id,
-        &gov.fallback_models,
+        gov,
     )
     .await?;
+    if stands_in {
+        emit(
+            events,
+            AgentEvent::RunState {
+                run_id,
+                state: RunState::Running,
+                reason: Some(format!("answered_by: {answered_with}")),
+            },
+        );
+    }
 
     let mut assistant_text = String::new();
     let mut tool_builders: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
     let mut usage_tokens = TokenUsage::default();
     let mut finish_reason = FinishReason::Stop;
+    // A key the model repeats (from a file it read, say) is neither shown nor stored, even when
+    // it arrives in two pieces. Tool arguments are left as they are: masking them would change
+    // what the tool does, and they are redacted where they are shown.
+    let mut mask = crate::output_mask::new();
 
     while let Some(item) = delta_stream.next().await {
         match item? {
             Delta::Text(chunk) => {
+                let chunk = mask.push(&chunk);
+                if chunk.is_empty() {
+                    continue;
+                }
                 assistant_text.push_str(&chunk);
                 emit(
                     events,
@@ -530,23 +610,32 @@ async fn read_reply(ctx: &RunCtx<'_>, req: CompletionRequest) -> Result<Reply, L
         }
     }
 
+    let rest = mask.finish();
+    if !rest.is_empty() {
+        assistant_text.push_str(&rest);
+        emit(events, AgentEvent::Delta { run_id, text: rest });
+    }
+
     Ok(Reply {
         text: assistant_text,
         tool_calls: tool_builders,
         usage: usage_tokens,
         finish_reason,
+        provider: answered_by,
+        model: answered_with,
+        stands_in,
     })
 }
 
 async fn record_usage(
     ctx: &RunCtx<'_>,
+    provider: ProviderKind,
     step_model: &str,
     tokens: TokenUsage,
     held: &[Uuid],
 ) -> Result<(), AgentError> {
     let RunCtx {
         scope,
-        provider,
         run,
         price_table,
         events,
@@ -554,12 +643,12 @@ async fn record_usage(
     } = *ctx;
     let run_id = run.id;
     // Persist labelled usage figures cleanly (`computed` + `estimated`)
-    let summary = usage_from_response(provider.kind(), step_model, None, tokens, price_table);
+    let summary = usage_from_response(provider, step_model, None, tokens, price_table);
     // A model with no price would otherwise count as free and run past every budget, so
     // budgets charge it at the provider's highest listed price. The usage record itself
     // keeps no cost figure, since none is known.
     let actual_cost = summary.cost_micro_eur.or_else(|| {
-        let worst = price_table.worst_case_cost_micro_eur(provider.kind(), &tokens);
+        let worst = price_table.worst_case_cost_micro_eur(provider, &tokens);
         if !held.is_empty() {
             tracing::warn!(
                 %run_id, model = %step_model, charged = ?worst,
@@ -578,7 +667,7 @@ async fn record_usage(
             id: Uuid::new_v4(),
             org_id: scope.org_id(),
             run_id: Some(run_id),
-            provider: serde_json::to_string(&provider.kind())
+            provider: serde_json::to_string(&provider)
                 .unwrap_or_default()
                 .trim_matches('"')
                 .to_string(),

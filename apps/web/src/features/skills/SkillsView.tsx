@@ -1,12 +1,19 @@
 import * as React from "react";
 import { FormattedMessage, useIntl } from "react-intl";
-import type { BotRecord, BotSkill, SkillProposal, SkillSummary } from "../../api/types";
+import type {
+  BotRecord,
+  BotSkill,
+  SkillChange,
+  SkillProposal,
+  SkillSummary,
+} from "../../api/types";
 import { Sparkles } from "lucide-react";
 import { EmptyState } from "../../components/EmptyState";
 import { Badge, Banner, Button, Input, Skeleton, Switch } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
 import { BotPicker } from "../memory/BotPicker";
+import { LearningSwitch } from "./LearningSwitch";
 import { NewSkillDialog } from "./NewSkillDialog";
 
 function describe(err: unknown): string {
@@ -17,6 +24,35 @@ interface Loaded {
   readonly library: readonly SkillSummary[];
   readonly allowed: readonly BotSkill[];
   readonly proposals: readonly SkillProposal[];
+}
+
+/** Why the bot suggests this, and what it changes in the skill it already has. */
+function SkillChangeNote({ change }: { readonly change: SkillChange }): React.ReactElement {
+  return (
+    <div className="stack">
+      {change.why !== null ? <p className="work-card__body">{change.why}</p> : null}
+      {change.base_version === null ? null : (
+        <>
+          <p>
+            <FormattedMessage
+              id="skills.changeOf"
+              defaultMessage="Changes version {n}. Lines out: {removed}. Lines in: {added}."
+              values={{
+                n: change.base_version,
+                removed: change.removed.length,
+                added: change.added.length,
+              }}
+            />
+          </p>
+          <pre className="skills__steps" data-testid="skill-diff">
+            {[...change.removed.map((l) => `- ${l}`), ...change.added.map((l) => `+ ${l}`)].join(
+              "\n",
+            )}
+          </pre>
+        </>
+      )}
+    </div>
+  );
 }
 
 /** The skills a bot can use, the library they come from, and the ones a bot learned by being
@@ -234,13 +270,14 @@ export function SkillsView({
       ) : null}
       {bot !== null && loaded !== null ? (
         <>
+          <LearningSwitch bot={bot} />
           {loaded.proposals.length > 0 ? (
             <section className="work-page__section" aria-label="Learned">
               <div className="work-section-head">
                 <h2>
                   <FormattedMessage
                     id="skills.proposalsTitle"
-                    defaultMessage="Learned by watching, needs your approval"
+                    defaultMessage="Learned, needs your approval"
                   />
                 </h2>
                 <Badge variant="warning">{loaded.proposals.length}</Badge>
@@ -253,6 +290,7 @@ export function SkillsView({
                       {p.bundle?.manifest?.description ? (
                         <p className="work-card__body">{p.bundle.manifest.description}</p>
                       ) : null}
+                      {p.change ? <SkillChangeNote change={p.change} /> : null}
                       {p.bundle?.instructions ? (
                         <pre className="skills__steps">{p.bundle.instructions}</pre>
                       ) : null}

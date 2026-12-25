@@ -40,6 +40,7 @@ mod sessions;
 mod usage;
 mod vault;
 
+pub(crate) use approvals::decide;
 pub use approvals::{ApprovalView, DecideApprovalReq};
 use approvals::{decide_approval, get_approval, get_approval_preview, list_approvals};
 pub use auth::{AuthPrincipal, AuthVerifier, StaticTokenVerifier, verifier_from_env};
@@ -73,9 +74,9 @@ pub(crate) use run_execution::{
     RUN_LEASE_SECS, bot_system_prompt, keep_lease, role_note, run_model, spawn_run_boxed,
     spawn_run_execution,
 };
-pub(crate) use runs::stop_run;
 pub use runs::{PostMessageReq, PostMessageResp};
-use runs::{cancel_run, get_run, pause_run, post_message, resume_run, start_session_run};
+use runs::{cancel_run, get_run, pause_run, post_message, resume_run};
+pub(crate) use runs::{start_session_run, stop_run};
 pub use sandbox_stream::AcquireLeaseReq;
 use sandbox_stream::{
     acquire_lease, publish_lease_state, release_lease, sandbox_stream_upgrade,
@@ -128,6 +129,8 @@ pub struct GovernanceHandles {
     pub sandboxes: Option<Arc<SandboxManager>>,
     /// The model provider and key set from the web app (local edition).
     pub model_settings: Option<Arc<crate::model_settings::ModelSettings>>,
+    /// The backup provider named in the environment; one chosen in the app wins.
+    pub env_backup: Option<crate::runtime::BackupProvider>,
     /// Receipt and webhook keys, and the memory index.
     pub automation: Arc<Automation>,
     /// In-flight one-click OAuth authorizations, keyed by the `state` parameter.
@@ -183,6 +186,7 @@ impl GovernanceHandles {
             connector_dispatch: None,
             sandboxes: None,
             model_settings: None,
+            env_backup: None,
             automation: Arc::new(Automation::ephemeral()),
             oauth_pending: Arc::new(Mutex::new(HashMap::new())),
             model_cache: Arc::new(Mutex::new(None)),
@@ -546,6 +550,19 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
                 .delete(crate::model_settings::delete_model_settings),
         )
         .route(
+            "/v1/settings/model/keys",
+            post(crate::model_settings::post_model_key),
+        )
+        .route(
+            "/v1/settings/model/keys/{id}",
+            axum::routing::delete(crate::model_settings::delete_model_key),
+        )
+        .route(
+            "/v1/settings/model/backup",
+            put(crate::model_settings::put_model_backup)
+                .delete(crate::model_settings::delete_model_backup),
+        )
+        .route(
             "/v1/settings/model/residency-waiver",
             put(crate::model_settings::put_residency_waiver)
                 .delete(crate::model_settings::delete_residency_waiver),
@@ -637,6 +654,7 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
         .merge(crate::groups::routes())
         .merge(crate::mcp_servers_api::routes())
         .merge(crate::automation::coworker::routes())
+        .merge(crate::automation::relay::routes())
         .layer(Extension(gov))
         .with_state(state)
 }

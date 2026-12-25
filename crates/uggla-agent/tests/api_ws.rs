@@ -59,6 +59,9 @@ fn redact_check(s: &str) -> &str {
     "https://example.org"
 }
 
+/// Far longer than a run takes: a busy machine must not fail a test. Tests go on once it ends.
+const RUN_ENDS_WITHIN: Duration = Duration::from_secs(60);
+
 struct TestHarness {
     _dir: tempfile::TempDir,
     base_url: String,
@@ -260,7 +263,8 @@ async fn rest_bots_sessions_messages_runs_usage_and_openapi_work() {
 
     // Poll run until Completed
     let mut final_run = None;
-    for _ in 0..40 {
+    let deadline = tokio::time::Instant::now() + RUN_ENDS_WITHIN;
+    while tokio::time::Instant::now() < deadline {
         let r: uggla_store::RunRecord = client
             .get(format!("{}/v1/runs/{}", h.base_url, msg_resp.run_id))
             .bearer_auth(&h.token)
@@ -704,4 +708,85 @@ async fn a_chat_with_an_unfinished_run_is_not_deleted() {
         .await
         .unwrap();
     assert!(list.iter().any(|s| s.id == chat.id));
+}
+
+/// Posts one message, waits for its run to end, and returns what the run did.
+async fn ask_and_wait(h: &TestHarness, client: &Client) -> serde_json::Value {
+    let (_bot, chat) = make_bot_and_chat(h, client).await;
+    let sent: uggla_agent::api::PostMessageResp = client
+        .post(format!("{}/v1/sessions/{}/messages", h.base_url, chat.id))
+        .bearer_auth(&h.token)
+        .json(&json!({"content": "Write twelve stories.", "model": "fake-model"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + RUN_ENDS_WITHIN;
+    while tokio::time::Instant::now() < deadline {
+        let done: serde_json::Value = client
+            .get(format!("{}/v1/runs/{}/activity", h.base_url, sent.run_id))
+            .bearer_auth(&h.token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if done["finished_at"].is_string() {
+            return done;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the run did not end");
+}
+
+/// A reasoning model that thought until its reply was cut off, and so said nothing.
+fn only_thought() -> FakeResponse {
+    FakeResponse::Stream {
+        deltas: vec![Delta::Done(FinishReason::Length)],
+        per_delta_delay: Duration::from_millis(1),
+    }
+}
+
+#[tokio::test]
+async fn a_model_that_said_nothing_is_asked_again() {
+    let h = start_harness().await;
+    h.provider.push_response(only_thought()).await;
+    h.provider
+        .push_response(FakeResponse::Stream {
+            deltas: vec![
+                Delta::Text("Once upon a time.".into()),
+                Delta::Done(FinishReason::Stop),
+            ],
+            per_delta_delay: Duration::from_millis(1),
+        })
+        .await;
+    let done = ask_and_wait(&h, &Client::new()).await;
+    assert_eq!(done["state"], "completed", "{done}");
+    assert_eq!(done["reply"], "Once upon a time.");
+    let calls = h.provider.recorded_calls().await;
+    assert_eq!(calls.len(), 2);
+    let reminder = &calls[1].messages.last().unwrap().content;
+    assert!(reminder.contains("Your last reply was empty"), "{reminder}");
+    assert!(
+        calls[1].messages.iter().all(|m| !m.content.is_empty()),
+        "providers refuse an empty message"
+    );
+}
+
+#[tokio::test]
+async fn a_model_that_only_ever_thinks_fails_with_a_reason() {
+    let h = start_harness().await;
+    for _ in 0..3 {
+        h.provider.push_response(only_thought()).await;
+    }
+    let done = ask_and_wait(&h, &Client::new()).await;
+    assert_eq!(h.provider.recorded_calls().await.len(), 3);
+    assert_eq!(done["state"], "failed", "{done}");
+    assert!(
+        done["failure"].as_str().unwrap().contains("gave no answer"),
+        "{done}"
+    );
 }

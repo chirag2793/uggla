@@ -97,6 +97,11 @@ if (typeof window !== "undefined") {
   };
 }
 
+// jsdom has no canvas and logs an error each time one is asked for.
+if (typeof HTMLCanvasElement !== "undefined") {
+  HTMLCanvasElement.prototype.getContext = () => null;
+}
+
 afterEach(() => {
   cleanup();
 });

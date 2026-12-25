@@ -35,7 +35,7 @@ pub struct PostMessageResp {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn start_session_run(
+pub(crate) async fn start_session_run(
     state: &ApiState,
     gov: &Arc<GovernanceHandles>,
     scope: &dyn OrgScope,
@@ -80,7 +80,7 @@ pub(super) async fn start_session_run(
     }
 
     // The bot is already working: it reads this before its next step, so no second run starts.
-    if let Some(active) = crate::steer::active_run(scope, session.id).await? {
+    if let Some(active) = crate::steer::active_run(scope, &gov.harnesses, session.id).await? {
         append_audit(scope, principal, "run.steered", &active.id.to_string()).await?;
         return Ok(PostMessageResp {
             message_id: msg.id,

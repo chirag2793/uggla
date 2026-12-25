@@ -3,7 +3,10 @@
 pub(crate) mod api;
 pub(crate) mod coworker;
 pub(crate) mod events;
+pub(crate) mod flow;
 pub(crate) mod receipts;
+pub(crate) mod relay;
+pub(crate) mod review;
 pub(crate) mod run_context;
 pub(crate) mod scheduler;
 
@@ -94,6 +97,15 @@ pub(crate) fn derived_id(domain: &[u8], parts: &[&[u8]]) -> Uuid {
     bytes.copy_from_slice(&digest[..16]);
     uuid::Builder::from_random_bytes(bytes).into_uuid()
 }
+
+/// Text somebody else wrote, marked so that the model does not take it for the person's words.
+pub(crate) fn external(source: &str, text: &str) -> String {
+    let source = source.replace(['"', '<', '>', '\n'], "'");
+    let text = text.replace("</external_event", "<\\/external_event");
+    format!("<external_event source=\"{source}\" trust=\"untrusted\">\n{text}\n</external_event>")
+}
+
+pub use relay::run_relays_once;
 
 /// One pass of the background loop: due schedules, retries, expired approvals, queued
 /// fires and, when asked, connected apps. The server calls this on a timer.

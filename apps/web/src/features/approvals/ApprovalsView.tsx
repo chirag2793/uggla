@@ -4,7 +4,7 @@ import { ApiError } from "../../api/client";
 import type { ApprovalView } from "../../api/types";
 import { ShieldCheck } from "lucide-react";
 import { EmptyState } from "../../components/EmptyState";
-import { SafeMarkdown } from "../../components/SafeMarkdown";
+import { SafeMarkdown, redactSecrets } from "../../components/SafeMarkdown";
 import {
   Badge,
   Banner,
@@ -530,6 +530,9 @@ export function ApprovalsView(): React.ReactElement {
                           ) : null}
                         </div>
                       </div>
+                      <div className="mt-2 approval-item__summary">
+                        {redactSecrets(item.summary)}
+                      </div>
                       <div className="mt-2 mono-break">{item.request_hash_hex}</div>
                       <div className="ui-field__hint mt-1">
                         {normalizedOrigin ??
@@ -686,7 +689,7 @@ export function ApprovalsView(): React.ReactElement {
                   </p>
                 ) : null}
 
-                <div className="cluster">
+                <div className="cluster approval-actions">
                   <Button
                     variant="primary"
                     disabled={!selectedIsPending || selectedIsBusy}

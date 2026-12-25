@@ -1052,6 +1052,55 @@ async fn a_message_sent_during_the_final_reply_is_still_answered() {
     );
 }
 
+/// Neither the reason nor a message sent meanwhile is lost with a run that fails.
+#[tokio::test]
+async fn a_failed_run_keeps_its_reason_and_a_message_sent_meanwhile_is_answered() {
+    let app = App::start().await;
+    let (_bot, session) = app.conversation().await;
+    app.model
+        .chat
+        .push_response(slow_then(vec![
+            Delta::ToolCallStart {
+                index: 0,
+                id: Uuid::new_v4().to_string(),
+                name: "list_bots".into(),
+            },
+            Delta::ToolCallArgsDelta {
+                index: 0,
+                json_fragment: "{}".into(),
+            },
+            Delta::Done(FinishReason::ToolUse),
+        ]))
+        .await;
+    app.model
+        .chat
+        .push_response(FakeResponse::FailBeforeStream(
+            uggla_llm::LlmError::HttpStatus {
+                status: 400,
+                body: "refused, key sk-canary1234567890".into(),
+            },
+        ))
+        .await;
+    app.model.chat.push_response(say("Second answer.")).await;
+
+    let first = app.say(&session, "question one").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    app.say(&session, "question two").await;
+    app.until(&format!("/v1/sessions/{session}/messages"), |m| {
+        mentions(m, "Second answer.")
+    })
+    .await;
+
+    let runs = app.get(&format!("/v1/sessions/{session}/runs")).await;
+    assert_eq!(runs.as_array().unwrap().len(), 2, "{runs}");
+    assert_eq!(runs[0]["run_id"], first["run_id"]);
+    assert_eq!(runs[0]["state"], "failed");
+    let why = runs[0]["failure"].as_str().unwrap();
+    assert!(why.contains("400"), "{why}");
+    assert!(!why.contains("sk-canary"), "{why}");
+    assert!(runs[1]["failure"].is_null());
+}
+
 #[tokio::test]
 async fn the_bot_keeps_a_task_list_the_person_can_read_back() {
     let app = App::start().await;
@@ -1306,11 +1355,12 @@ async fn a_paused_task_gives_up_its_slot_and_waits_its_turn_when_resumed() {
     let (_bot, session) = app.conversation().await;
     app.model.chat.push_response(start_tasks(4)).await;
     app.model.chat.push_response(say("Started.")).await;
-    // Each running task writes one plan update slowly, so a pause lands during that step;
+    // Each running task writes one plan update slowly, so a pause lands during that step, also
+    // on a slow machine that needs seconds to create the four tasks;
     // every later model call is slow enough to keep its slot for the whole test.
     let plan = json!({"items": [{"text": "work", "status": "in_progress"}]});
     for _ in 0..3 {
-        let mut deltas = vec![Delta::Text("thinking ".into()); 10];
+        let mut deltas = vec![Delta::Text("thinking ".into()); 40];
         deltas.extend([
             Delta::ToolCallStart {
                 index: 0,

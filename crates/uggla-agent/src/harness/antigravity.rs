@@ -8,18 +8,35 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use super::acp::{AcpAuthMethod, AcpError, AcpSpawnSpec};
+use super::acp::{AcpAuthMethod, AcpError, AcpSpawnSpec, Dialect};
+use super::confine::{Confine, Confinement};
 use super::{HarnessAdapter, HarnessDiscovery, discover_via_acp, find_on_path};
 
 pub const AGY_BINARY_ENV: &str = "UGGLA_AGY_BIN";
 
-/// Uggla's own `agy` data folder, under `~/.gemini`. Sign-in carries over from the person's
-/// `agy`, but Uggla's conversations and settings stay apart from theirs.
+/// Uggla's own `agy` data folder, under `~/.gemini`, so Uggla's conversations and settings stay
+/// apart from the person's. Their sign-in carries over, unless it is in a desktop keyring that
+/// the confinement hides: see [`sign_in_command`].
 pub const AGY_APP_DATA_DIR: &str = "uggla-agy";
 
 /// The `toolPermission` Uggla runs `agy` with: ask before every tool, so each request can be
 /// shown in the chat. Without it `agy` may act on its own (for example with `always-proceed`).
 pub const AGY_TOOL_PERMISSION: &str = "strict";
+
+/// The command with which a person signs `agy` in where it cannot reach the desktop keyring, as it
+/// cannot when Uggla runs it. With no keyring `agy` prints a link, asks for the code, and keeps
+/// the sign-in in its own data folder. Opening the keyring to it instead would show it every
+/// password the person has there.
+fn sign_in_command(program: &std::path::Path) -> String {
+    let program = program.display().to_string().replace('\'', "'\\''");
+    let resolv = ["/run/systemd/resolve", "/run/NetworkManager/resolv.conf"]
+        .map(|p| format!("--ro-bind-try {p} {p}"))
+        .join(" ");
+    format!(
+        "bwrap --dev-bind / / --tmpfs /run {resolv} --unsetenv DISPLAY --unsetenv WAYLAND_DISPLAY \
+         '{program}' acp --login --app-data-dir {AGY_APP_DATA_DIR}"
+    )
+}
 
 /// Make sure Uggla's own `agy` settings ask before every tool, keeping any other setting.
 ///
@@ -148,8 +165,18 @@ impl HarnessAdapter for AntigravityAdapter {
                 "--app-data-dir".into(),
                 AGY_APP_DATA_DIR.into(),
             ],
-            env: Vec::new(),
+            // Only its own key: nothing else of the server's reaches it.
+            env: super::own_env(&["GEMINI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"]),
             cwd: None,
+            dialect: Dialect::Acp,
+            confine: Some(Confine {
+                writable: vec![gemini, super::default_workspace().map_err(AcpError::Spawn)?],
+                readable: std::env::var_os("GOOGLE_APPLICATION_CREDENTIALS")
+                    .map(PathBuf::from)
+                    .into_iter()
+                    .collect(),
+                nests_seatbelt: false,
+            }),
         })
     }
 
@@ -160,6 +187,21 @@ impl HarnessAdapter for AntigravityAdapter {
             "Install the Antigravity CLI (`agy`) and make sure it is on PATH.",
         )
         .await
+    }
+
+    fn confined_sign_in_help(&self) -> Option<String> {
+        if Self::api_key_present() {
+            return None;
+        }
+        let program = self.resolve_binary()?;
+        let planned = super::confine::planned(&Confine::default());
+        (planned == Confinement::Bubblewrap).then(|| {
+            format!(
+                "Uggla keeps agy away from your desktop keyring, so it needs a sign-in of its own, \
+                 once. Run this in a terminal and follow the link:\n{}",
+                sign_in_command(&program)
+            )
+        })
     }
 
     fn sign_in_method(&self, shared: bool, offered: &[AcpAuthMethod]) -> Result<String, String> {

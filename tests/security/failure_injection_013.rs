@@ -11,6 +11,7 @@ use uggla_core::{ActorId, OrgId, OrgResidency, SandboxId, SubjectId};
 use uggla_guest::browser::files::{MAX_BOT_FILE_BYTES, sanitize_file_name, validate_file_size};
 use uggla_guest::{GuestConfig, serve_channel};
 use uggla_sandbox::cdp::{CdpActionKind, ElementRef};
+use uggla_sandbox::computer::ComputerDriver as _;
 use uggla_sandbox::container::ContainerDriver;
 use uggla_sandbox::driver::{DriverError, SandboxQuota, SandboxSpec};
 use uggla_sandbox::egress::EgressPolicyConfig;

@@ -950,6 +950,105 @@ button.run-results__card:focus-visible {
   gap: var(--space-1);
 }
 
+.approval-item__summary {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+/* A phone: what is asked, then the answer under the thumb. The answer stays in view while the
+   request is read, and the hash, which nobody compares on a phone, waits in the details. */
+@media (max-width: 40rem) {
+  .approvals-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Out of sight, but still in the button's name: it tells two alike requests apart. */
+  .approval-item .mono-break {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .approval-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin-inline: calc(-1 * var(--space-2));
+    padding: var(--space-2);
+    padding-bottom: max(var(--space-2), env(safe-area-inset-bottom));
+    background-color: var(--bg-surface);
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .approval-actions > button {
+    flex: 1 1 40%;
+    min-height: 2.75rem;
+  }
+}
+
+.chat-app > summary {
+  cursor: pointer;
+}
+
+.chat-app__code {
+  font-size: var(--text-lg);
+  letter-spacing: 0.08em;
+  user-select: all;
+}
+
+.chat-app__pairing {
+  padding: var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-subtle);
+}
+
+.chat-app .ui-banner__content {
+  flex: 1 1 12rem;
+}
+
+.chat-app__waiting,
+.chat-app__done {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.chat-app__waiting {
+  font-weight: var(--font-semibold);
+}
+
+.chat-app__left {
+  margin-inline-start: auto;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  font-weight: normal;
+}
+
+.chat-app__open {
+  align-self: flex-start;
+}
+
+.chat-app__done > svg {
+  color: var(--status-success-text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chat-app__done > svg {
+    animation: orc-pop-in 300ms var(--ease-spring) both;
+  }
+}
+
 .routine-run-card {
   padding: var(--space-3);
 }

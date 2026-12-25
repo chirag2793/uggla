@@ -12,7 +12,6 @@ use chrono::Utc;
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use uggla_core::{ActorId, OrgId, SandboxId, SubjectId};
-use uggla_sandbox::driver::SandboxDriver;
 use uggla_sandbox::stream::DesktopScreen;
 use uggla_sandbox::stream::{
     LeaseAuthorizer, ScreenFrame, ScreenSource, StreamClientMessage, StreamGateway, StreamMode,

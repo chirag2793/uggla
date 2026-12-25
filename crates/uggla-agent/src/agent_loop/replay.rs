@@ -45,7 +45,18 @@ pub(super) async fn replay(ctx: &RunCtx<'_>, st: &mut LoopState) -> Result<Flow,
                     st.gate_history.absorb(&v);
                 }
             }
+            RecoveryAction::SkipCompleted(res)
+                if step.kind == super::compaction::COMPACT_STEP_KIND =>
+            {
+                super::compaction::replay(st, &res);
+            }
+            RecoveryAction::SkipCompleted(_)
+                if step.kind == crate::run_failure::FAILED_STEP_KIND => {}
             RecoveryAction::SkipCompleted(res) => {
+                // The model was asked again, so calls still open here were skipped.
+                if res.tool_output.is_none() {
+                    st.skip_pending();
+                }
                 st.run_tainted |= res.tainted;
                 append_replay_result(&mut st.replay_msgs, &res);
                 if res.tool_output.is_some() {
@@ -104,7 +115,12 @@ pub(super) async fn replay(ctx: &RunCtx<'_>, st: &mut LoopState) -> Result<Flow,
                 }
                 true
             }
-            (StepKind::LlmCall, _) => st.pending_calls.is_empty(),
+            (StepKind::LlmCall, _) => {
+                if rec.step_no >= st.step_cap {
+                    st.skip_pending();
+                }
+                st.pending_calls.is_empty()
+            }
             // A goal check is made again as a new step, after a new answer.
             _ => false,
         };
@@ -141,6 +157,23 @@ async fn release_stranded_reservations(ctx: &RunCtx<'_>) -> Result<(), AgentErro
 /// `tool` messages to follow that assistant message directly, one per call, each naming its
 /// call. So a tool step adds only the `tool` message; adding another assistant message for it
 /// would leave the first one's calls unanswered.
+const SAID_NOTHING: &str = "[Notice from the system, not the user] Your last reply was empty: no \
+     text and no tool call. You may have used all of it for thinking. Think briefly, then use a \
+     tool or answer the user.";
+
+pub(crate) fn said_nothing(text: &str, calls: &[uggla_llm::ToolCall]) -> bool {
+    text.trim().is_empty() && calls.is_empty()
+}
+
+/// How many replies in a row, up to the last, were empty.
+pub(crate) fn empty_replies(replay: &[ChatMessage]) -> usize {
+    replay
+        .iter()
+        .rev()
+        .take_while(|m| m.role == Role::User && m.content == SAID_NOTHING)
+        .count()
+}
+
 pub(crate) fn append_replay_result(replay: &mut Vec<ChatMessage>, res: &StepResult) {
     if let Some(out) = &res.tool_output {
         replay.push(ChatMessage {
@@ -152,7 +185,16 @@ pub(crate) fn append_replay_result(replay: &mut Vec<ChatMessage>, res: &StepResu
         });
         return;
     }
-    if !res.assistant_text.is_empty() || !res.tool_calls.is_empty() {
+    if said_nothing(&res.assistant_text, &res.tool_calls) {
+        // An empty message is refused by some providers, so only the reminder is kept.
+        replay.push(ChatMessage {
+            role: Role::User,
+            content: SAID_NOTHING.into(),
+            tool_call_id: None,
+            tool_calls: vec![],
+            images: Vec::new(),
+        });
+    } else {
         replay.push(ChatMessage {
             role: Role::Assistant,
             content: res.assistant_text.clone(),
@@ -189,6 +231,7 @@ mod replay_shape_tests {
                 tainted: false,
             }),
             tainted: false,
+            answered_by: None,
         }
     }
 
@@ -207,6 +250,7 @@ mod replay_shape_tests {
                 tool_calls: vec![call("c1", "shell_exec"), call("c2", "shell_exec")],
                 tool_output: None,
                 tainted: false,
+                answered_by: None,
             },
         );
         append_replay_result(&mut replay, &tool_step(call("c1", "shell_exec"), "out one"));
@@ -243,6 +287,7 @@ mod replay_shape_tests {
                     tool_calls: vec![call(&id, name)],
                     tool_output: None,
                     tainted: false,
+                    answered_by: None,
                 },
             );
             append_replay_result(&mut replay, &tool_step(call(&id, name), "ok"));

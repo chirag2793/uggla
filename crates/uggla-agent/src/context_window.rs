@@ -81,6 +81,36 @@ pub fn bot_context_window(config: &serde_json::Value) -> Option<usize> {
         .filter(|&n| n >= 4_000)
 }
 
+/// The most a reply may take. A reasoning model's thinking counts too, and one that spends all of
+/// it thinking says nothing.
+const MAX_REPLY_TOKENS: usize = 16_384;
+/// What a short side job (a summary, a check) may think on top of what it is to write.
+const SIDE_JOB_THINKING: u32 = 4_096;
+
+/// How many tokens a reply from `model` may take, thinking included. An eighth of the window, so
+/// a small model keeps room for its input, and never more than the model allows: providers refuse
+/// a request that asks for more.
+#[must_use]
+pub fn reply_limit(model: &str, window: usize) -> u32 {
+    let m = model.trim().to_ascii_lowercase();
+    let most = if m.starts_with("claude-3-5") || m == "deepseek-chat" {
+        8_192
+    } else if m.starts_with("claude-3-") && !m.starts_with("claude-3-7") {
+        4_096
+    } else {
+        MAX_REPLY_TOKENS
+    };
+    u32::try_from((window / 8).max(2_048).min(most)).unwrap_or(2_048)
+}
+
+/// The limit for a side job that is to write at most `written` tokens.
+#[must_use]
+pub(crate) fn side_job_limit(model: &str, written: u32) -> u32 {
+    reply_limit(model, model_window(model))
+        .min(written.saturating_add(SIDE_JOB_THINKING))
+        .max(written)
+}
+
 fn text_tokens(chars: usize) -> usize {
     chars.div_ceil(3)
 }
@@ -240,6 +270,22 @@ pub fn fit_to_window(req: &mut CompletionRequest, window: usize) -> Fit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reply_has_room_to_think_but_never_more_than_the_model_allows() {
+        let limit = |m: &str| reply_limit(m, model_window(m));
+        assert_eq!(limit("deepseek-flash"), 16_384);
+        assert_eq!(limit("claude-opus-5-6"), 16_384);
+        assert_eq!(limit("claude-3-haiku-20240307"), 4_096);
+        assert_eq!(limit("claude-3-5-sonnet-latest"), 8_192);
+        assert_eq!(limit("deepseek-chat"), 8_192);
+        assert!(limit("gpt-4o") <= 16_384);
+        // A small local model keeps most of its window for what it reads.
+        assert_eq!(limit("some-local-model"), 4_000);
+        assert_eq!(reply_limit("some-local-model", 8_000), 2_048);
+        assert_eq!(side_job_limit("deepseek-flash", 1_200), 5_296);
+        assert_eq!(side_job_limit("some-local-model", 5_000), 5_000);
+    }
     use uggla_llm::{ImagePart, ToolCall};
 
     fn msg(role: Role, content: String) -> ChatMessage {

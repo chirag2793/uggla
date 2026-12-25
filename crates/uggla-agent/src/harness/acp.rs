@@ -15,16 +15,44 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::process::{Child, ChildStdin};
+use tokio::sync::{Mutex, mpsc, oneshot, watch};
+
+use super::codex::{self, CodexLink};
+use super::confine::{self, Confine};
 
 /// Specification for spawning an ACP subprocess.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct AcpSpawnSpec {
     pub program: PathBuf,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
     pub cwd: Option<PathBuf>,
+    /// Which protocol the program speaks.
+    pub dialect: Dialect,
+    /// What the program may touch; the rest of the computer is hidden from it. `None` only for
+    /// tests: every adapter sets it.
+    pub confine: Option<Confine>,
+}
+
+/// The protocol of a harness program. They differ in few places, all of them in this file and in
+/// [`super::codex`]; the rest of Uggla sees one kind of client.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Dialect {
+    /// ACP as Antigravity speaks it.
+    #[default]
+    Acp,
+    /// ACP as `claude-agent-acp` speaks it: other `_meta`, and a request to steer a turn.
+    Claude,
+    /// Codex's own app-server protocol.
+    Codex,
+}
+
+/// Where the person finishes a sign-in, and the code to type there if there is one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInLink {
+    pub url: String,
+    pub code: Option<String>,
 }
 
 /// Model descriptor reported dynamically by an ACP handshake.
@@ -171,24 +199,23 @@ pub struct AcpClient {
     events_rx: Mutex<Option<mpsc::Receiver<AcpEvent>>>,
     events_tx: mpsc::Sender<AcpEvent>,
     permissions: PermissionHandler,
+    dialect: Dialect,
+    codex: Arc<CodexLink>,
+    /// The last sign-in link the program gave, on its error stream or in an answer.
+    link: Arc<watch::Sender<Option<SignInLink>>>,
 }
 
 impl AcpClient {
     /// Spawn a new ACP subprocess and start background stdout/stderr readers.
     pub async fn spawn(spec: &AcpSpawnSpec) -> Result<Arc<Self>, AcpError> {
-        let mut cmd = Command::new(&spec.program);
-        cmd.args(&spec.args)
-            .stdin(Stdio::piped())
+        let mut cmd = confine::command(spec).map_err(AcpError::Spawn)?;
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         if let Some(cwd) = &spec.cwd {
             cmd.current_dir(cwd);
         }
-        for (k, v) in &spec.env {
-            cmd.env(k, v);
-        }
-
         let mut child = cmd.spawn().map_err(AcpError::Spawn)?;
         let stdin = child.stdin.take().ok_or(AcpError::MissingPipe)?;
         let stdout = child.stdout.take().ok_or(AcpError::MissingPipe)?;
@@ -208,6 +235,9 @@ impl AcpClient {
             events_rx: Mutex::new(Some(events_rx)),
             events_tx: events_tx.clone(),
             permissions: Arc::clone(&permissions),
+            dialect: spec.dialect,
+            codex: Arc::new(CodexLink::default()),
+            link: Arc::new(watch::Sender::new(None)),
         });
 
         // Drain stdout strictly as JSON-RPC 2.0 frames.
@@ -215,6 +245,8 @@ impl AcpClient {
         let events_reader = events_tx.clone();
         let stdin_reader = Arc::clone(&stdin);
         let permissions_reader = Arc::clone(&permissions);
+        let codex_reader = Arc::clone(&client.codex);
+        let is_codex = spec.dialect == Dialect::Codex;
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -238,6 +270,29 @@ impl AcpClient {
                         .lock()
                         .ok()
                         .and_then(|h| h.as_ref().cloned());
+                    if is_codex {
+                        let reply = match codex_reader.request(method, params) {
+                            codex::Request::Ask(ask) => {
+                                let (id, stdin) = (id.clone(), Arc::clone(&stdin_reader));
+                                tokio::spawn(async move {
+                                    let allow = match handler {
+                                        Some(h) => ask_person(&h, ask.tool_call).await,
+                                        None => Some(false),
+                                    };
+                                    let reply = json!({ "jsonrpc": "2.0", "id": id,
+                                                        "result": codex::decision(allow) });
+                                    write_frame(&stdin, &reply).await;
+                                });
+                                continue;
+                            }
+                            codex::Request::Answer(result) => {
+                                json!({ "jsonrpc": "2.0", "id": id, "result": result })
+                            }
+                            codex::Request::Unknown => method_not_found(id, method),
+                        };
+                        write_frame(&stdin_reader, &reply).await;
+                        continue;
+                    }
                     if method == "session/request_permission"
                         && let Some(handler) = handler
                     {
@@ -246,7 +301,7 @@ impl AcpClient {
                         let (id, params) = (id.clone(), params.clone());
                         let stdin = Arc::clone(&stdin_reader);
                         tokio::spawn(async move {
-                            let reply = ask_person(&handler, &id, &params).await;
+                            let reply = decide_permission(&handler, &id, &params).await;
                             write_frame(&stdin, &reply).await;
                         });
                         continue;
@@ -279,12 +334,18 @@ impl AcpClient {
                 // Notification frame (no id).
                 if let Some(method) = frame.get("method").and_then(Value::as_str) {
                     let params = frame.get("params").unwrap_or(&Value::Null);
-                    if let Some(event) = parse_notification(method, params) {
+                    let event = if is_codex {
+                        codex_reader.notification(method, params)
+                    } else {
+                        parse_notification(method, params)
+                    };
+                    if let Some(event) = event {
                         let _ = events_reader.try_send(event);
                     }
                 }
             }
             // Process stdout closed: fail all pending requests cleanly.
+            codex_reader.closed();
             let mut map = pending_reader.lock().await;
             for (_, sender) in map.drain() {
                 let _ = sender.send(Err(AcpError::Closed));
@@ -293,14 +354,16 @@ impl AcpClient {
 
         // Route stderr safely to diagnostic logs only.
         if let Some(err_stream) = stderr {
+            let link = Arc::clone(&client.link);
             tokio::spawn(async move {
                 let mut lines = BufReader::new(err_stream).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
-                    let safe = if line.len() > 512 {
-                        format!("{}...", &line[..512])
-                    } else {
-                        line
-                    };
+                    if let Some(found) = sign_in_link(&line) {
+                        link.send_replace(Some(found));
+                        // Such a link can carry a one-time code, so it is not logged.
+                        continue;
+                    }
+                    let safe: String = line.chars().take(512).collect();
                     tracing::debug!(target: "uggla_acp_stderr", "{safe}");
                 }
             });
@@ -327,9 +390,78 @@ impl AcpClient {
         }
     }
 
+    /// The sign-in links this program gives, as they come.
+    pub fn sign_in_links(&self) -> watch::Receiver<Option<SignInLink>> {
+        self.link.subscribe()
+    }
+
+    /// Whether the program takes Uggla's tools only when a session opens, so their token has to
+    /// last as long as the session. Antigravity is given a new one for each turn instead.
+    #[must_use]
+    pub fn token_per_session(&self) -> bool {
+        self.dialect != Dialect::Acp
+    }
+
+    /// Hand a message to the turn that is running. `false` when this program cannot take one, or
+    /// the turn is just ending.
+    pub async fn steer(&self, session_id: &str, text: &str) -> bool {
+        const STEER_TIMEOUT: Duration = Duration::from_secs(10);
+        let sent = match self.dialect {
+            Dialect::Acp => return false,
+            Dialect::Claude => {
+                self.request(
+                    "_session/steering",
+                    json!({
+                        "sessionId": session_id,
+                        "prompt": [{ "type": "text", "text": text }],
+                        // Refuse rather than start a turn nobody is reading.
+                        "_meta": { "steering": { "idleBehavior": "promptRequired" } },
+                    }),
+                    STEER_TIMEOUT,
+                )
+                .await
+            }
+            Dialect::Codex => {
+                let Some(turn) = self.codex.turn_id() else {
+                    return false;
+                };
+                self.request(
+                    "turn/steer",
+                    json!({
+                        "threadId": session_id,
+                        "expectedTurnId": turn,
+                        "input": codex_input(text),
+                    }),
+                    STEER_TIMEOUT,
+                )
+                .await
+            }
+        };
+        match sent {
+            Ok(reply) => reply.get("outcome").and_then(Value::as_str) != Some("promptRequired"),
+            Err(err) => {
+                tracing::debug!(%err, "the running turn did not take a new message");
+                false
+            }
+        }
+    }
+
     /// Ask the agent to stop the turn running in `session_id` (`session/cancel`, a notification).
     /// The agent then answers the pending `session/prompt` with `stopReason: "cancelled"`.
     pub async fn cancel(&self, session_id: &str) -> Result<(), AcpError> {
+        if self.dialect == Dialect::Codex {
+            let Some(turn) = self.codex.turn_id() else {
+                return Ok(());
+            };
+            return self
+                .request(
+                    "turn/interrupt",
+                    json!({ "threadId": session_id, "turnId": turn }),
+                    Duration::from_secs(10),
+                )
+                .await
+                .map(|_| ());
+        }
         let payload = json!({
             "jsonrpc": "2.0",
             "method": "session/cancel",
@@ -387,6 +519,9 @@ impl AcpClient {
 
     /// Perform the ACP `initialize` handshake: protocol version, agent identity, sign-in methods.
     pub async fn initialize(&self, timeout: Duration) -> Result<AcpInitInfo, AcpError> {
+        if self.dialect == Dialect::Codex {
+            return self.initialize_codex(timeout).await;
+        }
         let result = self
             .request(
                 "initialize",
@@ -455,6 +590,9 @@ impl AcpClient {
         method_id: &str,
         timeout: Duration,
     ) -> Result<Value, AcpError> {
+        if self.dialect == Dialect::Codex {
+            return self.sign_in_codex(method_id, timeout).await;
+        }
         self.request("authenticate", json!({ "methodId": method_id }), timeout)
             .await
     }
@@ -492,8 +630,32 @@ impl AcpClient {
         system_prompt_append: Option<&str>,
         timeout: Duration,
     ) -> Result<AcpNewSession, AcpError> {
-        let mut params = json!({ "cwd": cwd.to_string_lossy(), "mcpServers": [] });
-        if let Some(text) = system_prompt_append {
+        self.new_session_with(cwd, system_prompt_append, None, timeout)
+            .await
+    }
+
+    /// Like [`Self::new_session`], and gives the session Uggla's own tools: `mcp` is the address
+    /// of its MCP server and a token.
+    pub async fn new_session_with(
+        &self,
+        cwd: &std::path::Path,
+        system_prompt_append: Option<&str>,
+        mcp: Option<(&str, &str)>,
+        timeout: Duration,
+    ) -> Result<AcpNewSession, AcpError> {
+        if self.dialect == Dialect::Codex {
+            return self
+                .new_codex_thread(cwd, system_prompt_append, mcp, timeout)
+                .await;
+        }
+        let servers = mcp.map_or_else(
+            || json!([]),
+            |(url, token)| super::mcp_http::servers_json(url, token),
+        );
+        let mut params = json!({ "cwd": cwd.to_string_lossy(), "mcpServers": servers });
+        if self.dialect == Dialect::Claude {
+            params["_meta"] = super::claude_code::session_meta(system_prompt_append);
+        } else if let Some(text) = system_prompt_append {
             params["_meta"] = json!({ "antigravity": { "systemPrompt": { "append": text } } });
         }
         let res = self.request("session/new", params, timeout).await?;
@@ -536,6 +698,9 @@ impl AcpClient {
         text: &str,
         timeout: Duration,
     ) -> Result<Value, AcpError> {
+        if self.dialect == Dialect::Codex {
+            return self.codex_turn(session_id, text, timeout).await;
+        }
         let res = self
             .request(
                 "session/prompt",
@@ -553,6 +718,174 @@ impl AcpClient {
                 .map(str::to_string),
         });
         Ok(res)
+    }
+
+    async fn initialize_codex(&self, timeout: Duration) -> Result<AcpInitInfo, AcpError> {
+        let reply = self
+            .request(
+                "initialize",
+                json!({
+                    "clientInfo": {
+                        "name": "uggla",
+                        "title": "Uggla",
+                        "version": env!("CARGO_PKG_VERSION"),
+                    },
+                    "capabilities": null,
+                }),
+                timeout,
+            )
+            .await?;
+        write_frame(
+            &self.stdin,
+            &json!({ "jsonrpc": "2.0", "method": "initialized" }),
+        )
+        .await;
+        // The key goes over the pipe, never on the command line or in the environment, where
+        // the commands Codex runs could see it.
+        if let Some(key) = codex::api_key() {
+            self.request(
+                "account/login/start",
+                json!({ "type": "apiKey", "apiKey": key }),
+                timeout,
+            )
+            .await?;
+        }
+        Ok(AcpInitInfo {
+            protocol_version: None,
+            agent_name: Some("codex".into()),
+            agent_version: reply
+                .get("userAgent")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            auth_methods: Vec::new(),
+            capabilities: Value::Null,
+        })
+    }
+
+    async fn sign_in_codex(&self, method: &str, timeout: Duration) -> Result<Value, AcpError> {
+        const STEP: Duration = Duration::from_secs(20);
+        // With a key the sign-in was done when the program started.
+        if method != codex::SIGN_IN_API_KEY {
+            let done = self.codex.expect_login();
+            let reply = self
+                .request(
+                    "account/login/start",
+                    json!({ "type": "chatgptDeviceCode" }),
+                    STEP,
+                )
+                .await?;
+            let link = codex::device_link(&reply).ok_or(AcpError::BadReply("verificationUrl"))?;
+            self.link.send_replace(Some(link));
+            match tokio::time::timeout(timeout, done).await {
+                Ok(Ok(Ok(()))) => {}
+                Ok(Ok(Err(message))) => {
+                    return Err(AcpError::Rpc {
+                        code: -32000,
+                        message,
+                    });
+                }
+                Ok(Err(_)) => return Err(AcpError::Closed),
+                Err(_) => return Err(AcpError::Timeout(timeout)),
+            }
+        }
+        let account = self.codex_account(STEP).await?;
+        let plan = match account.get("type").and_then(Value::as_str) {
+            Some("apiKey") => "API key".to_string(),
+            _ => account
+                .get("planType")
+                .and_then(Value::as_str)
+                .map_or_else(|| "ChatGPT".to_string(), |p| format!("ChatGPT {p}")),
+        };
+        // The place other harnesses report the plan in.
+        Ok(json!({ "_meta": { "antigravity": { "tier": { "name": plan } } } }))
+    }
+
+    /// The account Codex is signed in to, or "authentication required".
+    async fn codex_account(&self, timeout: Duration) -> Result<Value, AcpError> {
+        let reply = self
+            .request("account/read", json!({ "refreshToken": false }), timeout)
+            .await?;
+        let needed = reply.get("requiresOpenaiAuth") != Some(&Value::Bool(false));
+        match reply.get("account").filter(|a| !a.is_null()) {
+            Some(account) => Ok(account.clone()),
+            None if needed => Err(AcpError::Rpc {
+                code: -32000,
+                message: "Authentication required".into(),
+            }),
+            None => Ok(Value::Null),
+        }
+    }
+
+    async fn new_codex_thread(
+        &self,
+        cwd: &std::path::Path,
+        instructions: Option<&str>,
+        mcp: Option<(&str, &str)>,
+        timeout: Duration,
+    ) -> Result<AcpNewSession, AcpError> {
+        self.codex_account(timeout).await?;
+        let params = codex::thread_params(cwd, instructions, mcp, super::mcp_http::SERVER_NAME);
+        let reply = self.request("thread/start", params, timeout).await?;
+        // What Codex says it applied is what counts: a requirement set on this computer, or a
+        // version that reads the request differently, must not leave it running unasked.
+        if reply.get("approvalPolicy").and_then(Value::as_str) != Some(codex::APPROVAL_POLICY)
+            || reply.pointer("/sandbox/type").and_then(Value::as_str) == Some("dangerFullAccess")
+        {
+            return Err(AcpError::BadReply(
+                "the approval policy and sandbox Uggla asked for",
+            ));
+        }
+        let session_id = reply
+            .pointer("/thread/id")
+            .and_then(Value::as_str)
+            .ok_or(AcpError::BadReply("thread.id"))?
+            .to_string();
+        // Only for show, so a slow or missing answer does not hold up the conversation.
+        let models = self
+            .request("model/list", json!({}), Duration::from_secs(5))
+            .await
+            .ok()
+            .and_then(|r| r.get("data").and_then(Value::as_array).cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|m| {
+                Some(HarnessModel {
+                    id: m.get("id")?.as_str()?.to_string(),
+                    name: m
+                        .get("displayName")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                })
+            })
+            .collect();
+        Ok(AcpNewSession {
+            session_id,
+            models,
+            current_model_id: reply
+                .get("model")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        })
+    }
+
+    async fn codex_turn(
+        &self,
+        thread_id: &str,
+        text: &str,
+        timeout: Duration,
+    ) -> Result<Value, AcpError> {
+        let end = self.codex.expect_end();
+        self.request(
+            "turn/start",
+            json!({ "threadId": thread_id, "input": codex_input(text) }),
+            Duration::from_secs(60),
+        )
+        .await?;
+        match tokio::time::timeout(timeout, end).await {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(_)) => Err(AcpError::Closed),
+            Err(_) => Err(AcpError::Timeout(timeout)),
+        }
     }
 
     /// Gracefully terminate the ACP child process so no orphans remain.
@@ -574,21 +907,50 @@ async fn write_frame(stdin: &Mutex<ChildStdin>, frame: &Value) {
     }
 }
 
-/// Hand a permission request to the person and turn their answer into the ACP reply: the
-/// agent's own "allow once" or "reject once" option, or `cancelled` when nobody answered.
-async fn ask_person(handler: &mpsc::Sender<PermissionAsk>, id: &Value, params: &Value) -> Value {
-    let tool_call = params.get("toolCall").cloned().unwrap_or(Value::Null);
-    let title = tool_call
-        .get("title")
-        .and_then(Value::as_str)
-        .unwrap_or("use a tool")
-        .to_string();
-    let kind = tool_call
-        .get("kind")
-        .and_then(Value::as_str)
-        .map(str::to_string);
+fn codex_input(text: &str) -> Value {
+    json!([{ "type": "text", "text": text, "text_elements": [] }])
+}
+
+fn method_not_found(id: &Value, method: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": -32601, "message": format!("Method not found: {method}") },
+    })
+}
+
+/// A web address to sign in at, if a line the program printed has one.
+fn sign_in_link(line: &str) -> Option<SignInLink> {
+    let start = line.find("https://")?;
+    let url: String = line[start..]
+        .chars()
+        .take_while(|c| {
+            !c.is_whitespace() && !c.is_control() && !matches!(c, '"' | '\'' | '<' | '>')
+        })
+        .collect();
+    let url = url.trim_end_matches(['.', ',', ')', ']']).to_string();
+    let host = url["https://".len()..].split(['/', '?', '#']).next()?;
+    let about_signing_in = host.starts_with("accounts.")
+        || host.starts_with("auth.")
+        || host.starts_with("login.")
+        || ["/oauth", "/device", "/login", "/authorize"]
+            .iter()
+            .any(|p| url.contains(p));
+    (about_signing_in && !host.contains('@')).then_some(SignInLink { url, code: None })
+}
+
+/// Ask the person about a tool call. `None` when nobody answered.
+async fn ask_person(handler: &mpsc::Sender<PermissionAsk>, tool_call: Value) -> Option<bool> {
+    let field = |key: &str| {
+        tool_call
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    let title = field("title").unwrap_or_else(|| "use a tool".into());
+    let kind = field("kind");
     let (tx, rx) = oneshot::channel();
-    let asked = handler
+    handler
         .send(PermissionAsk {
             title,
             kind,
@@ -596,8 +958,19 @@ async fn ask_person(handler: &mpsc::Sender<PermissionAsk>, id: &Value, params: &
             reply: tx,
         })
         .await
-        .is_ok();
-    let allow = if asked { rx.await.ok() } else { None };
+        .ok()?;
+    rx.await.ok()
+}
+
+/// Turn the person's answer to a permission request into the ACP reply: the agent's own "allow
+/// once" or "reject once" option, or `cancelled` when nobody answered.
+async fn decide_permission(
+    handler: &mpsc::Sender<PermissionAsk>,
+    id: &Value,
+    params: &Value,
+) -> Value {
+    let tool_call = params.get("toolCall").cloned().unwrap_or(Value::Null);
+    let allow = ask_person(handler, tool_call).await;
     let options = params
         .get("options")
         .and_then(Value::as_array)
@@ -645,14 +1018,7 @@ fn answer_agent_request(method: &str, id: &Value, params: &Value) -> (Value, Opt
             )
         }
         // We advertised no file-system or terminal capability, so these are not ours to serve.
-        _ => (
-            json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": { "code": -32601, "message": format!("Method not found: {method}") },
-            }),
-            None,
-        ),
+        _ => (method_not_found(id, method), None),
     }
 }
 
@@ -702,5 +1068,27 @@ fn parse_notification(method: &str, params: &Value) -> Option<AcpEvent> {
             })
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::sign_in_link;
+
+    #[test]
+    fn a_sign_in_link_is_found_and_other_links_are_not() {
+        let found = sign_in_link("Open https://accounts.google.com/o/oauth2/auth?x=1&y=2. Then")
+            .expect("a sign-in link");
+        assert_eq!(
+            found.url,
+            "https://accounts.google.com/o/oauth2/auth?x=1&y=2"
+        );
+        assert!(sign_in_link("visit https://example.com/device to go on").is_some());
+        assert!(sign_in_link("see https://example.com/docs").is_none());
+        assert!(
+            sign_in_link("http://accounts.google.com/").is_none(),
+            "not https"
+        );
+        assert!(sign_in_link("https://auth.a@evil.example/login").is_none());
     }
 }

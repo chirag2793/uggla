@@ -6,11 +6,15 @@
 
 pub mod acp;
 pub mod antigravity;
+mod catalogue;
 pub(crate) mod chat;
 pub mod claude_code;
+pub mod codex;
+pub mod confine;
 pub(crate) mod mcp_http;
 pub mod mcp_server;
 pub(crate) mod mcp_tools;
+pub mod quota;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -26,9 +30,12 @@ use tokio::sync::Mutex;
 use uggla_core::Edition;
 
 use crate::api::{ApiError, ApiState, GovernanceHandles, authenticate};
-use acp::{AcpAuthMethod, AcpClient, AcpError, AcpSpawnSpec, HarnessModel};
+use acp::{AcpAuthMethod, AcpClient, AcpError, AcpSpawnSpec, HarnessModel, SignInLink};
 use antigravity::AntigravityAdapter;
 use claude_code::ClaudeCodeAdapter;
+use codex::CodexAdapter;
+use confine::Confinement;
+use mcp_server::SessionToken;
 
 const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
@@ -36,6 +43,8 @@ const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 const SESSION_TIMEOUT: Duration = Duration::from_secs(30);
 /// A first sign-in waits for the person to finish in the browser.
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(180);
+/// Longer when the person has to open a link on another device and type a code there.
+const LINK_SIGN_IN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 /// Live status of a harness runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +91,9 @@ pub struct HarnessInfo {
     /// The account plan the harness reported at the last sign-in, such as "Google AI Pro".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    /// How this computer shuts the program in; `none` means it does not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confinement: Option<Confinement>,
 }
 
 /// Response payload for `GET /v1/settings/harnesses`.
@@ -102,7 +114,7 @@ pub struct ActiveHarness {
     pub name: Option<String>,
 }
 
-/// Common interface implemented by Antigravity, Claude Code, and future harnesses (Pi, Codex).
+/// Common interface implemented by Antigravity, Claude Code and Codex.
 #[async_trait]
 pub trait HarnessAdapter: Send + Sync {
     fn id(&self) -> &'static str;
@@ -115,6 +127,10 @@ pub trait HarnessAdapter: Send + Sync {
     /// Whether Uggla may start this harness's own sign-in at all.
     fn can_sign_in(&self) -> bool {
         true
+    }
+    /// What to do when a sign-in fails because the program is shut in, if there is a way.
+    fn confined_sign_in_help(&self) -> Option<String> {
+        None
     }
     /// Which advertised ACP sign-in method to use, or why Uggla will not start a sign-in.
     fn sign_in_method(&self, shared: bool, offered: &[AcpAuthMethod]) -> Result<String, String>;
@@ -179,13 +195,18 @@ pub(crate) fn home_dir() -> Option<PathBuf> {
 /// in the person's home, so the harness never starts in the server's working directory. Not in
 /// the shared temp folder, where another user could create the folder first.
 pub(crate) fn default_workspace() -> std::io::Result<PathBuf> {
+    private_dir("harness-workspace")
+}
+
+/// A folder of Uggla's own in the person's home that only they can open, created if missing.
+pub(crate) fn private_dir(name: &str) -> std::io::Result<PathBuf> {
     let home = home_dir().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::NotFound,
-            "no home folder for the workspace",
+            "no home folder for Uggla's files",
         )
     })?;
-    let dir = home.join(".uggla").join("harness-workspace");
+    let dir = home.join(".uggla").join(name);
     std::fs::create_dir_all(&dir)?;
     #[cfg(unix)]
     {
@@ -193,6 +214,24 @@ pub(crate) fn default_workspace() -> std::io::Result<PathBuf> {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
     }
     Ok(dir)
+}
+
+/// The variables among `names` that are set for the server, to hand on to a harness: the rest of
+/// the server's environment stays behind (see [`confine`]).
+pub(crate) fn own_env(names: &[&str]) -> Vec<(String, String)> {
+    names
+        .iter()
+        .filter_map(|n| Some(((*n).to_string(), std::env::var(n).ok()?)))
+        .filter(|(_, v)| !v.trim().is_empty())
+        .collect()
+}
+
+/// Refuse a harness that must be shut in and cannot be.
+fn check_confined(adapter: &dyn HarnessAdapter, shared: bool) -> Result<(), String> {
+    match adapter.spawn_spec().ok().and_then(|s| s.confine) {
+        Some(needs) => confine::allowed(confine::planned(&needs), shared),
+        None => Ok(()),
+    }
 }
 
 /// The plan name Antigravity puts in `_meta.antigravity.tier.name`, if any.
@@ -231,7 +270,27 @@ struct PooledSession {
     prompt_hash: u64,
     client: Arc<AcpClient>,
     session_id: String,
+    /// Uggla's tools, for a program that takes them only when the session opens.
+    token: Option<Arc<SessionToken>>,
     last_used: Instant,
+}
+
+/// A harness session ready for a turn.
+pub(crate) struct OpenSession {
+    pub client: Arc<AcpClient>,
+    pub session_id: String,
+    /// Just opened: it has not seen the conversation.
+    pub fresh: bool,
+    pub token: Option<Arc<SessionToken>>,
+}
+
+/// How a sign-in began.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignIn {
+    /// Finished, with the account's plan if the harness says.
+    Done(Option<String>),
+    /// The person finishes it at this address; Uggla waits in the background.
+    Link(SignInLink),
 }
 
 /// A fingerprint of the system prompt a session was opened with. Only compared in memory, so it
@@ -271,6 +330,7 @@ impl HarnessManager {
         Self::new(vec![
             Arc::new(AntigravityAdapter::new(None)),
             Arc::new(ClaudeCodeAdapter::new(None, None)),
+            Arc::new(CodexAdapter::new(None)),
         ])
     }
 
@@ -346,6 +406,11 @@ impl HarnessManager {
                 api_key_configured: adapter.has_api_key(),
                 can_sign_in: adapter.can_sign_in(),
                 account: state.account,
+                confinement: adapter
+                    .spawn_spec()
+                    .ok()
+                    .and_then(|s| s.confine)
+                    .map(|c| confine::planned(&c)),
             });
         }
         HarnessesView {
@@ -371,6 +436,7 @@ impl HarnessManager {
                 adapter.name()
             ));
         }
+        check_confined(adapter.as_ref(), shared_server_mode)?;
         let disc = adapter.discover(self.handshake_timeout).await;
         if disc.status != HarnessStatus::Ready && disc.status != HarnessStatus::InUse {
             return Err(format!(
@@ -402,7 +468,6 @@ impl HarnessManager {
         Ok(self.list(shared_server_mode).await)
     }
 
-    /// Whether a harness is answering `run_id` right now.
     #[must_use]
     pub(crate) fn mcp(&self) -> &mcp_http::McpHub {
         &self.mcp
@@ -426,6 +491,8 @@ impl HarnessManager {
                     tx,
                     cancel,
                     step: std::sync::atomic::AtomicI32::new(0),
+                    harness: "The harness".into(),
+                    say: tokio::sync::mpsc::unbounded_channel().0,
                 },
             )
             .0
@@ -437,6 +504,7 @@ impl HarnessManager {
         self.mcp.end(run_id);
     }
 
+    /// Whether a harness is answering `run_id` right now.
     pub fn owns_run(&self, run_id: uuid::Uuid) -> bool {
         self.runs.lock().is_ok_and(|r| r.contains(&run_id))
     }
@@ -490,9 +558,9 @@ impl HarnessManager {
         cwd: Option<&str>,
         system_prompt: Option<&str>,
     ) -> Result<(Arc<AcpClient>, String), AcpError> {
-        self.session_for(conversation_id, harness_id, cwd, system_prompt)
+        self.session_for(conversation_id, harness_id, cwd, system_prompt, None)
             .await
-            .map(|(client, id, _)| (client, id))
+            .map(|s| (s.client, s.session_id))
     }
 
     /// Like [`Self::prewarm`], and also says whether the session was just opened, so a
@@ -502,13 +570,16 @@ impl HarnessManager {
     /// pooled session is reused only if it was opened with the same text; if the text changed
     /// (the bot was renamed or its instructions edited) a new session is opened and the old one
     /// is stopped, because agy cannot be told a new system prompt for a session it already has.
+    ///
+    /// `mcp_url` is where the harness reaches Uggla's own tools.
     pub(crate) async fn session_for(
         &self,
         conversation_id: &str,
         harness_id: &str,
         cwd: Option<&str>,
         system_prompt: Option<&str>,
-    ) -> Result<(Arc<AcpClient>, String, bool), AcpError> {
+        mcp_url: Option<&str>,
+    ) -> Result<OpenSession, AcpError> {
         let wanted = prompt_hash(system_prompt);
         {
             let mut map = self.sessions.lock().await;
@@ -516,7 +587,12 @@ impl HarnessManager {
                 && reuse_session(&entry.harness_id, entry.prompt_hash, harness_id, wanted)
             {
                 entry.last_used = Instant::now();
-                return Ok((Arc::clone(&entry.client), entry.session_id.clone(), false));
+                return Ok(OpenSession {
+                    client: Arc::clone(&entry.client),
+                    session_id: entry.session_id.clone(),
+                    fresh: false,
+                    token: entry.token.clone(),
+                });
             }
         }
 
@@ -536,8 +612,12 @@ impl HarnessManager {
             client.shutdown().await;
             return Err(err);
         }
+        let token = client
+            .token_per_session()
+            .then(|| Arc::new(self.mcp.session_token()));
+        let mcp = mcp_url.zip(token.as_ref().map(|t| t.token()));
         let session = match client
-            .new_session(&workspace, system_prompt, SESSION_TIMEOUT)
+            .new_session_with(&workspace, system_prompt, mcp, SESSION_TIMEOUT)
             .await
         {
             Ok(s) => s,
@@ -567,6 +647,7 @@ impl HarnessManager {
                     prompt_hash: wanted,
                     client: Arc::clone(&client),
                     session_id: session_id.clone(),
+                    token: token.clone(),
                     last_used: Instant::now(),
                 },
             )
@@ -574,7 +655,12 @@ impl HarnessManager {
         if let Some(prev) = old {
             prev.client.shutdown().await;
         }
-        Ok((client, session_id, true))
+        Ok(OpenSession {
+            client,
+            session_id,
+            fresh: true,
+            token,
+        })
     }
 
     /// Reap pooled ACP subprocesses that have been idle longer than `idle_timeout`.
@@ -628,6 +714,40 @@ impl HarnessManager {
     /// Sign in with the harness's own ACP sign-in. The harness handles the account itself and
     /// Uggla never sees a token; when already signed in, Antigravity answers at once.
     pub async fn sign_in(&self, id: &str, shared: bool) -> Result<Option<String>, String> {
+        self.sign_in_telling(id, shared, SIGN_IN_TIMEOUT, None)
+            .await
+    }
+
+    /// Like [`Self::sign_in`], but returns as soon as the harness gives a link for the person to
+    /// open. The sign-in then goes on in the background, and the list shows when it is done.
+    pub async fn begin_sign_in(self: &Arc<Self>, id: &str, shared: bool) -> Result<SignIn, String> {
+        let (tx, mut link) = tokio::sync::mpsc::channel(1);
+        let (manager, id) = (Arc::clone(self), id.to_string());
+        let mut work = tokio::spawn(async move {
+            manager
+                .sign_in_telling(&id, shared, LINK_SIGN_IN_TIMEOUT, Some(tx))
+                .await
+        });
+        tokio::select! {
+            biased;
+            done = &mut work => done
+                .map_err(|_| "the sign-in stopped unexpectedly".to_string())?
+                .map(SignIn::Done),
+            Some(link) = link.recv() => Ok(SignIn::Link(link)),
+            () = tokio::time::sleep(SIGN_IN_TIMEOUT) => {
+                work.abort();
+                Err("the sign-in took too long".into())
+            }
+        }
+    }
+
+    async fn sign_in_telling(
+        &self,
+        id: &str,
+        shared: bool,
+        timeout: Duration,
+        tell: Option<tokio::sync::mpsc::Sender<SignInLink>>,
+    ) -> Result<Option<String>, String> {
         let adapter = self
             .adapter(id)
             .ok_or_else(|| format!("unknown harness: {id}"))?;
@@ -638,8 +758,22 @@ impl HarnessManager {
                 .err()
                 .unwrap_or_else(|| format!("{} does not sign in through Uggla.", adapter.name())));
         }
+        check_confined(adapter.as_ref(), shared)?;
         let spec = adapter.spawn_spec().map_err(|e| e.to_string())?;
         let client = AcpClient::spawn(&spec).await.map_err(|e| e.to_string())?;
+        let mut links = client.sign_in_links();
+        let relay = async move {
+            // Waits for good once told, or when there is nobody to tell.
+            if let Some(tell) = tell
+                && links.changed().await.is_ok()
+            {
+                let link = links.borrow_and_update().clone();
+                if let Some(link) = link {
+                    let _ = tell.send(link).await;
+                }
+            }
+            std::future::pending::<()>().await;
+        };
         let outcome = async {
             let info = client
                 .initialize(self.handshake_timeout)
@@ -647,11 +781,14 @@ impl HarnessManager {
                 .map_err(|e| e.to_string())?;
             let method = adapter.sign_in_method(shared, &info.auth_methods)?;
             client
-                .authenticate(&method, SIGN_IN_TIMEOUT)
+                .authenticate(&method, timeout)
                 .await
                 .map_err(|e| e.to_string())
-        }
-        .await;
+        };
+        let outcome = tokio::select! {
+            done = outcome => done,
+            () = relay => unreachable!("the relay never ends"),
+        };
         client.shutdown().await;
         match outcome {
             Ok(reply) => {
@@ -666,7 +803,10 @@ impl HarnessManager {
             }
             Err(message) => {
                 self.remember(id, |k| k.signed_in = Some(false)).await;
-                Err(message)
+                Err(match adapter.confined_sign_in_help() {
+                    Some(help) => format!("{message}\n\n{help}"),
+                    None => message,
+                })
             }
         }
     }
@@ -689,8 +829,12 @@ pub struct HarnessLoginResp {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// Where the person finishes the sign-in; it is not done yet.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// The code to type there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 /// `GET /v1/settings/harnesses`
@@ -751,23 +895,34 @@ pub(crate) async fn login_harness(
 ) -> Result<Json<HarnessLoginResp>, ApiError> {
     let (_principal, _scope) = authenticate(&state, &headers).await?;
     let shared = state.edition == Edition::Hosted;
-    match gov.harnesses.sign_in(&id, shared).await {
-        Ok(account) => Ok(Json(HarnessLoginResp {
-            ok: true,
-            id,
-            message: Some(match account {
+    let mut resp = HarnessLoginResp {
+        ok: true,
+        id,
+        message: None,
+        url: None,
+        code: None,
+    };
+    match gov.harnesses.begin_sign_in(&resp.id, shared).await {
+        Ok(SignIn::Done(account)) => {
+            resp.message = Some(match account {
                 Some(plan) => format!("Signed in ({plan})."),
                 None => "Signed in.".to_string(),
-            }),
-            url: None,
-        })),
-        Err(message) => Ok(Json(HarnessLoginResp {
-            ok: false,
-            id,
-            message: Some(message),
-            url: None,
-        })),
+            });
+        }
+        Ok(SignIn::Link(link)) => {
+            resp.message = Some(match &link.code {
+                Some(_) => "Open this page and enter the code to finish signing in.".into(),
+                None => "Open this page to finish signing in.".into(),
+            });
+            resp.url = Some(link.url);
+            resp.code = link.code;
+        }
+        Err(message) => {
+            resp.ok = false;
+            resp.message = Some(message);
+        }
     }
+    Ok(Json(resp))
 }
 
 /// `POST /v1/settings/harnesses/{id}/prewarm`
@@ -789,9 +944,20 @@ pub(crate) async fn prewarm_harness(
         Ok(session_id) => chat::bot_system_text(scope.as_ref(), session_id).await,
         Err(_) => None,
     };
-    let (_client, session_id) = gov
+    if let Some(adapter) = gov.harnesses.adapter(&id) {
+        check_confined(adapter.as_ref(), state.edition == Edition::Hosted)
+            .map_err(ApiError::bad_request)?;
+    }
+    let mcp_url = mcp_http::endpoint_url(state.edition);
+    let OpenSession { session_id, .. } = gov
         .harnesses
-        .prewarm(conv_id, &id, None, system_prompt.as_deref())
+        .session_for(
+            conv_id,
+            &id,
+            None,
+            system_prompt.as_ref().map(|p| p.text.as_str()),
+            Some(&mcp_url),
+        )
         .await
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
     Ok(Json(serde_json::json!({

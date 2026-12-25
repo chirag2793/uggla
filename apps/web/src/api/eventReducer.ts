@@ -21,6 +21,8 @@ export interface RunStreamState {
   readonly text: string;
   readonly state: RunState;
   readonly reason: string | null;
+  /** The model that answered, when the one asked could not. */
+  readonly answeredBy: string | null;
   readonly tainted: boolean;
   readonly toolCalls: Readonly<Record<string, ToolCallEntry>>;
   readonly toolCallOrder: readonly string[];
@@ -72,6 +74,9 @@ function createEmptySessionState(sessionId: string): SessionEventState {
   };
 }
 
+/** How the server marks, in a running run's reason, that another model took over. */
+const ANSWERED_BY = "answered_by: ";
+
 function createEmptyRunState(sessionId: string, runId: string): RunStreamState {
   return {
     runId,
@@ -79,6 +84,7 @@ function createEmptyRunState(sessionId: string, runId: string): RunStreamState {
     text: "",
     state: "running",
     reason: null,
+    answeredBy: null,
     tainted: false,
     toolCalls: {},
     toolCallOrder: [],
@@ -203,6 +209,9 @@ export function reduceAgentEvent(
       ...run,
       state: rs.state,
       reason: rs.reason,
+      answeredBy: rs.reason?.startsWith(ANSWERED_BY)
+        ? rs.reason.slice(ANSWERED_BY.length)
+        : run.answeredBy,
     }));
   } else if ("lease_state" in frame) {
     const ls = frame.lease_state;

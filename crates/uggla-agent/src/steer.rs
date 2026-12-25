@@ -3,7 +3,7 @@
 //!
 //! The message is stored in the conversation like any other. The running bot reads it before
 //! its next model call (see `context::build_steered_request`). If the run is already on its last
-//! step, a follow-up run answers it, so no message is left without an answer.
+//! step, or fails, a follow-up run answers it, so no message is left without an answer.
 
 use std::sync::Arc;
 
@@ -39,9 +39,11 @@ pub(crate) fn missed_by_run(
         && later_runs.iter().all(|started| *started <= sent)
 }
 
-/// The run now working in `session`, if one is.
+/// The run now working in `session`, if one is. One a harness holds counts while it waits for an
+/// approval too: the harness keeps its conversation open and takes the message afterwards.
 pub(crate) async fn active_run(
     scope: &dyn OrgScope,
+    harnesses: &crate::harness::HarnessManager,
     session_id: Uuid,
 ) -> Result<Option<RunRecord>, AgentError> {
     Ok(scope
@@ -49,10 +51,15 @@ pub(crate) async fn active_run(
         .list_by_session(session_id)
         .await?
         .into_iter()
-        .find(|r| is_steerable(r.state)))
+        .find(|r| {
+            is_steerable(r.state)
+                || (r.state == RunState::SuspendedApproval && harnesses.owns_run(r.id))
+        }))
 }
 
 /// Starts a run to answer messages sent after `run_id`'s last model call, if there are any.
+/// `read_until` is when the last message was sent that the run read by other means: a harness
+/// makes its model calls itself.
 pub(crate) async fn follow_up_if_missed(
     state: &ApiState,
     gov: &Arc<GovernanceHandles>,
@@ -60,22 +67,31 @@ pub(crate) async fn follow_up_if_missed(
     model: &str,
     session_id: Uuid,
     run_id: Uuid,
+    read_until: Option<DateTime<Utc>>,
 ) -> Result<(), AgentError> {
     let scope = state.store.scope(principal.org_id).await?;
     let Some(run) = scope.runs().get(run_id).await? else {
         return Ok(());
     };
-    if run.state != RunState::Completed {
+    // A cancelled run is left alone: the person stopped it.
+    if !matches!(run.state, RunState::Completed | RunState::Failed) {
         return Ok(());
     }
-    let last_call = scope
+    let calls: Vec<DateTime<Utc>> = scope
         .steps()
         .list_steps(run_id)
         .await?
         .iter()
         .filter(|s| s.kind == "llm_call")
         .map(|s| s.started_at)
-        .max();
+        .collect();
+    let last_call = if run.state == RunState::Failed {
+        // It answered nothing it read on the way. What came before its first call is its own
+        // question, which is not asked again: a routine stores that after the run.
+        calls.into_iter().min().or(read_until).or(run.finished_at)
+    } else {
+        calls.into_iter().chain(read_until).max()
+    };
     let later_runs: Vec<DateTime<Utc>> = scope
         .runs()
         .list_by_session(session_id)
@@ -108,7 +124,10 @@ pub(crate) async fn follow_up_if_missed(
         return Ok(());
     }
     // Someone else may already be answering.
-    if active_run(scope.as_ref(), session_id).await?.is_some() {
+    if active_run(scope.as_ref(), &gov.harnesses, session_id)
+        .await?
+        .is_some()
+    {
         return Ok(());
     }
     let follow_up = Uuid::new_v4();

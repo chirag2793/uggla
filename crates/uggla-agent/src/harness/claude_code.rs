@@ -5,18 +5,44 @@
 //! binary path overrides. Zero token handling: never reads Anthropic OAuth tokens or keyrings.
 
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use serde_json::Value;
-use tokio::process::Command;
+use serde_json::{Value, json};
 
-use super::acp::{AcpAuthMethod, AcpError, AcpSpawnSpec};
+use super::acp::{AcpAuthMethod, AcpError, AcpSpawnSpec, Dialect};
+use super::confine::Confine;
 use super::{HarnessAdapter, HarnessDiscovery, HarnessStatus, discover_via_acp, find_on_path};
 
 pub const CLAUDE_ACP_BIN_ENV: &str = "UGGLA_CLAUDE_ACP_BIN";
 pub const CLAUDE_EXECUTABLE_ENV: &str = "CLAUDE_CODE_EXECUTABLE";
+
+/// Uggla's tools whose call delivers the answer, so Claude Code may end its turn after one
+/// instead of repeating it as text.
+const TERMINAL_TOOLS_ENV: &str = "CLAUDE_CODE_TERMINAL_MCP_TOOLS";
+
+/// What a new session is told besides the person's message.
+///
+/// The managed settings are the strictest layer Claude Code has: nothing in a project or in the
+/// person's own settings can undo them. Without them, a hook in a folder Claude Code works in
+/// would run commands with nobody asked, and an "always allow" rule would skip the approval.
+pub(super) fn session_meta(system_prompt: Option<&str>) -> Value {
+    let mut meta = json!({
+        "claudeCode": { "options": {
+            "settingSources": [],
+            "allowDangerouslySkipPermissions": false,
+            "managedSettings": {
+                "allowManagedHooksOnly": true,
+                "allowManagedPermissionRulesOnly": true,
+                "permissions": { "disableBypassPermissionsMode": "disable" },
+            },
+        } },
+    });
+    if let Some(text) = system_prompt {
+        meta["systemPrompt"] = json!({ "append": text });
+    }
+    meta
+}
 
 #[derive(Debug, Default, Clone)]
 pub struct ClaudeCodeAdapter {
@@ -66,34 +92,6 @@ impl ClaudeCodeAdapter {
             .ok()
             .is_some_and(|v| !v.trim().is_empty())
     }
-
-    /// Optional lightweight one-shot call via `claude -p --output-format json` for
-    /// tool-free background work (title generation, summarization).
-    pub async fn run_one_shot(&self, prompt: &str, timeout: Duration) -> Result<Value, AcpError> {
-        let Some(claude_bin) = self.resolve_claude_cli() else {
-            return Err(AcpError::Spawn(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "claude binary not found on PATH",
-            )));
-        };
-        let mut cmd = Command::new(claude_bin);
-        cmd.args(["-p", prompt, "--output-format", "json"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        let output = tokio::time::timeout(timeout, cmd.output())
-            .await
-            .map_err(|_| AcpError::Timeout(timeout))?
-            .map_err(AcpError::Io)?;
-        if !output.status.success() {
-            return Err(AcpError::Rpc {
-                code: output.status.code().unwrap_or(-1).into(),
-                message: "claude one-shot command failed".into(),
-            });
-        }
-        Ok(serde_json::from_slice(&output.stdout)?)
-    }
 }
 
 #[async_trait]
@@ -119,12 +117,29 @@ impl HarnessAdapter for ClaudeCodeAdapter {
     }
 
     fn spawn_spec(&self) -> Result<AcpSpawnSpec, AcpError> {
-        let mut env = Vec::new();
+        let config = super::private_dir("claude-config").map_err(AcpError::Spawn)?;
+        let mut env = super::own_env(&["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"]);
+        env.push((
+            "CLAUDE_CONFIG_DIR".into(),
+            config.to_string_lossy().into_owned(),
+        ));
+        env.push((
+            TERMINAL_TOOLS_ENV.into(),
+            format!(
+                "mcp__{}__{}",
+                super::mcp_http::SERVER_NAME,
+                super::mcp_tools::NOTIFY_USER
+            ),
+        ));
+        let mut readable = Vec::new();
         if let Some(claude) = self.resolve_claude_cli() {
             env.push((
                 CLAUDE_EXECUTABLE_ENV.into(),
                 claude.to_string_lossy().into_owned(),
             ));
+            // The native installer links to a program elsewhere in the home folder.
+            readable.extend(claude.canonicalize());
+            readable.push(claude);
         }
         if let Some(acp_bin) = self.resolve_acp_binary() {
             return Ok(AcpSpawnSpec {
@@ -132,6 +147,12 @@ impl HarnessAdapter for ClaudeCodeAdapter {
                 args: Vec::new(),
                 env,
                 cwd: None,
+                dialect: Dialect::Claude,
+                confine: Some(Confine {
+                    writable: vec![config, super::default_workspace().map_err(AcpError::Spawn)?],
+                    readable,
+                    nests_seatbelt: false,
+                }),
             });
         }
         Err(AcpError::Spawn(std::io::Error::new(

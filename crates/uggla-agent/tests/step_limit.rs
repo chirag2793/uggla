@@ -248,6 +248,129 @@ async fn a_run_that_runs_low_on_steps_is_told_to_answer_without_tools() {
 }
 
 #[tokio::test]
+async fn tools_asked_for_together_cannot_use_up_the_last_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = setup_store(&dir, "parallel.db").await;
+    let scope = store.local_scope().await.unwrap();
+    let human = SubjectId::new();
+    let (bot_id, session_id, sandbox_id) = seed_sandbox(&*scope, human).await;
+    let msg_enc = scope.seal_interim(b"Summarise that page").unwrap();
+    scope
+        .messages()
+        .append(
+            session_id,
+            human,
+            MessageRole::User,
+            msg_enc,
+            "interim-v1",
+            false,
+        )
+        .await
+        .unwrap();
+    let run_id = Uuid::new_v4();
+    scope
+        .runs()
+        .create(RunRecord {
+            id: run_id,
+            org_id: uggla_core::LOCAL_ORG_ID,
+            session_id,
+            bot_id,
+            state: RunState::Queued,
+            claimed_by: None,
+            claim_expires_at: None,
+            tainted: false,
+            created_at: Utc::now(),
+            finished_at: None,
+        })
+        .await
+        .unwrap();
+
+    let provider = FakeProvider::new(Some(ProviderZdrMetadata {
+        region: Region::EuCentral1,
+        zdr_status: ZdrStatus::PlatformManagedZdr,
+    }));
+    // Three calls at a time: 1 + 3 + 1 + 3 is the whole run, with no step left for the answer.
+    for round in 0..2 {
+        let mut deltas = Vec::new();
+        for index in 0..3 {
+            deltas.push(Delta::ToolCallStart {
+                index,
+                id: format!("c{round}{index}"),
+                name: "browse".into(),
+            });
+            deltas.push(Delta::ToolCallArgsDelta {
+                index,
+                json_fragment: "{}".into(),
+            });
+        }
+        deltas.push(Delta::Done(FinishReason::ToolUse));
+        provider
+            .push_response(FakeResponse::Stream {
+                deltas,
+                per_delta_delay: Duration::from_millis(1),
+            })
+            .await;
+    }
+    provider
+        .push_response(FakeResponse::Stream {
+            deltas: vec![
+                Delta::Text("Here is what I found so far.".into()),
+                Delta::Done(FinishReason::Stop),
+            ],
+            per_delta_delay: Duration::from_millis(1),
+        })
+        .await;
+
+    let cfg = RunConfig {
+        worker_id: "w1".into(),
+        provider_ctx: ProviderCallContext {
+            org_residency: OrgResidency::Eu,
+            waiver: None,
+            now: Utc::now(),
+        },
+        model: "fake-model".into(),
+        system_prompt: None,
+        max_steps: 8,
+        sandbox_id: Some(sandbox_id),
+    };
+    let state = execute_or_resume_run(
+        &*scope,
+        &provider,
+        &Browse,
+        run_id,
+        &cfg,
+        &PriceTable::embedded_v1(),
+        None,
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(state, RunState::Completed);
+
+    let calls = provider.recorded_calls().await;
+    assert_eq!(calls.len(), 3);
+    let last = &calls[2];
+    assert!(last.tools.is_empty());
+    assert!(
+        last.messages
+            .last()
+            .unwrap()
+            .content
+            .contains("out of steps")
+    );
+    // Every call has its answer, or the provider would refuse the request.
+    for id in ["c00", "c01", "c02", "c10", "c11", "c12"] {
+        let answers: Vec<_> = last
+            .messages
+            .iter()
+            .filter(|m| m.tool_call_id.as_deref() == Some(id))
+            .collect();
+        assert_eq!(answers.len(), 1, "{id}");
+        assert_eq!(answers[0].content.starts_with("Not run"), id == "c12");
+    }
+}
+
+#[tokio::test]
 async fn old_tool_output_is_shortened_and_a_stuck_run_is_told_so() {
     let dir = tempfile::tempdir().unwrap();
     let store = setup_store(&dir, "efficiency.db").await;

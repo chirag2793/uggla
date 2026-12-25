@@ -30,9 +30,53 @@ pub struct RunGrant {
 }
 
 struct Entry {
-    grant: RunGrant,
+    /// `None` between the turns of a session token (see [`SessionToken`]).
+    grant: Option<RunGrant>,
     expires: Instant,
+    /// Outlives a run: when the run ends the token only stops standing for it.
+    session: bool,
 }
+
+/// A token that lasts as long as a harness session, for programs that take Uggla's tools only
+/// when the session opens. It can run something only while a run is bound to it; between runs it
+/// may no more than shake hands and list the tools. Dropping it ends it.
+pub struct SessionToken {
+    token: String,
+    tokens: Arc<RunTokens>,
+}
+
+impl SessionToken {
+    pub fn new(tokens: Arc<RunTokens>) -> Self {
+        let token = tokens.insert(None, SESSION_TOKEN_TTL, true);
+        Self { token, tokens }
+    }
+
+    #[must_use]
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    /// Let the token stand for `grant`'s run until that run ends.
+    pub fn bind(&self, grant: RunGrant) {
+        if let Ok(mut map) = self.tokens.by_hash.lock()
+            && let Some(e) = map.get_mut(&hash(&self.token))
+        {
+            e.grant = Some(grant);
+            e.expires = Instant::now() + SESSION_TOKEN_TTL;
+        }
+    }
+}
+
+impl Drop for SessionToken {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.tokens.by_hash.lock() {
+            map.remove(&hash(&self.token));
+        }
+    }
+}
+
+/// Renewed at every turn; an unused session is closed long before.
+const SESSION_TOKEN_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Short-lived tokens, one per harness run. Only a hash of each token is kept.
 #[derive(Default)]
@@ -44,6 +88,10 @@ impl RunTokens {
     /// A new token for `grant`, valid for `ttl`. The caller puts it in the harness's environment;
     /// it is not stored in clear.
     pub fn mint(&self, grant: RunGrant, ttl: Duration) -> String {
+        self.insert(Some(grant), ttl, false)
+    }
+
+    fn insert(&self, grant: Option<RunGrant>, ttl: Duration, session: bool) -> String {
         use rand::RngCore;
         let mut raw = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut raw);
@@ -56,6 +104,7 @@ impl RunTokens {
                 Entry {
                     grant,
                     expires: now + ttl,
+                    session,
                 },
             );
         }
@@ -66,13 +115,28 @@ impl RunTokens {
     pub fn resolve(&self, token: &str) -> Option<RunGrant> {
         let map = self.by_hash.lock().ok()?;
         let e = map.get(&hash(token))?;
-        (e.expires > Instant::now()).then_some(e.grant)
+        (e.expires > Instant::now()).then_some(e.grant).flatten()
+    }
+
+    /// Whether `token` may shake hands and list tools: it stands for a run, or for a session
+    /// that is between runs.
+    pub fn known(&self, token: &str) -> bool {
+        self.by_hash.lock().is_ok_and(|map| {
+            map.get(&hash(token))
+                .is_some_and(|e| e.expires > Instant::now())
+        })
     }
 
     /// End every token of `run_id` (the run finished or was stopped).
     pub fn revoke_run(&self, run_id: Uuid) {
         if let Ok(mut map) = self.by_hash.lock() {
-            map.retain(|_, e| e.grant.run_id != run_id);
+            map.retain(|_, e| {
+                let its = e.grant.is_some_and(|g| g.run_id == run_id);
+                if its && e.session {
+                    e.grant = None;
+                }
+                !its || e.session
+            });
         }
     }
 }
@@ -91,23 +155,49 @@ pub struct ToolDef {
     pub writes: bool,
 }
 
+/// Whether a call may run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    Run,
+    /// After the person approves it; with its risk class.
+    Ask(&'static str),
+    Refuse(String),
+}
+
 /// The tools themselves, backed by Uggla's existing functions.
 #[async_trait]
 pub trait UgglaTools: Send + Sync {
     fn defs(&self) -> Vec<ToolDef>;
-    /// Run `name` for `grant`. Only called for a live grant, and, for a write, after approval.
-    async fn call(&self, grant: &RunGrant, name: &str, args: Value) -> Result<String, String>;
+    /// Run `name` for `grant`. Only called for a live grant, and only when [`Self::judge`] let it
+    /// through; `approved` says that a person approved this very call.
+    async fn call(
+        &self,
+        grant: &RunGrant,
+        name: &str,
+        args: Value,
+        approved: bool,
+    ) -> Result<String, String>;
     /// Whether a write could run at all, asked before the person is. A write that can never work
     /// (a missing argument, a bot that does not exist) is refused without a card.
     async fn check(&self, _grant: &RunGrant, _name: &str, _args: &Value) -> Result<(), String> {
         Ok(())
+    }
+    /// Whether a call may run: a write waits for the person, unless it could never work.
+    async fn judge(&self, grant: &RunGrant, def: &ToolDef, args: &Value) -> Verdict {
+        if !def.writes {
+            return Verdict::Run;
+        }
+        match self.check(grant, def.name, args).await {
+            Ok(()) => Verdict::Ask("external_write"),
+            Err(why) => Verdict::Refuse(why),
+        }
     }
 }
 
 /// Asks the person. `false` means refused, expired, or anything but a valid approval.
 #[async_trait]
 pub trait ApprovalGate: Send + Sync {
-    async fn approve(&self, grant: &RunGrant, tool: &str, args: &Value) -> bool;
+    async fn approve(&self, grant: &RunGrant, tool: &str, args: &Value, risk: &str) -> bool;
 }
 
 /// The MCP server for one harness run.
@@ -226,19 +316,24 @@ pub(crate) async fn dispatch(
     let Some(def) = tools.defs().into_iter().find(|d| d.name == name) else {
         return Dispatched::UnknownTool;
     };
-    if def.writes
-        && let Err(why) = tools.check(&grant, def.name, &args).await
-    {
-        return Dispatched::Refused(why);
-    }
-    if def.writes && !gate.approve(&grant, def.name, &args).await {
-        return Dispatched::Refused(format!("`{name}` was not approved, so it did not run."));
-    }
-    // A person may take a while: if the run ended meanwhile, a late approval runs nothing.
-    if def.writes && tokens.resolve(token).is_none() {
-        return Dispatched::Refused("This run's token has ended.".into());
-    }
-    match tools.call(&grant, def.name, args).await {
+    let approved = match tools.judge(&grant, &def, &args).await {
+        Verdict::Run => false,
+        Verdict::Refuse(why) => return Dispatched::Refused(why),
+        Verdict::Ask(risk) => {
+            if !gate.approve(&grant, def.name, &args, risk).await {
+                return Dispatched::Refused(format!(
+                    "`{name}` was not approved, so it did not run."
+                ));
+            }
+            // A person may take a while: if the run ended meanwhile, a late approval runs
+            // nothing, also when the token has moved on to a later run.
+            if tokens.resolve(token) != Some(grant) {
+                return Dispatched::Refused("This run's token has ended.".into());
+            }
+            true
+        }
+    };
+    match tools.call(&grant, def.name, args, approved).await {
         Ok(text) => Dispatched::Text(text),
         Err(err) => Dispatched::Refused(err),
     }
@@ -276,7 +371,13 @@ mod tests {
                 },
             ]
         }
-        async fn call(&self, grant: &RunGrant, name: &str, _args: Value) -> Result<String, String> {
+        async fn call(
+            &self,
+            grant: &RunGrant,
+            name: &str,
+            _args: Value,
+            _: bool,
+        ) -> Result<String, String> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Ok(format!("{name} for bot {}", grant.bot_id))
         }
@@ -286,7 +387,7 @@ mod tests {
 
     #[async_trait]
     impl ApprovalGate for Gate {
-        async fn approve(&self, _g: &RunGrant, _t: &str, _a: &Value) -> bool {
+        async fn approve(&self, _g: &RunGrant, _t: &str, _a: &Value, _: &str) -> bool {
             self.0.load(Ordering::SeqCst)
         }
     }
@@ -426,7 +527,7 @@ mod tests {
 
     #[async_trait]
     impl ApprovalGate for LateGate {
-        async fn approve(&self, _g: &RunGrant, _t: &str, _a: &Value) -> bool {
+        async fn approve(&self, _g: &RunGrant, _t: &str, _a: &Value, _: &str) -> bool {
             self.0.revoke_run(self.1);
             true
         }

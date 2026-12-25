@@ -1,6 +1,16 @@
 {
   "name": "Uggla",
   "short_name": "Uggla",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "shortcuts": [
+    {
+      "name": "Approvals",
+      "url": "/approvals",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ],
   "icons": [
     {
       "src": "icon-192.png",

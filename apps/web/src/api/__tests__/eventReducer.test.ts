@@ -256,4 +256,21 @@ describe("reduceAgentEvent", () => {
       { runId: RUN_1, message: "upstream timeout", eventSeq: 2 },
     ]);
   });
+
+  it("remembers which model took over after the run has ended", () => {
+    const states = [
+      { state: "running" as const, reason: "answered_by: other-model" },
+      { state: "completed" as const, reason: null },
+    ];
+    const state = states.reduce(
+      (acc, rs, i) =>
+        reduceAgentEvent(acc, {
+          event_seq: i + 1,
+          session_id: SESSION_A,
+          run_state: { run_id: RUN_1, ...rs },
+        }),
+      createInitialAgentEventState(),
+    );
+    expect(selectRunStream(state, SESSION_A, RUN_1)?.answeredBy).toBe("other-model");
+  });
 });

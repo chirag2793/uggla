@@ -171,21 +171,26 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<ArtifactView>) {
     }
 }
 
+/// [`clean_relative`], and no hidden file or folder: those are as unreadable here as unlisted.
+fn visible_relative(path: &str) -> Result<PathBuf, ApiError> {
+    let relative = clean_relative(path)?;
+    if relative
+        .components()
+        .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+    {
+        return Err(ApiError::not_found("file not found"));
+    }
+    Ok(relative)
+}
+
 /// The real path of a listed file, refusing anything that resolves outside `root`.
 fn resolve_file(root: &Path, path: &str) -> Result<PathBuf, ApiError> {
-    let relative = clean_relative(path)?;
+    let relative = visible_relative(path)?;
     let canonical_root =
         std::fs::canonicalize(root).map_err(|_| ApiError::not_found("file not found"))?;
     let canonical = std::fs::canonicalize(canonical_root.join(&relative))
         .map_err(|_| ApiError::not_found("file not found"))?;
     if !canonical.starts_with(&canonical_root) || !canonical.is_file() {
-        return Err(ApiError::not_found("file not found"));
-    }
-    // A hidden file is as unlisted as it is unreadable here.
-    if relative
-        .components()
-        .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
-    {
         return Err(ApiError::not_found("file not found"));
     }
     Ok(canonical)
@@ -211,12 +216,53 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route("/v1/bots/{id}/artifacts/history", get(history))
 }
 
-async fn require_bot(state: &ApiState, headers: &HeaderMap, bot_id: Uuid) -> Result<(), ApiError> {
+/// What the guest reports about a workspace this machine cannot see, as the same list.
+fn from_guest(files: Vec<crate::sandbox::GuestFile>) -> Vec<ArtifactView> {
+    let mut found: Vec<ArtifactView> = files
+        .into_iter()
+        .filter(|f| visible_relative(&f.path).is_ok())
+        .map(|f| {
+            let name = f.path.rsplit('/').next().unwrap_or_default().to_string();
+            let kind = ArtifactKind::of(&name);
+            ArtifactView {
+                path: f.path,
+                name,
+                kind,
+                size: f.size,
+                modified_at: f.modified_at,
+                previewable: kind.is_text() || kind == ArtifactKind::Image,
+            }
+        })
+        .collect();
+    found.sort_by(|a, b| b.modified_at.cmp(&a.modified_at).then(a.path.cmp(&b.path)));
+    found.truncate(MAX_ENTRIES);
+    found
+}
+
+/// Reads a file only the guest can see.
+async fn read_from_guest(
+    manager: &crate::sandbox::SandboxManager,
+    scope: &dyn uggla_store::OrgScope,
+    bot_id: Uuid,
+    path: &str,
+) -> Result<Vec<u8>, ApiError> {
+    visible_relative(path)?;
+    manager
+        .read_file(scope, bot_id, path)
+        .await
+        .map_err(crate::computer_api::computer_unavailable)
+}
+
+async fn require_bot(
+    state: &ApiState,
+    headers: &HeaderMap,
+    bot_id: Uuid,
+) -> Result<Box<dyn uggla_store::OrgScope>, ApiError> {
     let (_principal, scope) = authenticate(state, headers).await?;
     if scope.bots().get(bot_id).await?.is_none() {
         return Err(ApiError::not_found("bot not found"));
     }
-    Ok(())
+    Ok(scope)
 }
 
 async fn list(
@@ -225,7 +271,14 @@ async fn list(
     headers: HeaderMap,
     AxumPath(bot_id): AxumPath<Uuid>,
 ) -> Result<Json<Vec<ArtifactView>>, ApiError> {
-    require_bot(&state, &headers, bot_id).await?;
+    let scope = require_bot(&state, &headers, bot_id).await?;
+    if let Some(manager) = crate::computer_api::guest_only_files(&gov) {
+        let files = manager
+            .list_files(&*scope, bot_id, SKIPPED_DIRS, MAX_DEPTH + 1)
+            .await
+            .map_err(crate::computer_api::computer_unavailable)?;
+        return Ok(Json(from_guest(files)));
+    }
     let root = crate::computer_api::host_workspace_dir(&gov, bot_id)?;
     let files = tokio::task::spawn_blocking(move || list_artifacts(&root))
         .await
@@ -240,23 +293,27 @@ async fn preview(
     AxumPath(bot_id): AxumPath<Uuid>,
     Query(q): Query<PathQuery>,
 ) -> Result<Json<PreviewView>, ApiError> {
-    require_bot(&state, &headers, bot_id).await?;
+    let scope = require_bot(&state, &headers, bot_id).await?;
     if !ArtifactKind::of(&q.path).is_text() {
         return Err(ApiError::bad_request("only text files have a text preview"));
     }
-    let root = crate::computer_api::host_workspace_dir(&gov, bot_id)?;
-    let file = resolve_file(&root, &q.path)?;
-    let bytes = tokio::task::spawn_blocking(move || {
-        use std::io::Read;
-        let mut buf = Vec::new();
-        std::fs::File::open(file)?
-            .take(MAX_PREVIEW_BYTES as u64 + 1)
-            .read_to_end(&mut buf)?;
-        Ok::<_, std::io::Error>(buf)
-    })
-    .await
-    .map_err(|e| ApiError::internal(e.to_string()))?
-    .map_err(|_| ApiError::not_found("file not found"))?;
+    let bytes = if let Some(manager) = crate::computer_api::guest_only_files(&gov) {
+        read_from_guest(manager, &*scope, bot_id, &q.path).await?
+    } else {
+        let root = crate::computer_api::host_workspace_dir(&gov, bot_id)?;
+        let file = resolve_file(&root, &q.path)?;
+        tokio::task::spawn_blocking(move || {
+            use std::io::Read;
+            let mut buf = Vec::new();
+            std::fs::File::open(file)?
+                .take(MAX_PREVIEW_BYTES as u64 + 1)
+                .read_to_end(&mut buf)?;
+            Ok::<_, std::io::Error>(buf)
+        })
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?
+        .map_err(|_| ApiError::not_found("file not found"))?
+    };
     let truncated = bytes.len() > MAX_PREVIEW_BYTES;
     let shown = &bytes[..bytes.len().min(MAX_PREVIEW_BYTES)];
     Ok(Json(PreviewView {
@@ -273,23 +330,29 @@ async fn download(
     AxumPath(bot_id): AxumPath<Uuid>,
     Query(q): Query<PathQuery>,
 ) -> Result<Response, ApiError> {
-    require_bot(&state, &headers, bot_id).await?;
-    let root = crate::computer_api::host_workspace_dir(&gov, bot_id)?;
-    let file = resolve_file(&root, &q.path)?;
-    let size = std::fs::metadata(&file).map_or(0, |m| m.len());
-    if size > MAX_DOWNLOAD_BYTES {
-        return Err(ApiError::new(
+    let scope = require_bot(&state, &headers, bot_id).await?;
+    let too_large = || {
+        ApiError::new(
             StatusCode::PAYLOAD_TOO_LARGE,
             "the file is too large to download here",
-        ));
+        )
+    };
+    let bytes = if let Some(manager) = crate::computer_api::guest_only_files(&gov) {
+        read_from_guest(manager, &*scope, bot_id, &q.path).await?
+    } else {
+        let root = crate::computer_api::host_workspace_dir(&gov, bot_id)?;
+        let file = resolve_file(&root, &q.path)?;
+        if std::fs::metadata(&file).map_or(0, |m| m.len()) > MAX_DOWNLOAD_BYTES {
+            return Err(too_large());
+        }
+        tokio::fs::read(&file)
+            .await
+            .map_err(|_| ApiError::not_found("file not found"))?
+    };
+    if bytes.len() as u64 > MAX_DOWNLOAD_BYTES {
+        return Err(too_large());
     }
-    let bytes = tokio::fs::read(&file)
-        .await
-        .map_err(|_| ApiError::not_found("file not found"))?;
-    let name = file
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let name = q.path.rsplit('/').next().unwrap_or_default().to_string();
     let kind = ArtifactKind::of(&name);
     // Only plain characters go into the header, so a file name cannot add headers or quotes.
     let safe_name: String = name

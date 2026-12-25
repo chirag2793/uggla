@@ -6,6 +6,8 @@ pub mod browser_output;
 pub mod browser_qa;
 pub mod cdp;
 #[cfg(feature = "driver")]
+pub mod computer;
+#[cfg(feature = "driver")]
 pub mod container;
 pub mod derived_creds;
 #[cfg(feature = "driver")]

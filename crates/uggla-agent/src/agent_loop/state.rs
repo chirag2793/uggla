@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use uggla_llm::{ChatMessage, LlmProvider, PriceTable, ToolCall};
+use uggla_llm::{ChatMessage, LlmProvider, PriceTable, Role, ToolCall};
 use uggla_store::{OrgScope, RunRecord, RunState};
 
 use super::{GovernanceContext, RunConfig, ToolExecutor};
@@ -42,6 +42,8 @@ pub(super) struct LoopState {
     pub step_cap: u32,
     /// Goal checks already made by this run (spec 018).
     pub gate_history: crate::loops::gate::History,
+    /// How many attempts in a row to summarise older steps have failed.
+    pub compaction_failures: u32,
 }
 
 impl LoopState {
@@ -55,6 +57,7 @@ impl LoopState {
             step_is_open: false,
             step_cap: cfg.max_steps.max(1),
             gate_history: crate::loops::gate::History::default(),
+            compaction_failures: 0,
         }
     }
 
@@ -64,6 +67,20 @@ impl LoopState {
         let step_no = self.next_step_no;
         self.next_step_no += 1;
         (step_no, std::mem::take(&mut self.step_is_open))
+    }
+
+    /// Answers the calls still waiting without running them. Every call needs an answer before the
+    /// model is asked again, or the provider refuses the request.
+    pub fn skip_pending(&mut self) {
+        for call in std::mem::take(&mut self.pending_calls) {
+            self.replay_msgs.push(ChatMessage {
+                role: Role::Tool,
+                content: "Not run: this request is out of steps.".into(),
+                tool_call_id: Some(call.id),
+                tool_calls: Vec::new(),
+                images: Vec::new(),
+            });
+        }
     }
 
     /// Takes a stored call off the pending ones. A call is stored with its private values in,

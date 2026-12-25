@@ -20,6 +20,7 @@ import type {
   MemoryItem,
   PageSummary,
   SkillBundleReq,
+  BotLearning,
   SkillProposal,
   SkillSummary,
   UpdateStatus,
@@ -33,6 +34,7 @@ import type {
   ComputerStatus,
   ModelSettingsView,
   SaveModelReq,
+  SaveModelBackupReq,
   SaveModelResult,
   UpsertEgressRuleReq,
   BotFileRecord,
@@ -67,6 +69,7 @@ import type {
   RequestErasureBody,
   ResolveHelpReq,
   RoutineReceiptView,
+  RoutineOutputField,
   RoutineRunView,
   RoutineView,
   RunRecord,
@@ -93,15 +96,30 @@ const SIGN_IN_PATHS = new Set([
   "/auth/setup",
 ]);
 
+/** How the earlier run must end for a chained routine to start. */
+export type RoutineOutcome = "success" | "failure" | "always";
+
 /** Body of POST /v1/routines (see CreateRoutineReq in crates/uggla-agent/src/automation/api.rs). */
 export interface CreateRoutineReq {
   readonly bot_id: string;
   readonly name: string;
   readonly prompt: string;
-  readonly trigger:
+  readonly trigger: (
     | { readonly kind: "cron"; readonly when?: string; readonly cron?: string }
     | { readonly kind: "webhook" }
-    | { readonly kind: "event"; readonly connector: string };
+    | { readonly kind: "event"; readonly connector: string }
+    | {
+        readonly kind: "after";
+        readonly routines: readonly string[];
+        readonly when?: RoutineOutcome;
+        readonly join?: "any" | "all";
+      }
+  ) & {
+    /** Runs that find nothing to report say nothing. */
+    readonly quiet?: boolean;
+    /** Fields handed to the routines after this one. */
+    readonly output?: readonly RoutineOutputField[];
+  };
   readonly tz?: string;
 }
 
@@ -148,6 +166,37 @@ export interface NotificationView {
 export interface ChannelSettings {
   slack_webhook_url?: string | null;
   email?: { host: string; port: number; from: string; to: string } | null;
+}
+export type ChatAppService = "telegram" | "slack" | "discord";
+/** One chat app as the server knows it; never the token. */
+export type ChatAppView =
+  | { readonly service: ChatAppService; readonly connected: false }
+  | {
+      readonly service: ChatAppService;
+      readonly connected: true;
+      /** The bot's name on the service. */
+      readonly account: string;
+      readonly person: string | null;
+      readonly api_url: string | null;
+      readonly bot_id: string;
+      readonly approvals: boolean;
+      readonly notifications: boolean;
+      readonly paired: boolean;
+      /** To be sent to the bot from the owner's own account; null once paired or expired. */
+      readonly code: string | null;
+      readonly code_until: string | null;
+      /** Something that was not the code arrived while waiting for it. */
+      readonly missed?: boolean;
+      readonly trouble: string | null;
+    };
+export interface SaveChatAppReq {
+  readonly token?: string;
+  readonly person?: string;
+  readonly api_url?: string;
+  readonly bot_id: string;
+  readonly approvals: boolean;
+  readonly notifications: boolean;
+  readonly pair_again?: boolean;
 }
 export interface WorkItemView {
   id: string;
@@ -626,6 +675,16 @@ export class UgglaApiClient {
     );
   }
 
+  getBotLearning(botId: string): Promise<BotLearning> {
+    return this.request<BotLearning>("GET", `/v1/bots/${encodeSegment(botId)}/learning`);
+  }
+
+  setBotLearning(botId: string, on: boolean): Promise<BotLearning> {
+    return this.request<BotLearning>("PUT", `/v1/bots/${encodeSegment(botId)}/learning`, {
+      body: { on },
+    });
+  }
+
   listSkillProposals(): Promise<SkillProposal[]> {
     return this.request<SkillProposal[]>("GET", "/v1/proposals");
   }
@@ -842,6 +901,18 @@ export class UgglaApiClient {
     return this.request<RoutineView>("POST", `/v1/routines/${encodeSegment(routineId)}/toggle`, {
       body: req,
     });
+  }
+
+  listChatApps(): Promise<readonly ChatAppView[]> {
+    return this.request<readonly ChatAppView[]>("GET", "/v1/settings/chat-apps");
+  }
+
+  saveChatApp(service: ChatAppService, req: SaveChatAppReq): Promise<ChatAppView> {
+    return this.request<ChatAppView>("PUT", "/v1/settings/chat-apps/" + service, { body: req });
+  }
+
+  removeChatApp(service: ChatAppService): Promise<void> {
+    return this.requestNoContent("DELETE", "/v1/settings/chat-apps/" + service);
   }
 
   /** Creates a routine. A cron trigger may carry a plain-English "when" the server turns into cron. */
@@ -1080,12 +1151,40 @@ export class UgglaApiClient {
     return this.request<ModelSettingsView>("DELETE", "/v1/settings/model");
   }
 
-  acceptResidencyWaiver(): Promise<ModelSettingsView> {
-    return this.request<ModelSettingsView>("PUT", "/v1/settings/model/residency-waiver");
+  addModelKey(apiKey: string): Promise<SaveModelResult> {
+    return this.request<SaveModelResult>("POST", "/v1/settings/model/keys", {
+      body: { api_key: apiKey },
+    });
   }
 
-  withdrawResidencyWaiver(): Promise<ModelSettingsView> {
-    return this.request<ModelSettingsView>("DELETE", "/v1/settings/model/residency-waiver");
+  removeModelKey(id: string): Promise<ModelSettingsView> {
+    return this.request<ModelSettingsView>(
+      "DELETE",
+      `/v1/settings/model/keys/${encodeURIComponent(id)}`,
+    );
+  }
+
+  saveModelBackup(req: SaveModelBackupReq): Promise<SaveModelResult> {
+    return this.request<SaveModelResult>("PUT", "/v1/settings/model/backup", { body: req });
+  }
+
+  clearModelBackup(): Promise<ModelSettingsView> {
+    return this.request<ModelSettingsView>("DELETE", "/v1/settings/model/backup");
+  }
+
+  /** `backup` is about the backup provider instead of the one in use. */
+  acceptResidencyWaiver(backup = false): Promise<ModelSettingsView> {
+    return this.request<ModelSettingsView>(
+      "PUT",
+      `/v1/settings/model/residency-waiver${backup ? "?backup=true" : ""}`,
+    );
+  }
+
+  withdrawResidencyWaiver(backup = false): Promise<ModelSettingsView> {
+    return this.request<ModelSettingsView>(
+      "DELETE",
+      `/v1/settings/model/residency-waiver${backup ? "?backup=true" : ""}`,
+    );
   }
 
   getComputer(botId: string): Promise<ComputerStatus> {

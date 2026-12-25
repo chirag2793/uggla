@@ -1030,6 +1030,7 @@ async fn governed_connector_dispatch_enforces_taint_grants_approvals_and_search(
         tool_calls: vec![call.clone()],
         tool_output: None,
         tainted: false,
+        answered_by: None,
     };
     for (step_no, kind, tool_call, result) in [
         (1, StepKind::LlmCall, None, Some(asked)),

@@ -2,17 +2,25 @@
 # PID 1 of an Uggla microVM guest. The root drive is read-only and there is no network
 # interface: the only way out is sandboxd's vsock channel to the host.
 set -eu
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
 mount -t proc -o nosuid,nodev,noexec proc /proc
 mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
-mount -t tmpfs -o nosuid,nodev tmpfs /tmp
+mount -t tmpfs -o nosuid,nodev,mode=1777 tmpfs /tmp
 mount -t tmpfs -o nosuid,nodev,mode=755 tmpfs /run
+# Terminals and Chromium need these two.
+mkdir -p /dev/pts /dev/shm
+mount -t devpts -o nosuid,noexec,mode=620,ptmxmode=666 devpts /dev/pts
+mount -t tmpfs -o nosuid,nodev,mode=1777 tmpfs /dev/shm
 ip link set lo up
 
-# The host names the boot config drive on the kernel command line.
+# The host names the drives on the kernel command line.
 boot_config=
+system=
 for arg in $(cat /proc/cmdline); do
     case "$arg" in
     uggla.boot_config=*) boot_config=${arg#uggla.boot_config=} ;;
+    uggla.system=*) system=${arg#uggla.system=} ;;
     esac
 done
 [ -n "$boot_config" ] || { echo "uggla-init: no boot config drive named" >&2; exit 1; }
@@ -23,7 +31,53 @@ chown uggla:uggla /workspace
 chgrp uggla "$boot_config"
 chmod 440 "$boot_config"
 
-export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
-export HOME=/workspace UGGLA_WORKSPACE=/workspace UGGLA_BOOT_CONFIG_DEVICE="$boot_config"
+# What the image wants in the environment. Read into one place now, from the pinned image, and
+# used only for sandboxd: its PATH has folders the bot can write to.
+guest_env=/run/uggla-env
+{
+    [ ! -f /etc/uggla/guest.env ] || cat /etc/uggla/guest.env
+    echo HOME=/workspace
+    echo TMPDIR=/workspace/.tmp
+    echo UGGLA_WORKSPACE=/workspace
+    echo "UGGLA_BOOT_CONFIG_DEVICE=$boot_config"
+    echo UGGLA_PROXY_LISTEN=127.0.0.1:8888
+    for name in HTTP_PROXY HTTPS_PROXY http_proxy https_proxy; do
+        echo "$name=http://127.0.0.1:8888"
+    done
+    echo NO_PROXY=localhost,127.0.0.1,::1
+    echo no_proxy=localhost,127.0.0.1,::1
+} >"$guest_env"
+
+if [ -n "$system" ]; then
+    # The bot may be root here. The pinned image stays as it is: changes go to the bot's own
+    # system disk, laid over it. Deleting that disk on the host gives a fresh system.
+    mkdir -p /run/system /run/root
+    mount -t ext4 "$system" /run/system
+    chown 0:0 /run/system
+    chmod 700 /run/system
+    mkdir -p /run/system/upper /run/system/work
+    chmod 755 /run/system/upper
+    mount -t overlay -o lowerdir=/,upperdir=/run/system/upper,workdir=/run/system/work \
+        overlay /run/root
+    printf 'permit nopass keepenv uggla as root\n' >/run/root/etc/doas.conf
+    chmod 400 /run/root/etc/doas.conf
+    chmod 4755 /run/root/usr/bin/doas
+    printf '#!/bin/sh\nexec /usr/bin/doas "$@"\n' >/run/root/usr/local/bin/sudo
+    chmod 755 /run/root/usr/local/bin/sudo
+    for dir in proc sys dev tmp workspace; do
+        mount --rbind "/$dir" "/run/root/$dir"
+    done
+    mount -t tmpfs -o nosuid,nodev,mode=755 tmpfs /run/root/run
+    cp "$guest_env" /run/root/run/uggla-env
+    mkdir /run/root/run/image
+    cd /run/root
+    pivot_root . run/image
+    cd /
+    umount -l /run/image
+fi
+
+while IFS= read -r line; do
+    export "$line"
+done <"$guest_env"
 # When sandboxd stops, PID 1 exits, the kernel panics and `panic=1 reboot=k` ends the VM.
-exec su -s /bin/sh uggla -c 'exec /usr/local/bin/sandboxd'
+exec /bin/su -s /bin/sh uggla -c 'cd /workspace && mkdir -p "$TMPDIR" && exec /usr/local/bin/sandboxd'
