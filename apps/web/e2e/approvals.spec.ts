@@ -32,12 +32,15 @@ test.describe("US4: Approvals Inbox & Decisions (T012)", () => {
     await openApp(page);
     await navigateViaNav(page, /approvals/i);
 
+    // The queue shows each summary too; what counts here is the one that is about to be decided.
+    const summary = page.getByLabel("Action summary");
+
     // Tainted approval shows clear taint badge and warning when selected.
     const taintedQueueItem = page.getByRole("button", { name: /ff00ee11dd22cc33/i });
     await taintedQueueItem.click();
     await expect(page.getByText(/untrusted content/i).first()).toBeVisible();
     await expect(
-      page.getByText(/send external webhook requested from untrusted email body/i),
+      summary.getByText(/send external webhook requested from untrusted email body/i),
     ).toBeVisible();
 
     // 1. Deny the tainted approval.
@@ -47,21 +50,21 @@ test.describe("US4: Approvals Inbox & Decisions (T012)", () => {
     // 2. Approve once.
     const migrationQueueItem = page.getByRole("button", { name: /a1b2c3d4e5f60708/i });
     await migrationQueueItem.click();
-    await expect(page.getByText(/execute database migration check in sandbox/i)).toBeVisible();
+    await expect(summary.getByText(/execute database migration check in sandbox/i)).toBeVisible();
     await page.getByRole("button", { name: /approve once/i }).click();
     await expect(page.getByText(/approved/i).first()).toBeVisible();
 
     // 3. Approve for this run.
     const stagingQueueItem = page.getByRole("button", { name: /aa11bb22cc33dd44/i });
     await stagingQueueItem.click();
-    await expect(page.getByText(/run staging deployment script/i)).toBeVisible();
+    await expect(summary.getByText(/run staging deployment script/i)).toBeVisible();
     await page.getByRole("button", { name: /approve for this run/i }).click();
     await expect(page.getByText(/approved/i).first()).toBeVisible();
 
     // 4. Always approve opens risky confirmation dialog.
     const releaseNotesQueueItem = page.getByRole("button", { name: /ee55ff6600112233/i });
     await releaseNotesQueueItem.click();
-    await expect(page.getByText(/read repository release notes/i)).toBeVisible();
+    await expect(summary.getByText(/read repository release notes/i)).toBeVisible();
     await page.getByRole("button", { name: /always approve/i }).click();
 
     const confirmDialog = page.getByRole("dialog");
