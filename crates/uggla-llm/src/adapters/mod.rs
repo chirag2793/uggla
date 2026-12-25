@@ -108,6 +108,7 @@ where
         r = req_fut => r.map_err(|e| LlmError::Transport(e.to_string()))?,
     };
 
+    crate::pool::observe(resp.headers());
     let status = resp.status();
     if !status.is_success() {
         if status.as_u16() == 429 {

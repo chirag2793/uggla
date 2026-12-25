@@ -1226,6 +1226,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/settings/model/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add another key for the provider in use */
+        post: operations["postModelKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/model/keys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Forget one of the added keys */
+        delete: operations["deleteModelKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/model/backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Choose the provider to use when the first one has nothing left */
+        put: operations["putModelBackup"];
+        post?: never;
+        /** Stop using the backup provider */
+        delete: operations["deleteModelBackup"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/settings/model/residency-waiver": {
         parameters: {
             query?: never;
@@ -2045,7 +2097,14 @@ export interface components {
             ttl_secs?: number | null;
         };
         /** @enum {string} */
-        RoutineTriggerKind: "cron" | "webhook" | "manual" | "event";
+        RoutineTriggerKind: "cron" | "webhook" | "manual" | "event" | "after";
+        RoutineOutputField: {
+            name: string;
+            /** @enum {string} */
+            type: "text" | "number" | "yes_no" | "list";
+            about?: string;
+            optional?: boolean;
+        };
         RoutineView: {
             /** Format: uuid */
             id: string;
@@ -2065,12 +2124,16 @@ export interface components {
             version: number;
             /** Format: date-time */
             created_at: string;
+            /** @description A run may end without telling anyone, when there is nothing to tell. */
+            quiet?: boolean;
+            /** @description The fields a run hands to the routines after it. */
+            output?: components["schemas"]["RoutineOutputField"][];
         };
         ToggleRoutineReq: {
             enabled: boolean;
         };
         /** @enum {string} */
-        RoutineRunState: "pending" | "started" | "running" | "completed" | "failed" | "stopped" | "skipped";
+        RoutineRunState: "pending" | "started" | "running" | "completed" | "quiet" | "failed" | "stopped" | "skipped";
         RoutineRunView: {
             /** Format: uuid */
             id: string;
@@ -2346,6 +2409,9 @@ export interface components {
              * @description When an owner accepted the current provider's unverified data retention.
              */
             residency_waiver_at: string | null;
+            /** @description Every key saved here for this provider, in the order they are used. */
+            keys: components["schemas"]["ModelKeyView"][];
+            backup: components["schemas"]["ModelBackupView"] | null;
         };
         SaveModelReq: {
             provider: string;
@@ -2502,6 +2568,38 @@ export interface components {
             ok: boolean;
             id: string;
             session_id: string;
+        };
+        ModelKeyView: {
+            /**
+             * Format: uuid
+             * @description Null for the first key, which is changed by saving the provider.
+             */
+            id: string | null;
+            hint: string | null;
+            /** @enum {string} */
+            state: "ready" | "resting" | "limited" | "rejected";
+            /**
+             * Format: date-time
+             * @description When a key that is not ready is used again.
+             */
+            until: string | null;
+        };
+        ModelBackupView: {
+            provider: string;
+            base_url: string | null;
+            model: string;
+            key_hint: string | null;
+            /** Format: date-time */
+            residency_waiver_at: string | null;
+        };
+        AddModelKeyReq: {
+            api_key: string;
+        };
+        SaveModelBackupReq: {
+            provider: string;
+            model: string;
+            api_key?: string | null;
+            base_url?: string | null;
         };
     };
     responses: {
@@ -4401,9 +4499,106 @@ export interface operations {
             default: components["responses"]["ApiError"];
         };
     };
-    putResidencyWaiver: {
+    postModelKey: {
         parameters: {
             query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddModelKeyReq"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaveModelResult"];
+                };
+            };
+            default: components["responses"]["ApiError"];
+        };
+    };
+    deleteModelKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelSettingsView"];
+                };
+            };
+            default: components["responses"]["ApiError"];
+        };
+    };
+    putModelBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveModelBackupReq"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaveModelResult"];
+                };
+            };
+            default: components["responses"]["ApiError"];
+        };
+    };
+    deleteModelBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelSettingsView"];
+                };
+            };
+            default: components["responses"]["ApiError"];
+        };
+    };
+    putResidencyWaiver: {
+        parameters: {
+            query?: {
+                /** @description True for the backup provider. */
+                backup?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4424,7 +4619,10 @@ export interface operations {
     };
     deleteResidencyWaiver: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description True for the backup provider. */
+                backup?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;

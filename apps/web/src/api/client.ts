@@ -20,6 +20,7 @@ import type {
   MemoryItem,
   PageSummary,
   SkillBundleReq,
+  BotLearning,
   SkillProposal,
   SkillSummary,
   UpdateStatus,
@@ -33,6 +34,7 @@ import type {
   ComputerStatus,
   ModelSettingsView,
   SaveModelReq,
+  SaveModelBackupReq,
   SaveModelResult,
   UpsertEgressRuleReq,
   BotFileRecord,
@@ -67,6 +69,7 @@ import type {
   RequestErasureBody,
   ResolveHelpReq,
   RoutineReceiptView,
+  RoutineOutputField,
   RoutineRunView,
   RoutineView,
   RunRecord,
@@ -93,15 +96,30 @@ const SIGN_IN_PATHS = new Set([
   "/auth/setup",
 ]);
 
+/** How the earlier run must end for a chained routine to start. */
+export type RoutineOutcome = "success" | "failure" | "always";
+
 /** Body of POST /v1/routines (see CreateRoutineReq in crates/uggla-agent/src/automation/api.rs). */
 export interface CreateRoutineReq {
   readonly bot_id: string;
   readonly name: string;
   readonly prompt: string;
-  readonly trigger:
+  readonly trigger: (
     | { readonly kind: "cron"; readonly when?: string; readonly cron?: string }
     | { readonly kind: "webhook" }
-    | { readonly kind: "event"; readonly connector: string };
+    | { readonly kind: "event"; readonly connector: string }
+    | {
+        readonly kind: "after";
+        readonly routines: readonly string[];
+        readonly when?: RoutineOutcome;
+        readonly join?: "any" | "all";
+      }
+  ) & {
+    /** Runs that find nothing to report say nothing. */
+    readonly quiet?: boolean;
+    /** Fields handed to the routines after this one. */
+    readonly output?: readonly RoutineOutputField[];
+  };
   readonly tz?: string;
 }
 
@@ -626,6 +644,16 @@ export class UgglaApiClient {
     );
   }
 
+  getBotLearning(botId: string): Promise<BotLearning> {
+    return this.request<BotLearning>("GET", `/v1/bots/${encodeSegment(botId)}/learning`);
+  }
+
+  setBotLearning(botId: string, on: boolean): Promise<BotLearning> {
+    return this.request<BotLearning>("PUT", `/v1/bots/${encodeSegment(botId)}/learning`, {
+      body: { on },
+    });
+  }
+
   listSkillProposals(): Promise<SkillProposal[]> {
     return this.request<SkillProposal[]>("GET", "/v1/proposals");
   }
@@ -1080,12 +1108,40 @@ export class UgglaApiClient {
     return this.request<ModelSettingsView>("DELETE", "/v1/settings/model");
   }
 
-  acceptResidencyWaiver(): Promise<ModelSettingsView> {
-    return this.request<ModelSettingsView>("PUT", "/v1/settings/model/residency-waiver");
+  addModelKey(apiKey: string): Promise<SaveModelResult> {
+    return this.request<SaveModelResult>("POST", "/v1/settings/model/keys", {
+      body: { api_key: apiKey },
+    });
   }
 
-  withdrawResidencyWaiver(): Promise<ModelSettingsView> {
-    return this.request<ModelSettingsView>("DELETE", "/v1/settings/model/residency-waiver");
+  removeModelKey(id: string): Promise<ModelSettingsView> {
+    return this.request<ModelSettingsView>(
+      "DELETE",
+      `/v1/settings/model/keys/${encodeURIComponent(id)}`,
+    );
+  }
+
+  saveModelBackup(req: SaveModelBackupReq): Promise<SaveModelResult> {
+    return this.request<SaveModelResult>("PUT", "/v1/settings/model/backup", { body: req });
+  }
+
+  clearModelBackup(): Promise<ModelSettingsView> {
+    return this.request<ModelSettingsView>("DELETE", "/v1/settings/model/backup");
+  }
+
+  /** `backup` is about the backup provider instead of the one in use. */
+  acceptResidencyWaiver(backup = false): Promise<ModelSettingsView> {
+    return this.request<ModelSettingsView>(
+      "PUT",
+      `/v1/settings/model/residency-waiver${backup ? "?backup=true" : ""}`,
+    );
+  }
+
+  withdrawResidencyWaiver(backup = false): Promise<ModelSettingsView> {
+    return this.request<ModelSettingsView>(
+      "DELETE",
+      `/v1/settings/model/residency-waiver${backup ? "?backup=true" : ""}`,
+    );
   }
 
   getComputer(botId: string): Promise<ComputerStatus> {

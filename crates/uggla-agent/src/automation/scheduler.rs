@@ -60,6 +60,9 @@ pub(crate) async fn tick(state: &ApiState, gov: &Arc<GovernanceHandles>, poll_ev
         if let Err(err) = retry_failed(scope, gov, Utc::now()).await {
             tracing::warn!(%err, "could not retry failed routine runs");
         }
+        if let Err(err) = super::flow::advance(scope).await {
+            tracing::warn!(%err, "could not move routine flows on");
+        }
         if poll_events {
             events::poll(state, gov, scope, org_id).await;
         }

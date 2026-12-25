@@ -56,6 +56,11 @@ pub(super) async fn list_sessions(
             .as_deref()
             .is_some_and(|t| t.starts_with(crate::loops::experiments::EVAL_TITLE_PREFIX))
     });
+    // A routine run that had nothing to say is in the routine's history, not in the way here.
+    let quiet = crate::automation::flow::quiet_sessions(scope.as_ref())
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    sessions.retain(|s| !quiet.contains(&s.id));
     sessions.retain(|s| {
         !task_sessions.contains(&s.id)
             || s.title.as_deref().is_some_and(|t| {

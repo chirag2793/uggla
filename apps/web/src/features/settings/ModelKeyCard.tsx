@@ -7,15 +7,8 @@ import { Badge, Banner, Button, Card, Input, Select, Tooltip } from "../../compo
 import { formatExplicitTimestamp } from "../../i18n";
 import { MODELS_CHANGED_EVENT, announceModelsChanged } from "../../state/modelsChanged";
 import { useUgglaApp } from "../../state/sessionStore";
-
-const LABELS: Record<string, string> = {
-  anthropic: "Anthropic (Claude)",
-  openai: "OpenAI",
-  gemini: "Google Gemini",
-  deepseek: "DeepSeek",
-  nvidia: "NVIDIA (build.nvidia.com)",
-  "openai-compat": "Other (OpenAI-compatible)",
-};
+import { ModelKeyPool } from "./ModelKeyPool";
+import { PROVIDER_LABELS as LABELS } from "./modelProviders";
 
 const KEY_LINKS: Record<string, string> = {
   anthropic: "console.anthropic.com",
@@ -551,6 +544,7 @@ export function ModelKeyCard({ onChanged }: ModelKeyCardProps): React.ReactEleme
           </div>
         )}
       </form>
+      {saved && !agyChosen ? <ModelKeyPool view={view} onView={setView} /> : null}
     </Card>
   );
 }

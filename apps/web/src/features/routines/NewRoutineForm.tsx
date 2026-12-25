@@ -1,11 +1,23 @@
 import * as React from "react";
 import { FormattedMessage, useIntl } from "react-intl";
-import type { RoutineWebhookInfo, SchedulePreview } from "../../api/client";
-import type { BotRecord, RoutineView } from "../../api/types";
+import type {
+  CreateRoutineReq,
+  RoutineOutcome,
+  RoutineWebhookInfo,
+  SchedulePreview,
+} from "../../api/client";
+import type { BotRecord, RoutineOutputField, RoutineView } from "../../api/types";
 import { copyText } from "../../components/copyText";
-import { Banner, Button, Card, Input, Select, Textarea } from "../../components/ui";
+import { Banner, Button, Card, Input, Select, Switch, Textarea } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
+
+type Kind = "schedule" | "webhook" | "event" | "after";
+type FieldType = RoutineOutputField["type"];
+
+const OUTCOMES: readonly RoutineOutcome[] = ["success", "failure", "always"];
+const KINDS: readonly Kind[] = ["schedule", "webhook", "event", "after"];
+const FIELD_TYPES: readonly FieldType[] = ["text", "number", "yes_no", "list"];
 
 /** How long typing must pause before the schedule is previewed. */
 const PREVIEW_DELAY_MS = 400;
@@ -20,9 +32,12 @@ function message(err: unknown): string {
  * next runs before anything is saved.
  */
 export function NewRoutineForm({
+  routines,
   onCreated,
   onCancel,
 }: {
+  /** The routines a new one can start after. */
+  readonly routines: readonly RoutineView[];
   readonly onCreated: (routine: RoutineView) => void;
   readonly onCancel: () => void;
 }): React.ReactElement {
@@ -37,8 +52,13 @@ export function NewRoutineForm({
   const [previewError, setPreviewError] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
-  const [kind, setKind] = React.useState<"schedule" | "webhook" | "event">("schedule");
+  const [kind, setKind] = React.useState<Kind>("schedule");
   const [connector, setConnector] = React.useState("github");
+  const [upstream, setUpstream] = React.useState<readonly string[]>([]);
+  const [outcome, setOutcome] = React.useState<RoutineOutcome>("success");
+  const [join, setJoin] = React.useState<"any" | "all">("any");
+  const [quiet, setQuiet] = React.useState(false);
+  const [output, setOutput] = React.useState<readonly RoutineOutputField[]>([]);
   const [created, setCreated] = React.useState<{
     routine: RoutineView;
     hook: RoutineWebhookInfo;
@@ -106,7 +126,22 @@ export function NewRoutineForm({
     name.trim().length > 0 &&
     botId !== "" &&
     prompt.trim().length > 0 &&
-    (kind !== "schedule" || preview !== null);
+    output.every((f) => /^[a-z0-9_]+$/.test(f.name)) &&
+    (kind !== "schedule" || preview !== null) &&
+    (kind !== "after" || upstream.length > 0);
+
+  const trigger = (): CreateRoutineReq["trigger"] => {
+    switch (kind) {
+      case "schedule":
+        return { kind: "cron", when: when.trim() };
+      case "webhook":
+        return { kind: "webhook" };
+      case "event":
+        return { kind: "event", connector };
+      case "after":
+        return { kind: "after", routines: upstream, when: outcome, join };
+    }
+  };
 
   const submit = (event: React.SyntheticEvent): void => {
     event.preventDefault();
@@ -118,12 +153,11 @@ export function NewRoutineForm({
         bot_id: botId,
         name: name.trim(),
         prompt: prompt.trim(),
-        trigger:
-          kind === "schedule"
-            ? { kind: "cron", when: when.trim() }
-            : kind === "webhook"
-              ? { kind: "webhook" }
-              : { kind: "event", connector },
+        trigger: {
+          ...trigger(),
+          ...(quiet ? { quiet } : {}),
+          ...(output.length > 0 ? { output } : {}),
+        },
         tz: timeZone,
       })
       .then(async (routine) => {
@@ -252,10 +286,21 @@ export function NewRoutineForm({
             { value: "schedule", label: "On a schedule" },
             { value: "webhook", label: "When a webhook is called" },
             { value: "event", label: "When a connector event happens" },
+            ...(routines.length > 0
+              ? [
+                  {
+                    value: "after",
+                    label: intl.formatMessage({
+                      id: "routines.new.after",
+                      defaultMessage: "After another routine",
+                    }),
+                  },
+                ]
+              : []),
           ]}
           value={kind}
           onValueChange={(v) => {
-            setKind(v === "webhook" || v === "event" ? v : "schedule");
+            setKind(KINDS.find((k) => k === v) ?? "schedule");
           }}
         />
         {kind === "event" ? (
@@ -316,6 +361,187 @@ export function NewRoutineForm({
             </div>
           </div>
         ) : null}
+        {kind === "after" ? (
+          <fieldset className="stack routine-form__after">
+            <legend>
+              <FormattedMessage id="routines.new.afterWhich" defaultMessage="Which routines?" />
+            </legend>
+            {routines.map((r) => (
+              <Switch
+                key={r.id}
+                label={r.name}
+                checked={upstream.includes(r.id)}
+                onCheckedChange={(on) => {
+                  setUpstream((now) => (on ? [...now, r.id] : now.filter((id) => id !== r.id)));
+                }}
+              />
+            ))}
+            <Select
+              label={intl.formatMessage({
+                id: "routines.new.outcome",
+                defaultMessage: "Start it when the earlier run",
+              })}
+              options={[
+                {
+                  value: "success",
+                  label: intl.formatMessage({
+                    id: "routines.new.outcomeSuccess",
+                    defaultMessage: "finishes with something to report",
+                  }),
+                },
+                {
+                  value: "failure",
+                  label: intl.formatMessage({
+                    id: "routines.new.outcomeFailure",
+                    defaultMessage: "fails",
+                  }),
+                },
+                {
+                  value: "always",
+                  label: intl.formatMessage({
+                    id: "routines.new.outcomeAlways",
+                    defaultMessage: "ends, whatever happened",
+                  }),
+                },
+              ]}
+              value={outcome}
+              onValueChange={(v) => {
+                setOutcome(OUTCOMES.find((o) => o === v) ?? "success");
+              }}
+            />
+            {upstream.length > 1 ? (
+              <Select
+                label={intl.formatMessage({
+                  id: "routines.new.join",
+                  defaultMessage: "With more than one",
+                })}
+                options={[
+                  {
+                    value: "any",
+                    label: intl.formatMessage({
+                      id: "routines.new.joinAny",
+                      defaultMessage: "start after each of them",
+                    }),
+                  },
+                  {
+                    value: "all",
+                    label: intl.formatMessage({
+                      id: "routines.new.joinAll",
+                      defaultMessage: "wait for all of them",
+                    }),
+                  },
+                ]}
+                value={join}
+                onValueChange={(v) => {
+                  setJoin(v === "all" ? "all" : "any");
+                }}
+              />
+            ) : null}
+          </fieldset>
+        ) : null}
+        <Switch
+          label={intl.formatMessage({
+            id: "routines.new.quiet",
+            defaultMessage: "Stay quiet when there is nothing to report",
+          })}
+          checked={quiet}
+          onCheckedChange={setQuiet}
+        />
+        <details>
+          <summary>
+            <FormattedMessage
+              id="routines.new.output"
+              defaultMessage="Fields for the next routine (optional)"
+            />
+          </summary>
+          <div className="stack">
+            <p>
+              <FormattedMessage
+                id="routines.new.outputAbout"
+                defaultMessage="A routine that starts after this one reads its answer. Name fields here to hand over exact values instead, checked before the next one starts."
+              />
+            </p>
+            {output.map((field, index) => (
+              <div className="cluster" key={index}>
+                <Input
+                  label={intl.formatMessage(
+                    { id: "routines.new.fieldName", defaultMessage: "Name of field {number}" },
+                    { number: index + 1 },
+                  )}
+                  value={field.name}
+                  maxLength={40}
+                  onChange={(e) => {
+                    const name = e.target.value.toLowerCase().replace(/[\s-]+/g, "_");
+                    setOutput((all) => all.map((f, i) => (i === index ? { ...f, name } : f)));
+                  }}
+                />
+                <Select
+                  label={intl.formatMessage(
+                    { id: "routines.new.fieldType", defaultMessage: "Type of field {number}" },
+                    { number: index + 1 },
+                  )}
+                  options={[
+                    {
+                      value: "text",
+                      label: intl.formatMessage({
+                        id: "routines.new.typeText",
+                        defaultMessage: "Text",
+                      }),
+                    },
+                    {
+                      value: "number",
+                      label: intl.formatMessage({
+                        id: "routines.new.typeNumber",
+                        defaultMessage: "Number",
+                      }),
+                    },
+                    {
+                      value: "yes_no",
+                      label: intl.formatMessage({
+                        id: "routines.new.typeYesNo",
+                        defaultMessage: "Yes or no",
+                      }),
+                    },
+                    {
+                      value: "list",
+                      label: intl.formatMessage({
+                        id: "routines.new.typeList",
+                        defaultMessage: "List",
+                      }),
+                    },
+                  ]}
+                  value={field.type}
+                  onValueChange={(v) => {
+                    const type = FIELD_TYPES.find((t) => t === v) ?? "text";
+                    setOutput((all) => all.map((f, i) => (i === index ? { ...f, type } : f)));
+                  }}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setOutput((all) => all.filter((_, i) => i !== index));
+                  }}
+                >
+                  <FormattedMessage id="routines.new.removeField" defaultMessage="Remove field" />
+                </Button>
+              </div>
+            ))}
+            {output.length < 12 ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setOutput((all) => [...all, { name: "", type: "text" }]);
+                }}
+              >
+                <FormattedMessage id="routines.new.addField" defaultMessage="Add a field" />
+              </Button>
+            ) : null}
+          </div>
+        </details>
         <div className="cluster" style={{ justifyContent: "flex-end" }}>
           <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
             <FormattedMessage id="routines.new.cancel" defaultMessage="Cancel" />

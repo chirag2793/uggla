@@ -212,6 +212,9 @@ pub(crate) async fn prepare(
                 .await?;
         }
     }
+    if let Some(note) = routine.as_ref().and_then(super::flow::note_for) {
+        parts.push(note);
+    }
     if let Some(memories) = memory_section(scope, gov, &run).await {
         parts.push(memories);
     }

@@ -284,6 +284,7 @@ async fn built_in_risk_class(
         || tc.name == crate::pages::PUBLISH_PAGE_TOOL
         || tc.name == crate::background_calls::TASK_RESULT_TOOL
         || tc.name == crate::ask_user::ASK_USER_TOOL
+        || crate::automation::flow::is_flow_tool(&tc.name)
     {
         Some(RiskClass::Read)
     } else if let Some(risk) = crate::automation::coworker::tool_risk(&tc.name) {

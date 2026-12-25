@@ -214,13 +214,25 @@ pub(crate) async fn spawn_run_execution(
                     .flatten()
                     .is_some();
                 // No nesting, and nothing unattended starts more unattended work.
-                let from_routine = bg_scope
+                let fire = bg_scope
                     .routines()
                     .get_fire_by_run(run_id)
                     .await
                     .ok()
-                    .flatten()
-                    .is_some();
+                    .flatten();
+                let from_routine = fire.is_some();
+                let routine = match fire {
+                    Some(f) => bg_scope.routines().get(f.routine_id).await.ok().flatten(),
+                    None => None,
+                };
+                tools = crate::automation::flow::FlowTools::wrap(
+                    tools,
+                    Arc::clone(&state.store),
+                    principal.org_id,
+                    session_id,
+                    run_id,
+                    routine.as_ref(),
+                );
                 if enforce_policy
                     && !is_task
                     && !from_routine
@@ -309,6 +321,22 @@ pub(crate) async fn spawn_run_execution(
                         },
                     );
                 }
+                let backup = match &gov.model_settings {
+                    Some(settings) => settings.backup().await,
+                    None => None,
+                };
+                if let Some(to) = backup.or_else(|| gov.env_backup.clone()) {
+                    let kind = to.provider.kind();
+                    gov_ctx.backup = Some(crate::agent_loop::Backup {
+                        to,
+                        ctx: ProviderCallContext {
+                            org_residency: principal.residency,
+                            waiver: crate::model_settings::stored_waiver(bg_scope.as_ref(), kind)
+                                .await,
+                            now: Utc::now(),
+                        },
+                    });
+                }
                 if unattended {
                     gov_ctx.approval_ttl_secs = run_context::ROUTINE_APPROVAL_TTL_SECS;
                 }
@@ -386,6 +414,10 @@ pub(crate) async fn spawn_run_execution(
                     &state, &gov, &principal, session_id, run_id, &model,
                 )
                 .await;
+                crate::automation::review::review_quietly(
+                    &state, &gov, &principal, session_id, run_id, &model,
+                )
+                .await;
             });
         }
         if let Err(err) =
@@ -400,6 +432,7 @@ pub(crate) async fn spawn_run_execution(
             &model_for_wake,
             session_id,
             run_id,
+            None,
         )
         .await
         {

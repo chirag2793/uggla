@@ -126,6 +126,44 @@ describe("skills", () => {
     });
   });
 
+  it("turns learning on, and shows what a suggested change takes out and adds", async () => {
+    const api = createApiClient();
+    vi.spyOn(api, "listSkills").mockResolvedValue([SKILL]);
+    vi.spyOn(api, "listBotSkills").mockResolvedValue([]);
+    vi.spyOn(api, "getBotLearning").mockResolvedValue({ on: false, last: null });
+    const set = vi.spyOn(api, "setBotLearning").mockResolvedValue({
+      on: true,
+      last: { at: "2026-12-20T09:00:00Z", facts: 2, skill: null, refused: "it was too long" },
+    });
+    vi.spyOn(api, "listSkillProposals").mockResolvedValue([
+      {
+        id: "p2",
+        kind: "skill_update",
+        bot_id: BOT.id,
+        tainted: false,
+        state: "open",
+        created_at: "2026-12-20T09:00:00Z",
+        bundle: { manifest: { name: "weekly-report" }, instructions: "1. New" },
+        change: {
+          base_version: 2,
+          dropped_percent: 10,
+          removed: ["1. Old"],
+          added: ["1. New"],
+          why: "You corrected me.",
+        },
+      },
+    ]);
+    mount(api);
+    expect((await screen.findByTestId("skill-diff")).textContent).toBe("- 1. Old\n+ 1. New");
+    expect(screen.getByText("You corrected me.")).toBeTruthy();
+    fireEvent.click(
+      await screen.findByRole("switch", { name: "Let Researcher suggest what to remember" }),
+    );
+    expect(await screen.findByText(/2 facts\./)).toBeTruthy();
+    expect(screen.getByText(/because it was too long/)).toBeTruthy();
+    expect(set).toHaveBeenCalledWith(BOT.id, true);
+  });
+
   it("holds a taught skill for approval and shows what it would do", async () => {
     const api = createApiClient();
     const proposal: SkillProposal = {

@@ -128,6 +128,8 @@ pub struct GovernanceHandles {
     pub sandboxes: Option<Arc<SandboxManager>>,
     /// The model provider and key set from the web app (local edition).
     pub model_settings: Option<Arc<crate::model_settings::ModelSettings>>,
+    /// The backup provider named in the environment; one chosen in the app wins.
+    pub env_backup: Option<crate::runtime::BackupProvider>,
     /// Receipt and webhook keys, and the memory index.
     pub automation: Arc<Automation>,
     /// In-flight one-click OAuth authorizations, keyed by the `state` parameter.
@@ -183,6 +185,7 @@ impl GovernanceHandles {
             connector_dispatch: None,
             sandboxes: None,
             model_settings: None,
+            env_backup: None,
             automation: Arc::new(Automation::ephemeral()),
             oauth_pending: Arc::new(Mutex::new(HashMap::new())),
             model_cache: Arc::new(Mutex::new(None)),
@@ -544,6 +547,19 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
             get(crate::model_settings::get_model_settings)
                 .put(crate::model_settings::put_model_settings)
                 .delete(crate::model_settings::delete_model_settings),
+        )
+        .route(
+            "/v1/settings/model/keys",
+            post(crate::model_settings::post_model_key),
+        )
+        .route(
+            "/v1/settings/model/keys/{id}",
+            axum::routing::delete(crate::model_settings::delete_model_key),
+        )
+        .route(
+            "/v1/settings/model/backup",
+            put(crate::model_settings::put_model_backup)
+                .delete(crate::model_settings::delete_model_backup),
         )
         .route(
             "/v1/settings/model/residency-waiver",

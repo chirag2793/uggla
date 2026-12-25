@@ -77,6 +77,7 @@ export type RoutineTriggerKind = Schemas["RoutineTriggerKind"];
 export type RoutineView = Schemas["RoutineView"];
 export type ToggleRoutineReq = Schemas["ToggleRoutineReq"];
 export type RoutineRunState = Schemas["RoutineRunState"];
+export type RoutineOutputField = Schemas["RoutineOutputField"];
 export type RoutineRunView = Schemas["RoutineRunView"];
 export type RoutineReceiptView = Schemas["RoutineReceiptView"];
 
@@ -246,6 +247,8 @@ export interface UpsertEgressRuleReq {
 export type ModelSettingsView = Schemas["ModelSettingsView"];
 export type SaveModelReq = Schemas["SaveModelReq"];
 export type SaveModelResult = Schemas["SaveModelResult"];
+export type ModelKeyView = Schemas["ModelKeyView"];
+export type SaveModelBackupReq = Schemas["SaveModelBackupReq"];
 export type ComputerStatus = Schemas["ComputerStatus"];
 
 export type HarnessStatus = "not_installed" | "unauthenticated" | "ready" | "in_use" | "error";
@@ -269,6 +272,8 @@ export interface HarnessInfo {
   readonly can_sign_in: boolean;
   /** The plan the harness reported at the last sign-in, such as "Google AI Pro". */
   readonly account?: string;
+  /** How this computer shuts the program in; "none" means it does not. */
+  readonly confinement?: "bubblewrap" | "seatbelt" | "own" | "none";
 }
 
 export interface HarnessesView {
@@ -287,7 +292,10 @@ export interface HarnessLoginResp {
   readonly ok: boolean;
   readonly id: string;
   readonly message?: string;
+  /** Where the person finishes the sign-in; it is not done yet. */
   readonly url?: string;
+  /** The code to type there. */
+  readonly code?: string;
 }
 
 /** A folder on the person's own computer shared with one bot (spec 011). */
@@ -370,6 +378,28 @@ export interface SkillProposal {
   readonly bundle: {
     readonly manifest?: { readonly name?: string; readonly description?: string };
     readonly instructions?: string;
+  } | null;
+  /** Set when the bot suggested it itself: what it changes, and why. */
+  readonly change?: SkillChange | null;
+}
+
+export interface SkillChange {
+  /** The version it was written against; null for a new skill. */
+  readonly base_version: number | null;
+  readonly dropped_percent: number;
+  readonly removed: readonly string[];
+  readonly added: readonly string[];
+  readonly why: string | null;
+}
+
+/** Whether a bot may suggest memories and skills, and what the last look back came to. */
+export interface BotLearning {
+  readonly on: boolean;
+  readonly last: {
+    readonly at: string;
+    readonly facts: number;
+    readonly skill: string | null;
+    readonly refused: string | null;
   } | null;
 }
 

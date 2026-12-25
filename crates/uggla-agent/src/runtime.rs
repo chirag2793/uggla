@@ -14,6 +14,7 @@ use uggla_llm::adapters::{
     AdapterConfig, anthropic::AnthropicAdapter, deepseek::DeepSeekAdapter, gemini::GeminiAdapter,
     openai::OpenAiAdapter, openai_compat::OpenAiCompatAdapter,
 };
+use uggla_llm::pool::{DEFAULT_MARGIN_PERCENT, KeyPool};
 use uggla_llm::{LlmProvider, ProviderKind};
 use uggla_mcp::{Connector, ConnectorRateLimiter, RateLimitConfig};
 use uggla_mcp_first::{CatalogConnectorAdapter, first_party_manifests, manifest_by_id};
@@ -162,13 +163,74 @@ pub fn provider_from_env() -> Result<Option<ConfiguredProvider>, String> {
     let Some(name) = env("UGGLA_LLM_PROVIDER") else {
         return Ok(None);
     };
-    provider_from_parts(
+    let mut keys = vec![secret_env("UGGLA_LLM_API_KEY")];
+    // More keys of the same owner for the same provider, one per line or separated by commas.
+    if let Some(more) = secret_env("UGGLA_LLM_EXTRA_API_KEYS") {
+        keys.extend(
+            more.split([',', '\n'])
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+                .map(|k| Some(k.to_string())),
+        );
+    }
+    let (pool, kind) = pool_from_parts(
         &name,
-        env("UGGLA_LLM_BASE_URL"),
-        secret_env("UGGLA_LLM_API_KEY"),
-        env("UGGLA_LLM_REGION"),
-    )
-    .map(Some)
+        env("UGGLA_LLM_BASE_URL").as_deref(),
+        &keys,
+        env("UGGLA_LLM_REGION").as_deref(),
+    )?;
+    Ok(Some((pool as Arc<dyn LlmProvider>, kind)))
+}
+
+/// One provider with every key it may use, in order.
+pub fn pool_from_parts(
+    name: &str,
+    base_url: Option<&str>,
+    keys: &[Option<String>],
+    region: Option<&str>,
+) -> Result<(Arc<KeyPool>, ProviderKind), String> {
+    let (kind, _) = provider_kind(name)?;
+    let members = keys
+        .iter()
+        .map(|key| {
+            provider_from_parts(
+                name,
+                base_url.map(str::to_string),
+                key.clone(),
+                region.map(str::to_string),
+            )
+            .map(|(provider, _)| provider)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let margin = env("UGGLA_LLM_QUOTA_MARGIN_PERCENT")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(DEFAULT_MARGIN_PERCENT);
+    let pool = KeyPool::new(members, margin).map_err(|e| e.to_string())?;
+    Ok((Arc::new(pool), kind))
+}
+
+/// The provider to use when the first one has nothing left, named by `UGGLA_LLM_BACKUP_PROVIDER`
+/// and `UGGLA_LLM_BACKUP_MODEL`.
+pub fn backup_from_env() -> Result<Option<BackupProvider>, String> {
+    let Some(name) = env("UGGLA_LLM_BACKUP_PROVIDER") else {
+        return Ok(None);
+    };
+    let model = env("UGGLA_LLM_BACKUP_MODEL")
+        .ok_or("UGGLA_LLM_BACKUP_MODEL must name the backup provider's model")?;
+    let (provider, _) = pool_from_parts(
+        &name,
+        env("UGGLA_LLM_BACKUP_BASE_URL").as_deref(),
+        &[secret_env("UGGLA_LLM_BACKUP_API_KEY")],
+        env("UGGLA_LLM_BACKUP_REGION").as_deref(),
+    )?;
+    Ok(Some(BackupProvider { provider, model }))
+}
+
+/// Another provider and the model to ask it for.
+#[derive(Clone)]
+pub struct BackupProvider {
+    pub provider: Arc<dyn LlmProvider>,
+    pub model: String,
 }
 
 /// The providers a person can pick, by the name used in settings and the environment.
@@ -186,7 +248,7 @@ pub const NVIDIA_BASE_URL: &str = "https://integrate.api.nvidia.com/v1";
 
 /// The adapter a provider name uses and its default address. Presets such as `nvidia` are an
 /// OpenAI-compatible endpoint with a known address, so they need no adapter of their own.
-fn provider_kind(name: &str) -> Result<(ProviderKind, Option<&'static str>), String> {
+pub(crate) fn provider_kind(name: &str) -> Result<(ProviderKind, Option<&'static str>), String> {
     Ok(match name.to_ascii_lowercase().as_str() {
         "anthropic" => (ProviderKind::Anthropic, Some("https://api.anthropic.com")),
         "openai" => (ProviderKind::OpenAi, Some("https://api.openai.com/v1")),

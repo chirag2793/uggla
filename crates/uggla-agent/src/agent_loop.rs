@@ -62,6 +62,13 @@ pub struct RunConfig {
     pub sandbox_id: Option<SandboxId>,
 }
 
+/// A second provider, ready to call: its residency context carries its own waiver.
+#[derive(Clone)]
+pub struct Backup {
+    pub to: crate::runtime::BackupProvider,
+    pub ctx: ProviderCallContext,
+}
+
 /// Governance options controlling `003` policy, taint-gated approvals, tokenization, verification, and `005` connector dispatch.
 #[derive(Clone)]
 pub struct GovernanceContext {
@@ -82,6 +89,9 @@ pub struct GovernanceContext {
     /// Other models on the same provider to try, in order, when the run's model keeps failing
     /// before it answers. Empty unless the person approved a fallback chain.
     pub fallback_models: Vec<String>,
+    /// Another provider the owner set up for when this one has nothing left. It gets the same
+    /// residency check, with its own waiver.
+    pub backup: Option<Backup>,
     /// A cheaper model (same provider) for the steps that read what a tool returned, set on the
     /// bot. The step that plans, and the one that starts an answer, keep the bot's own model.
     pub tool_followup_model: Option<String>,
@@ -109,6 +119,7 @@ impl GovernanceContext {
             local_browser: None,
             local_files: None,
             fallback_models: Vec::new(),
+            backup: None,
             tool_followup_model: None,
             screenshots_to_model: false,
             context_window_tokens: None,
@@ -127,6 +138,7 @@ impl GovernanceContext {
             local_browser: None,
             local_files: None,
             fallback_models: Vec::new(),
+            backup: None,
             tool_followup_model: None,
             screenshots_to_model: false,
             context_window_tokens: None,
@@ -231,62 +243,120 @@ async fn open_model_stream(
     cancel: &CancellationToken,
     events: &Option<mpsc::UnboundedSender<AgentEvent>>,
     run_id: Uuid,
-    fallbacks: &[String],
-) -> Result<DeltaStream, LlmError> {
-    let mut attempt = 1;
-    loop {
-        let err = match first_chunk(provider, ctx, req.clone(), cancel).await {
-            Ok(stream) => return Ok(stream),
-            Err(err) => err,
-        };
-        let Some(wait) = retry_wait(attempt, &err) else {
-            // The model is still failing after every try. Before any output there is nothing to
-            // repeat or undo, so the approved fallback models get one try each, in order.
-            if err.is_retryable() {
-                for model in fallbacks {
-                    tracing::warn!(%run_id, %model, "model keeps failing; trying an approved fallback");
-                    emit(
-                        events,
-                        AgentEvent::RunState {
-                            run_id,
-                            state: RunState::Running,
-                            reason: Some(format!(
-                                "model_fallback: {} keeps failing, trying {model}",
-                                req.model
-                            )),
-                        },
-                    );
-                    let mut other = req.clone();
-                    other.model.clone_from(model);
-                    match first_chunk(provider, ctx, other, cancel).await {
-                        Ok(stream) => return Ok(stream),
-                        Err(LlmError::Cancelled) => return Err(LlmError::Cancelled),
-                        Err(_) => {}
-                    }
-                }
-            }
-            return Err(err);
-        };
-        tracing::warn!(%run_id, attempt, %err, "temporary model error; trying again");
+    gov: &GovernanceContext,
+) -> Result<Answering, LlmError> {
+    let say = |reason: String| {
         emit(
             events,
             AgentEvent::RunState {
                 run_id,
                 state: RunState::Running,
-                reason: Some(format!(
-                    "model_retry: temporary model error, trying again in {}s ({} of {})",
-                    wait.as_secs(),
-                    attempt + 1,
-                    MODEL_ATTEMPTS
-                )),
+                reason: Some(reason),
             },
         );
+    };
+    let mut attempt = 1;
+    let err = loop {
+        let err = match first_chunk(provider, ctx, req.clone(), cancel).await {
+            Ok(stream) => {
+                return Ok(Answering {
+                    stream,
+                    provider: provider.kind(),
+                    model: req.model,
+                });
+            }
+            Err(err) => err,
+        };
+        // Nothing is gained by waiting for a limit that resets much later when somebody else
+        // can answer now.
+        let far_off = matches!(err, LlmError::RateLimited { retry_after_secs: Some(s) }
+            if s > MAX_RETRY_WAIT_SECS);
+        let Some(wait) = retry_wait(attempt, &err).filter(|_| !(far_off && gov.backup.is_some()))
+        else {
+            break err;
+        };
+        tracing::warn!(%run_id, attempt, %err, "temporary model error; trying again");
+        say(format!(
+            "model_retry: temporary model error, trying again in {}s ({} of {})",
+            wait.as_secs(),
+            attempt + 1,
+            MODEL_ATTEMPTS
+        ));
         tokio::select! {
             () = tokio::time::sleep(wait) => {}
             () = cancel.cancelled() => return Err(LlmError::Cancelled),
         }
         attempt += 1;
+    };
+    // The model is still failing after every try. Before any output there is nothing to repeat
+    // or undo, so the approved fallback models get one try each, in order.
+    if err.is_retryable() {
+        for model in &gov.fallback_models {
+            tracing::warn!(%run_id, %model, "model keeps failing; trying an approved fallback");
+            say(format!(
+                "model_fallback: {} keeps failing, trying {model}",
+                req.model
+            ));
+            let mut other = req.clone();
+            other.model.clone_from(model);
+            match first_chunk(provider, ctx, other, cancel).await {
+                Ok(stream) => {
+                    return Ok(Answering {
+                        stream,
+                        provider: provider.kind(),
+                        model: model.clone(),
+                    });
+                }
+                Err(LlmError::Cancelled) => return Err(LlmError::Cancelled),
+                Err(_) => {}
+            }
+        }
     }
+    // The other provider also helps when this one's keys are refused for good (no credit, say).
+    let out_of_keys = matches!(
+        err,
+        LlmError::HttpStatus {
+            status: 401..=403,
+            ..
+        }
+    );
+    if let Some(Backup { to, ctx }) = &gov.backup
+        && (err.is_retryable() || out_of_keys)
+    {
+        let model = &to.model;
+        tracing::warn!(%run_id, %model, %err, "handing over to the backup provider");
+        say(format!(
+            "model_fallback: {} can't answer now, trying {model} from the backup provider",
+            req.model
+        ));
+        let mut other = req;
+        other.model.clone_from(model);
+        // It may see less at once than the first model, or no pictures.
+        other.fit_to(&to.provider.capabilities(), true);
+        crate::context_window::fit_to_window(
+            &mut other,
+            crate::context_window::model_window(model),
+        );
+        match first_chunk(to.provider.as_ref(), ctx, other, cancel).await {
+            Ok(stream) => {
+                return Ok(Answering {
+                    stream,
+                    provider: to.provider.kind(),
+                    model: model.clone(),
+                });
+            }
+            Err(LlmError::Cancelled) => return Err(LlmError::Cancelled),
+            Err(second) => tracing::warn!(%run_id, err = %second, "the backup provider failed too"),
+        }
+    }
+    Err(err)
+}
+
+/// An answer that has begun, and who gives it: usage is priced and recorded for that model.
+struct Answering {
+    stream: DeltaStream,
+    provider: uggla_llm::ProviderKind,
+    model: String,
 }
 
 /// Opens the stream and waits for its first piece, so an error before any output can be told
@@ -560,6 +630,13 @@ mod retry_tests {
         }))
     }
 
+    fn fake_unverified() -> uggla_llm::FakeProvider {
+        uggla_llm::FakeProvider::new(Some(uggla_core::ProviderZdrMetadata {
+            region: uggla_core::Region::Unknown,
+            zdr_status: uggla_core::ZdrStatus::ByoKeyUnverified,
+        }))
+    }
+
     fn ctx() -> ProviderCallContext {
         ProviderCallContext {
             org_residency: uggla_core::OrgResidency::Eu,
@@ -607,6 +684,93 @@ mod retry_tests {
         out
     }
 
+    fn small() -> GovernanceContext {
+        GovernanceContext {
+            fallback_models: vec!["small".into()],
+            ..GovernanceContext::enforced(None)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_used_up_provider_hands_over_to_the_backup_without_waiting() {
+        let (first, second) = (fake(), Arc::new(fake()));
+        first
+            .push_response(uggla_llm::FakeResponse::FailBeforeStream(
+                LlmError::RateLimited {
+                    retry_after_secs: Some(3_600),
+                },
+            ))
+            .await;
+        second.push_response(answer("from the backup")).await;
+        let gov = GovernanceContext {
+            backup: Some(Backup {
+                to: crate::runtime::BackupProvider {
+                    provider: second.clone(),
+                    model: "other".into(),
+                },
+                ctx: ctx(),
+            }),
+            ..GovernanceContext::enforced(None)
+        };
+        let begun = tokio::time::Instant::now();
+        let got = open_model_stream(
+            &first,
+            &ctx(),
+            request("big"),
+            &CancellationToken::new(),
+            &None,
+            Uuid::new_v4(),
+            &gov,
+        )
+        .await
+        .unwrap();
+        assert_eq!(got.model, "other");
+        assert_eq!(collected(got.stream).await, "from the backup");
+        assert!(begun.elapsed().as_secs() < 1);
+        assert_eq!(first.recorded_calls().await.len(), 1);
+        assert_eq!(second.recorded_calls().await[0].model, "other");
+    }
+
+    #[tokio::test]
+    async fn the_backup_is_not_used_when_its_data_may_not_leave_the_eu() {
+        let (first, second) = (fake(), Arc::new(fake_unverified()));
+        let refused = || {
+            uggla_llm::FakeResponse::FailBeforeStream(LlmError::HttpStatus {
+                status: 402,
+                body: String::new(),
+            })
+        };
+        first.push_response(refused()).await;
+        let gov = GovernanceContext {
+            backup: Some(Backup {
+                to: crate::runtime::BackupProvider {
+                    provider: second.clone(),
+                    model: "other".into(),
+                },
+                ctx: ProviderCallContext {
+                    org_residency: uggla_core::OrgResidency::Eu,
+                    waiver: None,
+                    now: Utc::now(),
+                },
+            }),
+            ..GovernanceContext::enforced(None)
+        };
+        let err = open_model_stream(
+            &first,
+            &ctx(),
+            request("big"),
+            &CancellationToken::new(),
+            &None,
+            Uuid::new_v4(),
+            &gov,
+        )
+        .await
+        .err()
+        .unwrap();
+        assert!(matches!(err, LlmError::HttpStatus { status: 402, .. }));
+        assert_eq!(second.recorded_calls().await.len(), 0);
+    }
+
     #[tokio::test]
     async fn a_model_that_keeps_failing_hands_over_to_the_approved_fallback_and_says_so() {
         let provider = fake();
@@ -623,11 +787,18 @@ mod retry_tests {
             &CancellationToken::new(),
             &events,
             Uuid::new_v4(),
-            &["small".to_string()],
+            &small(),
         )
         .await
         .unwrap();
-        assert_eq!(collected(stream).await, "from the fallback");
+        assert_eq!(
+            (
+                stream.model.as_str(),
+                collected(stream.stream).await.as_str()
+            ),
+            ("small", "from the fallback"),
+            "the usage record names who answered"
+        );
         let models: Vec<String> = provider
             .recorded_calls()
             .await
@@ -665,7 +836,7 @@ mod retry_tests {
             &CancellationToken::new(),
             &None,
             Uuid::new_v4(),
-            &["small".to_string()],
+            &small(),
         )
         .await
         .err()

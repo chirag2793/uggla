@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useIntl } from "react-intl";
+import { useIntl, type IntlShape } from "react-intl";
 import type {
   RoutineReceiptView,
   RoutineRunState,
@@ -283,6 +283,8 @@ function getRunStateBadgeVariant(state: RoutineRunState): BadgeVariant {
     case "running":
     case "started":
       return "info";
+    case "quiet":
+      return "neutral";
     case "pending":
     case "stopped":
     case "skipped":
@@ -290,8 +292,20 @@ function getRunStateBadgeVariant(state: RoutineRunState): BadgeVariant {
   }
 }
 
-function formatTriggerSchedule(routine: RoutineView): string {
+function formatTriggerSchedule(
+  routine: RoutineView,
+  all: readonly RoutineView[],
+  intl: IntlShape,
+): string {
   const trigger = routine.trigger;
+  const upstream = trigger["routines"];
+  if (routine.trigger_kind === "after" && Array.isArray(upstream)) {
+    const names = upstream.map((id) => all.find((r) => r.id === id)?.name ?? String(id));
+    return intl.formatMessage(
+      { id: "routines.runsAfter", defaultMessage: "Runs after {names}" },
+      { names: intl.formatList(names) },
+    );
+  }
   const cron = readStringField(trigger, "cron") ?? readStringField(trigger, "schedule");
   if (cron !== null) {
     return `${cron} (${routine.tz})`;
@@ -588,6 +602,7 @@ export function RoutinesView(): React.ReactElement {
 
       {creating ? (
         <NewRoutineForm
+          routines={routines}
           onCancel={() => {
             setCreating(false);
           }}
@@ -642,13 +657,21 @@ export function RoutinesView(): React.ReactElement {
               <Card
                 key={routine.id}
                 title={routine.name}
-                description={formatTriggerSchedule(routine)}
+                description={formatTriggerSchedule(routine, routines, intl)}
                 headerActions={
                   <div className="cluster">
                     <Badge variant="info">{routine.trigger_kind}</Badge>
                     <Badge variant={routine.autonomy === "autonomous" ? "warning" : "neutral"}>
                       {routine.autonomy}
                     </Badge>
+                    {routine.quiet === true ? (
+                      <Badge variant="neutral">
+                        {intl.formatMessage({
+                          id: "routines.quietBadge",
+                          defaultMessage: "Quiet",
+                        })}
+                      </Badge>
+                    ) : null}
                     <Badge variant={routine.enabled ? "success" : "neutral"}>
                       {routine.enabled
                         ? intl.formatMessage({

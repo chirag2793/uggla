@@ -9,8 +9,8 @@ use uggla_core::{ActorId, SubjectId};
 use uggla_llm::budget::{BudgetService, OnCapAction, ReserveOutcome};
 use uggla_llm::residency::decide_and_audit_provider_from_store;
 use uggla_llm::{
-    ChatMessage, CompletionRequest, Delta, FinishReason, LlmError, Role, TokenUsage, ToolCall,
-    ToolDefinition, usage_from_response,
+    ChatMessage, CompletionRequest, Delta, FinishReason, LlmError, ProviderKind, Role, TokenUsage,
+    ToolCall, ToolDefinition, usage_from_response,
 };
 use uggla_store::{OrgScope, RunState, RunStepRecord, UsageRecord};
 use uggla_tools::tokenize::Tokenizer;
@@ -127,7 +127,7 @@ pub(super) async fn run(
             };
         }
     };
-    record_usage(ctx, &step_model, reply.usage, &held).await?;
+    record_usage(ctx, reply.provider, &reply.model, reply.usage, &held).await?;
 
     let calls: Vec<ToolCall> = reply
         .tool_calls
@@ -487,6 +487,9 @@ struct Reply {
     tool_calls: BTreeMap<usize, (String, String, String)>,
     usage: TokenUsage,
     finish_reason: FinishReason,
+    /// Who answered, which is not always who was asked first.
+    provider: ProviderKind,
+    model: String,
 }
 
 /// Opens the stream and reads it to the end.
@@ -501,14 +504,18 @@ async fn read_reply(ctx: &RunCtx<'_>, req: CompletionRequest) -> Result<Reply, L
         ..
     } = *ctx;
     let run_id = run.id;
-    let mut delta_stream = open_model_stream(
+    let super::Answering {
+        stream: mut delta_stream,
+        provider: answered_by,
+        model: answered_with,
+    } = open_model_stream(
         provider,
         &cfg.provider_ctx,
         req,
         cancel,
         events,
         run_id,
-        &gov.fallback_models,
+        gov,
     )
     .await?;
 
@@ -572,18 +579,20 @@ async fn read_reply(ctx: &RunCtx<'_>, req: CompletionRequest) -> Result<Reply, L
         tool_calls: tool_builders,
         usage: usage_tokens,
         finish_reason,
+        provider: answered_by,
+        model: answered_with,
     })
 }
 
 async fn record_usage(
     ctx: &RunCtx<'_>,
+    provider: ProviderKind,
     step_model: &str,
     tokens: TokenUsage,
     held: &[Uuid],
 ) -> Result<(), AgentError> {
     let RunCtx {
         scope,
-        provider,
         run,
         price_table,
         events,
@@ -591,12 +600,12 @@ async fn record_usage(
     } = *ctx;
     let run_id = run.id;
     // Persist labelled usage figures cleanly (`computed` + `estimated`)
-    let summary = usage_from_response(provider.kind(), step_model, None, tokens, price_table);
+    let summary = usage_from_response(provider, step_model, None, tokens, price_table);
     // A model with no price would otherwise count as free and run past every budget, so
     // budgets charge it at the provider's highest listed price. The usage record itself
     // keeps no cost figure, since none is known.
     let actual_cost = summary.cost_micro_eur.or_else(|| {
-        let worst = price_table.worst_case_cost_micro_eur(provider.kind(), &tokens);
+        let worst = price_table.worst_case_cost_micro_eur(provider, &tokens);
         if !held.is_empty() {
             tracing::warn!(
                 %run_id, model = %step_model, charged = ?worst,
@@ -615,7 +624,7 @@ async fn record_usage(
             id: Uuid::new_v4(),
             org_id: scope.org_id(),
             run_id: Some(run_id),
-            provider: serde_json::to_string(&provider.kind())
+            provider: serde_json::to_string(&provider)
                 .unwrap_or_default()
                 .trim_matches('"')
                 .to_string(),

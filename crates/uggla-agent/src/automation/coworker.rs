@@ -162,6 +162,38 @@ pub(crate) async fn notify(
     Ok((id, note))
 }
 
+/// Stores a notification for the bell only.
+pub(crate) async fn notify_in_app(
+    scope: &dyn OrgScope,
+    bot_id: Option<Uuid>,
+    bot_name: &str,
+    title: &str,
+    message: &str,
+) -> Result<(), AgentError> {
+    let note = Notification {
+        bot_id,
+        bot_name: bot_name.to_string(),
+        title: clip(title),
+        message: clip(message),
+        created_at: Utc::now(),
+        read: false,
+        delivered: vec!["app".into()],
+    };
+    put_doc(scope, NOTIFICATION_KIND, Uuid::new_v4(), &note).await
+}
+
+/// A skill's name as it is stored: short, lower case, letters, digits and dashes.
+pub(crate) fn skill_name(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .chars()
+        .take(60)
+        .collect()
+}
+
 async fn send_slack(url: &str, bot: &str, title: &str, message: &str) -> Result<(), String> {
     let res = reqwest::Client::new()
         .post(url)
@@ -373,7 +405,8 @@ pub(crate) fn definitions() -> Vec<ToolDefinition> {
             json!({"type":"object","properties":{
                 "name":{"type":"string","description":"Short, lowercase-with-dashes name"},
                 "description":{"type":"string"},
-                "instructions":{"type":"string","description":"Markdown steps"}
+                "instructions":{"type":"string","description":"Markdown steps. To change a skill, the whole text with everything that still holds"},
+                "removes":{"type":"string","description":"Only when the change takes a lot out of an existing skill: what goes and why"}
             },"required":["name","description","instructions"]}),
         ),
         def(
@@ -480,17 +513,27 @@ impl CoworkerTools {
         let scope = boxed.as_ref();
         match call.name.as_str() {
             SAVE_SKILL_TOOL => {
-                let name: String = text("name")
-                    .to_lowercase()
-                    .chars()
-                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-                    .collect::<String>()
-                    .trim_matches('-')
-                    .chars()
-                    .take(60)
-                    .collect();
+                let name = skill_name(text("name"));
                 if name.is_empty() || text("instructions").is_empty() {
                     return fail("Not saved: give a 'name' and 'instructions'.");
+                }
+                if text("instructions").chars().count() > MAX_TEXT {
+                    return fail(format!(
+                        "Not saved: the instructions are longer than {MAX_TEXT} characters. \
+                         Split them into two skills."
+                    ));
+                }
+                if text("removes").is_empty()
+                    && let Some(edit) =
+                        super::review::edit_of(scope, &name, text("instructions")).await?
+                    && edit.drops_too_much()
+                {
+                    return fail(format!(
+                        "Not saved: this drops {}% of the skill '{name}'. Keep what still \
+                         holds, or say in 'removes' what goes and why. Missing lines:\n{}",
+                        edit.dropped_percent,
+                        clip(&edit.removed.join("\n"))
+                    ));
                 }
                 let bundle = SkillBundle {
                     manifest: SkillManifest {
@@ -585,7 +628,10 @@ impl CoworkerTools {
                 }
                 if !text("when").is_empty() {
                     match super::api::cron_trigger(text("when"), &r.tz) {
-                        Ok(t) => r.trigger = t,
+                        Ok(mut t) => {
+                            super::flow::keep_options(&r.trigger, &mut t);
+                            r.trigger = t;
+                        }
                         Err(e) => return fail(format!("Not updated: {e}")),
                     }
                 }

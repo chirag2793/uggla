@@ -150,6 +150,7 @@ fn runtime(
     } else {
         provider
     };
+    gov.env_backup = crate::runtime::backup_from_env()?;
     gov.vault = Arc::clone(&keys.vault);
     gov.signer = keys.signer;
     gov.automation = Arc::new(Automation::derive(&keys.automation_seed));

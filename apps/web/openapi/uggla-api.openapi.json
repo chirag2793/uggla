@@ -2205,6 +2205,119 @@
         }
       }
     },
+    "/v1/settings/model/keys": {
+      "post": {
+        "operationId": "postModelKey",
+        "summary": "Add another key for the provider in use",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddModelKeyReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveModelResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/model/keys/{id}": {
+      "delete": {
+        "operationId": "deleteModelKey",
+        "summary": "Forget one of the added keys",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSettingsView"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/model/backup": {
+      "put": {
+        "operationId": "putModelBackup",
+        "summary": "Choose the provider to use when the first one has nothing left",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveModelBackupReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveModelResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteModelBackup",
+        "summary": "Stop using the backup provider",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSettingsView"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
     "/v1/settings/model/residency-waiver": {
       "put": {
         "operationId": "putResidencyWaiver",
@@ -2223,7 +2336,18 @@
           "default": {
             "$ref": "#/components/responses/ApiError"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "backup",
+            "in": "query",
+            "required": false,
+            "description": "True for the backup provider.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ]
       },
       "delete": {
         "operationId": "deleteResidencyWaiver",
@@ -2242,7 +2366,18 @@
           "default": {
             "$ref": "#/components/responses/ApiError"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "backup",
+            "in": "query",
+            "required": false,
+            "description": "True for the backup provider.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ]
       }
     },
     "/v1/harness/mcp": {
@@ -4091,7 +4226,17 @@
       },
       "RoutineTriggerKind": {
         "type": "string",
-        "enum": ["cron", "webhook", "manual", "event"]
+        "enum": ["cron", "webhook", "manual", "event", "after"]
+      },
+      "RoutineOutputField": {
+        "type": "object",
+        "required": ["name", "type"],
+        "properties": {
+          "name": { "type": "string" },
+          "type": { "type": "string", "enum": ["text", "number", "yes_no", "list"] },
+          "about": { "type": "string" },
+          "optional": { "type": "boolean" }
+        }
       },
       "RoutineView": {
         "type": "object",
@@ -4147,6 +4292,15 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "quiet": {
+            "type": "boolean",
+            "description": "A run may end without telling anyone, when there is nothing to tell."
+          },
+          "output": {
+            "type": "array",
+            "description": "The fields a run hands to the routines after it.",
+            "items": { "$ref": "#/components/schemas/RoutineOutputField" }
           }
         }
       },
@@ -4161,7 +4315,16 @@
       },
       "RoutineRunState": {
         "type": "string",
-        "enum": ["pending", "started", "running", "completed", "failed", "stopped", "skipped"]
+        "enum": [
+          "pending",
+          "started",
+          "running",
+          "completed",
+          "quiet",
+          "failed",
+          "stopped",
+          "skipped"
+        ]
       },
       "RoutineRunView": {
         "type": "object",
@@ -4937,7 +5100,9 @@
           "key_hint",
           "providers",
           "residency",
-          "residency_waiver_at"
+          "residency_waiver_at",
+          "keys",
+          "backup"
         ],
         "properties": {
           "source": {
@@ -4971,6 +5136,23 @@
             "type": ["string", "null"],
             "format": "date-time",
             "description": "When an owner accepted the current provider's unverified data retention."
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelKeyView"
+            },
+            "description": "Every key saved here for this provider, in the order they are used."
+          },
+          "backup": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelBackupView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -5454,6 +5636,78 @@
           },
           "session_id": {
             "type": "string"
+          }
+        }
+      },
+      "ModelKeyView": {
+        "type": "object",
+        "required": ["id", "hint", "state", "until"],
+        "properties": {
+          "id": {
+            "type": ["string", "null"],
+            "format": "uuid",
+            "description": "Null for the first key, which is changed by saving the provider."
+          },
+          "hint": {
+            "type": ["string", "null"]
+          },
+          "state": {
+            "type": "string",
+            "enum": ["ready", "resting", "limited", "rejected"]
+          },
+          "until": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When a key that is not ready is used again."
+          }
+        }
+      },
+      "ModelBackupView": {
+        "type": "object",
+        "required": ["provider", "base_url", "model", "key_hint", "residency_waiver_at"],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": ["string", "null"]
+          },
+          "model": {
+            "type": "string"
+          },
+          "key_hint": {
+            "type": ["string", "null"]
+          },
+          "residency_waiver_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "AddModelKeyReq": {
+        "type": "object",
+        "required": ["api_key"],
+        "properties": {
+          "api_key": {
+            "type": "string"
+          }
+        }
+      },
+      "SaveModelBackupReq": {
+        "type": "object",
+        "required": ["provider", "model"],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "api_key": {
+            "type": ["string", "null"]
+          },
+          "base_url": {
+            "type": ["string", "null"]
           }
         }
       }

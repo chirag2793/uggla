@@ -3,8 +3,10 @@
 use uggla_redactor::stream::StreamMask;
 
 /// Settings that hold a key this server or a harness it starts was given.
-const KEY_SETTINGS: [&str; 7] = [
+const KEY_SETTINGS: [&str; 9] = [
     "UGGLA_LLM_API_KEY",
+    "UGGLA_LLM_EXTRA_API_KEYS",
+    "UGGLA_LLM_BACKUP_API_KEY",
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
     "CODEX_API_KEY",
@@ -16,5 +18,23 @@ const KEY_SETTINGS: [&str; 7] = [
 /// A mask that hides API keys by their shape, and this server's own keys whatever their shape.
 #[must_use]
 pub(crate) fn new() -> StreamMask {
-    StreamMask::new(KEY_SETTINGS.iter().filter_map(|k| std::env::var(k).ok()))
+    StreamMask::new(
+        KEY_SETTINGS
+            .iter()
+            .filter_map(|k| std::env::var(k).ok())
+            // One setting may hold several keys.
+            .flat_map(|v| {
+                v.split([',', '\n'])
+                    .map(|k| k.trim().to_string())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|k| !k.is_empty()),
+    )
+}
+
+/// Whether `text` holds something the mask would hide.
+pub(crate) fn masks(text: &str) -> bool {
+    let mut mask = new();
+    let shown = mask.push(text) + &mask.finish();
+    shown != text
 }
