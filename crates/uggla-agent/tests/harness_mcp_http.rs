@@ -251,10 +251,7 @@ async fn run_with_token(app: &App, cancel: CancellationToken) -> (RunGrant, Stri
         subject_id: app.subject,
         residency: OrgResidency::Eu,
     };
-    let token = app
-        .gov
-        .harnesses
-        .serve_run_for_test(grant, principal, tx, cancel);
+    let token = app.gov.serve_run_for_test(grant, principal, tx, cancel);
     (grant, token)
 }
 
@@ -304,7 +301,7 @@ async fn only_a_live_run_token_gets_in() {
         200
     );
     // The run ends, and the same token stops working at once.
-    app.gov.harnesses.end_run_for_test(grant.run_id);
+    app.gov.end_run_for_test(grant.run_id);
     assert_eq!(rpc(&app, Some(&token), hello).await.status().as_u16(), 401);
 }
 

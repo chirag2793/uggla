@@ -28,8 +28,13 @@ use crate::api::{
 use crate::automation::{derived_id, receipts, run_context};
 use crate::checkpoint::{StepIntent, StepKind, StepResult};
 use crate::error::AgentError;
+use crate::run_failure::FAILURE_PREFIX;
+use crate::shared_computer::{SHARED_TITLE_SUFFIX, wants_shared_computer};
 
-pub(crate) const START_TASK_TOOL: &str = "start_background_task";
+pub(crate) use crate::tool_registry::names::{
+    CREATE_BOT_TOOL, CREATE_BOTS_TOOL, DELEGATE_TOOL, DELETE_BOT_TOOL, LIST_BOTS_TOOL,
+    MESSAGE_TOOL, START_TASK_TOOL,
+};
 /// The tool's replies are fixed text, so they never carry anything untrusted.
 pub(crate) const STARTED: &str = "Started in the background. The result will be posted in this \
                                   conversation when it finishes.";
@@ -39,12 +44,6 @@ pub(crate) const QUEUED: &str = "Queued. It will start as soon as a slot or that
                                  the result will be posted in this conversation.";
 pub(crate) const BAD_REQUEST: &str = "Not started: give a short `title` and `instructions` of at \
                                       most 8000 characters.";
-pub(crate) const LIST_BOTS_TOOL: &str = "list_bots";
-pub(crate) const CREATE_BOT_TOOL: &str = "create_bot";
-pub(crate) const DELETE_BOT_TOOL: &str = "delete_bot";
-pub(crate) const CREATE_BOTS_TOOL: &str = "create_bots";
-pub(crate) const DELEGATE_TOOL: &str = "delegate_to_bot";
-pub(crate) const MESSAGE_TOOL: &str = "message_bot";
 /// Replies from other bots that may start a turn here in a row, before a person has to step in.
 const MAX_AUTO_TURNS: usize = 3;
 /// Opens a message that was not typed by a person but is a bot's reply arriving.
@@ -57,40 +56,6 @@ const MAX_BOT_NAME_CHARS: usize = 80;
 const MAX_BOT_PROMPT_CHARS: usize = 8_000;
 /// How much of a bot's prompt `list_bots` shows, so the manager can tell what each one is for.
 const ROLE_SNIPPET_CHARS: usize = 140;
-
-/// Lending this bot's computer to another bot gives it this bot's files and signed-in sites.
-pub(crate) fn wants_shared_computer(args: &Value) -> bool {
-    args.get("share_computer").and_then(Value::as_bool) == Some(true)
-}
-
-/// Ends the title of a task session that works on its parent's computer.
-const SHARED_TITLE_SUFFIX: &str = " [shared computer]";
-
-/// The bot whose computer a task should work on, when its parent lent it: the parent
-/// conversation's bot. `None` for a task on its own computer, and for anything else.
-pub(crate) async fn shared_computer_owner(
-    scope: &dyn OrgScope,
-    run_id: Uuid,
-) -> Result<Option<Uuid>, AgentError> {
-    let Some(task) = scope.background_tasks().get(run_id).await? else {
-        return Ok(None);
-    };
-    let Some(session) = scope.sessions().get(task.task_session_id).await? else {
-        return Ok(None);
-    };
-    if !session
-        .title
-        .as_deref()
-        .is_some_and(|t| t.ends_with(SHARED_TITLE_SUFFIX))
-    {
-        return Ok(None);
-    }
-    Ok(scope
-        .sessions()
-        .get(task.parent_session_id)
-        .await?
-        .map(|p| p.bot_id))
-}
 
 const MAX_ACTIVE: usize = 3;
 /// How many handoffs may wait for a free slot, per conversation.
@@ -1239,9 +1204,6 @@ async fn final_reply(scope: &dyn OrgScope, session_id: Uuid) -> Result<String, A
     }
 }
 
-/// Starts the task session's note of why a run stopped.
-const FAILURE_PREFIX: &str = "Stopped: ";
-
 /// Why a failed task stopped, when it was recorded.
 async fn failure_reason(
     scope: &dyn OrgScope,
@@ -1251,42 +1213,6 @@ async fn failure_reason(
         .await?
         .strip_prefix(FAILURE_PREFIX)
         .map(str::to_string))
-}
-
-/// Keeps why a run failed. For a background task the reason is also noted in the task's own
-/// conversation, so it can be shown on the task and reported to whoever asked for it.
-pub(crate) async fn record_failure(scope: &dyn OrgScope, run_id: Uuid, reason: &str) {
-    if let Err(err) = crate::run_failure::record(scope, run_id, reason).await {
-        tracing::warn!(%run_id, %err, "could not record why a run failed");
-    }
-    let result: Result<(), AgentError> = async {
-        let Some(task) = scope.background_tasks().get(run_id).await? else {
-            return Ok(());
-        };
-        let Some(session) = scope.sessions().get(task.task_session_id).await? else {
-            return Ok(());
-        };
-        let text = format!(
-            "{FAILURE_PREFIX}{}",
-            reason.chars().take(300).collect::<String>()
-        );
-        scope
-            .messages()
-            .append(
-                session.id,
-                session.subject_id,
-                MessageRole::Assistant,
-                scope.seal_interim(text.as_bytes())?,
-                "interim-v1",
-                false,
-            )
-            .await?;
-        Ok(())
-    }
-    .await;
-    if let Err(err) = result {
-        tracing::warn!(%run_id, %err, "could not record why a task failed");
-    }
 }
 
 /// Starts waiting handoffs that have a free slot, in every conversation. Normally a finishing

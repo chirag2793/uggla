@@ -36,7 +36,7 @@ pub(crate) const GROUP_CREATE: &str = "group_create";
 pub(crate) const COMPUTER_READ_FILE: &str = "computer_read_file";
 pub(crate) const COMPUTER_WRITE_FILE: &str = "computer_write_file";
 pub(crate) const COMPUTER_SHELL: &str = "computer_shell";
-pub(crate) const NOTIFY_USER: &str = "notify_user";
+pub(crate) use super::mcp_server::NOTIFY_USER;
 pub(crate) const TOOL_SEARCH: &str = "tool_search";
 pub(crate) const TOOL_DESCRIBE: &str = "tool_describe";
 pub(crate) const TOOL_CALL: &str = "tool_call";
@@ -184,8 +184,7 @@ impl LiveTools {
     ) -> Result<(Box<dyn OrgScope>, Arc<super::mcp_http::RunLive>), String> {
         let live = self
             .gov
-            .harnesses
-            .mcp()
+            .harness_runs
             .live(grant.run_id)
             .ok_or("This run has ended.")?;
         let scope = self
@@ -433,8 +432,7 @@ impl UgglaTools for LiveTools {
                 text_arg(args, "name")?;
                 let live = self
                     .gov
-                    .harnesses
-                    .mcp()
+                    .harness_runs
                     .live(grant.run_id)
                     .ok_or("This run has ended.")?;
                 let scope = self
@@ -769,7 +767,7 @@ pub(crate) struct LiveGate {
 #[async_trait]
 impl ApprovalGate for LiveGate {
     async fn approve(&self, grant: &RunGrant, tool: &str, args: &Value, risk: &str) -> bool {
-        let Some(live) = self.gov.harnesses.mcp().live(grant.run_id) else {
+        let Some(live) = self.gov.harness_runs.live(grant.run_id) else {
             return false;
         };
         let Ok(scope) = self.store.scope(live.principal.org_id).await else {
@@ -821,7 +819,7 @@ pub(crate) fn is_own_tool(ask: &Value) -> bool {
     {
         return name
             .strip_prefix("mcp__")
-            .and_then(|n| n.strip_prefix(super::mcp_http::SERVER_NAME))
+            .and_then(|n| n.strip_prefix(super::mcp_server::SERVER_NAME))
             .and_then(|n| n.strip_prefix("__"))
             .is_some_and(|t| ALL_TOOLS.contains(&t));
     }
@@ -832,7 +830,7 @@ pub(crate) fn is_own_tool(ask: &Value) -> bool {
     };
     // After a resume Antigravity suffixes the name (`uggla_ab12cd34`).
     let server = field("ServerName").unwrap_or_default();
-    let ours = server == super::mcp_http::SERVER_NAME
+    let ours = server == super::mcp_server::SERVER_NAME
         || server
             .strip_prefix("uggla_")
             .is_some_and(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric()));

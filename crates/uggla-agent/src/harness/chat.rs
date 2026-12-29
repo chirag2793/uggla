@@ -22,8 +22,9 @@ use uggla_store::{MessageRole, OrgScope, RunState};
 use uuid::Uuid;
 
 use super::acp::{AcpClient, AcpError, AcpEvent, PermissionAsk};
-use super::mcp_http::{RunLive, servers_json};
+use super::mcp_http::RunLive;
 use super::mcp_server::RunGrant;
+use super::mcp_server::servers_json;
 use super::mcp_tools::is_own_tool;
 use crate::api::{ApiState, AuthPrincipal, GovernanceHandles};
 use crate::automation::receipts;
@@ -102,7 +103,7 @@ pub(crate) async fn spawn_turn(
                 .await;
                 drop(hold);
                 // The run's token stops working the moment its turn is over.
-                gov.harnesses.mcp().end(run_id);
+                gov.harness_runs.end(gov.harnesses.tokens(), run_id);
                 finish(scope.as_ref(), run_id, outcome, &tx).await;
             }
             Err(err) => {
@@ -161,7 +162,7 @@ async fn finish(
         Ok(TurnEnd::Cancelled) => (RunState::Cancelled, Some("cancelled_by_user".to_string())),
         Err(message) => {
             tracing::warn!(%run_id, %message, "harness turn failed");
-            tasks::record_failure(scope, run_id, &message).await;
+            crate::run_failure::record_failure(scope, run_id, &message).await;
             let _ = tx.send(AgentEvent::Error { run_id, message });
             (RunState::Failed, None)
         }
@@ -301,9 +302,9 @@ async fn run_turn(
         say: say_tx,
     };
     let live = match &session.token {
-        Some(token) => gov.harnesses.mcp().begin_on(token, grant, serve),
+        Some(token) => gov.harness_runs.begin_on(token, grant, serve),
         None => {
-            let (token, live) = gov.harnesses.mcp().begin(grant, serve);
+            let (token, live) = gov.harness_runs.begin(gov.harnesses.tokens(), grant, serve);
             if let Err(err) = client
                 .resume_session(
                     &session.session_id,

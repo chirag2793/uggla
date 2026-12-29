@@ -8,7 +8,7 @@ const plain = (raw: string): string =>
 
 describe("terminalSpans with the bot's command log", () => {
   // The server writes each command the bot ran as a green bold prompt, the output, and a red
-  // exit code when it failed (crates/uggla-agent/src/activity_log.rs).
+  // exit code when it failed (crates/uggla-computer/src/activity_log.rs).
   const entry =
     "\u001b[1;32m$\u001b[0m ls -la\r\nnotes.md\r\nprimes.py\r\n" +
     "\u001b[1;32m$\u001b[0m cat nope\r\ncat: nope: No such file\r\n\u001b[31m[exit 1]\u001b[0m\r\n" +

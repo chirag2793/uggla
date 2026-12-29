@@ -4,7 +4,7 @@
 # LibreOffice, and reads the PDF text.
 #
 # It also runs the bot's own spreadsheet and tracked-change scripts
-# (crates/uggla-agent/assets/), so what the tools do is checked on the image they run on.
+# (crates/uggla-computer/assets/), so what the tools do is checked on the image they run on.
 #
 # Usage: scripts/check-guest-office.sh IMAGE   (the image's entrypoint is bypassed)
 set -euo pipefail
@@ -12,7 +12,7 @@ set -euo pipefail
 image="${1:?usage: check-guest-office.sh IMAGE}"
 runtime="${CONTAINER_RUNTIME:-docker}"
 
-assets="$(cd "$(dirname "$0")/.." && pwd)/crates/uggla-agent/assets"
+assets="$(cd "$(dirname "$0")/.." && pwd)/crates/uggla-computer/assets"
 # Passed in as text, not mounted, so it works whichever way the container runtime sees the disk.
 sheet_py="$(base64 -w0 "$assets/spreadsheet_read.py")"
 docx_py="$(base64 -w0 "$assets/docx_tracked_edit.py")"

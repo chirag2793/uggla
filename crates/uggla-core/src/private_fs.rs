@@ -92,6 +92,36 @@ mod imp {
     }
 }
 
+/// Writes a file only its owner can read, replacing the old one in a single step.
+///
+/// # Errors
+/// When the file cannot be written.
+pub fn write(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("tmp");
+    #[cfg(unix)]
+    let mut file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?
+    };
+    // Limited to the owner before anything is written, so the secret is never readable by
+    // other accounts, not even for a moment.
+    #[cfg(not(unix))]
+    let mut file = {
+        let file = std::fs::File::create(&tmp)?;
+        restrict_to_owner(&tmp)?;
+        file
+    };
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

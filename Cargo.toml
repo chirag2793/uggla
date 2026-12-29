@@ -4,6 +4,10 @@ members = [
     "crates/uggla-core",
     "crates/uggla-llm",
     "crates/uggla-agent",
+    "crates/uggla-agent-types",
+    "crates/uggla-computer",
+    "crates/uggla-harness",
+    "crates/uggla-runtime",
     "crates/uggla-store",
     "crates/uggla-store-pg",
     "crates/uggla-store-sqlite",
@@ -118,6 +122,10 @@ webpki-roots = "1"
 zeroize = { version = "1", features = ["derive"] }
 
 uggla-agent = { version = "0.1.0-beta.1", path = "crates/uggla-agent" }
+uggla-agent-types = { version = "0.1.0-beta.1", path = "crates/uggla-agent-types" }
+uggla-computer = { version = "0.1.0-beta.1", path = "crates/uggla-computer" }
+uggla-harness = { version = "0.1.0-beta.1", path = "crates/uggla-harness" }
+uggla-runtime = { version = "0.1.0-beta.1", path = "crates/uggla-runtime" }
 uggla-core = { version = "0.1.0-beta.1", path = "crates/uggla-core" }
 uggla-llm = { version = "0.1.0-beta.1", path = "crates/uggla-llm" }
 uggla-store = { version = "0.1.0-beta.1", path = "crates/uggla-store" }

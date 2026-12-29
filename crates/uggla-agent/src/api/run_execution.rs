@@ -147,7 +147,9 @@ pub(crate) async fn spawn_run_execution(
                 let session = bg_scope.sessions().get(session_id).await.ok().flatten();
                 // A task its parent lent a computer to works on the parent's, not its own.
                 let computer_owner =
-                    match tasks::shared_computer_owner(bg_scope.as_ref(), run_id).await {
+                    match crate::shared_computer::shared_computer_owner(bg_scope.as_ref(), run_id)
+                        .await
+                    {
                         Ok(Some(owner)) => Some(owner),
                         _ => session.as_ref().map(|s| s.bot_id),
                     };
@@ -415,7 +417,7 @@ pub(crate) async fn spawn_run_execution(
         if let Err(err) = outcome {
             tracing::warn!(%run_id, %err, "run failed");
             if let Ok(scope) = state.store.scope(principal.org_id).await {
-                tasks::record_failure(scope.as_ref(), run_id, &err.to_string()).await;
+                crate::run_failure::record_failure(scope.as_ref(), run_id, &err.to_string()).await;
             }
             mark_run_failed(&state, principal.org_id, run_id).await;
             let _ = tx.send(AgentEvent::Error {
@@ -454,7 +456,7 @@ pub(crate) async fn spawn_run_execution(
                 model_for_wake.clone(),
             );
             tokio::spawn(async move {
-                crate::session_memory::summarise_quietly(
+                crate::session_memory_api::summarise_quietly(
                     &state, &gov, &principal, session_id, run_id, &model,
                 )
                 .await;

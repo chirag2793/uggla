@@ -1,7 +1,7 @@
 # Threat model: chat apps and coding agents
 
 Covers the Telegram, Slack and Discord relays (`crates/uggla-agent/src/automation/relay/`) and the
-coding agents that answer chat (`crates/uggla-agent/src/harness/`).
+coding agents that answer chat (`crates/uggla-harness/` and `crates/uggla-agent/src/harness/`).
 
 ## Chat apps
 
@@ -26,10 +26,10 @@ The program is trusted to speak its protocol, not to behave: it runs a model tha
 
 | Threat | Mitigation | Evidence |
 | --- | --- | --- |
-| It reads SSH keys, the browser profile or Uggla's database | It starts in the operating system's sandbox with an empty home folder. | tests in `crates/uggla-agent/src/harness/confine.rs` |
+| It reads SSH keys, the browser profile or Uggla's database | It starts in the operating system's sandbox with an empty home folder. | tests in `crates/uggla-harness/src/confine.rs` |
 | It takes the server's keys from its environment | They are removed in every mode. | same |
 | It starts something outside its sandbox through a system service | No `/run`: no Docker socket, no session bus. | same |
-| A hook or saved rule in a project skips the approval (Claude Code) | Managed settings allow only managed hooks and rules. | `crates/uggla-agent/src/harness/claude_code.rs` |
+| A hook or saved rule in a project skips the approval (Claude Code) | Managed settings allow only managed hooks and rules. | `crates/uggla-harness/src/claude_code.rs` |
 | It reaches a tool it should not through `tool_call` | The named tool goes through the same policy, grants and approvals as in Uggla's own loop. | `crates/uggla-agent/tests/harness_mcp_http.rs` |
 
 **Accepted:** the network is open to it, so it can send out what it can read. On Windows only

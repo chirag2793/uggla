@@ -8,7 +8,7 @@
  * downloads, searches, connectors and anything this list does not know.
  */
 const OWN_TOOLS: ReadonlySet<string> = new Set([
-  // The bot's own computer (see is_computer_tool in crates/uggla-agent/src/sandbox.rs).
+  // The bot's own computer (see is_computer_tool in crates/uggla-computer/src/sandbox.rs).
   "shell_exec",
   "read_file",
   "write_file",
@@ -39,7 +39,7 @@ const COMPUTER_TOOLS: ReadonlySet<string> = new Set([
 
 /**
  * True for a tool that runs inside the bot's own computer and therefore never asks for approval
- * (is_computer_tool in crates/uggla-agent/src/sandbox.rs, desktop tools aside).
+ * (is_computer_tool in crates/uggla-computer/src/sandbox.rs, desktop tools aside).
  */
 export function isComputerTool(tool: string | null | undefined): boolean {
   return typeof tool === "string" && COMPUTER_TOOLS.has(tool);

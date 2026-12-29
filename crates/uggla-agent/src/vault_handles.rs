@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::agent_loop::{ToolExecutor, ToolOutput};
 use crate::error::AgentError;
 
-pub(crate) const LIST_VAULT_HANDLES_TOOL: &str = "list_vault_handles";
+pub(crate) use crate::tool_registry::names::LIST_VAULT_HANDLES_TOOL;
 
 /// What a bot is told about saved logins. Added only to runs that have the sandbox browser,
 /// the same runs that get [`LIST_VAULT_HANDLES_TOOL`] and `browser_type` with `secret_handle`.

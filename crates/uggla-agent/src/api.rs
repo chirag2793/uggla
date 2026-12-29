@@ -152,6 +152,8 @@ pub struct GovernanceHandles {
     pub updates: Arc<crate::update_check::UpdateChecker>,
     /// Pluggable ACP harnesses (Antigravity, Claude Code, etc.) and session pool.
     pub harnesses: Arc<crate::harness::HarnessManager>,
+    /// The runs a harness is working on, which it may use Uggla's own tools for.
+    pub harness_runs: Arc<crate::harness::mcp_http::McpHub>,
 }
 
 impl GovernanceHandles {
@@ -201,6 +203,7 @@ impl GovernanceHandles {
             local_files: Arc::new(crate::local_files::LocalFiles::new()),
             updates: Arc::new(crate::update_check::UpdateChecker::disabled()),
             harnesses: crate::harness::HarnessManager::with_defaults(),
+            harness_runs: Arc::default(),
         }
     }
 
@@ -381,33 +384,33 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
         )
         .route(
             "/v1/sessions/{id}/memory",
-            get(crate::session_memory::get_memory),
+            get(crate::session_memory_api::get_memory),
         )
         .route(
             "/v1/sessions/{id}/summary",
-            axum::routing::put(crate::session_memory::put_summary),
+            axum::routing::put(crate::session_memory_api::put_summary),
         )
         .route(
             "/v1/sessions/{id}/notes",
-            axum::routing::put(crate::session_memory::put_notes),
+            axum::routing::put(crate::session_memory_api::put_notes),
         )
         .route(
             "/v1/sessions/{id}/branch",
-            post(crate::session_memory::branch_session),
+            post(crate::session_memory_api::branch_session),
         )
         .route(
             "/v1/sessions/{id}/handover",
-            post(crate::session_memory::handover_session),
+            post(crate::session_memory_api::handover_session),
         )
         .route(
             "/v1/sessions/{id}/export",
-            get(crate::session_memory::export_session),
+            get(crate::session_memory_api::export_session),
         )
         .route(
             "/v1/sessions/{id}/timeline",
-            get(crate::session_memory::timeline),
+            get(crate::session_memory_api::timeline),
         )
-        .route("/v1/search", get(crate::session_memory::search))
+        .route("/v1/search", get(crate::session_memory_api::search))
         .route("/v1/usage", get(list_usage))
         .route("/v1/budgets", get(list_budgets).post(upsert_budget))
         .route("/v1/usage/limits", get(get_usage_limits))
@@ -440,27 +443,27 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
         )
         .route(
             "/v1/settings/model",
-            get(crate::model_settings::get_model_settings)
-                .put(crate::model_settings::put_model_settings)
-                .delete(crate::model_settings::delete_model_settings),
+            get(crate::model_settings_api::get_model_settings)
+                .put(crate::model_settings_api::put_model_settings)
+                .delete(crate::model_settings_api::delete_model_settings),
         )
         .route(
             "/v1/settings/model/keys",
-            post(crate::model_settings::post_model_key),
+            post(crate::model_settings_api::post_model_key),
         )
         .route(
             "/v1/settings/model/keys/{id}",
-            axum::routing::delete(crate::model_settings::delete_model_key),
+            axum::routing::delete(crate::model_settings_api::delete_model_key),
         )
         .route(
             "/v1/settings/model/backup",
-            put(crate::model_settings::put_model_backup)
-                .delete(crate::model_settings::delete_model_backup),
+            put(crate::model_settings_api::put_model_backup)
+                .delete(crate::model_settings_api::delete_model_backup),
         )
         .route(
             "/v1/settings/model/residency-waiver",
-            put(crate::model_settings::put_residency_waiver)
-                .delete(crate::model_settings::delete_residency_waiver),
+            put(crate::model_settings_api::put_residency_waiver)
+                .delete(crate::model_settings_api::delete_residency_waiver),
         )
         .route(
             "/v1/settings/harnesses",

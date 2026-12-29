@@ -114,12 +114,12 @@ flowchart LR
     RT --> STORE["Store<br/>SQLite / Postgres"]
 ```
 
-- **Agent loop.** `crates/uggla-agent` runs the model step by step until it stops calling tools, or hits a step limit, a budget or a cancel. Each step is checkpointed, so a run that was interrupted continues from its last step after a restart.
+- **Agent loop.** `crates/uggla-runtime` runs the model step by step until it stops calling tools, or hits a step limit, a budget or a cancel. Each step is checkpointed, so a run that was interrupted continues from its last step after a restart.
 - **Models.** `crates/uggla-llm` calls Anthropic, OpenAI, Gemini, DeepSeek, NVIDIA and OpenAI-compatible endpoints directly over HTTP, with fallback, usage metering, budgets and data-residency checks.
 - **Tools and approvals.** Every tool call passes through policy and approval checks. Content a bot reads from outside is tracked as untrusted, and secrets are kept out of tool output.
 - **Sandbox.** `crates/uggla-sandbox` runs each bot computer as a container with a non-root user, all Linux capabilities dropped and a read-only root filesystem. The container has no network interface of its own; `sandboxd` inside it talks to the host over a local channel, and internet traffic goes through the egress proxy. Docker itself often runs as root; Uggla warns when it does, and rootless Podman or Docker is safer. Chromium is driven over the DevTools protocol, and the desktop uses a virtual X display.
 - **Connectors.** `crates/uggla-mcp` uses the official `rmcp` MCP SDK behind Uggla's own connector interface.
-- **Harnesses.** `crates/uggla-agent/src/harness` starts an outside agent such as `agy` over ACP and gives it Uggla's tools over MCP, from the server Uggla already runs. Each write it asks for needs your approval, and it never changes who may do what.
+- **Harnesses.** `crates/uggla-harness` starts an outside agent such as `agy` over ACP and gives it Uggla's tools over MCP, from the server Uggla already runs. Each write it asks for needs your approval, and it never changes who may do what.
 - **Routines, memory and skills.** `uggla-scheduler`, `uggla-memory` and `uggla-skills` handle scheduled and triggered work, remembered facts and reusable skills.
 
 ### Repository layout
@@ -130,7 +130,11 @@ flowchart LR
 | [`bins/server-hosted`](bins/server-hosted) | Hosted server. One organisation only so far: every token belongs to the same one, so it is not multi-tenant yet. Not yet run against real cloud infrastructure |
 | [`bins/worker`](bins/worker) | Optional hosted worker that takes over runs left by a stopped server |
 | [`bins/sandboxd-host`](bins/sandboxd-host) | Serves the guest channel and the egress proxy for one computer, by hand. The server does this itself and never starts it |
-| [`crates/uggla-agent`](crates/uggla-agent) | Agent runtime: loop, checkpoints, chat API, live view, bot computers, groups, pages |
+| [`crates/uggla-agent`](crates/uggla-agent) | The web API: chat, live view, groups, pages, routines, approvals, and putting the crates below together |
+| [`crates/uggla-runtime`](crates/uggla-runtime) | The agent loop: context, tool registry, who approves what, checkpoints, goals |
+| [`crates/uggla-computer`](crates/uggla-computer) | A bot's computer as tools: files, commands, desktop and browser |
+| [`crates/uggla-harness`](crates/uggla-harness) | Coding agents that answer chat: finding them, shutting them in, their sessions |
+| [`crates/uggla-agent-types`](crates/uggla-agent-types) | What those four agree on: how a tool is described and run, and how a run fails |
 | [`crates/uggla-llm`](crates/uggla-llm) | Model provider adapters, budgets, pricing, residency |
 | [`crates/uggla-tools`](crates/uggla-tools) | Taint tracking, redaction and policy-gated rehydration of tool data |
 | [`crates/uggla-approvals`](crates/uggla-approvals) | Deny-first policy engine and approvals queue |

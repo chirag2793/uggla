@@ -7592,26 +7592,26 @@ dependencies = [
  "rand 0.8.8",
  "regex",
  "reqwest",
- "rmcp",
  "rustls",
- "secrecy",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "subtle",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tokio-util",
  "tower-http",
  "tracing",
  "uggla-agent",
+ "uggla-agent-types",
  "uggla-approvals",
+ "uggla-computer",
  "uggla-core",
  "uggla-extdriver",
  "uggla-forecast",
  "uggla-guest",
+ "uggla-harness",
  "uggla-llm",
  "uggla-localpc",
  "uggla-mcp",
@@ -7619,6 +7619,7 @@ dependencies = [
  "uggla-memory",
  "uggla-receipts",
  "uggla-redactor",
+ "uggla-runtime",
  "uggla-sandbox",
  "uggla-scheduler",
  "uggla-search",
@@ -7631,6 +7632,20 @@ dependencies = [
  "uggla-vault",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "uggla-agent-types"
+version = "0.1.0-beta.3"
+dependencies = [
+ "async-trait",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uggla-approvals",
+ "uggla-llm",
+ "uggla-store",
+ "uuid",
 ]
 
 [[package]]
@@ -7655,6 +7670,34 @@ dependencies = [
  "uggla-store-sqlite",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "uggla-computer"
+version = "0.1.0-beta.3"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "chrono",
+ "futures-util",
+ "hex",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uggla-agent-types",
+ "uggla-approvals",
+ "uggla-core",
+ "uggla-guest",
+ "uggla-llm",
+ "uggla-sandbox",
+ "uggla-store",
+ "uggla-store-sqlite",
+ "uggla-vault",
+ "uuid",
 ]
 
 [[package]]
@@ -7783,6 +7826,26 @@ dependencies = [
  "tokio",
  "uggla-core",
  "uggla-sandbox",
+]
+
+[[package]]
+name = "uggla-harness"
+version = "0.1.0-beta.3"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hex",
+ "rand 0.8.8",
+ "regex",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -8003,6 +8066,54 @@ dependencies = [
  "thiserror 2.0.21",
  "uggla-tools",
  "url",
+]
+
+[[package]]
+name = "uggla-runtime"
+version = "0.1.0-beta.3"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "chrono",
+ "futures-util",
+ "hex",
+ "hmac 0.12.1",
+ "http",
+ "proptest",
+ "rand 0.8.8",
+ "regex",
+ "reqwest",
+ "rmcp",
+ "rustls",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uggla-agent-types",
+ "uggla-approvals",
+ "uggla-computer",
+ "uggla-core",
+ "uggla-llm",
+ "uggla-localpc",
+ "uggla-mcp",
+ "uggla-mcp-first",
+ "uggla-redactor",
+ "uggla-runtime",
+ "uggla-scheduler",
+ "uggla-search",
+ "uggla-skills",
+ "uggla-store",
+ "uggla-store-sqlite",
+ "uggla-tools",
+ "uggla-vault",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]

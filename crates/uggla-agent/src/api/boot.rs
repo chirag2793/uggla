@@ -253,7 +253,7 @@ pub(super) async fn recover_runs(state: &ApiState, gov: &Arc<GovernanceHandles>)
             };
             let Some(model) = model else {
                 tracing::warn!(run_id = %run.id, why_not, "cannot recover a run");
-                crate::tasks::record_failure(&*scope, run.id, why_not).await;
+                crate::run_failure::record_failure(&*scope, run.id, why_not).await;
                 mark_run_failed(state, org_id, run.id).await;
                 let _ = state
                     .ws_hub

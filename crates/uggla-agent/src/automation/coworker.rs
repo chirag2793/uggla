@@ -27,14 +27,10 @@ use crate::automation::derived_id;
 use crate::error::AgentError;
 use crate::loops::{get_doc, list_docs, put_doc};
 
-pub(crate) const SAVE_SKILL_TOOL: &str = "save_skill";
-pub(crate) const CREATE_ROUTINE_TOOL: &str = "create_routine";
-pub(crate) const UPDATE_ROUTINE_TOOL: &str = "update_routine";
-pub(crate) const LIST_ROUTINES_TOOL: &str = "list_routines";
-pub(crate) const NOTIFY_TOOL: &str = "notify_user";
-pub(crate) const CREATE_WORK_TOOL: &str = "create_task";
-pub(crate) const UPDATE_WORK_TOOL: &str = "update_task";
-pub(crate) const LIST_WORK_TOOL: &str = "list_tasks";
+pub(crate) use crate::tool_registry::names::{
+    CREATE_ROUTINE_TOOL, CREATE_WORK_TOOL, LIST_ROUTINES_TOOL, LIST_WORK_TOOL, NOTIFY_TOOL,
+    SAVE_SKILL_TOOL, UPDATE_ROUTINE_TOOL, UPDATE_WORK_TOOL,
+};
 
 const NOTIFICATION_KIND: &str = "coworker.notification";
 const CHANNELS_KIND: &str = "coworker.channels";

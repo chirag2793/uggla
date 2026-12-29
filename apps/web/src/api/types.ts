@@ -159,7 +159,7 @@ export interface AgentEventErrorPayload {
 }
 
 /**
- * Mirrors `crates/uggla-agent/src/context.rs::AgentEvent`
+ * Mirrors `crates/uggla-runtime/src/context.rs::AgentEvent`
  * (externally tagged serde enum with `snake_case` variant keys).
  */
 export type AgentEvent =
