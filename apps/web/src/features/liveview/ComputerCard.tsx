@@ -26,6 +26,7 @@ export function ComputerCard({
 }: ComputerCardProps): React.ReactElement | null {
   const { api } = useUgglaApp();
   const [state, setState] = React.useState<ComputerStatus["state"] | null>(null);
+  const [rootful, setRootful] = React.useState(false);
   const [waking, setWaking] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const previous = React.useRef<ComputerStatus["state"] | null>(null);
@@ -38,6 +39,7 @@ export function ComputerCard({
         .then((s) => {
           if (!cancelled) {
             setState(s.state);
+            setRootful(s.rootful);
           }
           return true;
         })
@@ -102,6 +104,14 @@ export function ComputerCard({
             <FormattedMessage id="liveview.asleep" defaultMessage="Asleep" />
           )}
         </span>
+        {rootful ? (
+          <span className="computer-card__state">
+            <FormattedMessage
+              id="liveview.rootful"
+              defaultMessage="Docker or Podman runs as root on this machine. If a program broke out of this computer, it would have full access. Rootless mode is safer."
+            />
+          </span>
+        ) : null}
         {error !== null ? <span className="computer-card__error">{error}</span> : null}
       </div>
       {awake ? null : (

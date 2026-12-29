@@ -52,9 +52,29 @@ All notable changes to Uggla are listed here. The format follows
 - An empty desktop in Live View says so instead of showing only black.
 - With a glass theme, dialogs such as **Add your own server** and the command palette opened below the
   window, so a button seemed to do nothing. They open in the middle again.
+- **Stopping a command no longer breaks the bot's computer.** The answer to a stopped call used to be
+  taken for the answer to the next one.
+- A run whose computer took long to start could be executed twice. A run that crashes the server is given
+  up after three restarts at the same step.
+- A model that goes silent or a computer that stops answering no longer holds a run for ever, and a
+  provider that starts its stream with a byte order mark no longer crashes the run.
+- Bot computers stop with the server, and ones left from a crash are removed at the next start.
+- Searching messages no longer fails on some letters, such as "İ".
 
 ### Security
 
+- **"Always approve" covers one tool.** It used to allow every tool of the same risk, without saying so.
+  Those older rules are removed by this update, so bots ask again. The Approvals page lists the rules and
+  removes them, and "always" is not offered for spending, secrets, credentials or what can't be undone.
+- **What a click does is judged by the page, not by what the bot says about it.**
+- **Approval cards show what would be sent**, with keys masked.
+- **A conversation that contains untrusted content stays marked** in later messages.
+- **A bot asks before it uses the shell of a computer someone signed in on**, once it has read untrusted
+  content. Computers with a browser profile from before count as signed in until its saved logins are
+  cleared.
+- Uploads and downloads of a bot's files no longer follow a link the bot left in its folder.
+- By default only the server's own address may open a WebSocket. Port 8080 was allowed as well.
+- Uggla warns when Docker or Podman runs as root.
 - A click in the browser is stopped when something else has moved in front of the element.
 - Keys are masked in streamed text even when they arrive split over several pieces.
 - Keys are masked in the list of approvals, not only in the detail.

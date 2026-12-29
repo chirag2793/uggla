@@ -917,8 +917,17 @@ const SESSION_PAGE: u32 = 200;
 pub(crate) fn snippet(text: &str, needle_lower: &str) -> Option<String> {
     let lower = text.to_lowercase();
     let at = lower.find(needle_lower)?;
-    // Work in characters so the cut never splits one.
-    let at_char = lower[..at].chars().count();
+    // Work in characters so the cut never splits one. A character can become several in lower
+    // case, so the place in `lower` is counted back to the one in `text`.
+    let at_lower = lower[..at].chars().count();
+    let mut passed = 0;
+    let at_char = text
+        .chars()
+        .take_while(|c| {
+            passed += c.to_lowercase().count();
+            passed <= at_lower
+        })
+        .count();
     let chars: Vec<char> = text.chars().collect();
     let start = at_char.saturating_sub(60);
     let end = (at_char + needle_lower.chars().count() + 100).min(chars.len());
@@ -1095,5 +1104,19 @@ mod tests {
         assert!(s.contains("Zürich offsite"));
         assert!(s.starts_with('…') && s.ends_with('…'));
         assert_eq!(snippet("nothing here", "zürich"), None);
+    }
+}
+
+#[cfg(test)]
+mod snippet_tests {
+    use super::snippet;
+
+    #[test]
+    fn text_that_grows_in_lower_case_is_cut_at_the_match() {
+        let text = format!("{}x marks the spot", "İ".repeat(200));
+        let found = snippet(&text, "x marks").unwrap();
+        assert!(found.ends_with("İx marks the spot"), "{found}");
+        assert_eq!(snippet(&"İ".repeat(200), "x"), None);
+        assert!(snippet(&"İ".repeat(200), "i").is_some());
     }
 }

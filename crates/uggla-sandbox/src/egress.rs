@@ -299,9 +299,16 @@ impl EgressProxy {
         self.local_addr
     }
 
-    pub async fn shutdown(self) {
+    pub async fn shutdown(mut self) {
         let _ = self.shutdown_tx.send(true);
-        let _ = self.task.await;
+        let _ = (&mut self.task).await;
+    }
+}
+
+impl Drop for EgressProxy {
+    /// A proxy nobody holds any more stops listening.
+    fn drop(&mut self) {
+        self.task.abort();
     }
 }
 
@@ -1317,6 +1324,27 @@ mod mutation_killer_tests {
             "{resp}"
         );
         proxy.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_dropped_proxy_stops_listening() {
+        let proxy = EgressProxy::start(
+            "127.0.0.1:0".parse().unwrap(),
+            SandboxId::new(),
+            EgressPolicyConfig::default(),
+            Arc::new(PublicResolver),
+        )
+        .await
+        .unwrap();
+        let addr = proxy.local_addr();
+        drop(proxy);
+        for _ in 0..100 {
+            if TcpStream::connect(addr).await.is_err() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("still listening");
     }
 
     #[tokio::test]

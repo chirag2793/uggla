@@ -260,7 +260,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     keys.sandbox_dir = Some(sandbox_dir);
     keys.credentials_file = Some(credentials_file);
     keys.model_file = Some(model_file);
-    let app = uggla_agent::build_runtime_router(store, Edition::Local, keys).await?;
+    let (app, computers) = uggla_agent::build_runtime(store, Edition::Local, keys).await?;
     let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| {
         if e.kind() == std::io::ErrorKind::AddrInUse {
             format!(
@@ -278,6 +278,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         sandbox = uggla_sandbox::CORE_CRATE,
         "Uggla is running at http://{addr}"
     );
+
+    if let Some(computers) = computers.clone() {
+        tokio::spawn(async move { computers.tidy_up().await });
+    }
 
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
@@ -303,6 +307,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let _ = deadline.wait_for(|stop| *stop).await;
             tokio::time::sleep(SHUTDOWN_GRACE).await;
         } => tracing::warn!("connections still open after {SHUTDOWN_GRACE:?}; stopping anyway"),
+    }
+    if let Some(computers) = computers
+        && tokio::time::timeout(SHUTDOWN_GRACE, computers.stop_all())
+            .await
+            .is_err()
+    {
+        tracing::warn!("some bot computers did not stop in time; the next start removes them");
     }
     tracing::info!("stopped");
     Ok(())

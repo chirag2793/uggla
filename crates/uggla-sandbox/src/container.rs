@@ -83,6 +83,14 @@ struct ManagedSandbox {
     live_policy: Arc<std::sync::RwLock<crate::egress::EgressPolicyConfig>>,
 }
 
+impl Drop for ManagedSandbox {
+    fn drop(&mut self) {
+        if let Some(tunnels) = self.tunnels.take() {
+            tunnels.abort();
+        }
+    }
+}
+
 /// Which engine answers the Docker API. Podman's compatible API reads `seccomp=` as a path to a
 /// profile file, where Docker takes the profile itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +113,18 @@ pub struct ContainerDriver {
     /// it headless ([`Self::show_browser_on_desktop`]).
     browser_on_desktop: bool,
     channel: ChannelTransport,
+    /// Which server's computers these are ([`Self::with_owner`]).
+    owner: Option<String>,
+    host_is_root: tokio::sync::OnceCell<bool>,
+}
+
+/// The label that says which server a container belongs to.
+const OWNER_LABEL: &str = "uggla.owner";
+
+/// Whether a container service with these security options runs as root. Docker Desktop runs in a
+/// virtual machine of its own, so there it does not matter.
+fn is_rootful(security_options: &[String], operating_system: &str) -> bool {
+    operating_system != "Docker Desktop" && !security_options.iter().any(|o| o.contains("rootless"))
 }
 
 /// Where Podman's Docker-compatible socket usually is: this user's (rootless) first, then the
@@ -138,6 +158,8 @@ impl ContainerDriver {
             browser_enabled: false,
             browser_on_desktop: false,
             channel: ChannelTransport::from_env(),
+            owner: None,
+            host_is_root: tokio::sync::OnceCell::new(),
         })
     }
 
@@ -183,6 +205,8 @@ impl ContainerDriver {
             browser_enabled: false,
             browser_on_desktop: false,
             channel: ChannelTransport::from_env(),
+            owner: None,
+            host_is_root: tokio::sync::OnceCell::new(),
         })
     }
 
@@ -267,6 +291,14 @@ impl ContainerDriver {
     #[must_use]
     pub fn with_browser_on_desktop(mut self, enabled: bool) -> Self {
         self.browser_on_desktop = enabled;
+        self
+    }
+
+    /// Labels the containers with the server they belong to, so [`ComputerDriver::remove_leftovers`]
+    /// finds this server's and leaves another's alone.
+    #[must_use]
+    pub fn with_owner(mut self, owner: String) -> Self {
+        self.owner = Some(owner);
         self
     }
 
@@ -468,6 +500,9 @@ impl SandboxDriver for ContainerDriver {
                 .map_or_else(|| spec.channel_dir.clone(), std::path::Path::to_path_buf);
             Self::seccomp_as_file(&mut config, &dir)?;
         }
+        if let Some(owner) = &self.owner {
+            config.labels = Some(HashMap::from([(OWNER_LABEL.to_string(), owner.clone())]));
+        }
         self.ensure_image(&spec.image).await?;
 
         self.docker
@@ -642,7 +677,7 @@ impl SandboxDriver for ContainerDriver {
             let entry = map
                 .remove(&sandbox_id)
                 .ok_or(DriverError::NotFound(sandbox_id))?;
-            entry.container_name
+            entry.container_name.clone()
         };
 
         self.docker
@@ -743,6 +778,62 @@ impl ComputerDriver for ContainerDriver {
         self.sandboxes.lock().await.remove(&sandbox_id);
     }
 
+    async fn remove_leftovers(&self) -> Result<usize, DriverError> {
+        let Some(owner) = &self.owner else {
+            return Ok(0);
+        };
+        let failed = |e: bollard::errors::Error| DriverError::Runtime(e.to_string());
+        let label = format!("{OWNER_LABEL}={owner}");
+        let found = self
+            .docker
+            .list_containers(Some(
+                bollard::query_parameters::ListContainersOptionsBuilder::default()
+                    .all(true)
+                    .filters(&HashMap::from([("label".to_string(), vec![label])]))
+                    .build(),
+            ))
+            .await
+            .map_err(failed)?;
+        let ours: Vec<String> = {
+            let map = self.sandboxes.lock().await;
+            map.values().map(|s| s.container_name.clone()).collect()
+        };
+        let mut removed = 0;
+        for container in found {
+            let names = container.names.unwrap_or_default();
+            let Some(name) = names.first().map(|n| n.trim_start_matches('/')) else {
+                continue;
+            };
+            if ours.iter().any(|n| n == name) {
+                continue;
+            }
+            self.docker
+                .remove_container(
+                    name,
+                    Some(RemoveContainerOptionsBuilder::default().force(true).build()),
+                )
+                .await
+                .map_err(failed)?;
+            removed += 1;
+        }
+        Ok(removed)
+    }
+
+    async fn host_is_root(&self) -> bool {
+        self.host_is_root
+            .get_or_try_init(|| async {
+                self.docker.info().await.map(|info| {
+                    is_rootful(
+                        &info.security_options.unwrap_or_default(),
+                        &info.operating_system.unwrap_or_default(),
+                    )
+                })
+            })
+            .await
+            .copied()
+            .unwrap_or(false)
+    }
+
     async fn session_for(
         &self,
         sandbox_id: SandboxId,
@@ -782,6 +873,15 @@ impl ContainerDriver {
 mod tests {
     use super::*;
     use crate::egress::EgressPolicyConfig;
+
+    #[test]
+    fn a_rootful_service_is_recognised() {
+        let opts = |o: &[&str]| o.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let stock = opts(&["name=apparmor", "name=seccomp,profile=builtin"]);
+        assert!(is_rootful(&stock, "Ubuntu 24.04 LTS"));
+        assert!(!is_rootful(&stock, "Docker Desktop"));
+        assert!(!is_rootful(&opts(&["name=rootless"]), "Debian"));
+    }
 
     #[test]
     fn validate_no_secret_env_rejects_all_forbidden_patterns() {

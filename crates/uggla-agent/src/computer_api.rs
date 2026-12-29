@@ -132,7 +132,57 @@ fn ensure_confined_child(root: &Path, filename: &str) -> Result<PathBuf, ApiErro
     {
         return Err(ApiError::bad_request("invalid file path"));
     }
-    Ok(candidate)
+    // The bot can write to this folder. A link it left there would lead this process, with the
+    // person's rights, to any file on the machine.
+    match std::fs::symlink_metadata(&candidate) {
+        Ok(meta) if !meta.is_file() => Err(ApiError::bad_request(
+            "that name is taken in the bot's folder by something that is not a file",
+        )),
+        _ => Ok(candidate),
+    }
+}
+
+/// Writes a new file beside `path` and moves it there, so a link that appears at `path` in the
+/// meantime is replaced rather than followed.
+fn write_in_place(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let part = path.with_file_name(format!(".upload-{}", Uuid::new_v4().simple()));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&part)
+        .and_then(|mut file| file.write_all(bytes))
+        .and_then(|()| std::fs::rename(&part, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    written
+}
+
+/// Reads a regular file and nothing else. The open file is compared with what is at `path`, so a
+/// link put there after the check is noticed.
+fn read_in_place(path: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    let not_a_file = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(not_a_file());
+    }
+    let mut file = std::fs::File::open(path)?;
+    let now = std::fs::symlink_metadata(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let opened = file.metadata()?;
+        if (opened.dev(), opened.ino()) != (now.dev(), now.ino()) {
+            return Err(not_a_file());
+        }
+    }
+    if !now.is_file() {
+        return Err(not_a_file());
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 fn normalize_domain_suffix(raw: &str) -> Result<String, ApiError> {
@@ -313,7 +363,7 @@ pub(crate) async fn upload_bot_file(
     } else {
         let workspace = host_workspace_dir(&gov, bot_id)?;
         let path = ensure_confined_child(&workspace, &safe_name)?;
-        std::fs::write(&path, &bytes).map_err(|e| ApiError::internal(e.to_string()))?;
+        write_in_place(&path, &bytes).map_err(|e| ApiError::internal(e.to_string()))?;
     }
 
     if let Some(sb) = gov.sandboxes.as_ref().filter(|sb| sb.files_on_host()) {
@@ -373,13 +423,13 @@ pub(crate) async fn download_bot_file(
             Err(_) => {
                 let workspace = host_workspace_dir(&gov, bot_id)?;
                 let path = ensure_confined_child(&workspace, &safe_name)?;
-                std::fs::read(&path).map_err(|_| ApiError::not_found("file bytes not found"))?
+                read_in_place(&path).map_err(|_| ApiError::not_found("file bytes not found"))?
             }
         }
     } else {
         let workspace = host_workspace_dir(&gov, bot_id)?;
         let path = ensure_confined_child(&workspace, &safe_name)?;
-        std::fs::read(&path).map_err(|_| ApiError::not_found("file bytes not found"))?
+        read_in_place(&path).map_err(|_| ApiError::not_found("file bytes not found"))?
     };
 
     if bytes.len() > MAX_BOT_FILE_BYTES {
@@ -540,6 +590,19 @@ fn local_browser_manager(
 pub(crate) struct ComputerStatus {
     /// `awake`, `asleep`, or `unavailable` when this server has no computers.
     state: &'static str,
+    /// The container service runs as root on this machine, so a program that broke out of a
+    /// computer would be root too.
+    rootful: bool,
+}
+
+impl ComputerStatus {
+    async fn of(sandboxes: Option<&Arc<SandboxManager>>, state: &'static str) -> Self {
+        let rootful = match sandboxes {
+            Some(sb) => sb.driver().host_is_root().await,
+            None => false,
+        };
+        Self { state, rootful }
+    }
 }
 
 pub(crate) async fn computer_status(
@@ -557,7 +620,9 @@ pub(crate) async fn computer_status(
         Some(sb) if sb.is_awake(bot_id).await => "awake",
         Some(_) => "asleep",
     };
-    Ok(Json(ComputerStatus { state }))
+    Ok(Json(
+        ComputerStatus::of(gov.sandboxes.as_ref(), state).await,
+    ))
 }
 
 /// Starts the bot's computer, for a person who wants to look at it before the bot needs it.
@@ -586,7 +651,7 @@ pub(crate) async fn wake_computer(
         &bot_id.to_string(),
     )
     .await?;
-    Ok(Json(ComputerStatus { state: "awake" }))
+    Ok(Json(ComputerStatus::of(Some(sandboxes), "awake").await))
 }
 
 pub(crate) async fn local_browser_status(
@@ -740,5 +805,33 @@ mod tests {
         let mode = std::fs::metadata(&root).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod planted_link_tests {
+    use super::*;
+
+    #[test]
+    fn a_link_the_bot_left_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mine, bots) = (dir.path().join("mine"), dir.path().join("bot"));
+        std::fs::write(&mine, b"private").unwrap();
+        std::fs::create_dir(&bots).unwrap();
+        let link = bots.join("report.csv");
+        std::os::unix::fs::symlink(&mine, &link).unwrap();
+
+        let refused = ensure_confined_child(&bots, "report.csv").err().unwrap();
+        assert_eq!(refused.into_response().status(), StatusCode::BAD_REQUEST);
+        // Also when the link appears after that check.
+        assert!(read_in_place(&link).is_err());
+        write_in_place(&link, b"upload").unwrap();
+        assert_eq!(std::fs::read(&mine).unwrap(), b"private");
+        assert_eq!(read_in_place(&link).unwrap(), b"upload");
+        assert_eq!(std::fs::read_dir(&bots).unwrap().count(), 1);
+
+        let path = ensure_confined_child(&bots, "report.csv").ok().unwrap();
+        write_in_place(&path, b"newer").unwrap();
+        assert_eq!(read_in_place(&path).unwrap(), b"newer");
     }
 }

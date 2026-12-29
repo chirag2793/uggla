@@ -6,14 +6,14 @@ Addresses Security Checklist open items (`CHK004`, `CHK008`, `CHK018`, `CHK020`)
 
 1. **Control Plane ↔ Hosted Database (`uggla-store-pg`)**: Network boundary inside AWS VPC (`app` tier → `data` tier). Enforces `sslmode=verify-full` + TLS 1.3-only preflight + `pg_stat_ssl` check + transaction-local `app.org_id` with `FORCE ROW LEVEL SECURITY` and `NOBYPASSRLS`.
 2. **Local App ↔ Local Store (`uggla-store-sqlite`)**: Host filesystem boundary. SQLCipher AES-256 (`cipher_page_size=4096`) keyed via OS keychain or Argon2id (`m=65536`, `t=3`, `p=4`); fails closed (`StoreError::WrongKey`) with zero plaintext fallback.
-3. **Host (`sandboxd-host` / `ContainerDriver`) ↔ Guest (`sandboxd`)**: Private Unix socket (`0600`) inside `0700` channel dir (container) or vsock CID 2 port 5252 (microVM). Guest dials outward; zero listening network ports inside guest.
-4. **Guest ↔ External Network (`EgressProxy`)**: Container network mode `none` / proxy-only route. Proxy resolves DNS itself and checks resolved IPs twice (lookup + connect-time) against RFC1918, loopback, link-local (`169.254.169.254`), CGNAT, ULA, multicast, IPv4-mapped IPv6, and host interface IPs.
+3. **Host (`sandboxd-host` / `ContainerDriver`) ↔ Guest (`sandboxd`)**: Unix socket (`0666`, so the container's own user can open it) in a `0711` folder whose parent is `0700`, which keeps other users of the host out (container) or vsock CID 2 port 5252 (microVM). Guest dials outward; zero listening network ports inside guest.
+4. **Guest ↔ External Network (`EgressProxy`)**: Container network mode `none` / proxy-only route. Proxy resolves DNS itself and checks resolved IPs twice (lookup + connect-time) against RFC1918, loopback, link-local (`169.254.169.254`), CGNAT, ULA, multicast, and IPv4-mapped IPv6. The host's own public addresses are **not** blocked yet, so on a server with a public address a guest can reach its public ports.
 
 ## 2. STRIDE Summary
 
 | Threat | Target | Control in S0–S1 | Verification |
 | --- | --- | --- | --- |
-| **Spoofing** | Guest channel `Hello` | One-time `start_token` HMAC-SHA256(`sandbox_id \|\| nonce`), constant-time compare | `sandbox_faults.rs` |
+| **Spoofing** | Guest channel `Hello` | `start_token`, new at each start of a computer, HMAC-SHA256(`sandbox_id \|\| nonce`), constant-time compare. The token also opens proxy tunnels while the computer runs, and programs inside it can read it: it proves which computer is calling, not which program | `sandbox_faults.rs` |
 | **Tampering** | Audit log rows | `audit_no_update`/`audit_no_delete`/`audit_no_truncate` triggers + `row_hash` HMAC chain | `contract/`, `audit_props.rs` |
 | **Repudiation** | Actions & operator access | Append-only zero-PII audit chain + AWS CloudTrail WORM + JIT `PT1H` | `audit_props.rs`, `iam_jit` |
 | **Info Disclosure** | Secrets, PII, cross-tenant rows | Redacted `Debug`, `Zeroizing`, `FORCE RLS`, SQLCipher, `TelemetryScrubber` | `store_security.rs`, `log_leaks.rs`, `zeroize_probe.rs` |

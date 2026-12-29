@@ -521,8 +521,11 @@ impl SandboxManager {
                 );
             driver
                 .map(|d| {
-                    Arc::new(d.with_browser(browser).with_browser_on_desktop(on_desktop))
-                        as Arc<dyn ComputerDriver>
+                    Arc::new(
+                        d.with_browser(browser)
+                            .with_browser_on_desktop(on_desktop)
+                            .with_owner(workspaces.display().to_string()),
+                    ) as Arc<dyn ComputerDriver>
                 })
                 .map_err(|e| e.to_string())
         };
@@ -623,6 +626,35 @@ impl SandboxManager {
     }
 
     /// Removes containers nobody has used for the idle period. Workspaces are kept.
+    /// Removes computers this server left running when it was last stopped by force, and warns
+    /// when the container service runs as root. Call it once this process has its port: until
+    /// then another copy of the server may still be using them.
+    pub async fn tidy_up(&self) {
+        // Held so that no computer is started meanwhile and taken for a leftover.
+        let running = self.running.lock().await;
+        match self.driver.remove_leftovers().await {
+            Ok(0) => {}
+            Ok(removed) => tracing::info!(removed, "removed bot computers left from before"),
+            Err(err) => tracing::warn!(%err, "could not look for bot computers left from before"),
+        }
+        drop(running);
+        if self.driver.host_is_root().await {
+            tracing::warn!(
+                "the container service runs as root, so a program that broke out of a bot's \
+                 computer would be root on this machine; rootless Podman or Docker is safer"
+            );
+        }
+    }
+
+    /// Stops every bot computer. Their files are kept.
+    pub async fn stop_all(&self) {
+        let mut running = self.running.lock().await;
+        let stopping = running
+            .drain()
+            .map(|(bot_id, _)| self.driver.remove_stale(SandboxId::from_uuid(bot_id)));
+        futures_util::future::join_all(stopping).await;
+    }
+
     async fn stop_idle(self: Arc<Self>) {
         let mut ticks = tokio::time::interval(std::time::Duration::from_secs(30));
         loop {

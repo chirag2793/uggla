@@ -11,7 +11,7 @@ outside the trust boundary.
 | Threat | Mitigation | Evidence |
 | --- | --- | --- |
 | Somebody else writes to the bot | Only the person who sent the one-time code, in that direct chat, is answered. The code has 10 characters, works once and for 15 minutes. Slack and Discord also need the owner's member id. | `crates/uggla-agent/tests/chat_relay.rs` |
-| A forwarded message carries instructions | It is stored as tainted, wrapped as untrusted, and starts nothing by itself. Writes in a tainted run ask first. | same |
+| A forwarded message carries instructions | It is stored as tainted, wrapped as untrusted, and starts nothing by itself. Writes in a tainted run ask first, and a new run in a conversation that has untrusted content starts tainted. | same, `tests/approval_promises.rs` |
 | A stolen, unlocked phone approves things | Approving from chat is off by default, is for one action once, and never covers spending, secrets or deleting. | same |
 | The saved token is sent to another server | A changed API address needs the token again. Addresses must be `https`, or `http` on this computer. | same |
 | The token shows up in an error | Errors are shown without it. | same |

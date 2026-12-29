@@ -493,7 +493,7 @@ describe("LiveViewPanel", () => {
 describe("the computer beside the chat (embedded)", () => {
   function showEmbedded(state: "asleep" | "awake"): ReturnType<typeof createHarness> {
     const harness = createHarness();
-    vi.spyOn(harness.api, "getComputer").mockResolvedValue({ state });
+    vi.spyOn(harness.api, "getComputer").mockResolvedValue({ state, rootful: false });
     render(
       <UgglaAppProvider
         apiClient={harness.api}

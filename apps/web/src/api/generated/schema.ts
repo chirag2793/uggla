@@ -2446,6 +2446,8 @@ export interface components {
         ComputerStatus: {
             /** @enum {string} */
             state: "awake" | "asleep" | "unavailable";
+            /** @description The container service runs as root on the server's machine. */
+            rootful: boolean;
         };
         ModelSettingsView: {
             /** @enum {string} */

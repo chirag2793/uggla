@@ -5152,11 +5152,15 @@
       },
       "ComputerStatus": {
         "type": "object",
-        "required": ["state"],
+        "required": ["state", "rootful"],
         "properties": {
           "state": {
             "type": "string",
             "enum": ["awake", "asleep", "unavailable"]
+          },
+          "rootful": {
+            "type": "boolean",
+            "description": "The container service runs as root on the server's machine."
           }
         }
       },

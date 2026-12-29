@@ -323,13 +323,24 @@ async fn replay_erasures(runtime: &Runtime) -> Result<(), String> {
     Ok(())
 }
 
-/// The router for the shipped servers: real keys, the configured model and connectors,
-/// browser sign-in (local edition), the web app, run recovery and retention.
+/// The router of [`build_runtime`], for a server without bot computers.
 pub async fn build_runtime_router(
     store: Arc<dyn Store>,
     edition: Edition,
     keys: crate::runtime::RuntimeKeys,
 ) -> Result<Router, String> {
+    Ok(build_runtime(store, edition, keys).await?.0)
+}
+
+/// The router for the shipped servers: real keys, the configured model and connectors,
+/// browser sign-in (local edition), the web app, run recovery and retention. With it come the
+/// bot computers, when there are any: call [`SandboxManager::tidy_up`] once this process has its
+/// port, and [`SandboxManager::stop_all`] before it exits.
+pub async fn build_runtime(
+    store: Arc<dyn Store>,
+    edition: Edition,
+    keys: crate::runtime::RuntimeKeys,
+) -> Result<(Router, Option<Arc<SandboxManager>>), String> {
     let credentials_file = keys.credentials_file.clone();
     let runtime = runtime(store, edition, keys)?;
     replay_erasures(&runtime).await?;
@@ -373,10 +384,12 @@ pub async fn build_runtime_router(
         Arc::clone(&gov),
     ));
     let auth = Arc::clone(&state.auth);
+    let computers = gov.sandboxes.clone();
     let api = build_governed_api_router(state, gov);
     let web_dir = std::env::var_os("UGGLA_WEB_DIR").map(std::path::PathBuf::from);
-    Ok(crate::web::with_web(api, auth, edition, web_dir, password)
-        .layer(TraceLayer::new_for_http()))
+    let router = crate::web::with_web(api, auth, edition, web_dir, password)
+        .layer(TraceLayer::new_for_http());
+    Ok((router, computers))
 }
 
 /// On a fresh install, says in the terminal how to create the owner's account. Without an
@@ -423,22 +436,6 @@ pub async fn run_worker(
     }
 }
 
-fn allowed_origins_from_env() -> Vec<String> {
-    std::env::var("UGGLA_ALLOWED_ORIGINS")
-        .map(|raw| {
-            raw.split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .unwrap_or_else(|_| {
-            vec![
-                "http://127.0.0.1:8080".into(),
-                "http://127.0.0.1:8081".into(),
-            ]
-        })
-}
-
 /// Where the server listens: `UGGLA_BIND_ADDR`, or this computer only by default.
 pub fn bind_addr(edition: Edition) -> String {
     std::env::var("UGGLA_BIND_ADDR")
@@ -451,22 +448,36 @@ pub fn bind_addr(edition: Edition) -> String {
         })
 }
 
-/// Origins allowed to open a WebSocket: `UGGLA_ALLOWED_ORIGINS` when set, otherwise the
+/// Origins allowed to open a WebSocket: `UGGLA_ALLOWED_ORIGINS` when set, otherwise only the
 /// address this server listens on, so the web app it serves can connect.
 fn runtime_origins(edition: Edition) -> Vec<String> {
-    let mut origins = allowed_origins_from_env();
-    if std::env::var_os("UGGLA_ALLOWED_ORIGINS").is_none()
-        && let Ok(addr) = bind_addr(edition).parse::<std::net::SocketAddr>()
-    {
-        origins.push(format!("http://{addr}"));
+    let set = std::env::var("UGGLA_ALLOWED_ORIGINS").ok();
+    allowed_origins(set.as_deref(), &bind_addr(edition))
+}
+
+/// Browsers share cookies between the ports of one machine, so another port is another program
+/// that would act as the person.
+fn allowed_origins(set: Option<&str>, bind: &str) -> Vec<String> {
+    if let Some(list) = set {
+        return list
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+    let mut origins = vec![format!("http://{bind}")];
+    if let Ok(addr) = bind.parse::<std::net::SocketAddr>() {
         origins.push(format!("http://localhost:{}", addr.port()));
+        if addr.ip().is_unspecified() {
+            origins.push(format!("http://127.0.0.1:{}", addr.port()));
+        }
     }
     origins
 }
 
 /// Mounts the complete HTTP + WebSocket API router with HTTP trace middleware for both server binaries.
 pub fn build_default_server_router(store: Arc<dyn Store>, edition: Edition) -> Router {
-    let allowed_origins = allowed_origins_from_env();
+    let allowed_origins = runtime_origins(edition);
 
     build_governed_api_router(
         ApiState {
@@ -514,6 +525,26 @@ pub(super) async fn healthz(
 
 pub(super) async fn get_openapi() -> Json<serde_json::Value> {
     Json(openapi_spec())
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::allowed_origins;
+
+    #[test]
+    fn only_the_servers_own_address_may_connect_by_default() {
+        assert_eq!(
+            allowed_origins(None, "127.0.0.1:8081"),
+            ["http://127.0.0.1:8081", "http://localhost:8081"]
+        );
+        assert!(
+            allowed_origins(None, "0.0.0.0:9000").contains(&"http://127.0.0.1:9000".to_string())
+        );
+        assert_eq!(
+            allowed_origins(Some(" https://a.example, ,http://b"), "127.0.0.1:8081"),
+            ["https://a.example", "http://b"]
+        );
+    }
 }
 
 #[cfg(test)]

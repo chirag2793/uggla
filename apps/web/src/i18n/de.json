@@ -1143,5 +1143,6 @@
   "approvals.rulesEveryBot": "Jeder Bot",
   "approvals.rulesUntil": "bis {timestamp}",
   "approvals.rulesRemoveLabel": "Regel für {tool} entfernen",
-  "approvals.rulesRemove": "Entfernen"
+  "approvals.rulesRemove": "Entfernen",
+  "liveview.rootful": "Docker oder Podman läuft auf diesem Rechner als root. Bräche ein Programm aus diesem Computer aus, hätte es vollen Zugriff. Der Rootless-Modus ist sicherer."
 }

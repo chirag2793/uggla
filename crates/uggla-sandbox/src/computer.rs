@@ -41,6 +41,17 @@ pub trait ComputerDriver: SandboxDriver {
         false
     }
 
+    /// Removes the computers an earlier process of this same server left running.
+    async fn remove_leftovers(&self) -> Result<usize, DriverError> {
+        Ok(0)
+    }
+
+    /// Whether whatever runs the computers is root on this machine, so that a program that broke
+    /// out of one would be root too. False when that is not known.
+    async fn host_is_root(&self) -> bool {
+        false
+    }
+
     /// Deletes what the driver itself keeps for a bot after its computer is gone.
     async fn forget_bot(&self, _bot_id: Uuid) -> Result<(), DriverError> {
         Ok(())

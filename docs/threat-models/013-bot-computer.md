@@ -12,12 +12,13 @@
    - Container runs with `--network=none`, `--user 65534:65534`, `--cap-drop=ALL`, `--security-opt no-new-privileges:true`, read-only rootfs (writable `/workspace` and `/tmp` only), and a narrow seccomp profile permitting Chromium's internal `userns` sandbox without granting capabilities or host access.
    - All web HTML/JS, screenshots, downloads, and accessibility trees are untrusted (`tainted = true`).
 2. **Guest Loopback Proxy Bridge ↔ Host Channel UDS ↔ Host Egress Proxy**:
-   - Guest loopback HTTP/CONNECT listener tunnels exclusively over the HMAC-authenticated `0o600` Unix domain socket (`HostChannelSession`) to the host's `EgressProxy`.
-   - `EgressProxy` resolves DNS independently (`HickoryDnsResolver`), rejects private/loopback/link-local/CGNAT/ULA/`169.254.169.254` metadata/host-interface IPs on every lookup AND again after TCP `connect()` (`peer_addr()` check against DNS rebinding), re-validates HTTP redirect `Location` targets, and enforces per-bot `allow`/`block` suffixes (`bot_egress_rules`).
+   - Guest loopback HTTP/CONNECT listener tunnels exclusively over the HMAC-authenticated Unix domain socket (`0o666` under a private `0o700` folder) (`HostChannelSession`) to the host's `EgressProxy`.
+   - `EgressProxy` resolves DNS independently (`HickoryDnsResolver`), rejects private/loopback/link-local/CGNAT/ULA/`169.254.169.254` metadata IPs (not yet the host's own public addresses) on every lookup AND again after TCP `connect()` (`peer_addr()` check against DNS rebinding), re-validates HTTP redirect `Location` targets, and enforces per-bot `allow`/`block` suffixes (`bot_egress_rules`).
 3. **Host Agent Loop ↔ Browser Tools ↔ Control-Plane Vault & Approvals (`003`)**:
    - Write/submit/post/spend/delete/credential/unclassified clicks require explicit human approval via `003` whenever tainted (`II. Untrusted Content Is Data`).
    - Browser stops issuing agent actions (`0` actions) whenever a `ControlLease` is active on the bot's sandbox.
    - Secret fills (`FillSecret`) verify active page origin against the secret's `origin_pattern` inside both host and guest and zeroize buffers immediately; values never appear in snapshots, traces, logs, or LLM context (`I. The Model Never Holds Secrets`).
+   - **Accepted:** the shell and Chromium share one user in one container, so a command can read the browser profile. Once a person signed in there or a secret was filled, a tainted run must ask before it uses the shell or the desktop (`sign_ins.rs`, `tests/approval_promises.rs`). Separate containers would close it.
 4. **Web Client ↔ Authenticated Stream WS (`stream.rs`)**:
    - View mode requires valid auth token + allowed `Origin`.
    - Input frames (`Pointer`, `Key`, `Scroll`, `TerminalInput`) are rejected fail-closed (`StreamError::ControlLeaseRequired`) unless `LeaseAuthorizer` verifies the caller currently holds an unexpired `ControlLease`.

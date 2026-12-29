@@ -49,7 +49,9 @@ pub(crate) use auth::{append_audit, authenticate, owner_subject, token_org_id};
 pub(crate) use boot::FailClosedProvider;
 #[cfg(test)]
 pub(crate) use boot::NoopToolExecutor;
-pub use boot::{bind_addr, build_default_server_router, build_runtime_router, run_worker};
+pub use boot::{
+    bind_addr, build_default_server_router, build_runtime, build_runtime_router, run_worker,
+};
 use boot::{get_openapi, get_updates, healthz, recover_runs};
 pub(crate) use bots::create_bot_for;
 pub use bots::{CreateBotReq, UpdateBotReq};

@@ -42,6 +42,12 @@ async fn a_computer_behind_the_relay_runs_commands_keeps_files_and_blocks_privat
         return;
     }
     let workspace = tempfile::tempdir().unwrap();
+    // The guest is another user, as with the folders the server makes for it.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(workspace.path(), std::fs::Permissions::from_mode(0o777)).unwrap();
+    }
     let channel = tempfile::tempdir().unwrap();
     let image = std::env::var("UGGLA_SANDBOX_IMAGE").unwrap_or_else(|_| "uggla/guest:013".into());
     let driver = ContainerDriver::connect_local_defaults()
@@ -143,4 +149,60 @@ async fn a_computer_behind_the_relay_runs_commands_keeps_files_and_blocks_privat
     if let Err(e) = outcome {
         panic!("{e}");
     }
+}
+
+/// A server that was killed leaves its computers running. The next start removes those, and only
+/// those: another server on the same Docker keeps its own.
+#[tokio::test]
+async fn the_next_start_removes_what_a_killed_server_left_and_nothing_else() {
+    use uggla_sandbox::computer::ComputerDriver as _;
+    if !enabled() {
+        eprintln!("skipped: set UGGLA_TEST_DOCKER=1 to run against Docker");
+        return;
+    }
+    let image = std::env::var("UGGLA_SANDBOX_IMAGE").unwrap_or_else(|_| "uggla/guest:013".into());
+    let (mine, other) = (
+        format!("test-{}", uuid::Uuid::new_v4()),
+        format!("test-{}", uuid::Uuid::new_v4()),
+    );
+    let server = |owner: &str| {
+        ContainerDriver::connect_local_defaults()
+            .expect("Docker is reachable")
+            .with_owner(owner.to_string())
+    };
+    let dirs = tempfile::tempdir().unwrap();
+    let computer = |name: &str| {
+        let at = |kind: &str| {
+            let dir = dirs.path().join(format!("{name}-{kind}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            dir
+        };
+        SandboxSpec {
+            sandbox_id: SandboxId::new(),
+            bot_id: uuid::Uuid::new_v4(),
+            image: image.clone(),
+            workspace_dir: at("w"),
+            channel_dir: at("c"),
+            egress_proxy_addr: ([127, 0, 0, 1], 0).into(),
+            egress_policy: EgressPolicyConfig::default(),
+            start_token: [7; 32],
+            quotas: Default::default(),
+        }
+    };
+    let (killed, neighbour, next) = (server(&mine), server(&other), server(&mine));
+    let theirs = computer("theirs");
+    let ours = computer("ours");
+    killed.create(computer("left")).await.unwrap();
+    neighbour.create(theirs.clone()).await.unwrap();
+    next.create(ours.clone()).await.unwrap();
+
+    let removed = next.remove_leftovers().await;
+    let again = next.remove_leftovers().await;
+    // Both are still there to be destroyed.
+    let ours = next.destroy(ours.sandbox_id).await;
+    let theirs = neighbour.destroy(theirs.sandbox_id).await;
+    assert_eq!(removed.unwrap(), 1);
+    assert_eq!(again.unwrap(), 0);
+    ours.unwrap();
+    theirs.unwrap();
 }

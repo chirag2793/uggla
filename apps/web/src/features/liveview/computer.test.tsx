@@ -71,7 +71,7 @@ describe("ComputerCard", () => {
           state = "awake";
         }
         return Promise.resolve(
-          new Response(JSON.stringify({ state }), {
+          new Response(JSON.stringify({ state, rootful: true }), {
             status: 200,
             headers: { "Content-Type": "application/json" },
           }),
@@ -91,6 +91,7 @@ describe("ComputerCard", () => {
 
     expect(await screen.findByText("Asleep")).toBeInTheDocument();
     expect(screen.getByText("shobhna's computer")).toBeInTheDocument();
+    expect(screen.getByText(/runs as root on this machine/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Wake up" }));
     await waitFor(() => {
       expect(screen.getByText("Awake")).toBeInTheDocument();
@@ -101,7 +102,7 @@ describe("ComputerCard", () => {
   it("stays out of the way when this server has no computers", async () => {
     const fetchMock = vi.fn<FetchLike>(() =>
       Promise.resolve(
-        new Response(JSON.stringify({ state: "unavailable" }), {
+        new Response(JSON.stringify({ state: "unavailable", rootful: false }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         }),
