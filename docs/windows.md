@@ -217,7 +217,7 @@ build to other people: Windows SmartScreen will warn, and nothing proves who mad
 | Uninstall | `%LOCALAPPDATA%\Uggla\uninstall.exe /S` | `msiexec /x` or Settings, Apps |
 
 Both carry `uggla-desktop.exe`, `server-local.exe` and the `web` folder. The MSI version is
-`0.1.0.3` because MSI cannot hold `-beta.3`.
+`0.1.0.4` because MSI cannot hold `-beta.4`.
 
 The NSIS installer's default folder is the same folder the server keeps its data in. Uninstalling
 removes the program files, shortcuts and the Apps entry and keeps `uggla.db` and the logs. If you
