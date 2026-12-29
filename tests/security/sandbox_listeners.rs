@@ -45,7 +45,7 @@ async fn host_channel_uses_private_unix_socket_and_sandboxd_exposes_zero_listene
         .spawn()
         .unwrap();
 
-    let mut sess = listener.accept_authenticated().await.unwrap();
+    let sess = listener.accept_authenticated().await.unwrap();
     let pid = child.id().unwrap();
     let res = sess
         .exec(

@@ -18,7 +18,9 @@ if command -v docker >/dev/null 2>&1; then
   cp infra/docker/guest/uggla-chromium "$CONTEXT/"
   cp infra/docker/guest/pwritefix.c "$CONTEXT/"
   cp -R infra/docker/guest/playwright/ "$CONTEXT/playwright/"
-  docker build -f infra/docker/guest/Dockerfile -t "$IMAGE_TAG" "$CONTEXT"
+  # scripts/start.sh reads the label to see whether an image is too old for the server.
+  docker build -f infra/docker/guest/Dockerfile -t "$IMAGE_TAG" \
+    --label "org.uggla.protocol=$(./scripts/guest-protocol.sh)" "$CONTEXT"
   docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE_TAG" 2>/dev/null || true
 else
   echo "WARN: docker not found; skipped OCI image build."

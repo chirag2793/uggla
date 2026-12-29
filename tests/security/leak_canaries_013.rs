@@ -1,7 +1,6 @@
 use chrono::Utc;
 use serde_json::json;
 use tempfile::tempdir;
-use tokio::sync::Mutex;
 use uggla_core::{OrgId, OrgResidency, SandboxId, SubjectId};
 use uggla_llm::ToolCall;
 use uggla_sandbox::cdp::ElementRef;
@@ -108,7 +107,7 @@ async fn leak_canaries_013_never_appear_in_debug_audit_snapshots_or_profile_ciph
                 start_token: token,
                 quotas: SandboxQuota::default(),
             },
-            arc_mutex(session),
+            std::sync::Arc::new(session),
         )
         .await;
 
@@ -159,8 +158,4 @@ async fn leak_canaries_013_never_appear_in_debug_audit_snapshots_or_profile_ciph
     assert!(!format!("{audits:?}").contains(cookie_canary));
 
     g_task.abort();
-}
-
-fn arc_mutex<T>(v: T) -> std::sync::Arc<Mutex<T>> {
-    std::sync::Arc::new(Mutex::new(v))
 }

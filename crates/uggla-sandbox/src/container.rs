@@ -76,7 +76,7 @@ struct ManagedSandbox {
     spec: SandboxSpec,
     container_name: String,
     proxy: Option<EgressProxy>,
-    session: Option<Arc<Mutex<HostChannelSession>>>,
+    session: Option<Arc<HostChannelSession>>,
     /// Serves the guest's loopback-proxy tunnels over the channel socket (browser egress).
     tunnels: Option<tokio::task::JoinHandle<()>>,
     /// The policy the tunnels consult for every new connection.
@@ -638,7 +638,7 @@ impl SandboxDriver for ContainerDriver {
         let mut map = self.sandboxes.lock().await;
         if let Some(entry) = map.get_mut(&sandbox_id) {
             entry.proxy = Some(proxy);
-            entry.session = Some(Arc::new(Mutex::new(session)));
+            entry.session = Some(Arc::new(session));
             entry.tunnels = tunnels;
         }
         Ok(())
@@ -701,9 +701,8 @@ impl SandboxDriver for ContainerDriver {
         stdin: Option<Vec<u8>>,
     ) -> Result<ExecResult, DriverError> {
         Self::validate_no_secret_env(&env)?;
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.exec(cmd, args, env, cwd, timeout_ms, stdin).await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.exec(cmd, args, env, cwd, timeout_ms, stdin).await
     }
 
     async fn put_file(
@@ -712,9 +711,8 @@ impl SandboxDriver for ContainerDriver {
         rel_path: &str,
         data: &[u8],
     ) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.put_file(rel_path, data).await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.put_file(rel_path, data).await
     }
 
     async fn get_file(
@@ -722,21 +720,18 @@ impl SandboxDriver for ContainerDriver {
         sandbox_id: SandboxId,
         rel_path: &str,
     ) -> Result<Vec<u8>, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.get_file(rel_path).await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.get_file(rel_path).await
     }
 
     async fn screenshot(&self, sandbox_id: SandboxId) -> Result<Vec<u8>, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.screenshot().await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.screenshot().await
     }
 
     async fn health(&self, sandbox_id: SandboxId) -> Result<HealthResult, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.health().await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.health().await
     }
 }
 
@@ -837,7 +832,7 @@ impl ComputerDriver for ContainerDriver {
     async fn session_for(
         &self,
         sandbox_id: SandboxId,
-    ) -> Result<Arc<Mutex<HostChannelSession>>, DriverError> {
+    ) -> Result<Arc<HostChannelSession>, DriverError> {
         let map = self.sandboxes.lock().await;
         let entry = map
             .get(&sandbox_id)
@@ -851,7 +846,7 @@ impl ContainerDriver {
     pub async fn register_connected_session(
         &self,
         spec: SandboxSpec,
-        session: Arc<Mutex<HostChannelSession>>,
+        session: Arc<HostChannelSession>,
     ) {
         let sandbox_id = spec.sandbox_id;
         let container_name = format!("uggla-sbx-{sandbox_id}");

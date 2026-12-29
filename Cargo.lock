@@ -7743,6 +7743,7 @@ dependencies = [
  "futures-util",
  "hex",
  "jpeg-encoder",
+ "nix 0.31.4",
  "rand 0.8.8",
  "serde_json",
  "tempfile",

@@ -22,14 +22,14 @@ pub struct OwnDisk {
     pub root: PathBuf,
     pub sockets: PathBuf,
     pub specs: Mutex<HashMap<SandboxId, SandboxSpec>>,
-    pub live: Mutex<HashMap<SandboxId, Arc<Mutex<HostChannelSession>>>>,
+    pub live: Mutex<HashMap<SandboxId, Arc<HostChannelSession>>>,
     pub forgotten: Arc<Mutex<Vec<Uuid>>>,
     /// Bots whose computer starts only when the test lets it.
     pub held: HashMap<Uuid, Arc<Semaphore>>,
 }
 
 impl OwnDisk {
-    async fn session(&self, id: SandboxId) -> Result<Arc<Mutex<HostChannelSession>>, DriverError> {
+    async fn session(&self, id: SandboxId) -> Result<Arc<HostChannelSession>, DriverError> {
         self.live
             .lock()
             .await
@@ -71,10 +71,7 @@ impl SandboxDriver for OwnDisk {
             let _ = serve_channel(stream, guest).await;
         });
         let session = listener.accept_authenticated().await?;
-        self.live
-            .lock()
-            .await
-            .insert(id, Arc::new(Mutex::new(session)));
+        self.live.lock().await.insert(id, Arc::new(session));
         Ok(())
     }
     async fn stop(&self, id: SandboxId) -> Result<(), DriverError> {
@@ -94,35 +91,26 @@ impl SandboxDriver for OwnDisk {
         timeout_ms: u64,
         stdin: Option<Vec<u8>>,
     ) -> Result<ExecResult, DriverError> {
-        let session = self.session(id).await?;
-        let mut guest = session.lock().await;
+        let guest = self.session(id).await?;
         guest.exec(cmd, args, env, cwd, timeout_ms, stdin).await
     }
     async fn put_file(&self, id: SandboxId, path: &str, data: &[u8]) -> Result<(), DriverError> {
-        self.session(id)
-            .await?
-            .lock()
-            .await
-            .put_file(path, data)
-            .await
+        self.session(id).await?.put_file(path, data).await
     }
     async fn get_file(&self, id: SandboxId, path: &str) -> Result<Vec<u8>, DriverError> {
-        self.session(id).await?.lock().await.get_file(path).await
+        self.session(id).await?.get_file(path).await
     }
     async fn screenshot(&self, id: SandboxId) -> Result<Vec<u8>, DriverError> {
-        self.session(id).await?.lock().await.screenshot().await
+        self.session(id).await?.screenshot().await
     }
     async fn health(&self, id: SandboxId) -> Result<HealthResult, DriverError> {
-        self.session(id).await?.lock().await.health().await
+        self.session(id).await?.health().await
     }
 }
 
 #[async_trait]
 impl ComputerDriver for OwnDisk {
-    async fn session_for(
-        &self,
-        id: SandboxId,
-    ) -> Result<Arc<Mutex<HostChannelSession>>, DriverError> {
+    async fn session_for(&self, id: SandboxId) -> Result<Arc<HostChannelSession>, DriverError> {
         self.session(id).await
     }
     async fn remove_stale(&self, id: SandboxId) {

@@ -193,7 +193,7 @@ async fn guest_browser_channel_opens_html_extracts_ax_and_blocks_writes_after_ta
         let _ = serve_channel(stream, cfg).await;
     });
 
-    let mut session = listener.accept_authenticated().await.unwrap();
+    let session = listener.accept_authenticated().await.unwrap();
 
     let site = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = site.local_addr().unwrap().port();

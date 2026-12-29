@@ -45,11 +45,16 @@ All notable changes to Uggla are listed here. The format follows
 - **A tool is judged by what it is, not by its name.** Every tool has an entry that says how risky it
   is, and one without an entry is refused. An approval says which scopes it can be approved with, so
   the server and the app no longer read that out of its text.
+- **A bot's computer does several things at once.** Live View, the terminal and the browser keep
+  working while a long command runs. Stopping a run also stops its command and everything the command
+  started. This needs a new computer image: `scripts/start.sh` builds it by itself, otherwise run
+  `scripts/build-guest-image.sh`.
 - **`/v1/openapi.json` describes the whole API.** It listed only part of it before. Every route except
   a short, tested list needs you to be signed in.
 
 ### Fixed
 
+- Cancelling over the live connection no longer marks a run that had already ended as cancelled.
 - **After the server stopped in the middle of a step that must not simply be done twice**, such as a
   sent message, the run now shows what the step was and lets you go on without it, do it again or stop.
   Before, it stayed stuck.

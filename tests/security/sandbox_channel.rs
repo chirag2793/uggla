@@ -40,7 +40,7 @@ async fn outbound_unix_channel_exec_file_confine_and_mid_exec_kill() {
         let _ = run_guest(guest_cfg).await;
     });
 
-    let mut session = listener
+    let session = listener
         .accept_authenticated()
         .await
         .expect("accept authenticated guest Hello");
@@ -122,7 +122,7 @@ async fn guest_process_has_zero_listening_tcp_udp_sockets_and_no_secrets() {
         .spawn()
         .expect("spawn sandboxd binary");
 
-    let mut session = listener.accept_authenticated().await.unwrap();
+    let session = listener.accept_authenticated().await.unwrap();
 
     // Inspect the guest's /proc/net/tcp* and /proc/self/environ via Exec.
     let res = session
@@ -188,7 +188,7 @@ async fn guest_process_has_zero_listening_tcp_udp_sockets_and_no_secrets() {
     }
 
     // Kill mid-exec: send a long sleep, kill child, ensure host fails cleanly without retry.
-    let mut sess = session;
+    let sess = session;
     let exec_fut = tokio::spawn(async move {
         sess.exec("sleep", &["30".into()], BTreeMap::new(), None, 30_000, None)
             .await

@@ -85,7 +85,7 @@ async fn channel_rejects_bad_mac_bad_version_symlink_escape_and_timeout() {
     let guest = tokio::spawn(async move {
         let _ = run_guest(cfg).await;
     });
-    let mut sess = listener.accept_authenticated().await.unwrap();
+    let sess = listener.accept_authenticated().await.unwrap();
 
     let timeout_err = sess
         .exec("sleep", &["5".into()], BTreeMap::new(), None, 50, None)

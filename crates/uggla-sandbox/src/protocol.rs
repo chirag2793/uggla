@@ -95,10 +95,11 @@ impl<'de> Deserialize<'de> for ScreenBytes {
 type HmacSha256 = Hmac<Sha256>;
 
 /// Version 2 added the desktop frame messages; version 3 added [`Message::CdpActWithin`] and
-/// [`Message::BrowserLogs`]; version 4 added [`Message::BrowserQa`]. An older guest image would
+/// [`Message::BrowserLogs`]; version 4 added [`Message::BrowserQa`]; version 5 added
+/// [`Message::Cancel`] and guests that answer several calls at a time, in any order. An older guest image would
 /// drop the channel on a message it cannot decode, so it is refused at `Hello` with a clear
 /// error instead.
-pub const PROTO_VERSION: u16 = 4;
+pub const PROTO_VERSION: u16 = 5;
 pub const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_EXEC_OUTPUT_BYTES: usize = 1024 * 1024;
 pub const FILE_CHUNK_SIZE: usize = 256 * 1024;
@@ -157,6 +158,11 @@ pub enum Message {
     },
     HelloAck {
         proto_version: u16,
+    },
+    /// Stop the command that call started. Nobody waits for it any more, so neither this nor the
+    /// command is answered.
+    Cancel {
+        call: u64,
     },
     Exec {
         cmd: String,

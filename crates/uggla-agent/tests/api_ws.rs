@@ -406,6 +406,29 @@ async fn rest_bots_sessions_messages_runs_usage_and_openapi_work() {
         .unwrap();
     assert_eq!(cancel_resp.status().as_u16(), 200);
 
+    // Cancelling over the live connection does the same: a run that ended stays as it ended.
+    let mut req = h.ws_url.as_str().into_client_request().unwrap();
+    req.headers_mut()
+        .insert("Origin", "https://app.uggla.local".parse().unwrap());
+    req.headers_mut().insert(
+        "Authorization",
+        format!("Bearer {}", h.token).parse().unwrap(),
+    );
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    for run_id in [final_run.id, Uuid::new_v4()] {
+        let cancel = json!({"type": "cancel", "run_id": run_id}).to_string();
+        ws.send(WsMsg::Text(cancel.into())).await.unwrap();
+    }
+    // The error about the run nobody knows says both were handled.
+    let told = tokio::time::timeout(Duration::from_secs(5), ws.next()).await;
+    let WsMsg::Text(told) = told.unwrap().unwrap().unwrap() else {
+        panic!("no answer")
+    };
+    assert!(told.contains("run not found"), "{told}");
+    let scope = h.store.scope(h.org_id).await.unwrap();
+    let after = scope.runs().get(final_run.id).await.unwrap().unwrap();
+    assert_eq!(after.state, final_run.state);
+
     let healthz = client
         .get(format!("{}/healthz", h.base_url))
         .send()

@@ -74,7 +74,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "sandboxd-host listening for outbound guest connection"
     );
 
-    let mut session = listener.accept_authenticated().await?;
+    let session = listener.accept_authenticated().await?;
     let health = session.health().await?;
     tracing::info!(%sandbox_id, uptime = health.uptime_secs, "guest authenticated and healthy");
 

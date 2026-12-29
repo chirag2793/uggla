@@ -60,6 +60,10 @@ if [[ "$UGGLA_SANDBOX" == "docker" && "${UGGLA_SANDBOX_BROWSER:-1}" != "0" ]]; t
   if ! docker image inspect "$image" >/dev/null 2>&1; then
     echo "==> Guest image $image not found; building it (first run only)"
     UGGLA_GUEST_IMAGE="$image" ./scripts/build-guest-image.sh
+  elif [[ -z "${UGGLA_SANDBOX_IMAGE:-}" ]] &&
+    [[ "$(docker image inspect --format '{{index .Config.Labels "org.uggla.protocol"}}' "$image")" != "$(./scripts/guest-protocol.sh)" ]]; then
+    echo "==> Guest image $image is from another version of Uggla; building it again"
+    UGGLA_GUEST_IMAGE="$image" ./scripts/build-guest-image.sh
   fi
 fi
 

@@ -238,7 +238,7 @@ async fn attach_guest_with_desktop(
                 start_token: token,
                 quotas: SandboxQuota::default(),
             },
-            Arc::new(Mutex::new(session)),
+            Arc::new(session),
         )
         .await;
     let manager = SandboxManager::new_with_driver(

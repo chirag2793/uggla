@@ -64,7 +64,7 @@ async fn guest_kill_mid_action_returns_disconnected_without_panic() {
                 start_token: token,
                 quotas: SandboxQuota::default(),
             },
-            Arc::new(Mutex::new(session)),
+            Arc::new(session),
         )
         .await;
 
@@ -106,7 +106,7 @@ async fn proxy_loss_mid_fetch_fails_closed() {
             .unwrap();
         let _ = serve_channel(stream, cfg).await;
     });
-    let mut session = listener.accept_authenticated().await.unwrap();
+    let session = listener.accept_authenticated().await.unwrap();
 
     // Unreachable port / dropped server -> open_url fails closed.
     let out = session
