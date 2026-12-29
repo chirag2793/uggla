@@ -630,6 +630,7 @@ async fn postgres_rls_isolates_all_003_tables_and_secrets_ciphertext_never_expos
         );
         sc.secret_grants()
             .grant(SecretGrantRecord {
+                any_field: false,
                 id: uuid::Uuid::new_v4(),
                 org_id: org,
                 secret_id: sec_id,

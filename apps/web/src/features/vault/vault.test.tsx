@@ -229,6 +229,7 @@ describe("VaultView", () => {
       granted_by: "11111111-1111-1111-1111-111111111111",
       revoked_at: null,
       created_at: "2026-12-07T10:35:00Z",
+      any_field: true,
     };
 
     const grantSpy = vi.spyOn(api, "grantSecret").mockResolvedValue(grantRecord);
@@ -242,11 +243,15 @@ describe("VaultView", () => {
     await user.click(screen.getByRole("combobox", { name: /Target bot/i }));
     await user.click(screen.getByRole("option", { name: "ReleaseBot" }));
 
+    const anyField = screen.getByRole("switch", { name: /fields that show what is typed/i });
+    expect(anyField).not.toBeChecked();
+    await user.click(anyField);
     await user.click(screen.getByRole("button", { name: /Grant access/i }));
 
     await waitFor(() => {
       expect(grantSpy).toHaveBeenCalledWith("sec-1111-1111-1111-111111111111", {
         bot_id: "bot-1111-1111-1111-111111111111",
+        any_field: true,
       });
     });
 

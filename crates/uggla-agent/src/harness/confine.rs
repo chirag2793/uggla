@@ -13,8 +13,10 @@
 //!
 //! The network stays open: the program must reach its model provider and Uggla on this computer.
 //!
-//! `UGGLA_HARNESS_CONFINE` is `auto` (the default: confine where this computer can), `required`
-//! (refuse to start a harness otherwise) or `off`. A shared server is always `required`.
+//! `UGGLA_HARNESS_CONFINE` is `required` (the default on Linux and macOS: no harness starts
+//! without it), `auto` (the default elsewhere: confine where this computer can) or `off`. A shared
+//! server does not start a harness at all: the network stays open to it, and there it would be the
+//! network of the server everyone shares.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -55,9 +57,18 @@ enum Mode {
     Off,
 }
 
+/// Linux and macOS have something to shut a harness in with, so going without is a choice the
+/// person makes, not something that happens because a package is missing.
+const DEFAULT_MODE: Mode = if cfg!(any(target_os = "linux", target_os = "macos")) {
+    Mode::Required
+} else {
+    Mode::Auto
+};
+
 fn mode_from(value: Option<&str>) -> Mode {
     match value.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
-        None | Some("" | "auto") => Mode::Auto,
+        None | Some("") => DEFAULT_MODE,
+        Some("auto") => Mode::Auto,
         Some("off") => Mode::Off,
         // A value nobody understands must not quietly mean "off".
         Some(_) => Mode::Required,
@@ -118,14 +129,26 @@ pub fn planned(needs: &Confine) -> Confinement {
     }
 }
 
-/// Whether a harness may be used here. On a shared server it must be confined.
+/// Whether a harness may be used here.
 pub(super) fn allowed(planned: Confinement, shared: bool) -> Result<(), String> {
-    if planned != Confinement::None || !(shared || mode() == Mode::Required) {
+    allowed_in(mode(), planned, shared)
+}
+
+fn allowed_in(mode: Mode, planned: Confinement, shared: bool) -> Result<(), String> {
+    if shared {
+        return Err(
+            "Coding agents are turned off on a shared server: they would run on the server itself, \
+             with its network."
+                .into(),
+        );
+    }
+    if planned != Confinement::None || mode != Mode::Required {
         return Ok(());
     }
     Err(
-        "Uggla could not shut the harness in, and this server requires it. On Linux install \
-         bubblewrap (`bwrap`) and allow unprivileged user namespaces. See docs/harnesses.md."
+        "Uggla could not shut this program in, so it was not started: it would run with all your \
+         rights. On Linux, install bubblewrap (`bwrap`) and allow unprivileged user namespaces. \
+         To run it without, set UGGLA_HARNESS_CONFINE=off. See docs/harnesses.md."
             .into(),
     )
 }
@@ -469,12 +492,28 @@ mod tests {
 
     #[test]
     fn an_unknown_setting_is_the_strict_one() {
-        assert_eq!(mode_from(None), Mode::Auto);
+        assert_eq!(mode_from(None), DEFAULT_MODE);
+        assert_eq!(mode_from(Some(" ")), DEFAULT_MODE);
         assert_eq!(mode_from(Some(" Auto ")), Mode::Auto);
         assert_eq!(mode_from(Some("off")), Mode::Off);
         assert_eq!(mode_from(Some("flase")), Mode::Required);
-        assert!(allowed(Confinement::None, true).is_err(), "shared server");
-        assert!(allowed(Confinement::Bubblewrap, true).is_ok());
+    }
+
+    #[test]
+    fn a_harness_that_can_not_be_shut_in_does_not_start_unless_the_person_says_so() {
+        if cfg!(any(target_os = "linux", target_os = "macos")) {
+            assert!(allowed_in(mode_from(None), Confinement::None, false).is_err());
+        }
+        assert!(allowed_in(Mode::Required, Confinement::Bubblewrap, false).is_ok());
+        assert!(allowed_in(Mode::Auto, Confinement::None, false).is_ok());
+        assert!(allowed_in(Mode::Off, Confinement::None, false).is_ok());
+    }
+
+    #[test]
+    fn a_shared_server_starts_no_harness() {
+        for how in [Confinement::None, Confinement::Bubblewrap] {
+            assert!(allowed_in(Mode::Off, how, true).is_err());
+        }
     }
 
     #[test]

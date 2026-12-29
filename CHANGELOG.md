@@ -11,8 +11,8 @@ All notable changes to Uggla are listed here. The format follows
 
 - **Coding agents run shut in.** Antigravity, Claude Code and the new Codex start inside the operating
   system's sandbox (bubblewrap on Linux, Seatbelt on macOS), without your home folder and without the
-  server's keys. `UGGLA_HARNESS_CONFINE` can make this required or switch it off. The network stays
-  open to them.
+  server's keys. On Linux and macOS one that can't be shut in doesn't start, and its card says why;
+  `UGGLA_HARNESS_CONFINE` changes that. The network stays open to them. A shared server starts none.
 - **Chat can be answered by Codex**, through `codex app-server`, with your own sign-in or an API key.
 - **Claude Code is held to managed settings**, so hooks and "always allow" rules in a project don't
   apply.
@@ -78,6 +78,20 @@ All notable changes to Uggla are listed here. The format follows
 - A click in the browser is stopped when something else has moved in front of the element.
 - Keys are masked in streamed text even when they arrive split over several pieces.
 - Keys are masked in the list of approvals, not only in the detail.
+- **Webhook signatures cover the delivery id.** Sign `v2:{timestamp}:{delivery}:{body}` in place of
+  `v1:{timestamp}:{body}`, which is refused now: a captured request could be sent again under a new id.
+  **Anything that calls your webhooks has to be changed.**
+- **A saved secret goes only into password fields**, unless its grant allows other fields: a switch on the
+  Vault page, for user names and codes. Grants from before this version are for password fields only.
+- After a saved secret was typed, no more screenshots go to the model in that run.
+- A bot computer can't reach this machine by its own public address, nor a private address wrapped in
+  IPv6. Block rules cover plain IP addresses too.
+- Commands in a bot's computer, and the browser Uggla opens on yours, no longer inherit Uggla's own
+  settings and keys.
+- A notification written after reading outside content says so in its first line.
+- A coding agent leaves a bot's computer alone while you have control of it, and its approval cards say
+  when the run had read untrusted content.
+- For a server behind a TLS proxy: `UGGLA_SECURE_COOKIE` and `UGGLA_TRUSTED_PROXY`.
 
 ## [0.1.0-beta.3] - 2026-12-20
 

@@ -32,5 +32,7 @@ The program is trusted to speak its protocol, not to behave: it runs a model tha
 | A hook or saved rule in a project skips the approval (Claude Code) | Managed settings allow only managed hooks and rules. | `crates/uggla-agent/src/harness/claude_code.rs` |
 | It reaches a tool it should not through `tool_call` | The named tool goes through the same policy, grants and approvals as in Uggla's own loop. | `crates/uggla-agent/tests/harness_mcp_http.rs` |
 
-**Accepted:** the network is open to it, so it can send out what it can read. On Windows, or where
-bubblewrap is missing, only the environment is cleaned unless `UGGLA_HARNESS_CONFINE=required`.
+**Accepted:** the network is open to it, so it can send out what it can read. On Windows only
+the environment is cleaned, unless `UGGLA_HARNESS_CONFINE=required` turns coding agents off there. On
+Linux and macOS one that cannot be shut in is not started, unless the person sets it to `auto` or
+`off`. A shared server starts none.

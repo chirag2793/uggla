@@ -261,6 +261,9 @@ pub enum Message {
         bound_origin: String,
         nonce: [u8; 16],
         secret_utf8: RedactedFillBytes,
+        /// It may go into a field that shows what is typed. Otherwise only into a password field.
+        #[serde(default)]
+        any_field: bool,
     },
     FillSecretResult {
         ok: bool,

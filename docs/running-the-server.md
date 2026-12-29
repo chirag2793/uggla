@@ -57,7 +57,7 @@ obvious guess). The account is kept as an Argon2id hash, mode 0600, in
 ### Where your data lives
 
 Everything the local edition keeps is on this computer, next to the database
-(`UGGLA_DB_PATH`, default `./uggla-local.db`):
+(`UGGLA_DB_PATH`; see [Settings](#settings) for the default):
 
 | File | What it holds |
 | --- | --- |
@@ -77,6 +77,8 @@ and calls to the connectors and websites your bots use, subject to the approvals
 | `UGGLA_API_TOKEN` | none | Install token: creates the first account, signs in when locked out, and authorises scripts. Without it a one-time setup token is printed on first run. Hosted edition requires it. |
 | `UGGLA_BIND_ADDR` | `127.0.0.1:8081` (hosted `:8080`) | Listen address. Keep it on `127.0.0.1` unless you have put TLS in front; the sign-in page warns otherwise. |
 | `UGGLA_ALLOWED_ORIGINS` | the listen address | Browser origins allowed to open a WebSocket, separated by commas. Nothing else on this computer is allowed by default, whatever its port. |
+| `UGGLA_SECURE_COOKIE` | off | `1` marks the sign-in cookie `Secure`, so it never travels over plain HTTP. Set it when TLS is in front. |
+| `UGGLA_TRUSTED_PROXY` | none | Addresses of your reverse proxies, separated by commas. Wrong passwords are then counted per client, taken from the `X-Forwarded-For` they add, and not for the proxy as a whole. |
 | `UGGLA_WEB_DIR` | none | Built web app to serve. |
 | `UGGLA_DB_PATH` | your data folder | Local database file. Default `$XDG_DATA_HOME/uggla/uggla.db`, else `~/.local/share/uggla/uggla.db` (`~/Library/Application Support/Uggla` on macOS, `%LOCALAPPDATA%\Uggla` on Windows). An existing `./uggla-local.db` in the working directory is still used. |
 | `UGGLA_DB_PASSPHRASE` | none | Derives the local keys from a passphrase. Without it they live in the OS keychain. |
@@ -87,7 +89,7 @@ and calls to the connectors and websites your bots use, subject to the approvals
 | `UGGLA_LLM_EXTRA_API_KEYS` | none | More keys of yours for the same provider, separated by commas or new lines. See [When a model keeps failing](#when-a-model-keeps-failing). |
 | `UGGLA_LLM_QUOTA_MARGIN_PERCENT` | `10` | A key with less than this share of its limit left is rested until the limit resets, if another key can take over. |
 | `UGGLA_LLM_BACKUP_PROVIDER`, `UGGLA_LLM_BACKUP_MODEL`, `UGGLA_LLM_BACKUP_API_KEY`, `UGGLA_LLM_BACKUP_BASE_URL`, `UGGLA_LLM_BACKUP_REGION` | none | A second provider for runs when the first has nothing left. It passes the same residency rules. |
-| `UGGLA_HARNESS_CONFINE` | `auto` | Whether a coding agent (Antigravity, Claude Code, Codex) is shut in by the operating system: `auto`, `required` or `off`. See [harnesses.md](harnesses.md). |
+| `UGGLA_HARNESS_CONFINE` | `required` (`auto` on Windows) | Whether a coding agent (Antigravity, Claude Code, Codex) is shut in by the operating system: `auto`, `required` or `off`. See [harnesses.md](harnesses.md). |
 | `UGGLA_HARNESS_MAX_QUOTA_WAIT_SECS` | `600` | Longest a chat turn waits for a coding agent's quota to come back. `0` never waits. |
 | `UGGLA_ORG_RESIDENCY` | `eu` | `eu` or `other`. |
 | `UGGLA_SANDBOX` | off | `docker` or `podman` gives each bot its own computer (local edition only). `firecracker` gives each one a virtual machine of its own; see [Bot computers in microVMs](#bot-computers-in-microvms). If the host can't do that, no bot computers start: Uggla never falls back to containers. Podman is reached through its Docker-compatible socket: `DOCKER_HOST`, else `$XDG_RUNTIME_DIR/podman/podman.sock`, else `/run/podman/podman.sock`. |
@@ -203,7 +205,8 @@ conversation. Cancelling a reply does not cancel tasks it already started.
 
 ## Web search
 
-Bots are offered `web_search`, which sends the query to DuckDuckGo.
+Bots are offered `web_search`. It sends the query to the search provider you set a key for (see
+`UGGLA_SEARCH_PROVIDER` under [Settings](#settings)), or to DuckDuckGo without one.
 
 ## Hosted edition
 
@@ -252,8 +255,10 @@ sends no push notifications itself; the chat apps do that.
 `GET /v1/routines/{id}/webhook` returns the secret. Send `POST /v1/hooks/{id}` with:
 
 - `x-uggla-timestamp`: Unix time in seconds.
-- `x-uggla-delivery`: a unique id; repeats are ignored.
-- `x-uggla-signature`: `sha256=` followed by the hex HMAC-SHA256 of `v1:{timestamp}:{body}`.
+- `x-uggla-delivery`: a unique id, without a colon; repeats are ignored.
+- `x-uggla-signature`: `sha256=` followed by the hex HMAC-SHA256 of `v2:{timestamp}:{delivery}:{body}`.
+  Earlier versions signed `v1:{timestamp}:{body}`. That is refused now, because a captured request
+  could be sent again under a new delivery id.
 
 The body may be at most 256 KiB.
 
@@ -297,7 +302,7 @@ With `UGGLA_SANDBOX=docker`, each bot gets its own computer with a real Chromium
 
 **Network access.** The computer has no network interface. Everything goes through a tunnel to the host, which checks every connection: private, loopback, link-local and metadata addresses are always refused. With no egress rules a bot can reach any public site; with any `allow` rule it can reach only those domain suffixes (`block` rules always win). Rule changes apply to the next connection. A computer is never started before its bot's rules are loaded.
 
-**Limits.** One tab, 1280×800 viewport, 3 MiB browser profile (a larger profile is refused with an error rather than saved), HTTPS is tunnelled so policy is by host name.
+**Limits.** Up to 8 tabs, 1280×800 viewport, 3 MiB browser profile (a larger profile is refused with an error rather than saved), HTTPS is tunnelled so policy is by host name.
 
 **Checking your setup against a real browser** (needs Docker, the image above and internet):
 
@@ -640,9 +645,8 @@ computer. Tools a connector declares as writes ask too. Your own rules for a bot
 
 ## Upcoming
 
-- **Slack channel.** Talk to a bot from Slack DMs and `@mentions` through a Slack app in Socket Mode
-  (no public URL needed). It would only see messages sent to the bot, treat Slack text as untrusted,
-  and keep its tokens in the vault. Not started.
+- **Slack channels.** Talking to a bot in a Slack direct message works today, see
+  [Chat apps](chat-apps.md). `@mentions` in channels do not yet.
 - **Automatic OAuth token refresh** for connectors connected with one-click OAuth.
 - **`@mention` autocomplete** in the chat composer.
 

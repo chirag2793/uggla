@@ -432,6 +432,7 @@ async fn real_chromium_types_and_fills_secrets_only_on_the_bound_origin_013() {
             "https://evil.test".into(),
             [1u8; 16],
             b"hunter2".to_vec(),
+            true,
         )
         .await;
     let described = format!("{refused:?}");
@@ -453,6 +454,7 @@ async fn real_chromium_types_and_fills_secrets_only_on_the_bound_origin_013() {
             "https://httpbin.org".into(),
             [2u8; 16],
             b"correct horse".to_vec(),
+            true,
         )
         .await
         .unwrap();
@@ -554,6 +556,7 @@ async fn real_chromium_waits_for_elements_and_lists_page_problems_013() {
             "https://httpbin.org".into(),
             [5u8; 16],
             b"correct horse".to_vec(),
+            true,
         )
         .await
         .unwrap();
@@ -1068,6 +1071,7 @@ async fn real_chromium_on_the_desktop_013() {
             "https://evil.test".into(),
             [3u8; 16],
             b"hunter2".to_vec(),
+            true,
         )
         .await;
     assert!(
@@ -1083,6 +1087,7 @@ async fn real_chromium_on_the_desktop_013() {
             "https://httpbin.org".into(),
             [4u8; 16],
             b"correct horse".to_vec(),
+            true,
         )
         .await
         .unwrap();

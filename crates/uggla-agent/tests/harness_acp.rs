@@ -772,10 +772,19 @@ async fn manager_lists_without_side_effects_and_learns_sign_in() {
         .unwrap();
     assert_eq!(agy.models[0].id, "gemini-helium-high");
 
-    // A shared server only switches to a harness that has an API key.
-    let err = mgr.select("antigravity", true).await.unwrap_err();
-    assert!(err.contains("MOCK_API_KEY"), "{err}");
-    let switched = mgr.select("claude-code", true).await.unwrap();
+    // A shared server starts none of them, not even to look at it.
+    for id in ["antigravity", "claude-code"] {
+        let err = mgr.select(id, true).await.unwrap_err();
+        assert!(err.contains("shared server"), "{err}");
+    }
+    let shared = mgr.list(true).await;
+    assert!(
+        shared
+            .harnesses
+            .iter()
+            .all(|h| h.status == HarnessStatus::Error && h.error.is_some())
+    );
+    let switched = mgr.select("claude-code", false).await.unwrap();
     assert_eq!(switched.active_id.as_deref(), Some("claude-code"));
     assert_eq!(status_of(&switched, "claude-code"), HarnessStatus::InUse);
 

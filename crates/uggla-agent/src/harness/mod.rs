@@ -1,8 +1,8 @@
 //! Pluggable ACP harness runtime, discovery, lifecycle manager, and HTTP handlers.
 //!
 //! Each harness runs locally using the user's own authenticated CLI session by default
-//! (1 human = 1 login). On shared/hosted servers (`Edition::Hosted`), API-key mode is
-//! required so coworkers do not share a single personal subscription.
+//! (1 human = 1 login). On shared/hosted servers (`Edition::Hosted`) harnesses are turned off: they
+//! would run on the server itself, with its network, not in a bot's computer.
 
 pub mod acp;
 pub mod antigravity;
@@ -228,6 +228,9 @@ pub(crate) fn own_env(names: &[&str]) -> Vec<(String, String)> {
 
 /// Refuse a harness that must be shut in and cannot be.
 fn check_confined(adapter: &dyn HarnessAdapter, shared: bool) -> Result<(), String> {
+    if shared {
+        return confine::allowed(Confinement::None, true);
+    }
     match adapter.spawn_spec().ok().and_then(|s| s.confine) {
         Some(needs) => confine::allowed(confine::planned(&needs), shared),
         None => Ok(()),
@@ -382,7 +385,15 @@ impl HarnessManager {
         let known = self.known.lock().await.clone();
         let mut out = Vec::new();
         for adapter in &self.adapters {
-            let disc = adapter.discover(self.handshake_timeout).await;
+            // Even a look at it starts the program.
+            let disc = match check_confined(adapter.as_ref(), shared_server_mode) {
+                Err(refused) => HarnessDiscovery {
+                    status: HarnessStatus::Error,
+                    error: Some(refused),
+                    auth_hint: None,
+                },
+                Ok(()) => adapter.discover(self.handshake_timeout).await,
+            };
             let state = known.get(adapter.id()).cloned().unwrap_or_default();
             let mut status = disc.status;
             let mut auth_hint = disc.auth_hint;
@@ -429,13 +440,6 @@ impl HarnessManager {
         let Some(adapter) = self.adapter(id) else {
             return Err(format!("unknown harness: {id}"));
         };
-        if shared_server_mode && !adapter.has_api_key() {
-            return Err(format!(
-                "Shared server mode requires {} to be configured before activating {}.",
-                adapter.api_key_env_hint(),
-                adapter.name()
-            ));
-        }
         check_confined(adapter.as_ref(), shared_server_mode)?;
         let disc = adapter.discover(self.handshake_timeout).await;
         if disc.status != HarnessStatus::Ready && disc.status != HarnessStatus::InUse {

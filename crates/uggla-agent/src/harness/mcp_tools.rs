@@ -130,6 +130,26 @@ pub(super) async fn mark_tainted(scope: &dyn OrgScope, run_id: Uuid) {
     }
 }
 
+/// Refuses while a person has control of the computer: Uggla's own loop stops there too.
+pub(super) async fn leave_the_person_alone(
+    scope: &dyn OrgScope,
+    manager: &crate::sandbox::SandboxManager,
+    bot_id: Uuid,
+) -> Result<(), String> {
+    let computer = manager.ensure(bot_id).await.map_err(|e| e.to_string())?;
+    let held = crate::lease::ControlLeaseService::is_active(scope, computer, chrono::Utc::now())
+        .await
+        .map_err(|e| e.to_string())?;
+    if held {
+        return Err(
+            "A person has control of this computer right now, so nothing was done. Wait until they \
+             hand it back, or carry on with something that does not need it."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 /// The bots a group is to have, from names or ids, the lead first.
 async fn resolve_members(scope: &dyn OrgScope, args: &Value) -> Result<Vec<Uuid>, String> {
     let wanted: Vec<String> = args
@@ -353,6 +373,7 @@ impl LiveTools {
             .prepare(scope, grant.bot_id)
             .await
             .map_err(|e| format!("could not prepare the computer: {e}"))?;
+        leave_the_person_alone(scope, &manager, grant.bot_id).await?;
         let call = ToolCall {
             id: Uuid::new_v4().to_string(),
             name: tool.to_string(),

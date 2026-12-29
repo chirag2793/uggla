@@ -63,6 +63,7 @@ async fn leak_canaries_013_never_appear_in_debug_audit_snapshots_or_profile_ciph
         bound_origin: "https://example.test".into(),
         nonce: [0x11u8; 16],
         secret_utf8: redacted.clone(),
+        any_field: false,
     };
     assert!(!format!("{redacted:?}").contains(pw_canary));
     assert!(!format!("{msg:?}").contains(pw_canary));

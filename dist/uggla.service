@@ -43,6 +43,8 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
+# This also stops bubblewrap, so coding agents (Claude Code, Codex, Antigravity) do not start under
+# this unit: Uggla refuses to run one it cannot shut in.
 RestrictNamespaces=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes

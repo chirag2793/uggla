@@ -1035,7 +1035,7 @@
   "settings.harness.title": "Harness",
   "settings.harness.infoLabel": "About harnesses",
   "settings.harness.tooltip": "Antigravity uses your own sign-in in agy on this computer. Claude Code runs with an Anthropic API key. Uggla never reads or stores sign-in tokens.",
-  "settings.harness.sharedWarning": "Shared server mode detected: each harness requires an explicit API key (GEMINI_API_KEY / ADC for Antigravity, ANTHROPIC_API_KEY for Claude Code, OPENAI_API_KEY for Codex) so coworkers do not share a personal subscription.",
+  "settings.harness.sharedWarning": "Coding agents are turned off on a shared server: they would run on the server itself, with its network.",
   "settings.harness.loadError": "Could not check installed harnesses.",
   "settings.harness.loginStarted": "Sign-in flow started. Complete authentication in the CLI.",
   "settings.harness.loginFailed": "Sign-in flow could not be completed.",
@@ -1144,5 +1144,8 @@
   "approvals.rulesUntil": "until {timestamp}",
   "approvals.rulesRemoveLabel": "Remove the rule for {tool}",
   "approvals.rulesRemove": "Remove",
-  "liveview.rootful": "Docker or Podman runs as root on this machine. If a program broke out of this computer, it would have full access. Rootless mode is safer."
+  "liveview.rootful": "Docker or Podman runs as root on this machine. If a program broke out of this computer, it would have full access. Rootless mode is safer.",
+  "vault.anyField": "Also in fields that show what is typed",
+  "vault.anyFieldAbout": "Off, the bot can only type this into password fields. Turn it on for a user name or a code.",
+  "settings.harness.confined": "Shut in by this computer's sandbox"
 }

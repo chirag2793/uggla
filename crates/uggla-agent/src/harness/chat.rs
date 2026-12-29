@@ -928,7 +928,9 @@ pub(crate) async fn request_decision(
     tx: &mpsc::UnboundedSender<AgentEvent>,
     cancel: &CancellationToken,
 ) -> (bool, bool) {
-    let hash = compute_request_hash(run_id, step, tool, args.as_bytes(), None, false);
+    // A run that cannot be read is taken to have seen content from outside.
+    let tainted = !matches!(scope.runs().get(run_id).await, Ok(Some(run)) if !run.tainted);
+    let hash = compute_request_hash(run_id, step, tool, args.as_bytes(), None, tainted);
     let now = Utc::now();
     let requested = ApprovalService::request_approval(
         scope,
@@ -941,7 +943,7 @@ pub(crate) async fn request_decision(
             summary,
             risk_class: risk.into(),
             origin: None,
-            tainted: false,
+            tainted,
             ttl: ChronoDuration::seconds(APPROVAL_TTL_SECS),
             actor: SubjectId::from_uuid(bot_id),
             now,

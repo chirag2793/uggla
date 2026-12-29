@@ -322,6 +322,15 @@ impl Catalogue<'_> {
                         .prepare(self.scope, self.run.bot_id)
                         .await
                         .map_err(|e| format!("could not prepare the computer: {e}"))?;
+                    // The person's own browser is not part of the computer they took over.
+                    if !manager.local_browser().is_active(self.run.bot_id).await {
+                        super::mcp_tools::leave_the_person_alone(
+                            self.scope,
+                            manager,
+                            self.run.bot_id,
+                        )
+                        .await?;
+                    }
                 }
                 browser.execute(&call, &call.id).await
             }

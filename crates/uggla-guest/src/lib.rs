@@ -493,9 +493,15 @@ async fn handle_message(
             bound_origin,
             nonce: _,
             mut secret_utf8,
+            any_field,
         } => {
             let res = browser
-                .fill_secret(&element_ref, &bound_origin, secret_utf8.expose_bytes())
+                .fill_secret(
+                    &element_ref,
+                    &bound_origin,
+                    secret_utf8.expose_bytes(),
+                    any_field,
+                )
                 .await;
             zeroize::Zeroize::zeroize(&mut secret_utf8);
             match res {
@@ -736,6 +742,9 @@ async fn run_exec(
     };
 
     let mut command = tokio::process::Command::new(cmd);
+    for name in uggla_sandbox::child_env::private_names() {
+        command.env_remove(name);
+    }
     command
         .args(args)
         .current_dir(&work_dir)

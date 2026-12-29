@@ -15,6 +15,17 @@ use crate::checkpoint::{StepIntent, StepKind, StepResult};
 use crate::context::AgentEvent;
 use crate::error::AgentError;
 
+tokio::task_local! {
+    /// Whether the run had read content from outside when it made the call being executed.
+    static AFTER_OUTSIDE_CONTENT: bool;
+}
+
+/// Whether the tool call being executed comes from a run that has read content from outside.
+/// Where that is not known, it is taken to be so.
+pub(crate) fn after_outside_content() -> bool {
+    AFTER_OUTSIDE_CONTENT.try_with(|t| *t).unwrap_or(true)
+}
+
 /// Authorizes `tc`, the first pending call, then runs it: intent stored before, result after.
 pub(super) async fn run(
     ctx: &RunCtx<'_>,
@@ -61,6 +72,7 @@ pub(super) async fn run(
         st.private_values_shown |= rehydrated != tc.arguments_json;
         tc.arguments_json = rehydrated;
     }
+    st.private_values_shown |= super::state::fills_a_secret(&tc);
 
     st.pending_calls.remove(0);
     let (_, open) = st.take_step();
@@ -100,7 +112,9 @@ pub(super) async fn run(
         );
     }
 
-    let mut out = execute(ctx, target, &tc, &idem_key).await?;
+    let mut out = AFTER_OUTSIDE_CONTENT
+        .scope(st.run_tainted, execute(ctx, target, &tc, &idem_key))
+        .await?;
     // A run that keeps getting the same answer to the same call is going in circles.
     if let Some(note) = repeat_nudge(&st.replay_msgs, &tc, &out.summary) {
         out.summary.push_str(&note);

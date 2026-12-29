@@ -934,6 +934,7 @@ impl HostChannelSession {
         bound_origin: String,
         nonce: [u8; 16],
         secret_bytes: Vec<u8>,
+        any_field: bool,
     ) -> Result<(bool, String), DriverError> {
         match self
             .round_trip(Message::FillSecret {
@@ -941,6 +942,7 @@ impl HostChannelSession {
                 bound_origin,
                 nonce,
                 secret_utf8: crate::protocol::RedactedFillBytes::from_vec(secret_bytes),
+                any_field,
             })
             .await?
         {

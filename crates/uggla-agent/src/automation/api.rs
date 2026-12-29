@@ -812,8 +812,8 @@ async fn webhook_info(
         "secret": secret.as_str(),
         "headers": {
             "x-uggla-timestamp": "unix seconds",
-            "x-uggla-signature": "sha256=<hex HMAC-SHA256 of `v1:{timestamp}:{body}`>",
-            "x-uggla-delivery": "unique id per delivery"
+            "x-uggla-signature": "sha256=<hex HMAC-SHA256 of `v2:{timestamp}:{delivery}:{body}`>",
+            "x-uggla-delivery": "unique id per delivery, without a colon"
         }
     })))
 }
@@ -831,7 +831,7 @@ async fn webhook(
     let (Some(timestamp), Some(signature), Some(delivery)) = (
         header("x-uggla-timestamp").and_then(|v| v.parse::<i64>().ok()),
         header("x-uggla-signature"),
-        header("x-uggla-delivery").filter(|d| !d.is_empty() && d.len() <= 200),
+        header("x-uggla-delivery"),
     ) else {
         return Err(ApiError::unauthorized());
     };
@@ -841,6 +841,7 @@ async fn webhook(
     verify_webhook_signature(
         secret.as_bytes(),
         timestamp,
+        delivery,
         &body,
         signature,
         now.timestamp(),

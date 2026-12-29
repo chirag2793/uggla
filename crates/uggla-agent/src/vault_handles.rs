@@ -245,6 +245,7 @@ mod tests {
                 .await
                 .secret_grants()
                 .grant(SecretGrantRecord {
+                    any_field: false,
                     id,
                     org_id: self.org,
                     secret_id,

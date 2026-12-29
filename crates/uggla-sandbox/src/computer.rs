@@ -286,11 +286,12 @@ pub trait ComputerDriver: SandboxDriver {
         bound_origin: String,
         nonce: [u8; 16],
         secret_bytes: Vec<u8>,
+        any_field: bool,
     ) -> Result<(bool, String), DriverError> {
         let session = self.session_for(sandbox_id).await?;
         let mut guard = session.lock().await;
         guard
-            .fill_secret(element_ref, bound_origin, nonce, secret_bytes)
+            .fill_secret(element_ref, bound_origin, nonce, secret_bytes, any_field)
             .await
     }
 }

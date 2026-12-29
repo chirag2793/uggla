@@ -29,6 +29,7 @@ mod model_step;
 mod replay;
 mod state;
 mod tool_step;
+pub(crate) use tool_step::after_outside_content;
 
 use model_step::ModelStep;
 pub(crate) use replay::append_replay_result;

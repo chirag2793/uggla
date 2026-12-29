@@ -49,6 +49,7 @@ fn parse_secret_grant(r: &PgRow) -> SecretGrantRecord {
         secret_id: r.get("secret_id"),
         bot_id: r.get("bot_id"),
         granted_by: SubjectId::from_uuid(r.get("granted_by")),
+        any_field: r.get("any_field"),
         revoked_at: rev.map(audit::normalize_timestamp),
         created_at: audit::normalize_timestamp(r.get("created_at")),
     }
@@ -459,8 +460,8 @@ impl SecretGrantRepo for PgOrgScope {
     async fn grant(&self, record: SecretGrantRecord) -> Result<(), StoreError> {
         let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
         sqlx::query(
-            "INSERT INTO secret_grants (id, org_id, secret_id, bot_id, granted_by, revoked_at, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            "INSERT INTO secret_grants (id, org_id, secret_id, bot_id, granted_by, revoked_at, created_at, any_field)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(record.id)
         .bind(record.org_id.as_uuid())
@@ -469,6 +470,7 @@ impl SecretGrantRepo for PgOrgScope {
         .bind(record.granted_by.as_uuid())
         .bind(record.revoked_at.map(audit::normalize_timestamp))
         .bind(audit::normalize_timestamp(record.created_at))
+        .bind(record.any_field)
         .execute(&mut *tx)
         .await
         .map_err(map_sqlx_error)?;
@@ -483,7 +485,7 @@ impl SecretGrantRepo for PgOrgScope {
     ) -> Result<Option<SecretGrantRecord>, StoreError> {
         let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
         let row = sqlx::query(
-            "SELECT id, org_id, secret_id, bot_id, granted_by, revoked_at, created_at
+            "SELECT id, org_id, secret_id, bot_id, granted_by, revoked_at, created_at, any_field
              FROM secret_grants
              WHERE secret_id = $1 AND bot_id = $2 AND revoked_at IS NULL
              ORDER BY created_at DESC LIMIT 1",
@@ -500,7 +502,7 @@ impl SecretGrantRepo for PgOrgScope {
     async fn list_for_secret(&self, secret_id: Uuid) -> Result<Vec<SecretGrantRecord>, StoreError> {
         let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
         let rows = sqlx::query(
-            "SELECT id, org_id, secret_id, bot_id, granted_by, revoked_at, created_at
+            "SELECT id, org_id, secret_id, bot_id, granted_by, revoked_at, created_at, any_field
              FROM secret_grants WHERE secret_id = $1 ORDER BY created_at ASC",
         )
         .bind(secret_id)

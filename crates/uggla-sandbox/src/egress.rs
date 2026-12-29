@@ -91,11 +91,57 @@ fn record_egress_log(
     }
 }
 
+/// How long the list of this machine's addresses is used before it is read again. A laptop that
+/// changes networks, or a server given a new address, must not keep the old list for ever.
+const OWN_ADDRESSES_FOR: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Every address of this machine's own network interfaces. A bot must not reach a service on the
+/// host by the host's public address: that connection is local, so no outside firewall sees it.
+///
+/// A server inside a container sees the container's interfaces only, not the machine's.
+fn own_addresses() -> Arc<Vec<IpAddr>> {
+    type Cached = Option<(std::time::Instant, Arc<Vec<IpAddr>>)>;
+    static CACHE: std::sync::Mutex<Cached> = std::sync::Mutex::new(None);
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((read_at, list)) = &*cache
+        && read_at.elapsed() < OWN_ADDRESSES_FOR
+    {
+        return Arc::clone(list);
+    }
+    let list = match if_addrs::get_if_addrs() {
+        Ok(found) => Arc::new(found.into_iter().map(|i| i.ip()).collect()),
+        Err(error) => {
+            tracing::warn!(%error, "could not read this machine's own addresses");
+            // The last list known is better than none.
+            cache
+                .as_ref()
+                .map(|(_, l)| Arc::clone(l))
+                .unwrap_or_default()
+        }
+    };
+    *cache = Some((std::time::Instant::now(), Arc::clone(&list)));
+    list
+}
+
+/// The IPv4 address inside an IPv6 one that a gateway would turn back into IPv4: NAT64
+/// (`64:ff9b::/96`) and 6to4 (`2002::/16`).
+fn embedded_v4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
+    let s = ip.segments();
+    let v4 = |hi: u16, lo: u16| Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo));
+    match s {
+        [0x64, 0xff9b, 0, 0, 0, 0, hi, lo] => Some(v4(hi, lo)),
+        [0x2002, hi, lo, ..] => Some(v4(hi, lo)),
+        _ => None,
+    }
+}
+
 /// Checks whether `ip` falls inside any denied private, loopback, link-local,
 /// metadata, CGNAT, ULA, multicast, unspecified, IPv4-mapped IPv6, or host-owned IP range.
 #[must_use]
 pub fn is_denied_ip(ip: IpAddr, host_ips: &[IpAddr]) -> bool {
-    if host_ips.contains(&ip) {
+    if host_ips.contains(&ip) || own_addresses().contains(&ip) {
         return true;
     }
 
@@ -110,6 +156,9 @@ pub fn is_denied_ip(ip: IpAddr, host_ips: &[IpAddr]) -> bool {
                 if v6.segments()[0..6] == [0, 0, 0, 0, 0, 0] {
                     return is_denied_ip(IpAddr::V4(compat_v4), host_ips);
                 }
+            }
+            if let Some(v4) = embedded_v4(v6) {
+                return is_denied_ip(IpAddr::V4(v4), host_ips);
             }
             is_denied_v6(v6)
         }
@@ -139,7 +188,17 @@ fn is_denied_v6(ip: Ipv6Addr) -> bool {
     let s = ip.segments();
     let is_ula = (s[0] & 0xfe00) == 0xfc00; // fc00::/7
     let is_link_local = (s[0] & 0xffc0) == 0xfe80; // fe80::/10
-    ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || is_ula || is_link_local
+    let is_site_local = (s[0] & 0xffc0) == 0xfec0; // fec0::/10, the old private range
+    let is_teredo = s[0] == 0x2001 && s[1] == 0; // 2001::/32, hides an IPv4 address
+    let is_local_nat64 = s[0] == 0x64 && s[1] == 0xff9b && s[2] == 1; // 64:ff9b:1::/48
+    ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || is_ula
+        || is_link_local
+        || is_site_local
+        || is_teredo
+        || is_local_nat64
 }
 
 #[must_use]
@@ -155,6 +214,18 @@ fn matches_any_suffix(host: &str, suffixes: &[String]) -> bool {
     suffixes.iter().any(|suf| {
         let s = suf.trim_start_matches('.').to_ascii_lowercase();
         !s.is_empty() && (host_lc == s || host_lc.ends_with(&format!(".{s}")))
+    })
+}
+
+/// Whether a block rule names this address. It may be written in another way than the address was
+/// asked for (`2001:db8:0::1`), so addresses are compared, not text.
+fn ip_blocked(ip: IpAddr, blocked: &[String]) -> bool {
+    let ip = ip.to_canonical();
+    blocked.iter().any(|rule| {
+        rule.trim()
+            .trim_matches(['[', ']'])
+            .parse::<IpAddr>()
+            .is_ok_and(|r| r.to_canonical() == ip)
     })
 }
 
@@ -540,7 +611,9 @@ async fn validate_target_ips(
                 "raw IP destination blocked when domain allowlist is active".into(),
             ));
         }
-        if is_denied_ip(ip, &policy.host_interface_ips) {
+        if ip_blocked(ip, &policy.blocked_domain_suffixes)
+            || is_denied_ip(ip, &policy.host_interface_ips)
+        {
             return Err(EgressError::Denied(ip.to_string()));
         }
         return Ok(vec![ip]);
@@ -748,6 +821,72 @@ mod tests {
                 "{ip} must stay denied"
             );
         }
+    }
+
+    #[test]
+    fn this_machines_own_addresses_are_denied() {
+        let own = own_addresses();
+        assert!(own.contains(&IpAddr::V4(Ipv4Addr::LOCALHOST)), "{own:?}");
+        for ip in own.iter() {
+            assert!(is_denied_ip(*ip, &[]), "{ip}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_configured_host_address_can_not_be_connected_to() {
+        let host_ip: IpAddr = "93.184.216.34".parse().unwrap();
+        let policy = EgressPolicyConfig {
+            host_interface_ips: vec![host_ip],
+            ..EgressPolicyConfig::default()
+        };
+        let resolver = StaticResolver(vec![host_ip]);
+        for target in ["93.184.216.34", "my-server.example.com"] {
+            let res = connect_validated(SandboxId::new(), target, 443, &policy, &resolver).await;
+            assert!(
+                matches!(res, Err(EgressError::Denied(_))),
+                "{target}: {res:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_block_rule_covers_an_address_however_it_is_written() {
+        let policy = EgressPolicyConfig {
+            blocked_domain_suffixes: vec!["93.184.216.34".into(), "2606:4700:0::1".into()],
+            ..EgressPolicyConfig::default()
+        };
+        let resolver = StaticResolver(Vec::new());
+        for target in ["93.184.216.34", "::ffff:93.184.216.34", "[2606:4700::1]"] {
+            assert!(
+                validate_target_ips(target, &policy, &resolver)
+                    .await
+                    .is_err(),
+                "{target}"
+            );
+        }
+        assert!(
+            validate_target_ips("93.184.216.35", &policy, &resolver)
+                .await
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn private_addresses_wrapped_in_ipv6_are_denied() {
+        for ip in [
+            "64:ff9b::10.0.0.1",
+            "64:ff9b::169.254.169.254",
+            "64:ff9b:1::1",
+            "2002:7f00:1::",
+            "2002:c0a8:101::1",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+            "fec0::1",
+        ] {
+            assert!(is_denied_ip(ip.parse().unwrap(), &[]), "{ip}");
+        }
+        // The same wrappers around a public address are only another way to reach it.
+        assert!(!is_denied_ip("64:ff9b::8.8.8.8".parse().unwrap(), &[]));
+        assert!(!is_denied_ip("2606:4700::1111".parse().unwrap(), &[]));
     }
 
     use super::*;

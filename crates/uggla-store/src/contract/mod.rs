@@ -774,6 +774,7 @@ where
     scope_a
         .secret_grants()
         .grant(SecretGrantRecord {
+            any_field: true,
             id: grant_id,
             org_id: org_a,
             secret_id: sec_id,
@@ -791,6 +792,13 @@ where
         .unwrap()
         .expect("active grant allows ciphertext fetch");
     assert_eq!(released.1, vec![1, 2, 3, 4, 5]);
+    let kept = scope_a
+        .secret_grants()
+        .get_active(sec_id, bot.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(kept.any_field, "the grant's own setting is kept");
     assert!(scope_a.secret_grants().revoke(grant_id, now).await.unwrap());
     assert!(
         scope_a

@@ -115,6 +115,20 @@ fn internal(e: impl std::fmt::Display) -> ApiError {
 
 /// Stores a notification for the bell and sends it to every configured channel. A channel
 /// that fails is noted, not fatal: the in-app copy is always kept.
+/// First in a message, so that no amount of text in it can push the notice out of sight.
+const OUTSIDE_NOTICE: &str = "[This bot had read content from outside, such as a web page or an \
+     email, before it wrote this. Be careful with links and requests in it.]";
+
+/// A notification reaches the person's own Slack, email and phone under their bot's name. One
+/// written after reading a stranger's text may be that stranger's, so it says so.
+fn marked(message: &str, after_outside_content: bool) -> String {
+    if after_outside_content {
+        format!("{OUTSIDE_NOTICE}\n\n{message}")
+    } else {
+        message.to_string()
+    }
+}
+
 pub(crate) async fn notify(
     scope: &dyn OrgScope,
     bot_id: Option<Uuid>,
@@ -680,14 +694,9 @@ impl CoworkerTools {
                     return fail("Not sent: give a 'title' and a 'message'.");
                 }
                 let name = self.bot_name(scope).await;
-                let (_, note) = notify(
-                    scope,
-                    Some(self.bot_id),
-                    &name,
-                    text("title"),
-                    text("message"),
-                )
-                .await?;
+                let message = marked(text("message"), crate::agent_loop::after_outside_content());
+                let (_, note) =
+                    notify(scope, Some(self.bot_id), &name, text("title"), &message).await?;
                 Ok(said(
                     format!("Sent to: {}.", note.delivered.join(", ")),
                     json!({"ok":true,"delivered":note.delivered}),

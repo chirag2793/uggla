@@ -66,6 +66,7 @@ fn parse_secret_grant(r: &SqliteRow) -> Result<SecretGrantRecord, StoreError> {
         secret_id: parse_uuid_blob(&sec_b)?,
         bot_id: parse_uuid_blob(&bot_b)?,
         granted_by: SubjectId::from_uuid(parse_uuid_blob(&gb_b)?),
+        any_field: r.get("any_field"),
         revoked_at: rev_s.as_deref().map(parse_rfc3339_utc).transpose()?,
         created_at: parse_rfc3339_utc(&cr_s)?,
     })
@@ -533,8 +534,8 @@ impl SecretGrantRepo for SqliteOrgScope {
     async fn grant(&self, record: SecretGrantRecord) -> Result<(), StoreError> {
         let _guard = self.append_lock.lock().await;
         sqlx::query(
-            "INSERT INTO secret_grants (id, org_id, secret_id, bot_id, granted_by, revoked_at, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO secret_grants (id, org_id, secret_id, bot_id, granted_by, revoked_at, created_at, any_field)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         )
         .bind(record.id.as_bytes().as_slice())
         .bind(self.org_id.as_uuid().as_bytes().as_slice())
@@ -543,6 +544,7 @@ impl SecretGrantRepo for SqliteOrgScope {
         .bind(record.granted_by.as_uuid().as_bytes().as_slice())
         .bind(record.revoked_at.map(audit::format_timestamp_rfc3339))
         .bind(audit::format_timestamp_rfc3339(record.created_at))
+        .bind(record.any_field)
         .execute(&self.pool)
         .await
         .map_err(map_sqlx_error)?;
@@ -555,7 +557,7 @@ impl SecretGrantRepo for SqliteOrgScope {
         bot_id: Uuid,
     ) -> Result<Option<SecretGrantRecord>, StoreError> {
         let row = sqlx::query(
-            "SELECT id, org_id, secret_id, bot_id, granted_by, revoked_at, created_at
+            "SELECT id, org_id, secret_id, bot_id, granted_by, revoked_at, created_at, any_field
              FROM secret_grants
              WHERE org_id = ?1 AND secret_id = ?2 AND bot_id = ?3 AND revoked_at IS NULL
              ORDER BY created_at DESC LIMIT 1",
@@ -571,7 +573,7 @@ impl SecretGrantRepo for SqliteOrgScope {
 
     async fn list_for_secret(&self, secret_id: Uuid) -> Result<Vec<SecretGrantRecord>, StoreError> {
         let rows = sqlx::query(
-            "SELECT id, org_id, secret_id, bot_id, granted_by, revoked_at, created_at
+            "SELECT id, org_id, secret_id, bot_id, granted_by, revoked_at, created_at, any_field
              FROM secret_grants WHERE org_id = ?1 AND secret_id = ?2 ORDER BY created_at ASC",
         )
         .bind(self.org_id.as_uuid().as_bytes().as_slice())

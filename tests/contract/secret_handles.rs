@@ -101,6 +101,7 @@ async fn grant(scope: &dyn OrgScope, secret_id: Uuid, bot_id: Uuid) -> Uuid {
     scope
         .secret_grants()
         .grant(SecretGrantRecord {
+            any_field: false,
             id,
             org_id: scope.org_id(),
             secret_id,

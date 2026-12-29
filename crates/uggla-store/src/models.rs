@@ -443,6 +443,9 @@ pub struct SecretGrantRecord {
     pub granted_by: SubjectId,
     pub revoked_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+    /// The bot may type the secret into any field, not only a password field.
+    #[serde(default)]
+    pub any_field: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

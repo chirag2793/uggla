@@ -2103,10 +2103,12 @@ export interface components {
             revoked_at: string | null;
             /** Format: date-time */
             created_at: string;
+            any_field: boolean;
         };
         GrantSecretReq: {
             /** Format: uuid */
             bot_id: string;
+            any_field?: boolean;
         };
         RequestErasureBody: {
             /** Format: uuid */

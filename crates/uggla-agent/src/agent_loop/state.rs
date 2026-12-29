@@ -30,7 +30,8 @@ pub(super) struct RunCtx<'a> {
 pub(super) struct LoopState {
     /// Goes from false to true, never back.
     pub run_tainted: bool,
-    /// Set once a private value goes back into a tool call; from then on no screenshot is sent.
+    /// Set once a private value goes back into a tool call, or a saved secret into a page. From
+    /// then on no screenshot is sent: the value may be on it.
     pub private_values_shown: bool,
     pub replay_msgs: Vec<ChatMessage>,
     pub pending_calls: Vec<ToolCall>,
@@ -86,6 +87,7 @@ impl LoopState {
     /// Takes a stored call off the pending ones. A call is stored with its private values in,
     /// so one that differs from what the model wrote has shown some.
     pub fn call_answered(&mut self, stored: &ToolCall) {
+        self.private_values_shown |= fills_a_secret(stored);
         self.private_values_shown |= self
             .pending_calls
             .iter()
@@ -94,8 +96,38 @@ impl LoopState {
     }
 }
 
+/// Whether this call types a saved secret into a page.
+pub(super) fn fills_a_secret(call: &ToolCall) -> bool {
+    serde_json::from_str::<serde_json::Value>(&call.arguments_json)
+        .ok()
+        .and_then(|a| Some(!a.get("secret_handle")?.as_str()?.is_empty()))
+        .unwrap_or(false)
+}
+
 /// What the loop does after a stage.
 pub(super) enum Flow {
     Continue,
     Finish(RunState),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typing_a_saved_secret_counts_as_showing_a_private_value() {
+        let call = |args: &str| ToolCall {
+            id: "c1".into(),
+            name: "browser_type".into(),
+            arguments_json: args.into(),
+        };
+        assert!(fills_a_secret(&call(r#"{"secret_handle":"vault:github"}"#)));
+        for other in [
+            r#"{"secret_handle":""}"#,
+            r#"{"text":"secret_handle"}"#,
+            "not json",
+        ] {
+            assert!(!fills_a_secret(&call(other)), "{other}");
+        }
+    }
 }

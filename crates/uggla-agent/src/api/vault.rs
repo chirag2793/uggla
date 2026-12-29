@@ -35,6 +35,9 @@ fn default_secret_kind() -> String {
 #[derive(Debug, Deserialize)]
 pub struct GrantSecretReq {
     pub bot_id: Uuid,
+    /// Also into fields that show what is typed, such as a user name.
+    #[serde(default)]
+    pub any_field: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -155,11 +158,12 @@ pub(super) async fn grant_secret(
     let (principal, scope) = authenticate(&state, &headers).await?;
     let grant = gov
         .vault
-        .grant_secret(
+        .grant_secret_for(
             &*scope,
             secret_id,
             req.bot_id,
             principal.subject_id,
+            req.any_field,
             Utc::now(),
         )
         .await

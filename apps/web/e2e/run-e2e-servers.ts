@@ -2038,6 +2038,7 @@ async function handleApiRequest(
       granted_by: auth.session.subject_id ?? USER_SUBJECT_ID,
       revoked_at: null,
       created_at: nowIso(),
+      any_field: body.any_field ?? false,
     };
     state.secretGrants.set(grant.id, grant);
     sendJson(res, 201, grant);

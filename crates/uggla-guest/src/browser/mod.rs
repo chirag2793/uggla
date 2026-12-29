@@ -365,6 +365,7 @@ impl GuestBrowserRuntime {
         element_ref: &ElementRef,
         bound_origin: &str,
         secret_utf8: &[u8],
+        any_field: bool,
     ) -> Result<(), CdpError> {
         if matches!(self.engine, BrowserEngine::Chromium(_)) {
             // Refresh the origin from the browser first so a redirect cannot leave a stale
@@ -391,6 +392,20 @@ impl GuestBrowserRuntime {
                 )
                 .await
                 .map_err(CdpError::NotActionable)?;
+            // Asked last, so the field cannot turn into a readable one while it was waited for.
+            if !any_field
+                && !session
+                    .is_password_field(node)
+                    .await
+                    .map_err(CdpError::Browser)?
+            {
+                return Err(CdpError::NotActionable(
+                    "this is not a password field, so the secret would be readable on the page. \
+                     Use the password field, or ask the person to allow this secret in any field \
+                     on the Vault page"
+                        .into(),
+                ));
+            }
             session
                 .type_into_node(node, text)
                 .await

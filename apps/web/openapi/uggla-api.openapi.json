@@ -4122,7 +4122,8 @@
           "bot_id",
           "granted_by",
           "revoked_at",
-          "created_at"
+          "created_at",
+          "any_field"
         ],
         "properties": {
           "id": {
@@ -4152,6 +4153,9 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "any_field": {
+            "type": "boolean"
           }
         }
       },
@@ -4162,6 +4166,9 @@
           "bot_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "any_field": {
+            "type": "boolean"
           }
         }
       },
