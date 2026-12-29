@@ -4,4 +4,6 @@ ignore = [
     "RUSTSEC-2023-0071", # transitive rsa 0.9.10; no RSA PKCS#1 v1.5 decryption used
     "RUSTSEC-2026-0440", # test-only transitive via testcontainers 0.28
     "RUSTSEC-2026-0543", # transitive via sqlx 0.8.6 chrono
+    "RUSTSEC-2026-0733", # eventsource-stream has no fixed release; uggla-llm strips the byte order mark first, with tests
+    "RUSTSEC-2026-0724", # zbus 4.4.0 is only in the lock file (unused option of keyring 3), never built; zbus 5 is patched
 ]
