@@ -71,6 +71,9 @@ pub(crate) async fn spawn_turn(
         .await
         .insert(run_id, cancel.clone());
     gov.harnesses.claim_run(run_id);
+    // Without the run's lease a turn that takes more than half a minute looks abandoned, and the
+    // recovery pass would take it over and answer it with Uggla's own model.
+    let hold = crate::api::RunHold::take(&state, &gov, principal.org_id, run_id);
     let mcp_url = super::mcp_http::endpoint_url(state.edition);
     tokio::spawn(async move {
         let (tx, mut rx) = mpsc::unbounded_channel::<AgentEvent>();
@@ -84,18 +87,6 @@ pub(crate) async fn spawn_turn(
         let mut read_until = None;
         match state.store.scope(principal.org_id).await {
             Ok(scope) => {
-                // Keep the run's lease, as Uggla's own loop does. Without it a turn that takes
-                // more than half a minute looks abandoned, and the recovery pass would take it
-                // over and answer it with Uggla's own model.
-                let lease = {
-                    let (state, worker, org_id) =
-                        (state.clone(), gov.worker_id.clone(), principal.org_id);
-                    tokio::spawn(async move {
-                        if let Ok(scope) = state.store.scope(org_id).await {
-                            crate::api::keep_lease(scope.as_ref(), run_id, &worker).await;
-                        }
-                    })
-                };
                 let outcome = run_turn(
                     &mut read_until,
                     scope.as_ref(),
@@ -109,7 +100,7 @@ pub(crate) async fn spawn_turn(
                     &cancel,
                 )
                 .await;
-                lease.abort();
+                drop(hold);
                 // The run's token stops working the moment its turn is over.
                 gov.harnesses.mcp().end(run_id);
                 finish(scope.as_ref(), run_id, outcome, &tx).await;

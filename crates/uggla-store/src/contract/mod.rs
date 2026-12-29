@@ -480,6 +480,17 @@ where
         .unwrap()
         .expect("reclaim expired");
     assert_eq!(reclaimed.claimed_by.as_deref(), Some("worker-2"));
+    // A first claim is not a recovery. Each takeover without a finished step in between counts.
+    assert_eq!(scope_a.runs().recoveries(run.id).await.unwrap(), 1);
+    let again = scope_a
+        .runs()
+        .claim_next("worker-2", now + ChronoDuration::seconds(62), 30)
+        .await
+        .unwrap()
+        .expect("reclaim again");
+    assert_eq!(again.id, run.id);
+    assert_eq!(scope_a.runs().recoveries(run.id).await.unwrap(), 2);
+    assert_eq!(scope_b.runs().recoveries(run.id).await.unwrap(), 0);
 
     let intent_enc = scope_a.seal_interim(b"{\"tool\":\"web_open\"}").unwrap();
     let step = RunStepRecord {

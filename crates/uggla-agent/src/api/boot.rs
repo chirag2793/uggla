@@ -205,6 +205,10 @@ fn runtime(
     })
 }
 
+/// How often a run is started again after its executor died, without finishing a step in between.
+/// More than this, and the run is probably what kills it.
+const MAX_RECOVERIES: u32 = 3;
+
 /// Takes over runs whose executor stopped renewing its lease, such as after a crash or
 /// restart. Completed side effects are not repeated: the loop replays its checkpoints.
 pub(super) async fn recover_runs(state: &ApiState, gov: &Arc<GovernanceHandles>) {
@@ -229,15 +233,40 @@ pub(super) async fn recover_runs(state: &ApiState, gov: &Arc<GovernanceHandles>)
                     break;
                 }
             };
-            let Some(model) = run_model(gov, &*scope, &run).await else {
-                tracing::warn!(run_id = %run.id, "cannot recover a run with no known model");
-                crate::tasks::record_failure(
-                    &*scope,
-                    run.id,
+            // Its lease only ran out, such as while the machine slept. It is still going.
+            if super::run_execution::executes_here(gov, run.id) {
+                continue;
+            }
+            let recoveries = scope.runs().recoveries(run.id).await.unwrap_or(0);
+            let model = run_model(gov, &*scope, &run).await;
+            let (model, why_not) = match model {
+                Some(_) if recoveries > MAX_RECOVERIES => (
+                    None,
+                    "it stopped unexpectedly again and again at the same step, so it was not \
+                     started once more",
+                ),
+                Some(model) => (Some(model), ""),
+                None => (
+                    None,
                     "the server restarted, and the model this run used is no longer known",
-                )
-                .await;
+                ),
+            };
+            let Some(model) = model else {
+                tracing::warn!(run_id = %run.id, why_not, "cannot recover a run");
+                crate::tasks::record_failure(&*scope, run.id, why_not).await;
                 mark_run_failed(state, org_id, run.id).await;
+                let _ = state
+                    .ws_hub
+                    .publish(
+                        run.session_id,
+                        crate::AgentEvent::Error {
+                            run_id: run.id,
+                            message: why_not.into(),
+                        },
+                    )
+                    .await;
+                crate::automation::receipts::settle_quietly(&*scope, &gov.automation, run.id).await;
+                tasks::report_quietly(&*scope, run.id).await;
                 continue;
             };
             tracing::info!(run_id = %run.id, "recovering run");
@@ -485,4 +514,192 @@ pub(super) async fn healthz(
 
 pub(super) async fn get_openapi() -> Json<serde_json::Value> {
     Json(openapi_spec())
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use std::time::Duration;
+
+    use uggla_core::{OrgResidency, Region, SubjectId, ZdrStatus};
+    use uggla_llm::{Delta, FakeProvider, FakeResponse, FinishReason};
+    use uggla_store::{
+        BotRecord, BotState, MessageRole, OrgScope, RunRecord, RunState, SessionRecord,
+    };
+    use uggla_store_sqlite::{SqliteKeySource, SqliteStore, SqliteStoreConfig};
+
+    use super::*;
+    use crate::api::StaticTokenVerifier;
+
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        state: ApiState,
+        gov: Arc<GovernanceHandles>,
+        model: Arc<FakeProvider>,
+        scope: Box<dyn OrgScope>,
+        run: RunRecord,
+    }
+
+    async fn queued_run() -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(SqliteStoreConfig {
+            db_path: dir.path().join("s.db"),
+            key_source: SqliteKeySource::RawKey(zeroize::Zeroizing::new([0x71u8; 32])),
+            audit_kek: Some([0x72u8; 32]),
+            max_connections: 2,
+        })
+        .await
+        .unwrap();
+        store.migrate().await.unwrap();
+        let scope = store.local_scope().await.unwrap();
+        let model = Arc::new(FakeProvider::new(Some(ProviderZdrMetadata {
+            region: Region::parse("eu-central-1"),
+            zdr_status: ZdrStatus::PlatformManagedZdr,
+        })));
+        let (subject, bot, session, now) =
+            (SubjectId::new(), Uuid::new_v4(), Uuid::new_v4(), Utc::now());
+        let bot = BotRecord {
+            id: bot,
+            org_id: scope.org_id(),
+            name: "b".into(),
+            owner_subject: subject,
+            config: json!({ "model": "fake-eu" }),
+            state: BotState::Active,
+            created_at: now,
+            updated_at: now,
+        };
+        scope.bots().upsert(bot.clone()).await.unwrap();
+        scope
+            .sessions()
+            .create(SessionRecord {
+                id: session,
+                org_id: scope.org_id(),
+                bot_id: bot.id,
+                subject_id: subject,
+                title: None,
+                created_at: now,
+            })
+            .await
+            .unwrap();
+        scope
+            .messages()
+            .append(
+                session,
+                subject,
+                MessageRole::User,
+                scope.seal_interim(b"hello").unwrap(),
+                "interim",
+                false,
+            )
+            .await
+            .unwrap();
+        let run = RunRecord {
+            id: Uuid::new_v4(),
+            org_id: scope.org_id(),
+            session_id: session,
+            bot_id: bot.id,
+            state: RunState::Queued,
+            claimed_by: None,
+            claim_expires_at: None,
+            tainted: false,
+            created_at: now,
+            finished_at: None,
+        };
+        scope.runs().create(run.clone()).await.unwrap();
+        let state = ApiState {
+            store: Arc::new(store),
+            edition: Edition::Local,
+            provider: model.clone(),
+            tools: Arc::new(crate::api::NoopToolExecutor),
+            default_provider_kind: ProviderKind::OpenAiCompat,
+            price_table: PriceTable::embedded_v1(),
+            auth: Arc::new(StaticTokenVerifier::new()),
+            allowed_origins: Vec::new(),
+            ws_hub: Arc::new(WsHub::default()),
+            run_cancels: Arc::new(Mutex::new(HashMap::new())),
+        };
+        Fixture {
+            _dir: dir,
+            state,
+            gov: Arc::new(GovernanceHandles::new(true)),
+            model,
+            scope,
+            run,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_run_this_process_executes_is_never_started_twice() {
+        let f = queued_run().await;
+        let slow = FakeResponse::Stream {
+            deltas: vec![
+                Delta::Text("one ".into()),
+                Delta::Text("answer".into()),
+                Delta::Done(FinishReason::Stop),
+            ],
+            per_delta_delay: Duration::from_millis(400),
+        };
+        f.model.push_response(slow.clone()).await;
+        f.model.push_response(slow).await;
+        let (runs, worker) = (f.scope.runs(), f.gov.worker_id.clone());
+        assert!(
+            runs.claim(f.run.id, &worker, Utc::now(), RUN_LEASE_SECS)
+                .await
+                .unwrap()
+        );
+        spawn_run_execution(
+            f.state.clone(),
+            Arc::clone(&f.gov),
+            AuthPrincipal {
+                org_id: f.scope.org_id(),
+                subject_id: SubjectId::new(),
+                residency: OrgResidency::Eu,
+            },
+            f.run.session_id,
+            f.run.id,
+            "fake-eu".into(),
+        )
+        .await;
+        // The lease runs out while the run is going, as it does while a laptop sleeps.
+        let long_ago = Utc::now() - chrono::Duration::hours(1);
+        for _ in 0..4 {
+            runs.claim(f.run.id, &worker, long_ago, RUN_LEASE_SECS)
+                .await
+                .unwrap();
+            recover_runs(&f.state, &f.gov).await;
+            assert_eq!(f.gov.active_workers(), 1);
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let run = runs.get(f.run.id).await.unwrap().unwrap();
+            assert!(run.claim_expires_at.unwrap() > Utc::now(), "renewed");
+        }
+        for _ in 0..200 {
+            if f.gov.active_workers() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let run = runs.get(f.run.id).await.unwrap().unwrap();
+        assert_eq!(run.state, RunState::Completed);
+        assert_eq!(f.model.recorded_calls().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_run_that_kills_every_executor_is_given_up_with_a_reason() {
+        let f = queued_run().await;
+        let runs = f.scope.runs();
+        // Started once and recovered three times, each time by an executor that then died.
+        for hours_ago in [9, 8, 7, 6] {
+            let then = Utc::now() - chrono::Duration::hours(hours_ago);
+            assert!(
+                runs.claim_next("dead", then, RUN_LEASE_SECS)
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        assert_eq!(runs.recoveries(f.run.id).await.unwrap(), 3);
+        recover_runs(&f.state, &f.gov).await;
+        let run = runs.get(f.run.id).await.unwrap().unwrap();
+        assert_eq!(run.state, RunState::Failed);
+        assert_eq!(f.model.recorded_calls().await.len(), 0);
+    }
 }

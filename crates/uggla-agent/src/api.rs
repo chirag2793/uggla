@@ -71,7 +71,7 @@ use models::list_models_handler;
 pub use models::{ModelCache, ModelsView};
 use run_execution::mark_run_failed;
 pub(crate) use run_execution::{
-    RUN_LEASE_SECS, bot_system_prompt, keep_lease, role_note, run_model, spawn_run_boxed,
+    RUN_LEASE_SECS, RunHold, bot_system_prompt, keep_lease, role_note, run_model, spawn_run_boxed,
     spawn_run_execution,
 };
 pub use runs::{PostMessageReq, PostMessageResp};
@@ -105,6 +105,9 @@ pub struct ApiState {
     pub run_cancels: Arc<Mutex<HashMap<Uuid, CancellationToken>>>,
 }
 
+/// Runs this process is executing, with how many executions of each.
+pub(crate) type ExecutingRuns = Arc<std::sync::Mutex<HashMap<Uuid, usize>>>;
+
 pub struct GovernanceHandles {
     pub signer: Arc<ApprovalSigner>,
     pub vault: Arc<VaultService>,
@@ -112,6 +115,7 @@ pub struct GovernanceHandles {
     #[cfg(any(test, feature = "test-util"))]
     enforce_policy: bool,
     pub active_run_workers: Arc<AtomicUsize>,
+    executing_runs: ExecutingRuns,
     pub run_models: Arc<Mutex<HashMap<Uuid, String>>>,
     /// Per running execution: cancelling it abandons the execution without touching the run,
     /// so it can be restarted from its last checkpoint (spec 017, a stuck run).
@@ -173,6 +177,7 @@ impl GovernanceHandles {
             #[cfg(any(test, feature = "test-util"))]
             enforce_policy: true,
             active_run_workers: Arc::new(AtomicUsize::new(0)),
+            executing_runs: ExecutingRuns::default(),
             run_models: Arc::new(Mutex::new(HashMap::new())),
             run_abandons: Arc::new(Mutex::new(HashMap::new())),
             worker_id: format!("api-{}", Uuid::new_v4()),

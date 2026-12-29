@@ -871,8 +871,12 @@ impl SandboxManager {
     /// Starts the bot's container if it is not already answering.
     pub async fn ensure(&self, bot_id: Uuid) -> Result<SandboxId, DriverError> {
         let id = SandboxId::from_uuid(bot_id);
+        // Asked before the lock: a computer busy with a command answers when that is done, and
+        // no other bot should wait for it. Asked again after it, as another call may have
+        // started this computer meanwhile.
+        let awake = self.driver.health(id).await.is_ok();
         let mut running = self.running.lock().await;
-        if self.driver.health(id).await.is_ok() {
+        if (awake && running.contains_key(&bot_id)) || self.driver.health(id).await.is_ok() {
             let idle_secs = self.idle_secs;
             running
                 .entry(bot_id)

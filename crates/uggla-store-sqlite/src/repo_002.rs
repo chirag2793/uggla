@@ -543,7 +543,18 @@ impl RunRepo for SqliteOrgScope {
         };
 
         sqlx::query(
-            "UPDATE runs SET state = 'running', claimed_by = ?1, claim_expires_at = ?2 WHERE id = ?3",
+            "UPDATE runs
+             SET state = 'running', claimed_by = ?1, claim_expires_at = ?2,
+                 recoveries = CASE
+                   WHEN state <> 'running' THEN recoveries
+                   WHEN recovered_steps = (SELECT COUNT(*) FROM run_steps s
+                        WHERE s.run_id = runs.id AND s.result_enc IS NOT NULL) THEN recoveries + 1
+                   ELSE 1 END,
+                 recovered_steps = CASE
+                   WHEN state <> 'running' THEN recovered_steps
+                   ELSE (SELECT COUNT(*) FROM run_steps s
+                        WHERE s.run_id = runs.id AND s.result_enc IS NOT NULL) END
+             WHERE id = ?3",
         )
         .bind(worker_id)
         .bind(&exp_str)
@@ -562,6 +573,17 @@ impl RunRepo for SqliteOrgScope {
         .map_err(map_sqlx_error)?;
         tx.commit().await.map_err(map_sqlx_error)?;
         parse_run(&row).map(Some)
+    }
+
+    async fn recoveries(&self, run_id: Uuid) -> Result<u32, StoreError> {
+        let n: Option<i64> =
+            sqlx::query_scalar("SELECT recoveries FROM runs WHERE org_id = ?1 AND id = ?2")
+                .bind(self.org_id.as_uuid().as_bytes().as_slice())
+                .bind(run_id.as_bytes().as_slice())
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(map_sqlx_error)?;
+        Ok(n.and_then(|n| u32::try_from(n).ok()).unwrap_or(0))
     }
 
     async fn claim(

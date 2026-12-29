@@ -124,6 +124,8 @@ pub(crate) async fn spawn_run_execution(
 
     let gov = Arc::clone(&gov);
     let model_for_wake = model_owned.clone();
+    // From here on, so a computer that takes long to start does not cost the run its lease.
+    let mut hold = Some(RunHold::take(&state, &gov, principal.org_id, run_id));
     tokio::spawn(async move {
         let _guard = slot_guard;
         let (tx, mut rx) = mpsc::unbounded_channel();
@@ -380,7 +382,11 @@ pub(crate) async fn spawn_run_execution(
                     // sees anything.
                     Some(err) => Err(err),
                     None => tokio::select! {
+                        biased;
+                        () = lost(&mut hold) => Ok(RunState::Running),
+                        () = abandon.cancelled() => Ok(RunState::Running),
                         done = execution => {
+                            drop(hold.take());
                             if let Some((ref manager, bot_id)) = sandbox {
                                 let _ = manager
                                     .seal_and_store_profile(&*bg_scope, &gov.vault, bot_id)
@@ -388,13 +394,12 @@ pub(crate) async fn spawn_run_execution(
                             }
                             done
                         }
-                        () = keep_lease(&*bg_scope, run_id, &cfg.worker_id) => Ok(RunState::Running),
-                        () = abandon.cancelled() => Ok(RunState::Running),
                     },
                 }
             }
             Err(e) => Err(AgentError::Store(e)),
         };
+        drop(hold);
 
         if let Err(err) = outcome {
             tracing::warn!(%run_id, %err, "run failed");
@@ -480,11 +485,89 @@ pub(crate) fn spawn_run_boxed(
     ))
 }
 
+/// How often a lease is renewed. Tests do not wait for it.
+const RENEW_EVERY: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(50)
+} else {
+    std::time::Duration::from_secs(10)
+};
+
+/// Kept while this process executes a run: it renews the run's lease and tells
+/// [`super::boot::recover_runs`] to leave the run alone. Dropping it ends both, also when the
+/// execution panics.
+pub(crate) struct RunHold {
+    executing: super::ExecutingRuns,
+    run_id: Uuid,
+    keeper: tokio::task::JoinHandle<()>,
+}
+
+impl RunHold {
+    pub(crate) fn take(
+        state: &ApiState,
+        gov: &GovernanceHandles,
+        org_id: OrgId,
+        run_id: Uuid,
+    ) -> Self {
+        let executing = Arc::clone(&gov.executing_runs);
+        *lock(&executing).entry(run_id).or_insert(0) += 1;
+        let (store, worker) = (Arc::clone(&state.store), gov.worker_id.clone());
+        let keeper = tokio::spawn(async move {
+            loop {
+                match store.scope(org_id).await {
+                    Ok(scope) => return keep_lease(scope.as_ref(), run_id, &worker).await,
+                    Err(err) => tracing::warn!(%run_id, %err, "could not renew the run lease"),
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        });
+        Self {
+            executing,
+            run_id,
+            keeper,
+        }
+    }
+}
+
+impl Drop for RunHold {
+    fn drop(&mut self) {
+        self.keeper.abort();
+        let mut executing = lock(&self.executing);
+        if let Some(n) = executing.get_mut(&self.run_id) {
+            *n -= 1;
+            if *n == 0 {
+                executing.remove(&self.run_id);
+            }
+        }
+    }
+}
+
+fn lock(
+    executing: &super::ExecutingRuns,
+) -> std::sync::MutexGuard<'_, std::collections::HashMap<Uuid, usize>> {
+    executing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+pub(super) fn executes_here(gov: &GovernanceHandles, run_id: Uuid) -> bool {
+    lock(&gov.executing_runs).contains_key(&run_id)
+}
+
+/// Returns when another executor took the run over.
+async fn lost(hold: &mut Option<RunHold>) {
+    match hold {
+        Some(hold) => {
+            let _ = (&mut hold.keeper).await;
+        }
+        None => std::future::pending().await,
+    }
+}
+
 /// Renews the lease until it is lost. A finished run no longer accepts a claim, so this
 /// only returns while the execution it races is still going if someone else took over.
 pub(crate) async fn keep_lease(scope: &dyn OrgScope, run_id: Uuid, worker_id: &str) {
     loop {
-        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+        tokio::time::sleep(RENEW_EVERY).await;
         match scope
             .runs()
             .claim(run_id, worker_id, Utc::now(), RUN_LEASE_SECS)

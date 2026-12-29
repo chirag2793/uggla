@@ -4,10 +4,11 @@ use std::fs;
 #[cfg(unix)]
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use tokio::io::{AsyncRead, AsyncWrite, DuplexStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream};
 #[cfg(unix)]
 use tokio::net::UnixListener;
 use tokio::sync::{Mutex, mpsc};
@@ -16,8 +17,8 @@ use uggla_core::SandboxId;
 use crate::driver::DriverError;
 use crate::egress::{self, DnsResolver, EgressPolicyConfig};
 use crate::protocol::{
-    ExecResult, Frame, HealthResult, Message, PROTO_VERSION, ProtocolErrorCode, TelemetrySpan,
-    read_frame, verify_hello_mac, write_frame,
+    ExecResult, Frame, HealthResult, MAX_FRAME_BYTES, Message, PROTO_VERSION, ProtocolErrorCode,
+    TelemetrySpan, decode_frame_bytes, encode_frame, read_frame, verify_hello_mac, write_frame,
 };
 use crate::telemetry::{TelemetryConfig, TelemetryScrubber};
 
@@ -205,6 +206,9 @@ impl HostChannelListener {
                     next_id: AtomicU64::new(1),
                     scrubber: TelemetryScrubber::new(TelemetryConfig::default()),
                     accepted_telemetry: Vec::new(),
+                    inbox: Vec::new(),
+                    unanswered: None,
+                    broken: false,
                 })
             }
             _ => Err(DriverError::Protocol {
@@ -371,50 +375,121 @@ fn unexpected(message: &Message) -> DriverError {
     }
 }
 
+/// How much longer than a command's own time limit the host waits for its result.
+const EXEC_GRACE: Duration = Duration::from_secs(30);
+/// The longest wait for anything else. The guest gives up well before this by itself.
+const CALL_LIMIT: Duration = Duration::from_secs(120);
+/// How long the next call waits for the answer to one that was given up on, such as a command
+/// whose run was stopped. After that the computer counts as gone, and is started again.
+const LEFTOVER_LIMIT: Duration = Duration::from_secs(30);
+
 /// Authenticated host↔guest session. Never retries non-idempotent commands after disconnect.
+///
+/// A call may be dropped at any point. The next one first reads the answer the dropped one left
+/// behind. Once a message was sent in part or the guest stopped answering, the session is broken
+/// and every call says [`DriverError::Disconnected`].
 pub struct HostChannelSession {
     stream: BoxedChannel,
     sandbox_id: SandboxId,
     next_id: AtomicU64,
     scrubber: TelemetryScrubber,
     accepted_telemetry: Vec<TelemetrySpan>,
+    /// Bytes read that do not make a whole frame yet.
+    inbox: Vec<u8>,
+    /// The call the guest still has to answer.
+    unanswered: Option<u64>,
+    broken: bool,
 }
 
 impl HostChannelSession {
     async fn round_trip(&mut self, message: Message) -> Result<Message, DriverError> {
-        let req_id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        write_frame(
-            &mut self.stream,
-            &Frame {
-                id: req_id,
-                message,
-            },
-        )
-        .await
-        .map_err(|_| DriverError::Disconnected)?;
+        let limit = match &message {
+            Message::Exec { timeout_ms, .. } => {
+                Duration::from_millis(*timeout_ms).saturating_add(EXEC_GRACE)
+            }
+            _ => CALL_LIMIT,
+        };
+        if self.broken {
+            return Err(DriverError::Disconnected);
+        }
+        if let Some(id) = self.unanswered {
+            self.answer_within(id, LEFTOVER_LIMIT).await?;
+        }
 
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let bytes = encode_frame(&Frame { id, message })
+            .map_err(|e| DriverError::Runtime(e.to_string()))?;
+        // Until the whole message is out. Dropped before that, the guest has half a message.
+        self.broken = true;
+        let sent = tokio::time::timeout(CALL_LIMIT, async {
+            self.stream.write_all(&bytes).await?;
+            self.stream.flush().await
+        })
+        .await;
+        if !matches!(sent, Ok(Ok(()))) {
+            return Err(DriverError::Disconnected);
+        }
+        self.broken = false;
+        self.unanswered = Some(id);
+
+        match self.answer_within(id, limit).await? {
+            Message::Error { code, message } => Err(DriverError::Protocol { code, message }),
+            answer => Ok(answer),
+        }
+    }
+
+    /// The guest's answer to call `id`. Without one in time the session is broken.
+    async fn answer_within(&mut self, id: u64, limit: Duration) -> Result<Message, DriverError> {
+        let answer = tokio::time::timeout(limit, self.answer(id))
+            .await
+            .unwrap_or_else(|_| {
+                tracing::warn!(sandbox_id = %self.sandbox_id, "the bot computer stopped answering");
+                Err(DriverError::Disconnected)
+            });
+        self.broken = answer.is_err();
+        self.unanswered = None;
+        answer
+    }
+
+    async fn answer(&mut self, id: u64) -> Result<Message, DriverError> {
         loop {
-            let resp = read_frame(&mut self.stream)
-                .await
-                .map_err(|_| DriverError::Disconnected)?;
-
-            if let Message::Telemetry { spans } = resp.message {
+            let frame = self.next_frame().await?;
+            if let Message::Telemetry { spans } = frame.message {
                 let kept = self.scrubber.ingest(self.sandbox_id, spans, Utc::now());
                 self.accepted_telemetry.extend(kept);
                 continue;
             }
-
-            if resp.id != req_id {
+            if frame.id != id {
                 return Err(DriverError::Protocol {
                     code: ProtocolErrorCode::ProtocolMismatch,
-                    message: format!("mismatched response id {} (expected {req_id})", resp.id),
+                    message: format!("mismatched response id {} (expected {id})", frame.id),
                 });
             }
+            return Ok(frame.message);
+        }
+    }
 
-            if let Message::Error { code, message } = resp.message {
-                return Err(DriverError::Protocol { code, message });
+    /// Reads one frame. Dropped half way, what was read stays in `inbox` for the next call.
+    async fn next_frame(&mut self) -> Result<Frame, DriverError> {
+        loop {
+            if let Some(len) = self.inbox.first_chunk::<4>() {
+                let end = 4 + u32::from_be_bytes(*len) as usize;
+                if end > 4 + MAX_FRAME_BYTES {
+                    return Err(DriverError::Disconnected);
+                }
+                if self.inbox.len() >= end {
+                    let frame = decode_frame_bytes(&self.inbox[..end]);
+                    self.inbox.drain(..end);
+                    return frame.map_err(|_| DriverError::Disconnected);
+                }
+                self.inbox.reserve(end - self.inbox.len());
+            } else {
+                self.inbox.reserve(8 * 1024);
             }
-            return Ok(resp.message);
+            match self.stream.read_buf(&mut self.inbox).await {
+                Ok(n) if n > 0 => {}
+                _ => return Err(DriverError::Disconnected),
+            }
         }
     }
 
@@ -1225,5 +1300,98 @@ mod tests {
         ));
         cli_unexpected.await.unwrap();
         let _ = std::fs::remove_dir_all(&dir_path);
+    }
+}
+
+#[cfg(test)]
+mod dropped_call_tests {
+    use super::*;
+
+    fn session(stream: DuplexStream) -> HostChannelSession {
+        HostChannelSession {
+            stream: Box::new(stream),
+            sandbox_id: SandboxId::new(),
+            next_id: AtomicU64::new(1),
+            scrubber: TelemetryScrubber::new(TelemetryConfig::default()),
+            accepted_telemetry: Vec::new(),
+            inbox: Vec::new(),
+            unanswered: None,
+            broken: false,
+        }
+    }
+
+    fn healthy(id: u64) -> Vec<u8> {
+        encode_frame(&Frame {
+            id,
+            message: Message::HealthResult(HealthResult {
+                uptime_secs: id,
+                load_avg_1m: 0.0,
+                disk_free_bytes: 0,
+            }),
+        })
+        .unwrap()
+    }
+
+    async fn dropped<T>(call: impl Future<Output = T>) {
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), call)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_answer_to_a_dropped_call_is_not_given_to_the_next() {
+        let (host, mut guest) = tokio::io::duplex(64 * 1024);
+        let mut host = session(host);
+        // Dropped before any answer, then dropped again with half of the answer read.
+        dropped(host.exec("sleep", &[], BTreeMap::new(), None, 60_000, None)).await;
+        let late = healthy(1);
+        guest.write_all(&late[..7]).await.unwrap();
+        dropped(host.health()).await;
+        guest.write_all(&late[7..]).await.unwrap();
+        guest.write_all(&healthy(2)).await.unwrap();
+        assert_eq!(host.health().await.unwrap().uptime_secs, 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_guest_that_stops_answering_counts_as_gone() {
+        let (host, _guest) = tokio::io::duplex(64 * 1024);
+        let mut host = session(host);
+        let began = tokio::time::Instant::now();
+        let ran = host
+            .exec("x", &[], BTreeMap::new(), None, 5_000, None)
+            .await;
+        assert!(matches!(ran, Err(DriverError::Disconnected)));
+        assert_eq!(began.elapsed().as_secs(), 35);
+        assert!(matches!(
+            host.health().await,
+            Err(DriverError::Disconnected)
+        ));
+        assert_eq!(began.elapsed().as_secs(), 35, "no second wait");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_command_nobody_waits_for_does_not_hold_up_the_computer() {
+        let (host, _guest) = tokio::io::duplex(64 * 1024);
+        let mut host = session(host);
+        dropped(host.exec("sleep", &[], BTreeMap::new(), None, 600_000, None)).await;
+        let began = tokio::time::Instant::now();
+        assert!(matches!(
+            host.health().await,
+            Err(DriverError::Disconnected)
+        ));
+        assert_eq!(began.elapsed().as_secs(), 30);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn half_a_message_breaks_the_session() {
+        let (host, _guest) = tokio::io::duplex(16);
+        let mut host = session(host);
+        dropped(host.put_file("a", &[0; 1024])).await;
+        assert!(matches!(
+            host.health().await,
+            Err(DriverError::Disconnected)
+        ));
     }
 }

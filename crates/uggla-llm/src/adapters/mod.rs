@@ -40,7 +40,17 @@ impl fmt::Debug for AdapterConfig {
     }
 }
 
+/// How long to wait for a server to answer at all.
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+/// The longest silence, before the first byte or between two. Long, because a large model on a
+/// person's own machine may read a long prompt for minutes before it says anything.
+const IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+
 pub fn tls13_http_client() -> Result<reqwest::Client, LlmError> {
+    http_client(IDLE_TIMEOUT)
+}
+
+fn http_client(idle: std::time::Duration) -> Result<reqwest::Client, LlmError> {
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut roots = rustls::RootCertStore::empty();
@@ -53,6 +63,8 @@ pub fn tls13_http_client() -> Result<reqwest::Client, LlmError> {
 
     reqwest::Client::builder()
         .use_preconfigured_tls(tls_cfg)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(idle)
         .build()
         .map_err(|e| LlmError::Transport(e.to_string()))
 }
@@ -88,6 +100,32 @@ pub fn role_str(role: Role) -> &'static str {
         Role::Assistant => "assistant",
         Role::Tool => "tool",
     }
+}
+
+/// Drops a byte order mark at the start of a stream. `eventsource-stream` 0.2.3 panics on one
+/// (RUSTSEC-2026-0733), and any server the person points Uggla at can send it.
+fn without_bom<S, B, E>(stream: S) -> impl futures_util::Stream<Item = Result<Vec<u8>, E>>
+where
+    S: futures_util::Stream<Item = Result<B, E>>,
+    B: AsRef<[u8]>,
+{
+    const BOM: &[u8] = b"\xef\xbb\xbf";
+    // What came so far, while it may still be (part of) a mark.
+    let mut start = Some(Vec::new());
+    stream.map(move |chunk| {
+        let chunk = chunk?;
+        let Some(held) = start.as_mut() else {
+            return Ok(chunk.as_ref().to_vec());
+        };
+        held.extend_from_slice(chunk.as_ref());
+        while held.starts_with(BOM) {
+            held.drain(..BOM.len());
+        }
+        if BOM.starts_with(held) {
+            return Ok(Vec::new());
+        }
+        Ok(start.take().unwrap_or_default())
+    })
 }
 
 /// Executes an SSE streaming POST and maps parsed SSE events into a cancellable `DeltaStream`.
@@ -126,7 +164,7 @@ where
         });
     }
 
-    let es = Box::pin(resp.bytes_stream().eventsource());
+    let es = Box::pin(without_bom(resp.bytes_stream()).eventsource());
     let parser = Arc::new(parser);
 
     let delta_stream = stream::unfold(
@@ -389,5 +427,71 @@ mod openai_body_tests {
         let body = build_openai_chat_request_body(&request(false));
         assert!(!body.to_string().contains("iVBORw0K"));
         assert_eq!(body["messages"].as_array().unwrap().len(), 5);
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn data_of(chunks: &[&[u8]]) -> Vec<String> {
+        let chunks: Vec<Result<Vec<u8>, std::convert::Infallible>> =
+            chunks.iter().map(|c| Ok(c.to_vec())).collect();
+        without_bom(stream::iter(chunks))
+            .eventsource()
+            .map(|e| e.unwrap().data)
+            .collect()
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_byte_order_mark_does_not_stop_the_stream() {
+        let bom: &[u8] = b"\xef\xbb\xbf";
+        assert_eq!(data_of(&[b"data: a\n\n"]).await, ["a"]);
+        assert_eq!(data_of(&[bom, b"data: a\n\n"]).await, ["a"]);
+        assert_eq!(data_of(&[bom, bom, b"data: a\n\n"]).await, ["a"]);
+        assert_eq!(
+            data_of(&[b"\xef", b"\xbb", b"\xbfdata: a\n\n", b"data: b\n\n"]).await,
+            ["a", "b"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_server_that_goes_quiet_ends_the_call() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            // The first caller gets half an answer, the second none. Both stay connected.
+            let mut open = Vec::new();
+            for answer in [
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\ndata: a\n\n",
+                "",
+            ] {
+                let (mut s, _) = listener.accept().await.unwrap();
+                let _ = s.read(&mut [0u8; 4096]).await;
+                s.write_all(answer.as_bytes()).await.unwrap();
+                open.push(s);
+            }
+            std::future::pending::<()>().await;
+        });
+        let client = http_client(Duration::from_millis(300)).unwrap();
+        let call = || {
+            post_sse_stream(
+                &client,
+                &url,
+                http::HeaderMap::new(),
+                serde_json::json!({}),
+                CancellationToken::new(),
+                |_, data| Ok(vec![Delta::Text(data.into())]),
+            )
+        };
+        let began = Instant::now();
+        let mut answer = call().await.unwrap();
+        assert!(matches!(answer.next().await, Some(Ok(Delta::Text(t))) if t == "a"));
+        assert!(matches!(answer.next().await, Some(Err(_))));
+        assert!(matches!(call().await, Err(LlmError::Transport(_))));
+        assert!(began.elapsed() < Duration::from_secs(10));
     }
 }

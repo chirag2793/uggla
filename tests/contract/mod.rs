@@ -16,6 +16,7 @@ mod pages_016;
 mod pg;
 mod routine_delete_006;
 mod run_leases;
+mod run_recoveries_020;
 mod scheduler_006;
 mod secret_handles;
 mod session_delete_002;

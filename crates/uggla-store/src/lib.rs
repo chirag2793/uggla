@@ -197,6 +197,9 @@ pub trait RunRepo: Send + Sync {
         now: DateTime<Utc>,
         lease_ttl_secs: i64,
     ) -> Result<Option<RunRecord>, StoreError>;
+    /// How often [`Self::claim_next`] took this run over from an executor that died, without the
+    /// run finishing another step in between.
+    async fn recoveries(&self, run_id: Uuid) -> Result<u32, StoreError>;
     /// Takes or renews the execution lease on an unfinished run. Returns `false` when
     /// another executor holds a lease that has not expired.
     async fn claim(
