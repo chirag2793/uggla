@@ -7,6 +7,72 @@ All notable changes to Uggla are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **A coding agent that can't be shut in doesn't start** on Linux and macOS, and its card says why;
+  `UGGLA_HARNESS_CONFINE` changes that. A shared server starts none.
+- **A tool is judged by what it is, not by its name.** Every tool has an entry that says how risky it
+  is, and one without an entry is refused. An approval says which scopes it can be approved with, so
+  the server and the app no longer read that out of its text.
+- **A bot's computer does several things at once.** Live View, the terminal and the browser keep
+  working while a long command runs. Stopping a run also stops its command and everything the command
+  started. This needs a new computer image: `scripts/start.sh` builds it by itself, otherwise run
+  `scripts/build-guest-image.sh`.
+- **`/v1/openapi.json` describes the whole API.** It listed only part of it before. Every route except
+  a short, tested list needs you to be signed in.
+
+### Fixed
+
+- Cancelling over the live connection no longer marks a run that had already ended as cancelled.
+- **After the server stopped in the middle of a step that must not simply be done twice**, such as a
+  sent message, the run now shows what the step was and lets you go on without it, do it again or stop.
+  Before, it stayed stuck.
+- **One bot's computer starting slowly no longer holds up the others.**
+- Stopping a run also stops it when another process is working on it, in the middle of a step too.
+- Long conversations are read and unsealed once per run instead of once per step, and the server gives
+  back the memory of conversations nobody uses.
+- The scheduler, the chat apps and the recovery of runs start again by themselves after a crash.
+- **Stopping a command no longer breaks the bot's computer.** The answer to a stopped call used to be
+  taken for the answer to the next one.
+- A run whose computer took long to start could be executed twice. A run that crashes the server is given
+  up after three restarts at the same step.
+- A model that goes silent or a computer that stops answering no longer holds a run for ever, and a
+  provider that starts its stream with a byte order mark no longer crashes the run.
+- Bot computers stop with the server, and ones left from a crash are removed at the next start.
+- Searching messages no longer fails on some letters, such as "İ".
+
+### Security
+
+- **A bot's browser runs in its own container**, apart from its commands, so no command can read what
+  you signed in to. Saved sign-ins move over the first time a computer starts. A second container
+  uses more memory; `UGGLA_SANDBOX_BROWSER_APART=0` goes back to one.
+- **"Always approve" covers one tool.** It used to allow every tool of the same risk, without saying so.
+  Those older rules are removed by this update, so bots ask again. The Approvals page lists the rules and
+  removes them, and "always" is not offered for spending, secrets, credentials or what can't be undone.
+- **What a click does is judged by the page, not by what the bot says about it.**
+- **Approval cards show what would be sent**, with keys masked.
+- **A conversation that contains untrusted content stays marked** in later messages.
+- **A bot asks before it uses the shell of a computer someone signed in on**, once it has read untrusted
+  content. Computers with a browser profile from before count as signed in until its saved logins are
+  cleared.
+- Uploads and downloads of a bot's files no longer follow a link the bot left in its folder.
+- By default only the server's own address may open a WebSocket. Port 8080 was allowed as well.
+- Uggla warns when Docker or Podman runs as root.
+- **Webhook signatures cover the delivery id.** Sign `v2:{timestamp}:{delivery}:{body}` in place of
+  `v1:{timestamp}:{body}`, which is refused now: a captured request could be sent again under a new id.
+  **Anything that calls your webhooks has to be changed.**
+- **A saved secret goes only into password fields**, unless its grant allows other fields: a switch on the
+  Vault page, for user names and codes. Grants from before this version are for password fields only.
+- After a saved secret was typed, no more screenshots go to the model in that run.
+- A bot computer can't reach this machine by its own public address, nor a private address wrapped in
+  IPv6. Block rules cover plain IP addresses too.
+- Commands in a bot's computer, and the browser Uggla opens on yours, no longer inherit Uggla's own
+  settings and keys.
+- A notification written after reading outside content says so in its first line.
+- A coding agent leaves a bot's computer alone while you have control of it, and its approval cards say
+  when the run had read untrusted content.
+- For a server behind a TLS proxy: `UGGLA_SECURE_COOKIE` and `UGGLA_TRUSTED_PROXY`.
+
 ## [0.1.0-beta.4] - 2026-12-25
 
 The first public release since 0.1.0-beta.2, and the first with a Windows app. 0.1.0-beta.3 was never
@@ -19,8 +85,8 @@ glass look as the default.
 
 - **Coding agents run shut in.** Antigravity, Claude Code and the new Codex start inside the operating
   system's sandbox (bubblewrap on Linux, Seatbelt on macOS), without your home folder and without the
-  server's keys. On Linux and macOS one that can't be shut in doesn't start, and its card says why;
-  `UGGLA_HARNESS_CONFINE` changes that. The network stays open to them. A shared server starts none.
+  server's keys. `UGGLA_HARNESS_CONFINE` can make this required or switch it off. The network stays
+  open to them.
 - **Chat can be answered by Codex**, through `codex app-server`, with your own sign-in or an API key.
 - **Claude Code is held to managed settings**, so hooks and "always allow" rules in a project don't
   apply.
@@ -50,27 +116,9 @@ glass look as the default.
 - The chat says so when a fallback or the backup model answered.
 - A run may take 100 steps instead of 24. `UGGLA_MAX_STEPS` changes it.
 - An unfinished task list from earlier is continued only when the newest message asks for it.
-- **A tool is judged by what it is, not by its name.** Every tool has an entry that says how risky it
-  is, and one without an entry is refused. An approval says which scopes it can be approved with, so
-  the server and the app no longer read that out of its text.
-- **A bot's computer does several things at once.** Live View, the terminal and the browser keep
-  working while a long command runs. Stopping a run also stops its command and everything the command
-  started. This needs a new computer image: `scripts/start.sh` builds it by itself, otherwise run
-  `scripts/build-guest-image.sh`.
-- **`/v1/openapi.json` describes the whole API.** It listed only part of it before. Every route except
-  a short, tested list needs you to be signed in.
 
 ### Fixed
 
-- Cancelling over the live connection no longer marks a run that had already ended as cancelled.
-- **After the server stopped in the middle of a step that must not simply be done twice**, such as a
-  sent message, the run now shows what the step was and lets you go on without it, do it again or stop.
-  Before, it stayed stuck.
-- **One bot's computer starting slowly no longer holds up the others.**
-- Stopping a run also stops it when another process is working on it, in the middle of a step too.
-- Long conversations are read and unsealed once per run instead of once per step, and the server gives
-  back the memory of conversations nobody uses.
-- The scheduler, the chat apps and the recovery of runs start again by themselves after a crash.
 - A bot that asked for several tools at once could use up its steps and stop without an answer. The
   last step is now always kept for one.
 - A failed reply still says why after a reload, and one that failed before its first step is shown.
@@ -78,49 +126,12 @@ glass look as the default.
 - An empty desktop in Live View says so instead of showing only black.
 - With a glass theme, dialogs such as **Add your own server** and the command palette opened below the
   window, so a button seemed to do nothing. They open in the middle again.
-- **Stopping a command no longer breaks the bot's computer.** The answer to a stopped call used to be
-  taken for the answer to the next one.
-- A run whose computer took long to start could be executed twice. A run that crashes the server is given
-  up after three restarts at the same step.
-- A model that goes silent or a computer that stops answering no longer holds a run for ever, and a
-  provider that starts its stream with a byte order mark no longer crashes the run.
-- Bot computers stop with the server, and ones left from a crash are removed at the next start.
-- Searching messages no longer fails on some letters, such as "İ".
 
 ### Security
 
-- **A bot's browser runs in its own container**, apart from its commands, so no command can read what
-  you signed in to. Saved sign-ins move over the first time a computer starts. A second container
-  uses more memory; `UGGLA_SANDBOX_BROWSER_APART=0` goes back to one.
-- **"Always approve" covers one tool.** It used to allow every tool of the same risk, without saying so.
-  Those older rules are removed by this update, so bots ask again. The Approvals page lists the rules and
-  removes them, and "always" is not offered for spending, secrets, credentials or what can't be undone.
-- **What a click does is judged by the page, not by what the bot says about it.**
-- **Approval cards show what would be sent**, with keys masked.
-- **A conversation that contains untrusted content stays marked** in later messages.
-- **A bot asks before it uses the shell of a computer someone signed in on**, once it has read untrusted
-  content. Computers with a browser profile from before count as signed in until its saved logins are
-  cleared.
-- Uploads and downloads of a bot's files no longer follow a link the bot left in its folder.
-- By default only the server's own address may open a WebSocket. Port 8080 was allowed as well.
-- Uggla warns when Docker or Podman runs as root.
 - A click in the browser is stopped when something else has moved in front of the element.
 - Keys are masked in streamed text even when they arrive split over several pieces.
 - Keys are masked in the list of approvals, not only in the detail.
-- **Webhook signatures cover the delivery id.** Sign `v2:{timestamp}:{delivery}:{body}` in place of
-  `v1:{timestamp}:{body}`, which is refused now: a captured request could be sent again under a new id.
-  **Anything that calls your webhooks has to be changed.**
-- **A saved secret goes only into password fields**, unless its grant allows other fields: a switch on the
-  Vault page, for user names and codes. Grants from before this version are for password fields only.
-- After a saved secret was typed, no more screenshots go to the model in that run.
-- A bot computer can't reach this machine by its own public address, nor a private address wrapped in
-  IPv6. Block rules cover plain IP addresses too.
-- Commands in a bot's computer, and the browser Uggla opens on yours, no longer inherit Uggla's own
-  settings and keys.
-- A notification written after reading outside content says so in its first line.
-- A coding agent leaves a bot's computer alone while you have control of it, and its approval cards say
-  when the run had read untrusted content.
-- For a server behind a TLS proxy: `UGGLA_SECURE_COOKIE` and `UGGLA_TRUSTED_PROXY`.
 
 ## [0.1.0-beta.3] - 2026-12-20
 

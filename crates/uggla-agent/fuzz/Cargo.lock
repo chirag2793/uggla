@@ -4423,7 +4423,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-agent-types"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "async-trait",
  "serde",
@@ -4457,7 +4457,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-computer"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4549,7 +4549,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-harness"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4707,7 +4707,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-redactor"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "regex",
  "serde",
@@ -4718,7 +4718,7 @@ dependencies = [
 
 [[package]]
 name = "uggla-runtime"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
