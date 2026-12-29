@@ -529,6 +529,14 @@ where
         .unwrap();
     let started = scope_a.steps().list_steps(run.id).await.unwrap()[0].started_at;
     assert_eq!(started, crate::audit::normalize_timestamp(restarted));
+    // It can also be forgotten and recorded anew, again by its own organisation only.
+    assert!(!scope_b.steps().discard_open_step(run.id, 1).await.unwrap());
+    assert!(scope_a.steps().discard_open_step(run.id, 1).await.unwrap());
+    assert!(!scope_a.steps().discard_open_step(run.id, 1).await.unwrap());
+    assert!(scope_a.steps().list_steps(run.id).await.unwrap().is_empty());
+    let mut again = step.clone();
+    again.started_at = restarted;
+    scope_a.steps().record_intent(again).await.unwrap();
     let res_enc = scope_a.seal_interim(b"{\"ok\":true}").unwrap();
     scope_a
         .steps()
@@ -538,6 +546,10 @@ where
     let steps = scope_a.steps().list_steps(run.id).await.unwrap();
     assert_eq!(steps.len(), 1);
     assert!(steps[0].result_enc.is_some());
+    assert!(
+        !scope_a.steps().discard_open_step(run.id, 1).await.unwrap(),
+        "a finished step stays"
+    );
     scope_a
         .steps()
         .restart_step(run.id, 1, now + ChronoDuration::seconds(9))

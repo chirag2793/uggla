@@ -599,6 +599,9 @@ little high when a cheaper fallback answered.
   after a command's own time limit, counts as failed instead of holding the job for ever.
 - **Crashes.** A job whose server died continues from its last step. After three such restarts without
   finishing another step it is stopped, with the reason.
+- **Interrupted steps.** If the server died in the middle of a step that must not simply be done twice,
+  such as a sent message, the job stops and shows that step. You choose: go on without it, do it again
+  (it is checked and approved like a new step), or stop the job.
 - **Stuck jobs.** A job with no step for `UGGLA_STALL_MINUTES` (default 10) shows "No progress for
   N min" and a **Restart from last step** button. Steps already done are not run again.
 - **Approvals that nobody answers.** When every approval a job is waiting on passes its deadline,

@@ -73,7 +73,7 @@ pub(crate) async fn spawn_turn(
     gov.harnesses.claim_run(run_id);
     // Without the run's lease a turn that takes more than half a minute looks abandoned, and the
     // recovery pass would take it over and answer it with Uggla's own model.
-    let hold = crate::api::RunHold::take(&state, &gov, principal.org_id, run_id);
+    let hold = crate::api::RunHold::take(&state, &gov, principal.org_id, run_id, cancel.clone());
     let mcp_url = super::mcp_http::endpoint_url(state.edition);
     tokio::spawn(async move {
         let (tx, mut rx) = mpsc::unbounded_channel::<AgentEvent>();

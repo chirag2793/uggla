@@ -33,6 +33,8 @@ pub(super) struct LoopState {
     /// Set once a private value goes back into a tool call, or a saved secret into a page. From
     /// then on no screenshot is sent: the value may be on it.
     pub private_values_shown: bool,
+    /// The conversation as read so far.
+    pub history: crate::context::SessionHistory,
     pub replay_msgs: Vec<ChatMessage>,
     pub pending_calls: Vec<ToolCall>,
     pub next_step_no: u32,
@@ -52,6 +54,7 @@ impl LoopState {
         Self {
             run_tainted: run.tainted,
             private_values_shown: false,
+            history: crate::context::SessionHistory::default(),
             replay_msgs: Vec::new(),
             pending_calls: Vec::new(),
             next_step_no: 1,

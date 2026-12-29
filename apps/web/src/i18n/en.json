@@ -1147,5 +1147,10 @@
   "liveview.rootful": "Docker or Podman runs as root on this machine. If a program broke out of this computer, it would have full access. Rootless mode is safer.",
   "vault.anyField": "Also in fields that show what is typed",
   "vault.anyFieldAbout": "Off, the bot can only type this into password fields. Turn it on for a user name or a code.",
-  "settings.harness.confined": "Shut in by this computer's sandbox"
+  "settings.harness.confined": "Shut in by this computer's sandbox",
+  "interrupted.region": "Interrupted step",
+  "interrupted.explain": "Uggla stopped while the bot was using {tool}, so it may or may not have taken effect. Check before you repeat it.",
+  "interrupted.skip": "Go on without repeating it",
+  "interrupted.again": "Do it again",
+  "interrupted.stop": "Stop the run"
 }

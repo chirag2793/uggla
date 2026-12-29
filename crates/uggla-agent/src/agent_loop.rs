@@ -429,7 +429,14 @@ async fn check_cancel_or_lease(
         ..
     } = *ctx;
     let run_id = run.id;
-    if cancel.is_cancelled() {
+    // Stopped through this process, or through another one, which can only say so in the store.
+    let stopped = cancel.is_cancelled()
+        || scope
+            .runs()
+            .get(run_id)
+            .await?
+            .is_some_and(|r| r.state == RunState::Cancelled);
+    if stopped {
         return stop_cancelled(ctx, tainted).await.map(Some);
     }
 

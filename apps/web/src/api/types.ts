@@ -209,6 +209,22 @@ export interface HelpRequestRecord {
   readonly created_at: string;
 }
 
+/** The call a run was making when it was cut off. */
+export interface InterruptedStepView {
+  readonly step_no: number;
+  readonly tool: string;
+  /** JSON text with secrets and personal data masked. */
+  readonly arguments: string;
+  readonly started_at: string;
+}
+
+export type InterruptedChoice = "again" | "skip";
+
+export interface DecideInterruptedReq {
+  readonly step_no: number;
+  readonly choice: InterruptedChoice;
+}
+
 export interface ResolveHelpReq {
   readonly help_request_id?: string;
   readonly accept?: boolean;

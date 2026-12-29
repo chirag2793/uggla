@@ -1,15 +1,16 @@
 //! A computer for each bot in the local edition: one network-less container per bot, offered
 //! to the model as shell and file tools and to the owner as a terminal. Opt-in.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError};
 
 use async_trait::async_trait;
 use chrono::Utc;
 use rand::RngCore;
 use serde_json::{Value, json};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard, RwLock};
 use uggla_core::{OrgId, SandboxId, SubjectId};
 use uggla_llm::{ToolCall, ToolDefinition};
 use uggla_sandbox::browser_logs::{
@@ -365,7 +366,16 @@ pub struct SandboxManager {
     workspaces: PathBuf,
     /// Short-lived channel sockets. Unix socket paths are limited to about 100 bytes.
     channels: PathBuf,
+    /// Computers that are up. Held only to look or to change it, never while one starts or stops.
     running: Mutex<HashMap<Uuid, LayeredIdleController>>,
+    /// Bots whose computer is starting. They count towards `max_running`.
+    starting: std::sync::Mutex<HashSet<Uuid>>,
+    /// Held by whoever starts or stops that bot's computer, so other bots do not wait for it.
+    turns: std::sync::Mutex<HashMap<Uuid, Arc<Mutex<()>>>>,
+    /// Shared by starts. Taken alone where no computer may be starting.
+    starts: RwLock<()>,
+    /// Set when the server is going away: nothing starts any more.
+    closing: AtomicBool,
     /// What each bot's recent file writes replaced, so a person can undo one. On disk, so it
     /// survives a restart (spec 017).
     undo: crate::undo_journal::UndoJournal,
@@ -384,6 +394,24 @@ pub struct SandboxManager {
     idle_secs: u64,
     /// What one computer may use. Installing and building things needs more than a browser.
     quotas: SandboxQuota,
+}
+
+/// How long a computer has to say that it is up.
+const ANSWERS_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// A starting computer's place in the count, given back however the start ends.
+struct Place<'a> {
+    starting: &'a std::sync::Mutex<HashSet<Uuid>>,
+    bot_id: Uuid,
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        self.starting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.bot_id);
+    }
 }
 
 /// Bots with a browser profile on this machine, from the folder names under `workspaces`.
@@ -546,6 +574,10 @@ impl SandboxManager {
             workspaces,
             channels,
             running: Mutex::new(HashMap::new()),
+            starting: std::sync::Mutex::default(),
+            turns: std::sync::Mutex::default(),
+            starts: RwLock::new(()),
+            closing: AtomicBool::new(false),
             current_origins: Mutex::new(HashMap::new()),
             policies: Mutex::new(HashMap::new()),
             activity: crate::activity_log::ActivityLog::default(),
@@ -584,6 +616,10 @@ impl SandboxManager {
             workspaces,
             channels,
             running: Mutex::new(HashMap::new()),
+            starting: std::sync::Mutex::default(),
+            turns: std::sync::Mutex::default(),
+            starts: RwLock::new(()),
+            closing: AtomicBool::new(false),
             current_origins: Mutex::new(HashMap::new()),
             policies: Mutex::new(HashMap::new()),
             activity: crate::activity_log::ActivityLog::default(),
@@ -631,13 +667,13 @@ impl SandboxManager {
     /// then another copy of the server may still be using them.
     pub async fn tidy_up(&self) {
         // Held so that no computer is started meanwhile and taken for a leftover.
-        let running = self.running.lock().await;
+        let none_starting = self.starts.write().await;
         match self.driver.remove_leftovers().await {
             Ok(0) => {}
             Ok(removed) => tracing::info!(removed, "removed bot computers left from before"),
             Err(err) => tracing::warn!(%err, "could not look for bot computers left from before"),
         }
-        drop(running);
+        drop(none_starting);
         if self.driver.host_is_root().await {
             tracing::warn!(
                 "the container service runs as root, so a program that broke out of a bot's \
@@ -646,28 +682,60 @@ impl SandboxManager {
         }
     }
 
-    /// Stops every bot computer. Their files are kept.
+    /// Stops every bot computer, for good: none starts after this. Their files are kept.
     pub async fn stop_all(&self) {
-        let mut running = self.running.lock().await;
-        let stopping = running
-            .drain()
-            .map(|(bot_id, _)| self.driver.remove_stale(SandboxId::from_uuid(bot_id)));
+        self.closing.store(true, Ordering::SeqCst);
+        self.stop_running().await;
+        // Those that were starting when this was called.
+        let _none_starting = self.starts.write().await;
+        self.stop_running().await;
+    }
+
+    async fn stop_running(&self) {
+        let up: Vec<Uuid> = self.running.lock().await.drain().map(|(b, _)| b).collect();
+        let stopping = up
+            .into_iter()
+            .map(|bot_id| self.driver.remove_stale(SandboxId::from_uuid(bot_id)));
         futures_util::future::join_all(stopping).await;
+    }
+
+    /// The turn to start or stop this bot's computer.
+    async fn turn(&self, bot_id: Uuid) -> OwnedMutexGuard<()> {
+        let turn = Arc::clone(
+            self.turns
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(bot_id)
+                .or_default(),
+        );
+        turn.lock_owned().await
     }
 
     async fn stop_idle(self: Arc<Self>) {
         let mut ticks = tokio::time::interval(std::time::Duration::from_secs(30));
         loop {
             ticks.tick().await;
-            let mut running = self.running.lock().await;
-            let idle: Vec<Uuid> = running
+            let is_idle =
+                |idle: &LayeredIdleController| idle.poll(Utc::now()) == IdleAction::Hibernate;
+            let found: Vec<Uuid> = self
+                .running
+                .lock()
+                .await
                 .iter()
-                .filter(|(_, idle)| idle.poll(Utc::now()) == IdleAction::Hibernate)
+                .filter(|(_, idle)| is_idle(idle))
                 .map(|(bot, _)| *bot)
                 .collect();
-            for bot_id in idle {
+            for bot_id in found {
+                let _turn = self.turn(bot_id).await;
+                {
+                    // It may have been used while this waited.
+                    let mut running = self.running.lock().await;
+                    if !running.get(&bot_id).is_some_and(is_idle) {
+                        continue;
+                    }
+                    running.remove(&bot_id);
+                }
                 self.driver.remove_stale(SandboxId::from_uuid(bot_id)).await;
-                running.remove(&bot_id);
             }
         }
     }
@@ -787,9 +855,9 @@ impl SandboxManager {
     }
 
     pub async fn delete_bot_computer_state(&self, bot_id: Uuid) {
-        let id = SandboxId::from_uuid(bot_id);
-        self.driver.remove_stale(id).await;
+        let _turn = self.turn(bot_id).await;
         self.running.lock().await.remove(&bot_id);
+        self.driver.remove_stale(SandboxId::from_uuid(bot_id)).await;
         self.current_origins.lock().await.remove(&bot_id);
         if let Err(e) = self.driver.forget_bot(bot_id).await {
             tracing::error!(%bot_id, %e, "a deleted bot's disks could not be removed");
@@ -894,52 +962,45 @@ impl SandboxManager {
 
     /// Whether the bot's computer is running and answering right now. Does not start it.
     pub async fn is_awake(&self, bot_id: Uuid) -> bool {
-        self.driver
-            .health(SandboxId::from_uuid(bot_id))
+        let health = self.driver.health(SandboxId::from_uuid(bot_id));
+        match tokio::time::timeout(ANSWERS_WITHIN, health).await {
+            Ok(answer) => answer.is_ok(),
+            // Busy with a command: it answers when that is done.
+            Err(_) => self.running.lock().await.contains_key(&bot_id),
+        }
+    }
+
+    /// Notes that the bot's computer is up and was just used.
+    async fn mark_running(&self, bot_id: Uuid) {
+        let (now, idle) = (Utc::now(), self.idle_secs);
+        self.running
+            .lock()
             .await
-            .is_ok()
+            .entry(bot_id)
+            .or_insert_with(|| LayeredIdleController::new(now, idle, idle, idle, idle))
+            .record_activity(now);
     }
 
     /// Starts the bot's container if it is not already answering.
     pub async fn ensure(&self, bot_id: Uuid) -> Result<SandboxId, DriverError> {
         let id = SandboxId::from_uuid(bot_id);
-        // Asked before the lock: a computer busy with a command answers when that is done, and
-        // no other bot should wait for it. Asked again after it, as another call may have
-        // started this computer meanwhile.
-        let awake = self.driver.health(id).await.is_ok();
-        let mut running = self.running.lock().await;
-        if (awake && running.contains_key(&bot_id)) || self.driver.health(id).await.is_ok() {
-            let idle_secs = self.idle_secs;
-            running
-                .entry(bot_id)
-                .or_insert_with(|| {
-                    LayeredIdleController::new(
-                        Utc::now(),
-                        idle_secs,
-                        idle_secs,
-                        idle_secs,
-                        idle_secs,
-                    )
-                })
-                .record_activity(Utc::now());
+        if self.is_awake(bot_id).await
+            && let Some(idle) = self.running.lock().await.get_mut(&bot_id)
+        {
+            idle.record_activity(Utc::now());
             return Ok(id);
         }
-        running.remove(&bot_id);
-        let caps = ResourceCaps {
-            max_sandboxes_per_host: self.max_running,
-            max_browsers_per_sandbox: 1,
-            max_tabs_per_browser: MAX_TABS_CAP,
-            max_concurrent_runs_per_org: u32::MAX,
-        };
-        let usage = HostUsage {
-            active_sandboxes: u32::try_from(running.len()).unwrap_or(u32::MAX),
-            sandbox_browsers: 0,
-            browser_tabs: 0,
-            org_running_runs: 0,
-        };
-        if let AdmissionDecision::Reject(reason) = admit_workload(&caps, &usage) {
-            return Err(DriverError::Runtime(reason));
+        let _turn = self.turn(bot_id).await;
+        let _start = self.starts.read().await;
+        if self.closing.load(Ordering::SeqCst) {
+            return Err(DriverError::Runtime("the server is stopping".into()));
         }
+        // Another call may have started it meanwhile.
+        if self.is_awake(bot_id).await {
+            self.mark_running(bot_id).await;
+            return Ok(id);
+        }
+        let _place = self.take_place(bot_id).await?;
         // No stored policy means the rules were never loaded. Starting anyway would apply the
         // default, which allows every public address, so refuse instead.
         let egress_policy = self
@@ -990,12 +1051,35 @@ impl SandboxManager {
             self.driver.remove_stale(id).await;
             return Err(err);
         }
-        let idle = self.idle_secs;
-        running.insert(
-            bot_id,
-            LayeredIdleController::new(Utc::now(), idle, idle, idle, idle),
-        );
+        self.mark_running(bot_id).await;
         Ok(id)
+    }
+
+    /// Counts a computer that is about to start, if there is room for one more.
+    async fn take_place(&self, bot_id: Uuid) -> Result<Place<'_>, DriverError> {
+        let mut running = self.running.lock().await;
+        running.remove(&bot_id);
+        let mut starting = self.starting.lock().unwrap_or_else(PoisonError::into_inner);
+        let caps = ResourceCaps {
+            max_sandboxes_per_host: self.max_running,
+            max_browsers_per_sandbox: 1,
+            max_tabs_per_browser: MAX_TABS_CAP,
+            max_concurrent_runs_per_org: u32::MAX,
+        };
+        let usage = HostUsage {
+            active_sandboxes: u32::try_from(running.len() + starting.len()).unwrap_or(u32::MAX),
+            sandbox_browsers: 0,
+            browser_tabs: 0,
+            org_running_runs: 0,
+        };
+        if let AdmissionDecision::Reject(reason) = admit_workload(&caps, &usage) {
+            return Err(DriverError::Runtime(reason));
+        }
+        starting.insert(bot_id);
+        Ok(Place {
+            starting: &self.starting,
+            bot_id,
+        })
     }
 
     #[must_use]
@@ -1121,9 +1205,9 @@ impl SandboxManager {
 
     /// Stops a bot's computer. It starts again when it is next used.
     async fn stop_computer(&self, bot_id: Uuid) {
-        let mut running = self.running.lock().await;
+        let _turn = self.turn(bot_id).await;
+        self.running.lock().await.remove(&bot_id);
         self.driver.remove_stale(SandboxId::from_uuid(bot_id)).await;
-        running.remove(&bot_id);
     }
 }
 

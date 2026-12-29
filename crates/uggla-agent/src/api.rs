@@ -484,6 +484,10 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
             get(crate::long_running::get_run_progress),
         )
         .route(
+            "/v1/runs/{id}/interrupted",
+            get(crate::interrupted::get_interrupted).post(crate::interrupted::decide_interrupted),
+        )
+        .route(
             "/v1/runs/{id}/restart",
             post(crate::long_running::restart_run),
         )

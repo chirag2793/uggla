@@ -323,6 +323,7 @@ pub(crate) async fn stop_run(
     }
     // An executor writes the receipt itself, after its last step is recorded.
     if !executing {
+        gov.run_models.lock().await.remove(&run_id);
         receipts::settle_quietly(scope, &gov.automation, run_id).await;
         tasks::report_quietly(scope, run_id).await;
     }

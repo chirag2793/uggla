@@ -50,11 +50,13 @@ import type {
   CreateBotReq,
   CreateSessionReq,
   DecideApprovalReq,
+  DecideInterruptedReq,
   ErasureReceipt,
   GrantConnectorReq,
   GrantSecretReq,
   HealthResponse,
   HelpRequestRecord,
+  InterruptedStepView,
   LabelledBudgetView,
   LocalLoginReq,
   LogoutResp,
@@ -731,6 +733,16 @@ export class UgglaApiClient {
   restartRun(runId: string): Promise<RestartState> {
     return this.request<RestartState>("POST", `/v1/runs/${encodeSegment(runId)}/restart`, {
       body: {},
+    });
+  }
+
+  getInterruptedStep(runId: string): Promise<InterruptedStepView> {
+    return this.request<InterruptedStepView>("GET", `/v1/runs/${encodeSegment(runId)}/interrupted`);
+  }
+
+  decideInterruptedStep(runId: string, req: DecideInterruptedReq): Promise<void> {
+    return this.requestNoContent("POST", `/v1/runs/${encodeSegment(runId)}/interrupted`, {
+      body: req,
     });
   }
 

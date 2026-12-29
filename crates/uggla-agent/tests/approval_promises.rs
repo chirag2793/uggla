@@ -103,9 +103,7 @@ impl App {
             let driver = OwnDisk {
                 root: at("disks"),
                 sockets: at("s"),
-                specs: Mutex::default(),
-                live: Mutex::default(),
-                forgotten: Arc::default(),
+                ..OwnDisk::default()
             };
             SandboxManager::new_with_driver(driver, at("w"), at("ch"), 4, 900)
         });

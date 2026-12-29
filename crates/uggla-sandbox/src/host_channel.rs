@@ -383,6 +383,9 @@ const CALL_LIMIT: Duration = Duration::from_secs(120);
 /// whose run was stopped. After that the computer counts as gone, and is started again.
 const LEFTOVER_LIMIT: Duration = Duration::from_secs(30);
 
+/// The most recent spans kept from one guest, which may send any number.
+const MAX_TELEMETRY: usize = 256;
+
 /// Authenticated host↔guest session. Never retries non-idempotent commands after disconnect.
 ///
 /// A call may be dropped at any point. The next one first reads the answer the dropped one left
@@ -457,6 +460,8 @@ impl HostChannelSession {
             if let Message::Telemetry { spans } = frame.message {
                 let kept = self.scrubber.ingest(self.sandbox_id, spans, Utc::now());
                 self.accepted_telemetry.extend(kept);
+                let extra = self.accepted_telemetry.len().saturating_sub(MAX_TELEMETRY);
+                self.accepted_telemetry.drain(..extra);
                 continue;
             }
             if frame.id != id {

@@ -49,6 +49,7 @@ import { GlassAvatarGroup } from "@/components/glass/avatar";
 import { BotAvatar } from "./BotAvatar";
 import { ConversationPanel } from "./ConversationPanel";
 import { InlineApprovals } from "./InlineApprovals";
+import { InterruptedStep } from "./InterruptedStep";
 import { TaintBadge } from "./TaintBadge";
 import { showRunTaint } from "./taintSource";
 import { reportBusy } from "../../state/busyBots";
@@ -637,6 +638,7 @@ const TimelineRunRow = React.memo(function TimelineRunRow({
             <CopyButton text={run.reply} labels={copyLabels} />
           ) : null}
         </div>
+        {run.state === "needs_attention" ? <InterruptedStep runId={run.runId} /> : null}
         {run.error !== null ? (
           <Banner variant="danger" role="alert">
             {run.error}

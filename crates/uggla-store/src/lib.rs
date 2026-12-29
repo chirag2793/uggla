@@ -236,6 +236,9 @@ pub trait StepRepo: Send + Sync {
         step_no: u32,
         started_at: DateTime<Utc>,
     ) -> Result<(), StoreError>;
+    /// Forgets a step that has no result, so it can be taken again from the start. `false` when
+    /// there is none, or it is finished.
+    async fn discard_open_step(&self, run_id: Uuid, step_no: u32) -> Result<bool, StoreError>;
     async fn list_steps(&self, run_id: Uuid) -> Result<Vec<RunStepRecord>, StoreError>;
 }
 

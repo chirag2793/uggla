@@ -67,9 +67,8 @@ async fn files_are_reached_through_the_guest_when_it_has_its_own_disk() {
     let driver = OwnDisk {
         root: guest_disks.clone(),
         sockets: at("s"),
-        specs: Mutex::default(),
-        live: Mutex::default(),
         forgotten: Arc::clone(&forgotten),
+        ..OwnDisk::default()
     };
     let host_side = dir.path().join("host-workspaces");
     let manager = SandboxManager::new_with_driver(driver, host_side.clone(), at("ch"), 4, 900);

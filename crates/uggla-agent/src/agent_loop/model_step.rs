@@ -21,7 +21,7 @@ use super::replay::{append_replay_result, empty_replies, said_nothing};
 use super::state::{LoopState, RunCtx};
 use super::{emit, open_model_stream, stop_cancelled};
 use crate::checkpoint::{StepIntent, StepKind, StepResult};
-use crate::context::{AgentEvent, build_steered_request};
+use crate::context::AgentEvent;
 use crate::error::AgentError;
 
 /// How a model step ended.
@@ -189,7 +189,7 @@ pub(super) async fn run(
 /// The next request: the conversation and this run's steps, before any check of its size.
 async fn assemble_request(
     ctx: &RunCtx<'_>,
-    st: &LoopState,
+    st: &mut LoopState,
     tool_defs: &[ToolDefinition],
     step_no: u32,
     step_model: &str,
@@ -203,16 +203,15 @@ async fn assemble_request(
         steer_after,
         ..
     } = *ctx;
-    let mut req = build_steered_request(
-        scope,
-        run.session_id,
-        Some(steer_after),
+    st.history
+        .read_new(scope, run.session_id, Some(steer_after))
+        .await?;
+    let mut req = st.history.request(
         step_model.to_string(),
         cfg.system_prompt.clone(),
         tool_defs.to_vec(),
         &st.replay_msgs,
-    )
-    .await?;
+    );
 
     let window = gov
         .context_window_tokens
@@ -286,43 +285,24 @@ async fn tokenize_request(ctx: &RunCtx<'_>, req: &mut CompletionRequest) -> Resu
         let subj = sess
             .map(|s| s.subject_id)
             .unwrap_or_else(|| SubjectId::from_uuid(run.bot_id));
-        let expires_at = now + ChronoDuration::hours(24);
+        let denied = |e: uggla_tools::ToolsError| AgentError::PolicyDenied(e.to_string());
+        // One read of the map and at most one write, however long the conversation is.
+        let mut tokens = Tokenizer::open(scope, vault, run_id)
+            .await
+            .map_err(denied)?;
         for msg in &mut req.messages {
-            if !msg.content.is_empty() {
-                msg.content = Tokenizer::tokenize_and_persist(
-                    scope,
-                    vault,
-                    run_id,
-                    subj,
-                    &msg.content,
-                    expires_at,
-                    now,
-                )
-                .await
-                .map_err(|e| AgentError::PolicyDenied(e.to_string()))?;
-            }
+            msg.content = tokens.tokenize(&msg.content);
             for tc in &mut msg.tool_calls {
-                if !tc.arguments_json.is_empty() {
-                    tc.arguments_json = Tokenizer::tokenize_and_persist(
-                        scope,
-                        vault,
-                        run_id,
-                        subj,
-                        &tc.arguments_json,
-                        expires_at,
-                        now,
-                    )
-                    .await
-                    .map_err(|e| AgentError::PolicyDenied(e.to_string()))?;
-                }
+                tc.arguments_json = tokens.tokenize(&tc.arguments_json);
             }
         }
         if let Some(sys) = req.system.as_mut() {
-            *sys =
-                Tokenizer::tokenize_and_persist(scope, vault, run_id, subj, sys, expires_at, now)
-                    .await
-                    .map_err(|e| AgentError::PolicyDenied(e.to_string()))?;
+            *sys = tokens.tokenize(sys);
         }
+        tokens
+            .save(scope, vault, subj, now + ChronoDuration::hours(24), now)
+            .await
+            .map_err(denied)?;
     }
     Ok(())
 }

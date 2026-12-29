@@ -718,6 +718,21 @@ impl StepRepo for SqliteOrgScope {
         Ok(())
     }
 
+    async fn discard_open_step(&self, run_id: Uuid, step_no: u32) -> Result<bool, StoreError> {
+        let _guard = self.append_lock.lock().await;
+        let res = sqlx::query(
+            "DELETE FROM run_steps
+             WHERE org_id = ?1 AND run_id = ?2 AND step_no = ?3 AND result_enc IS NULL",
+        )
+        .bind(self.org_id.as_uuid().as_bytes().as_slice())
+        .bind(run_id.as_bytes().as_slice())
+        .bind(i64::from(step_no))
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(res.rows_affected() > 0)
+    }
+
     async fn list_steps(&self, run_id: Uuid) -> Result<Vec<RunStepRecord>, StoreError> {
         let rows = sqlx::query(
             "SELECT run_id, org_id, step_no, kind, idempotency_key, idempotent, intent_enc, result_enc, started_at, finished_at

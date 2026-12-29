@@ -1596,13 +1596,11 @@ pub(crate) async fn wake_after_reply(
         )
         .await?;
     let _ = msg;
-    let model = gov
-        .run_models
-        .lock()
-        .await
-        .get(&task.parent_run_id)
-        .cloned()
-        .unwrap_or_else(|| fallback_model.to_string());
+    let model = match scope.runs().get(task.parent_run_id).await? {
+        Some(asked_by) => crate::api::run_model(gov, scope.as_ref(), &asked_by).await,
+        None => None,
+    }
+    .unwrap_or_else(|| fallback_model.to_string());
     let new_run = Uuid::new_v4();
     let now = Utc::now();
     scope

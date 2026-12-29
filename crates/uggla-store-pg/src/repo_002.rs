@@ -647,6 +647,20 @@ impl StepRepo for PgOrgScope {
         Ok(())
     }
 
+    async fn discard_open_step(&self, run_id: Uuid, step_no: u32) -> Result<bool, StoreError> {
+        let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
+        let res = sqlx::query(
+            "DELETE FROM run_steps WHERE run_id = $1 AND step_no = $2 AND result_enc IS NULL",
+        )
+        .bind(run_id)
+        .bind(step_no as i32)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(res.rows_affected() > 0)
+    }
+
     async fn list_steps(&self, run_id: Uuid) -> Result<Vec<RunStepRecord>, StoreError> {
         let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
         let rows = sqlx::query(

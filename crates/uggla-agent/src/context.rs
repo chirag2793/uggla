@@ -101,61 +101,110 @@ pub async fn build_steered_request(
     tools: Vec<ToolDefinition>,
     extra_messages: &[ChatMessage],
 ) -> Result<CompletionRequest, AgentError> {
-    let mut steering = Vec::new();
-    // Spec 017: the rolling summary stands in for the messages it covers, and the bot's notes
-    // for this conversation come first.
-    let (covered, mut persisted) =
-        crate::session_memory::context_preamble(scope, session_id).await?;
-    let mut after_seq = covered;
-    loop {
-        let page = scope
-            .messages()
-            .list_paginated(session_id, after_seq, 200)
-            .await?;
-        if page.is_empty() {
-            break;
+    let mut history = SessionHistory::default();
+    history.read_new(scope, session_id, steer_after).await?;
+    Ok(history.request(model, system, tools, extra_messages))
+}
+
+/// A conversation as a run has read it. Each step asks for what is new, so a long conversation is
+/// read and decrypted once and not once per step.
+#[derive(Default)]
+pub struct SessionHistory {
+    /// The bot's notes and the rolling summary, read again each time: both change during a run.
+    preamble: Vec<ChatMessage>,
+    /// Messages up to this one are in the summary and not in `messages`.
+    covered: u64,
+    /// The last message read.
+    read_to: u64,
+    messages: Vec<ChatMessage>,
+    steering: Vec<ChatMessage>,
+}
+
+impl SessionHistory {
+    /// Reads what was written since the last call.
+    pub async fn read_new(
+        &mut self,
+        scope: &dyn OrgScope,
+        session_id: Uuid,
+        steer_after: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<(), AgentError> {
+        // Spec 017: the rolling summary stands in for the messages it covers, and the bot's notes
+        // for this conversation come first.
+        let (covered, preamble) =
+            crate::session_memory::context_preamble(scope, session_id).await?;
+        if covered != self.covered {
+            // Another summary covers other messages.
+            *self = Self {
+                covered,
+                read_to: covered,
+                ..Self::default()
+            };
         }
-        after_seq = page.last().map_or(after_seq, |m| m.seq);
-        for m in page {
-            // Interim tool output is stored without the id of the call it answers, and a
-            // `tool` message with no call to answer is rejected by the provider (HTTP 422).
-            // Within a run the tool exchange is rebuilt, with ids, from the run's recorded
-            // steps; across runs the assistant's reply is what carries the result forward.
-            if m.role == MessageRole::Tool {
-                continue;
+        self.preamble = preamble;
+        loop {
+            let page = scope
+                .messages()
+                .list_paginated(session_id, self.read_to, 200)
+                .await?;
+            if page.is_empty() {
+                return Ok(());
             }
-            let plain = scope.unseal_interim(&m.content_enc)?;
-            let text = String::from_utf8_lossy(&plain).to_string();
-            if m.role == MessageRole::User && steer_after.is_some_and(|t| m.created_at > t) {
-                steering.push(ChatMessage {
+            for m in page {
+                self.read_to = m.seq;
+                // Interim tool output is stored without the id of the call it answers, and a
+                // `tool` message with no call to answer is rejected by the provider (HTTP 422).
+                // Within a run the tool exchange is rebuilt, with ids, from the run's recorded
+                // steps; across runs the assistant's reply is what carries the result forward.
+                if m.role == MessageRole::Tool {
+                    continue;
+                }
+                let plain = scope.unseal_interim(&m.content_enc)?;
+                let text = String::from_utf8_lossy(&plain).to_string();
+                let steers =
+                    m.role == MessageRole::User && steer_after.is_some_and(|t| m.created_at > t);
+                let (into, content) = if steers {
+                    (&mut self.steering, format!("{STEER_MARKER}\n{text}"))
+                } else {
+                    (&mut self.messages, text)
+                };
+                into.push(ChatMessage {
                     role: map_role(m.role),
-                    content: format!("{STEER_MARKER}\n{text}"),
+                    content,
                     tool_call_id: None,
                     tool_calls: Vec::new(),
                     images: Vec::new(),
                 });
-                continue;
             }
-            persisted.push(ChatMessage {
-                role: map_role(m.role),
-                content: text,
-                tool_call_id: None,
-                tool_calls: Vec::new(),
-                images: Vec::new(),
-            });
         }
     }
-    persisted.extend_from_slice(extra_messages);
-    persisted.extend(steering);
-    Ok(CompletionRequest {
-        model,
-        system,
-        messages: persisted,
-        tools,
-        max_tokens: Some(2048),
-        temperature: Some(0.0),
-        enable_vision: false,
-    })
+
+    /// The conversation, then `extra_messages` (the run's own steps), then what the user sent
+    /// meanwhile.
+    #[must_use]
+    pub fn request(
+        &self,
+        model: String,
+        system: Option<String>,
+        tools: Vec<ToolDefinition>,
+        extra_messages: &[ChatMessage],
+    ) -> CompletionRequest {
+        let messages = [
+            self.preamble.as_slice(),
+            &self.messages,
+            extra_messages,
+            &self.steering,
+        ]
+        .concat();
+        CompletionRequest {
+            model,
+            system,
+            messages,
+            tools,
+            max_tokens: Some(2048),
+            temperature: Some(0.0),
+            enable_vision: false,
+        }
+    }
 }
 
 /// How many of the most recent screenshots go to the model; older ones are replaced by a note.

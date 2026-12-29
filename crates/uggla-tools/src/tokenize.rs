@@ -302,6 +302,25 @@ impl Tokenizer {
         Ok(Some((map, rec.key_id)))
     }
 
+    /// Loads a run's token map once, for any number of texts. [`TokenSession::save`] stores it.
+    pub async fn open(
+        scope: &dyn OrgScope,
+        vault: &VaultService,
+        run_id: Uuid,
+    ) -> Result<TokenSession, ToolsError> {
+        let stored_until = scope.token_maps().get(run_id).await?.map(|r| r.expires_at);
+        let map = match Self::load_map(scope, vault, run_id).await? {
+            Some((map, _)) => map,
+            None => SessionTokenMap::new(),
+        };
+        Ok(TokenSession {
+            run_id,
+            stored: map.reverse.len(),
+            stored_until,
+            map,
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub async fn tokenize_and_persist(
         scope: &dyn OrgScope,
@@ -312,30 +331,66 @@ impl Tokenizer {
         expires_at: DateTime<Utc>,
         now: DateTime<Utc>,
     ) -> Result<String, ToolsError> {
-        let (mut map, _) = match Self::load_map(scope, vault, run_id).await? {
-            Some(found) => found,
-            None => (SessionTokenMap::new(), Uuid::nil()),
-        };
+        let mut session = Self::open(scope, vault, run_id).await?;
+        let tokenized = session.tokenize(text);
+        session
+            .save(scope, vault, subject_id, expires_at, now)
+            .await?;
+        Ok(tokenized)
+    }
+}
 
-        let tokenized = map.tokenize(text);
+/// A run's token map, held while several texts go through it.
+pub struct TokenSession {
+    run_id: Uuid,
+    map: SessionTokenMap,
+    /// Entries in the stored map.
+    stored: usize,
+    stored_until: Option<DateTime<Utc>>,
+}
+
+impl TokenSession {
+    pub fn tokenize(&mut self, text: &str) -> String {
+        self.map.tokenize(text)
+    }
+
+    /// Stores the map if it gained entries, or if the stored one is more than half way to being
+    /// thrown away.
+    pub async fn save(
+        &mut self,
+        scope: &dyn OrgScope,
+        vault: &VaultService,
+        subject_id: SubjectId,
+        expires_at: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) -> Result<(), ToolsError> {
+        let entries = self.map.reverse.len();
+        let fresh = self
+            .stored_until
+            .is_some_and(|until| until - now > (expires_at - now) / 2);
+        if fresh && entries == self.stored {
+            return Ok(());
+        }
         let (dek_rec, plain_dek) = vault
             .ensure_dek(scope, DekScope::Subject(subject_id), now)
             .await?;
-        let aad = token_map_aad(scope.org_id(), run_id);
+        let aad = token_map_aad(scope.org_id(), self.run_id);
         let json_bytes = SecretBytes::from_vec(
-            serde_json::to_vec(&map).map_err(|e| ToolsError::Codec(e.to_string()))?,
+            serde_json::to_vec(&self.map).map_err(|e| ToolsError::Codec(e.to_string()))?,
         );
         let env = seal_with_dek(&plain_dek, dek_rec.key_id, &aad, json_bytes.expose_bytes())?;
         scope
             .token_maps()
             .upsert(TokenMapRecord {
-                run_id,
+                run_id: self.run_id,
                 org_id: scope.org_id(),
                 map_enc: env.to_bytes(),
                 key_id: dek_rec.key_id,
                 expires_at: audit::normalize_timestamp(expires_at),
             })
             .await?;
-        Ok(tokenized)
+        self.stored = entries;
+        self.stored_until = Some(expires_at);
+        Ok(())
     }
 }

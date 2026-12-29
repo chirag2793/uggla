@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use tokio::net::UnixStream;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 use uggla_core::SandboxId;
 use uggla_guest::{GuestConfig, serve_channel};
 use uggla_sandbox::computer::ComputerDriver;
@@ -17,12 +17,15 @@ use uggla_sandbox::protocol::{ExecResult, HealthResult};
 use uuid::Uuid;
 
 /// A computer with its own disk (`root`), reached only over the channel.
+#[derive(Default)]
 pub struct OwnDisk {
     pub root: PathBuf,
     pub sockets: PathBuf,
     pub specs: Mutex<HashMap<SandboxId, SandboxSpec>>,
     pub live: Mutex<HashMap<SandboxId, Arc<Mutex<HostChannelSession>>>>,
     pub forgotten: Arc<Mutex<Vec<Uuid>>>,
+    /// Bots whose computer starts only when the test lets it.
+    pub held: HashMap<Uuid, Arc<Semaphore>>,
 }
 
 impl OwnDisk {
@@ -48,6 +51,9 @@ impl SandboxDriver for OwnDisk {
     }
     async fn start(&self, id: SandboxId) -> Result<(), DriverError> {
         let spec = self.specs.lock().await[&id].clone();
+        if let Some(held) = self.held.get(&spec.bot_id) {
+            held.acquire().await.unwrap().forget();
+        }
         let socket = self
             .sockets
             .join(format!("{}.sock", Uuid::new_v4().simple()));

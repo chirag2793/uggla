@@ -18,6 +18,7 @@ pub mod error;
 pub(crate) mod extra_surfaces_api;
 pub(crate) mod groups;
 pub mod harness;
+mod interrupted;
 pub mod lease;
 pub mod local_browser;
 pub mod local_files;
@@ -66,7 +67,7 @@ pub use connector_dispatch::{
     ConnectorAuthOutcome, ConnectorDispatchContext, ConnectorToolExecutor, DispatchTarget,
     PreparedConnectorCall,
 };
-pub use context::{AgentEvent, build_completion_request, build_steered_request};
+pub use context::{AgentEvent, SessionHistory, build_completion_request, build_steered_request};
 pub use error::AgentError;
 pub use lease::ControlLeaseService;
 pub use scheduler_hooks::{

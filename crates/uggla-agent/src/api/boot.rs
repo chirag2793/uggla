@@ -377,12 +377,16 @@ pub async fn build_runtime(
         tracing::warn!("UGGLA_API_TOKEN is not set: nobody can sign in");
     }
     crate::runtime::spawn_maintenance(Arc::clone(&state.store));
-    tokio::spawn(recovery_loop(state.clone(), Arc::clone(&gov)));
-    tokio::spawn(scheduler::run_loop(state.clone(), Arc::clone(&gov)));
-    tokio::spawn(crate::automation::relay::run_loop(
-        state.clone(),
-        Arc::clone(&gov),
-    ));
+    let (s, g) = (state.clone(), Arc::clone(&gov));
+    crate::runtime::supervise("run recovery", move || recovery_loop(s.clone(), g.clone()));
+    let (s, g) = (state.clone(), Arc::clone(&gov));
+    crate::runtime::supervise("scheduler", move || {
+        scheduler::run_loop(s.clone(), g.clone())
+    });
+    let (s, g) = (state.clone(), Arc::clone(&gov));
+    crate::runtime::supervise("chat relay", move || {
+        crate::automation::relay::run_loop(s.clone(), g.clone())
+    });
     let auth = Arc::clone(&state.auth);
     let computers = gov.sandboxes.clone();
     let api = build_governed_api_router(state, gov);
@@ -732,5 +736,51 @@ mod recovery_tests {
         let run = runs.get(f.run.id).await.unwrap().unwrap();
         assert_eq!(run.state, RunState::Failed);
         assert_eq!(f.model.recorded_calls().await.len(), 0);
+    }
+
+    /// Another process can only say so in the store. The model never answers here, so the run
+    /// has to be stopped in the middle of a step.
+    #[tokio::test]
+    async fn a_run_cancelled_in_the_store_stops_in_the_middle_of_a_step() {
+        let f = queued_run().await;
+        f.model
+            .push_response(FakeResponse::Stream {
+                deltas: vec![Delta::Text("one ".into()), Delta::Done(FinishReason::Stop)],
+                per_delta_delay: Duration::from_secs(600),
+            })
+            .await;
+        let runs = f.scope.runs();
+        runs.claim(f.run.id, &f.gov.worker_id, Utc::now(), RUN_LEASE_SECS)
+            .await
+            .unwrap();
+        spawn_run_execution(
+            f.state.clone(),
+            Arc::clone(&f.gov),
+            AuthPrincipal {
+                org_id: f.scope.org_id(),
+                subject_id: SubjectId::new(),
+                residency: OrgResidency::Eu,
+            },
+            f.run.session_id,
+            f.run.id,
+            "fake-eu".into(),
+        )
+        .await;
+        while f.model.recorded_calls().await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        runs.update_state(f.run.id, RunState::Cancelled, false, Some(Utc::now()))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while f.gov.active_workers() > 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the run stopped");
+        let run = runs.get(f.run.id).await.unwrap().unwrap();
+        assert_eq!(run.state, RunState::Cancelled);
+        assert!(f.gov.run_models.lock().await.is_empty(), "forgotten");
     }
 }

@@ -45,6 +45,14 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Fixed
 
+- **After the server stopped in the middle of a step that must not simply be done twice**, such as a
+  sent message, the run now shows what the step was and lets you go on without it, do it again or stop.
+  Before, it stayed stuck.
+- **One bot's computer starting slowly no longer holds up the others.**
+- Stopping a run also stops it when another process is working on it, in the middle of a step too.
+- Long conversations are read and unsealed once per run instead of once per step, and the server gives
+  back the memory of conversations nobody uses.
+- The scheduler, the chat apps and the recovery of runs start again by themselves after a crash.
 - A bot that asked for several tools at once could use up its steps and stop without an answer. The
   last step is now always kept for one.
 - A failed reply still says why after a reload, and one that failed before its first step is shown.

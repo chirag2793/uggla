@@ -13,13 +13,13 @@ use uggla_core::SandboxId;
 use uggla_sandbox::driver::DriverError;
 use uggla_store::{
     BotEgressRuleRecord, BotFileDirection, BotFileRecord, EgressRuleEffect, HelpRequestRecord,
-    HelpRequestState, RunState,
+    HelpRequestState, OrgScope, RunRecord, RunState,
 };
 use uuid::Uuid;
 
 use crate::api::{
-    ApiError, ApiState, GovernanceHandles, RUN_LEASE_SECS, append_audit, authenticate, run_model,
-    spawn_run_execution,
+    ApiError, ApiState, AuthPrincipal, GovernanceHandles, RUN_LEASE_SECS, append_audit,
+    authenticate, run_model, spawn_run_execution,
 };
 use crate::automation::receipts;
 use crate::context::AgentEvent;
@@ -209,6 +209,51 @@ pub(crate) async fn list_run_help(
     Ok(Json(rows))
 }
 
+/// Starts a run again that stopped for a person who has now answered.
+pub(crate) async fn carry_on(
+    state: &ApiState,
+    gov: &Arc<GovernanceHandles>,
+    principal: AuthPrincipal,
+    scope: &dyn OrgScope,
+    run: &RunRecord,
+    reason: &str,
+) -> Result<(), ApiError> {
+    let Some(model) = run_model(gov, scope, run).await else {
+        return Err(ApiError::internal("cannot tell which model the run used"));
+    };
+    let claimed = scope
+        .runs()
+        .claim(run.id, &gov.worker_id, Utc::now(), RUN_LEASE_SECS)
+        .await?;
+    scope
+        .runs()
+        .update_state(run.id, RunState::Queued, run.tainted, None)
+        .await?;
+    let _ = state
+        .ws_hub
+        .publish(
+            run.session_id,
+            AgentEvent::RunState {
+                run_id: run.id,
+                state: RunState::Queued,
+                reason: Some(reason.into()),
+            },
+        )
+        .await;
+    if claimed {
+        spawn_run_execution(
+            state.clone(),
+            Arc::clone(gov),
+            principal,
+            run.session_id,
+            run.id,
+            model,
+        )
+        .await;
+    }
+    Ok(())
+}
+
 pub(crate) async fn resolve_run_help(
     State(state): State<ApiState>,
     Extension(gov): Extension<Arc<GovernanceHandles>>,
@@ -254,39 +299,7 @@ pub(crate) async fn resolve_run_help(
 
     if run.state == RunState::NeedsAttention {
         if req.accept {
-            let Some(model) = run_model(&gov, &*scope, &run).await else {
-                return Err(ApiError::internal("cannot tell which model the run used"));
-            };
-            let claimed = scope
-                .runs()
-                .claim(run.id, &gov.worker_id, Utc::now(), RUN_LEASE_SECS)
-                .await?;
-            scope
-                .runs()
-                .update_state(run.id, RunState::Queued, run.tainted, None)
-                .await?;
-            let _ = state
-                .ws_hub
-                .publish(
-                    run.session_id,
-                    AgentEvent::RunState {
-                        run_id: run.id,
-                        state: RunState::Queued,
-                        reason: Some("help_resolved".into()),
-                    },
-                )
-                .await;
-            if claimed {
-                spawn_run_execution(
-                    state.clone(),
-                    Arc::clone(&gov),
-                    principal,
-                    run.session_id,
-                    run.id,
-                    model,
-                )
-                .await;
-            }
+            carry_on(&state, &gov, principal, &*scope, &run, "help_resolved").await?;
         } else {
             scope
                 .runs()

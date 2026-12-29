@@ -354,39 +354,92 @@ pub fn connector_dispatch(edition: Edition, vault: Arc<VaultService>) -> Connect
 
 /// Runs erasure compaction and retention purge for every organisation, hourly.
 pub fn spawn_maintenance(store: Arc<dyn Store>) {
+    supervise("maintenance", move || maintenance_loop(Arc::clone(&store)));
+}
+
+/// The longest wait before a failed background loop is started again.
+const LONGEST_REST: Duration = Duration::from_secs(60);
+
+/// Runs a background loop, and starts it again if it panics, after a wait that doubles each
+/// time. A loop that returns has nothing to do on this server and is left alone.
+pub(crate) fn supervise<F, L>(name: &'static str, start: F)
+where
+    F: Fn() -> L + Send + 'static,
+    L: Future<Output = ()> + Send + 'static,
+{
     tokio::spawn(async move {
-        let mut ticks = tokio::time::interval(Duration::from_secs(3600));
+        let mut rest = Duration::from_secs(1);
         loop {
-            ticks.tick().await;
-            let orgs = match store.list_org_ids().await {
-                Ok(orgs) => orgs,
-                Err(err) => {
-                    tracing::warn!(%err, "maintenance: cannot list organisations");
-                    continue;
-                }
-            };
-            for org in orgs {
-                let Ok(scope) = store.scope(org).await else {
-                    continue;
-                };
-                if let Err(err) = ReaperService::run_once(
-                    scope.as_ref(),
-                    &NoopObjectPurger,
-                    &ReaperConfig::default(),
-                    Utc::now(),
-                )
-                .await
-                {
-                    tracing::warn!(%err, "maintenance: retention run failed");
-                }
+            let started = tokio::time::Instant::now();
+            match tokio::spawn(start()).await {
+                Err(err) if err.is_panic() => {}
+                _ => return,
             }
+            if started.elapsed() > LONGEST_REST * 5 {
+                rest = Duration::from_secs(1);
+            }
+            tracing::error!(
+                name,
+                wait_secs = rest.as_secs(),
+                "a background loop failed; it starts again"
+            );
+            tokio::time::sleep(rest).await;
+            rest = (rest * 2).min(LONGEST_REST);
         }
     });
+}
+
+async fn maintenance_loop(store: Arc<dyn Store>) {
+    let mut ticks = tokio::time::interval(Duration::from_secs(3600));
+    loop {
+        ticks.tick().await;
+        let orgs = match store.list_org_ids().await {
+            Ok(orgs) => orgs,
+            Err(err) => {
+                tracing::warn!(%err, "maintenance: cannot list organisations");
+                continue;
+            }
+        };
+        for org in orgs {
+            let Ok(scope) = store.scope(org).await else {
+                continue;
+            };
+            if let Err(err) = ReaperService::run_once(
+                scope.as_ref(),
+                &NoopObjectPurger,
+                &ReaperConfig::default(),
+                Utc::now(),
+            )
+            .await
+            {
+                tracing::warn!(%err, "maintenance: retention run failed");
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_background_loop_that_panics_is_started_again() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let starts = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        supervise("test", move || {
+            let (tx, starts) = (tx.clone(), Arc::clone(&starts));
+            async move {
+                let n = starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = tx.send(n);
+                assert!(n >= 2, "fails twice, then ends by itself");
+            }
+        });
+        let mut seen = Vec::new();
+        while let Some(n) = rx.recv().await {
+            seen.push(n);
+        }
+        assert_eq!(seen, [0, 1, 2]);
+    }
 
     #[test]
     fn approval_signing_key_survives_a_restart() {
