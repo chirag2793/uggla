@@ -657,7 +657,7 @@ async fn handle_browser(
         Message::BrowserInputScroll { dx, dy } => input_ack(browser.input_scroll(dx, dy).await),
         Message::ProfileSeal => {
             browser.close_browser().await;
-            let prof_dir = cfg.workspace_root.join(".chrome-profile");
+            let prof_dir = browser::profile_dir(&cfg.workspace_root);
             match profile_archive::pack(&prof_dir) {
                 Ok(blob) => Message::ProfileSealedResult {
                     archive_bytes: blob,
@@ -670,7 +670,7 @@ async fn handle_browser(
         }
         Message::ProfileRestore { archive_bytes } => {
             browser.close_browser().await;
-            let prof_dir = cfg.workspace_root.join(".chrome-profile");
+            let prof_dir = browser::profile_dir(&cfg.workspace_root);
             match profile_archive::unpack(&prof_dir, &archive_bytes) {
                 Ok(()) => Message::ProfileRestoreAck,
                 Err(message) => Message::Error {

@@ -11,7 +11,7 @@ pub mod screencast;
 pub mod snapshot;
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use uggla_sandbox::browser_logs::{BrowserLogLevel, BrowserLogsOutput};
@@ -93,6 +93,21 @@ pub struct GuestBrowserRuntime {
     logs: Arc<Mutex<LogBuffer>>,
 }
 
+/// The browser's own home, when it runs in a container apart from the bot's commands. They share
+/// the workspace, so nothing private may be put there.
+fn own_home() -> Option<PathBuf> {
+    std::env::var_os("UGGLA_BROWSER_HOME").map(PathBuf::from)
+}
+
+/// Where the browser keeps what a person signed in to.
+#[must_use]
+pub fn profile_dir(workspace_root: &Path) -> PathBuf {
+    own_home().map_or_else(
+        || workspace_root.join(".chrome-profile"),
+        |home| home.join("profile"),
+    )
+}
+
 impl GuestBrowserRuntime {
     /// A runtime backed by the HTTP-only [`BrowserEngine::TestDouble`].
     #[must_use]
@@ -170,11 +185,11 @@ impl GuestBrowserRuntime {
         &mut self,
         settings: &ChromiumSettings,
     ) -> Result<ChromiumSession, String> {
-        let profile_dir = self
-            .workspace_root
-            .join(".chrome-profile")
-            .display()
-            .to_string();
+        let profile_dir = profile_dir(&self.workspace_root).display().to_string();
+        if let Some(home) = own_home() {
+            // Left from the last browser, which no longer needs them.
+            let _ = std::fs::remove_dir_all(home.join(qa::UPLOADS));
+        }
         let config = |on_desktop| ChromiumLaunchConfig {
             proxy_url: format!("http://{}", settings.proxy_addr),
             profile_dir: profile_dir.clone(),

@@ -297,7 +297,9 @@ async fn built_in_risk_class(
             let reaches = crate::sandbox::can_reach_sign_ins(&tc.name, &args, call.run_tainted);
             match &gov.sandboxes {
                 // What it read may be telling it to take or use what the person signed in to.
-                Some(computers) if reaches && computers.holds_sign_ins(computer_of(ctx).await?) => {
+                Some(computers)
+                    if reaches && computers.commands_reach_sign_ins(computer_of(ctx).await?) =>
+                {
                     RiskClass::SecretUse
                 }
                 // The bot's own computer: routine work goes ahead without asking.

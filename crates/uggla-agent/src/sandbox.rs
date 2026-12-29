@@ -290,8 +290,8 @@ pub fn is_computer_tool(tool_name: &str) -> bool {
 /// The browser's profile folder in a workspace: cookies and saved logins.
 const BROWSER_PROFILE: &str = ".chrome-profile";
 
-/// Whether this call can use what a person signed in to in the bot's browser. The shell and the
-/// desktop always can, since they run as the browser's own user; `true` for them only when the run
+/// Whether this call can use what a person signed in to in a browser that shares the computer's
+/// one container. The shell and the desktop always can, since they run as the browser's own user; `true` for them only when the run
 /// has read untrusted content. Naming the profile folder counts for any tool.
 #[must_use]
 pub fn can_reach_sign_ins(tool_name: &str, args: &Value, run_tainted: bool) -> bool {
@@ -535,11 +535,16 @@ impl SandboxManager {
                         .ok()
                         .as_deref(),
                 );
+            let browser_apart = !matches!(
+                std::env::var("UGGLA_SANDBOX_BROWSER_APART").ok().as_deref(),
+                Some("0" | "false" | "off")
+            );
             driver
                 .map(|d| {
                     Arc::new(
                         d.with_browser(browser)
                             .with_browser_on_desktop(on_desktop)
+                            .with_browser_apart(browser_apart)
                             .with_owner(workspaces.display().to_string()),
                     ) as Arc<dyn ComputerDriver>
                 })
@@ -822,6 +827,17 @@ impl SandboxManager {
         self.sign_ins.holds(bot_id)
     }
 
+    /// Whether a command in this bot's computer could use what a person signed in to. Not when
+    /// the browser has a container of its own, unless an older version left a profile behind.
+    #[must_use]
+    pub fn commands_reach_sign_ins(&self, bot_id: Uuid) -> bool {
+        let left_behind = || {
+            let profile = self.workspace_dir_for(bot_id).join(BROWSER_PROFILE);
+            std::fs::symlink_metadata(profile).is_ok()
+        };
+        self.holds_sign_ins(bot_id) && (!self.driver.browser_apart() || left_behind())
+    }
+
     /// Call before a person types or clicks in the computer, or a saved secret is filled in.
     pub fn expect_sign_in(&self, bot_id: Uuid) -> Result<(), String> {
         self.sign_ins.mark(bot_id).map_err(|e| {
@@ -941,6 +957,9 @@ impl SandboxManager {
         let aad = profile_aad(scope.org_id(), bot_id);
         let plain_archive = open_with_dek(&plain_dek, &aad, &env).map_err(|e| e.to_string())?;
         let id = self.ensure(bot_id).await.map_err(|e| e.to_string())?;
+        if !self.driver.wants_saved_profile(id).await {
+            return Ok(false);
+        }
         self.driver
             .profile_restore(id, plain_archive.expose_bytes().to_vec())
             .await
@@ -1153,10 +1172,17 @@ impl SandboxManager {
         bot_id: Uuid,
     ) -> Result<(), DriverError> {
         let _ = std::fs::remove_file(self.profile_blob_path(bot_id));
-        if self.files_on_host() {
+        let profile = self.workspace_dir_for(bot_id).join(BROWSER_PROFILE);
+        if self.driver.browser_apart() {
+            if std::fs::symlink_metadata(&profile).is_ok() {
+                // From before the browser had its own container. The guest's user owns it.
+                self.remove_profile_in_guest(scope, bot_id).await?;
+            }
+            self.stop_computer(bot_id).await;
+            self.driver.forget_browser(bot_id).await?;
+        } else if self.files_on_host() {
             // A running browser holds the logins in memory and would write them back.
             self.stop_computer(bot_id).await;
-            let profile = self.workspace_dir_for(bot_id).join(BROWSER_PROFILE);
             match std::fs::remove_dir_all(&profile) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                     return Err(DriverError::Runtime(format!(
@@ -1167,27 +1193,30 @@ impl SandboxManager {
                 _ => {}
             }
         } else {
-            let id = self.wake(scope, bot_id).await?;
-            let out = self
-                .driver
-                .exec(
-                    id,
-                    "rm",
-                    &["-rf".to_string(), BROWSER_PROFILE.to_string()],
-                    BTreeMap::new(),
-                    None,
-                    COMMAND_TIMEOUT_MS,
-                    None,
-                )
-                .await?;
-            if out.exit_code != 0 {
-                return Err(DriverError::Runtime(
-                    String::from_utf8_lossy(&out.stderr).trim().to_string(),
-                ));
-            }
+            self.remove_profile_in_guest(scope, bot_id).await?;
             self.stop_computer(bot_id).await;
         }
         self.sign_ins.clear(bot_id);
+        Ok(())
+    }
+
+    async fn remove_profile_in_guest(
+        &self,
+        scope: &dyn OrgScope,
+        bot_id: Uuid,
+    ) -> Result<(), DriverError> {
+        let id = self.wake(scope, bot_id).await?;
+        let args = ["-rf".to_string(), BROWSER_PROFILE.to_string()];
+        let env = BTreeMap::new();
+        let out = self
+            .driver
+            .exec(id, "rm", &args, env, None, COMMAND_TIMEOUT_MS, None)
+            .await?;
+        if out.exit_code != 0 {
+            return Err(DriverError::Runtime(
+                String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            ));
+        }
         Ok(())
     }
 
@@ -2102,6 +2131,33 @@ mod snapshot_render_tests {
 #[cfg(test)]
 mod browser_on_desktop_tests {
     use super::browser_on_desktop;
+
+    #[tokio::test]
+    async fn commands_reach_sign_ins_only_where_the_browser_is() {
+        let bot = uuid::Uuid::new_v4();
+        for (apart, on_desktop, reach) in [
+            (true, false, false),
+            (true, true, true),
+            (false, false, true),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let driver = super::ContainerDriver::connect_local_defaults()
+                .unwrap()
+                .with_browser(true)
+                .with_browser_on_desktop(on_desktop)
+                .with_browser_apart(apart);
+            let ws = dir.path().join("ws");
+            let manager =
+                super::SandboxManager::new_with_driver(driver, ws, dir.path().join("ch"), 1, 60);
+            assert!(!manager.commands_reach_sign_ins(bot), "nobody signed in");
+            manager.expect_sign_in(bot).unwrap();
+            assert_eq!(manager.commands_reach_sign_ins(bot), reach);
+            // An older version's profile that could not be moved.
+            let left = manager.workspace_dir_for(bot).join(super::BROWSER_PROFILE);
+            std::fs::create_dir_all(left).unwrap();
+            assert!(manager.commands_reach_sign_ins(bot));
+        }
+    }
 
     #[test]
     fn the_browser_stays_headless_unless_turned_on() {

@@ -393,7 +393,12 @@ pub(crate) async fn spawn_run_execution(
                         () = abandon.cancelled() => Ok(RunState::Running),
                         done = execution => {
                             drop(hold.take());
-                            if let Some((ref manager, bot_id)) = sandbox {
+                            if let Some((ref manager, bot_id)) = sandbox
+                                && manager
+                                    .driver()
+                                    .browser_is_up(SandboxId::from_uuid(bot_id))
+                                    .await
+                            {
                                 let _ = manager
                                     .seal_and_store_profile(&*bg_scope, &gov.vault, bot_id)
                                     .await;

@@ -149,6 +149,10 @@ impl Calls {
         }
     }
 
+    pub fn is_connected(&self) -> bool {
+        !self.shared.state().gone
+    }
+
     pub fn telemetry(&self) -> Vec<TelemetrySpan> {
         self.shared.state().telemetry.clone()
     }

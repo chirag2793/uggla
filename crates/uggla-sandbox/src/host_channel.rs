@@ -395,6 +395,12 @@ impl HostChannelSession {
         }
     }
 
+    /// False once the guest hung up or stopped answering.
+    #[must_use]
+    pub fn is_connected(&self) -> bool {
+        self.calls.is_connected()
+    }
+
     async fn ask(&self, message: Message) -> Result<Message, DriverError> {
         self.calls.call(message, CALL_LIMIT).await
     }

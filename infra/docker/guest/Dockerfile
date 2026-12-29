@@ -46,8 +46,9 @@ RUN apk add --no-cache \
     && pip install --no-cache-dir --break-system-packages --require-hashes --no-deps \
          --only-binary=:all: -r /tmp/guest-requirements.txt \
     && rm /tmp/guest-requirements.txt \
-    && mkdir -p /workspace /workspace/.chrome-profile /run/uggla-chan \
-    && chown -R 65534:65534 /workspace
+    && mkdir -p /workspace /browser /run/uggla-chan \
+    && chown 65534:65534 /workspace /browser \
+    && chmod 0700 /browser
 
 # Playwright for test scripts: playwright-core only, pinned by its lockfile hash, never a
 # downloaded browser. It lives in /opt/uggla-node and is linked from /node_modules, so
@@ -83,7 +84,6 @@ RUN chmod 0755 /usr/local/bin/sandboxd /usr/local/bin/uggla-chromium \
 USER 65534:65534
 ENV HOME=/workspace
 ENV UGGLA_BROWSER_BIN=/usr/lib/chromium/chromium
-ENV UGGLA_BROWSER_PROFILE=/workspace/.chrome-profile
 # playwright-core does not read PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH itself: scripts pass it as
 # `executablePath`, as the bot's shell tool description says.
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \

@@ -53,8 +53,13 @@ async fn boot(allowed: &[&str]) -> Booted {
 
 /// [`boot`], with the browser shown on the computer's desktop when `on_desktop` is set.
 async fn boot_with(allowed: &[&str], on_desktop: bool) -> Booted {
-    let image = std::env::var("UGGLA_GUEST_IMAGE").unwrap_or_else(|_| "uggla/guest:013".into());
     let dir = tempfile::tempdir().unwrap();
+    workspace_in(&dir);
+    start_in(dir, SandboxId::new(), allowed, on_desktop).await
+}
+
+/// The folders the server makes for a computer.
+fn workspace_in(dir: &tempfile::TempDir) -> std::path::PathBuf {
     let ws = dir.path().join("ws");
     let ch = dir.path().join("ch");
     std::fs::create_dir_all(&ws).unwrap();
@@ -68,11 +73,33 @@ async fn boot_with(allowed: &[&str], on_desktop: bool) -> Booted {
         std::fs::create_dir_all(&tmp).unwrap();
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o777)).unwrap();
     }
+    ws
+}
+
+/// As in the server, a computer has its bot's id.
+fn bot_of(sbx: SandboxId) -> Uuid {
+    sbx.to_string().parse().unwrap()
+}
+
+/// Removes the computer and what its browser kept.
+async fn remove(driver: &ContainerDriver, sbx: SandboxId) {
+    driver.destroy(sbx).await.unwrap();
+    driver.forget_bot(bot_of(sbx)).await.unwrap();
+}
+
+/// Starts the computer `sbx` on what is in `dir`.
+async fn start_in(
+    dir: tempfile::TempDir,
+    sbx: SandboxId,
+    allowed: &[&str],
+    on_desktop: bool,
+) -> Booted {
+    let image = std::env::var("UGGLA_GUEST_IMAGE").unwrap_or_else(|_| "uggla/guest:013".into());
+    let (ws, ch) = (dir.path().join("ws"), dir.path().join("ch"));
     let log: Arc<Mutex<Vec<EgressLogEntry>>> = Arc::new(Mutex::new(Vec::new()));
-    let sbx = SandboxId::new();
     let spec = SandboxSpec {
         sandbox_id: sbx,
-        bot_id: Uuid::new_v4(),
+        bot_id: bot_of(sbx),
         image,
         workspace_dir: ws.clone(),
         channel_dir: ch,
@@ -92,7 +119,8 @@ async fn boot_with(allowed: &[&str], on_desktop: bool) -> Booted {
     let driver = ContainerDriver::connect_local_defaults()
         .unwrap()
         .with_browser(true)
-        .with_browser_on_desktop(on_desktop);
+        .with_browser_on_desktop(on_desktop)
+        .with_browser_apart(true);
     driver.remove_stale(sbx).await;
     driver.create(spec).await.unwrap();
     driver.start(sbx).await.unwrap();
@@ -213,8 +241,10 @@ async fn real_chromium_browses_acts_and_is_confined_013() {
     //     different user namespace from the guest daemon, runs under seccomp, and no process
     //     was started with --no-sandbox.
     let probe = driver
+        .browser_session_for(sbx)
+        .await
+        .unwrap()
         .exec(
-            sbx,
             "/bin/sh",
             &[
                 "-c".to_string(),
@@ -380,7 +410,7 @@ async fn real_chromium_browses_acts_and_is_confined_013() {
         "SC-003: input-to-screen p95 was {p95:?}"
     );
 
-    driver.destroy(sbx).await.unwrap();
+    remove(&driver, sbx).await;
 }
 
 #[tokio::test]
@@ -477,7 +507,7 @@ async fn real_chromium_types_and_fills_secrets_only_on_the_bound_origin_013() {
         }
     }
 
-    driver.destroy(sbx).await.unwrap();
+    remove(&driver, sbx).await;
 }
 
 /// URL-safe base64 without padding, for httpbin's `/base64/` echo of a test page.
@@ -600,7 +630,7 @@ async fn real_chromium_waits_for_elements_and_lists_page_problems_013() {
         .unwrap();
     assert!(again.entries.is_empty(), "{again:?}");
 
-    driver.destroy(sbx).await.unwrap();
+    remove(&driver, sbx).await;
 }
 
 /// A page for the testing tools: a hover tooltip, a field that reacts to Enter, a file input,
@@ -784,7 +814,7 @@ async fn real_chromium_hovers_presses_waits_scrolls_shoots_uploads_and_uses_tabs
     .await;
     assert!(!out.ok, "the last tab was closed");
 
-    driver.destroy(sbx).await.unwrap();
+    remove(&driver, sbx).await;
 }
 
 /// Runs `script` in the computer's shell and returns (exit code, stdout + stderr).
@@ -897,7 +927,7 @@ async fn the_shell_installs_things_through_the_filtered_proxy_and_cannot_reach_p
         );
     }
 
-    b.driver.destroy(b.sbx).await.unwrap();
+    remove(&b.driver, b.sbx).await;
 }
 
 /// Runs one desktop tool call the way the agent does: its script, with the screen's address set.
@@ -978,7 +1008,7 @@ async fn the_desktop_opens_a_window_takes_input_and_screenshots_it() {
     let png = std::fs::read(b.ws.join("screenshots").join(name)).unwrap();
     assert_eq!(png_dimensions(&png), (1280, 800));
 
-    b.driver.destroy(b.sbx).await.unwrap();
+    remove(&b.driver, b.sbx).await;
 }
 
 /// The browser shown on the computer's desktop (phase 3): it appears in the desktop frames,
@@ -1115,7 +1145,7 @@ async fn real_chromium_on_the_desktop_013() {
         other => panic!("the desktop stopped: {other:?}"),
     }
 
-    driver.destroy(sbx).await.unwrap();
+    remove(driver, sbx).await;
 }
 
 /// Take control on the desktop: Live View's pointer and keys reach a real app through XTest.
@@ -1178,7 +1208,7 @@ async fn take_control_input_reaches_a_desktop_app_013() {
         other => panic!("the desktop stopped: {other:?}"),
     }
     let _ = before;
-    b.driver.destroy(b.sbx).await.unwrap();
+    remove(&b.driver, b.sbx).await;
 }
 
 #[tokio::test]
@@ -1213,5 +1243,63 @@ node blocked.mjs"#;
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("REFUSED") && !out.contains("REACHED"), "{out}");
 
-    b.driver.destroy(b.sbx).await.unwrap();
+    remove(&b.driver, b.sbx).await;
+}
+
+/// Runs `script` in the container the browser is in.
+async fn beside_browser(b: &Booted, script: &str) -> String {
+    let browser = b.driver.browser_session_for(b.sbx).await.unwrap();
+    let args = ["-c".to_string(), script.to_string()];
+    let env = std::collections::BTreeMap::new();
+    let out = browser
+        .exec("/bin/sh", &args, env, None, 30_000, None)
+        .await
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[tokio::test]
+#[ignore = "needs docker, the 013 guest image built from this tree and outbound internet; run with --ignored"]
+async fn commands_cannot_reach_the_browser_and_old_sign_ins_move_to_it_013() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = workspace_in(&dir);
+    // A profile from when one container did everything.
+    let old = ws.join(".chrome-profile/Default");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("marker"), "from before").unwrap();
+    for made in [ws.join(".chrome-profile"), old] {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(made, std::fs::Permissions::from_mode(0o777)).unwrap();
+    }
+    let sbx = SandboxId::new();
+    let b = start_in(dir, sbx, &["example.com"], false).await;
+    let marker = "cat /browser/profile/Default/marker";
+    assert_eq!(beside_browser(&b, marker).await, "from before");
+    let page = b
+        .driver
+        .browser_open(sbx, "https://example.com/", 4)
+        .await
+        .unwrap();
+    assert!(page.ok, "{}", page.message);
+
+    // The shell sees neither the profile, nor the volume, nor the browser's processes.
+    let look = "ls -A /workspace /browser; ps -o args | grep -c '[c]hromium'; echo note > note";
+    let (_, seen) = sh(&b, look).await;
+    assert!(!seen.contains("profile"), "{seen}");
+    assert!(seen.trim_end().ends_with('0'), "{seen}");
+    // They still share the bot's files, and nothing the browser runs comes from there.
+    assert_eq!(beside_browser(&b, "cat /workspace/note").await, "note");
+    let env = beside_browser(&b, "echo $HOME $PATH $TMPDIR $XDG_CACHE_HOME").await;
+    assert!(!env.contains("/workspace"), "{env}");
+    let token = "echo $UGGLA_START_TOKEN_HEX";
+    assert_eq!(beside_browser(&b, token).await, "");
+    assert_eq!(sh(&b, token).await.1.trim(), "");
+
+    // A command can't smuggle a profile in, and the real one outlives the computer.
+    let plant = "mkdir -p .chrome-profile/Default && echo planted > .chrome-profile/Default/marker";
+    assert_eq!(sh(&b, plant).await.0, 0);
+    b.driver.destroy(sbx).await.unwrap();
+    let b = start_in(b._dir, sbx, &["example.com"], false).await;
+    assert_eq!(beside_browser(&b, marker).await, "from before");
+    remove(&b.driver, sbx).await;
 }

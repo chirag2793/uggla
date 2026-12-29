@@ -81,6 +81,9 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Security
 
+- **A bot's browser runs in its own container**, apart from its commands, so no command can read what
+  you signed in to. Saved sign-ins move over the first time a computer starts. A second container
+  uses more memory; `UGGLA_SANDBOX_BROWSER_APART=0` goes back to one.
 - **"Always approve" covers one tool.** It used to allow every tool of the same risk, without saying so.
   Those older rules are removed by this update, so bots ask again. The Approvals page lists the rules and
   removes them, and "always" is not offered for spending, secrets, credentials or what can't be undone.
