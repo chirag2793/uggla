@@ -502,7 +502,7 @@
   "approvals.notificationApproved": "Freigabe erteilt",
   "approvals.notificationDenied": "Freigabe abgelehnt",
   "approvals.conflictTitle": "Freigabe bereits entschieden",
-  "approvals.alwaysBlockedHint": "Dauerhaftes „Immer freigeben“ ist für nicht vertrauenswürdige oder risikoreiche Anfragen gesperrt.",
+  "approvals.alwaysBlockedHint": "Das lässt sich nicht dauerhaft freigeben. Uggla fragt jedes Mal bei Ausgaben, Geheimnissen, Unumkehrbarem und allem, was nach dem Lesen nicht vertrauenswürdiger Inhalte angefragt wird.",
   "approvals.refresh": "Aktualisieren",
   "approvals.queueTitle": "Freigabeanfragen",
   "approvals.botStepLabel": "{botName} · Schritt {stepNo}",
@@ -515,7 +515,7 @@
   "approvals.requestHashLabel": "Anfrage-Hash",
   "approvals.expiryLabel": "Ablauf",
   "approvals.alwaysDialogTitle": "Dauerhafte Freigaberegel erstellen?",
-  "approvals.alwaysDialogDescription": "„Immer freigeben“ erstellt eine dauerhafte Richtlinienregel, die passende künftige Anfragen automatisch und ohne Rückfrage erlaubt.",
+  "approvals.alwaysDialogDescription": "„Immer freigeben“ erstellt eine dauerhafte Richtlinienregel: 30 Tage lang darf dieser Bot dieses eine Werkzeug unter dieser Adresse ohne Rückfrage verwenden. Nach dem Lesen nicht vertrauenswürdiger Inhalte fragt er weiterhin. Sie können die Regel auf dieser Seite entfernen.",
   "approvals.confirmAlwaysApprove": "„Immer freigeben“ bestätigen",
   "bots.editNameLabel": "Namen des Bots bearbeiten",
   "bots.editModelLabel": "Hauptmodell bearbeiten",
@@ -1136,5 +1136,12 @@
   "chatApps.newCode": "Neu koppeln",
   "chatApps.remove": "Trennen",
   "chatApps.removeTitle": "{service} trennen?",
-  "chatApps.removeAbout": "Uggla vergisst das Token und liest den Chat nicht mehr."
+  "chatApps.removeAbout": "Uggla vergisst das Token und liest den Chat nicht mehr.",
+  "approvals.rulesTitle": "Immer erlaubt",
+  "approvals.rulesDescription": "Was Bots ohne Rückfrage tun dürfen. Entfernen Sie eine Regel, fragt der Bot wieder.",
+  "approvals.rulesFailed": "Die Regeln konnten nicht geladen oder geändert werden: {reason}",
+  "approvals.rulesEveryBot": "Jeder Bot",
+  "approvals.rulesUntil": "bis {timestamp}",
+  "approvals.rulesRemoveLabel": "Regel für {tool} entfernen",
+  "approvals.rulesRemove": "Entfernen"
 }

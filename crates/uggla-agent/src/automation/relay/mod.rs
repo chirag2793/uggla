@@ -694,8 +694,6 @@ impl Chat<'_> {
             approve,
             scope: "once".into(),
             request_hash_hex: Some(hex::encode(a.request_hash)),
-            tool_glob: None,
-            origin_matcher: None,
         };
         let done = decide(self.state, self.gov, self.scope, &self.principal, *id, &req).await;
         match done {

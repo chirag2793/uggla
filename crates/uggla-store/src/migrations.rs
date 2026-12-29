@@ -3,7 +3,7 @@ use sha2::{Digest, Sha256};
 use crate::error::StoreError;
 
 /// Highest schema migration version understood by this binary.
-pub const MAX_SCHEMA_VERSION: u32 = 12;
+pub const MAX_SCHEMA_VERSION: u32 = 13;
 
 /// Embedded forward-only SQL migration for both Postgres and SQLite.
 #[derive(Debug, Clone, Copy)]
@@ -14,7 +14,7 @@ pub struct Migration {
     pub sqlite_sql: &'static str,
 }
 
-static MIGRATIONS: [Migration; 12] = [
+static MIGRATIONS: [Migration; 13] = [
     Migration {
         version: 1,
         name: "001_privacy_audit",
@@ -87,6 +87,12 @@ static MIGRATIONS: [Migration; 12] = [
         pg_sql: include_str!("schema/pg/018_loop_docs.sql"),
         sqlite_sql: include_str!("schema/sqlite/018_loop_docs.sql"),
     },
+    Migration {
+        version: 13,
+        name: "019_approval_tool",
+        pg_sql: include_str!("schema/pg/019_approval_tool.sql"),
+        sqlite_sql: include_str!("schema/sqlite/019_approval_tool.sql"),
+    },
 ];
 
 #[must_use]
@@ -146,18 +152,18 @@ mod tests {
 
     #[test]
     fn pending_migrations_validates_versions_and_checksums() {
-        assert_eq!(migrations().len(), 12);
+        assert_eq!(migrations().len(), 13);
         let p_pg = pending_migrations(&[], true).unwrap();
-        assert_eq!(p_pg.len(), 12);
+        assert_eq!(p_pg.len(), 13);
         let p_sq = pending_migrations(&[], false).unwrap();
-        assert_eq!(p_sq.len(), 12);
+        assert_eq!(p_sq.len(), 13);
 
         let sum_pg = migration_checksum(migrations()[0].pg_sql).to_vec();
         let all_pg: Vec<(u32, Vec<u8>)> = migrations()
             .iter()
             .map(|m| (m.version, migration_checksum(m.pg_sql).to_vec()))
             .collect();
-        assert_eq!(pending_migrations(&[(1, sum_pg)], true).unwrap().len(), 11);
+        assert_eq!(pending_migrations(&[(1, sum_pg)], true).unwrap().len(), 12);
         assert!(pending_migrations(&all_pg, true).unwrap().is_empty());
 
         let too_new = pending_migrations(&[(MAX_SCHEMA_VERSION + 1, vec![0; 32])], true);

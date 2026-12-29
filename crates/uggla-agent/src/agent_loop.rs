@@ -21,6 +21,7 @@ use crate::context::AgentEvent;
 use crate::error::AgentError;
 use crate::lease::ControlLeaseService;
 
+mod approval_card;
 mod authorize;
 mod compaction;
 mod finish;
@@ -83,6 +84,8 @@ pub struct GovernanceContext {
     /// The visible browser on the person's own machine, when this server can drive one. Browser
     /// actions there act as the person, so they are held to stricter approval rules.
     pub local_browser: Option<Arc<crate::local_browser::LocalBrowserManager>>,
+    /// Bots' own computers: what each browser last showed, and which hold a person's sign-ins.
+    pub sandboxes: Option<Arc<crate::sandbox::SandboxManager>>,
     /// The person's shared folders, so an approval to change or delete one of their files can
     /// show what the change would do.
     pub local_files: Option<Arc<crate::local_files::LocalFiles>>,
@@ -117,6 +120,7 @@ impl GovernanceContext {
             local_llm_egress: false,
             connector_dispatch: None,
             local_browser: None,
+            sandboxes: None,
             local_files: None,
             fallback_models: Vec::new(),
             backup: None,
@@ -136,6 +140,7 @@ impl GovernanceContext {
             local_llm_egress: false,
             connector_dispatch: None,
             local_browser: None,
+            sandboxes: None,
             local_files: None,
             fallback_models: Vec::new(),
             backup: None,

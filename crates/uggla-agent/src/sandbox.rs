@@ -10,7 +10,6 @@ use chrono::Utc;
 use rand::RngCore;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
-use uggla_approvals::policy::RiskClass;
 use uggla_core::{OrgId, SandboxId, SubjectId};
 use uggla_llm::{ToolCall, ToolDefinition};
 use uggla_sandbox::browser_logs::{
@@ -26,6 +25,9 @@ use uggla_vault::{DekScope, Envelope, VaultError, VaultService, open_with_dek, s
 use uuid::Uuid;
 
 use crate::agent_loop::{ToolExecutor, ToolOutput};
+pub use crate::browser_risk::{
+    SeenElement, SeenElements, classify_browser_tool_risk, classify_container_browser_risk,
+};
 use crate::error::AgentError;
 use crate::scheduler_hooks::{
     AdmissionDecision, HostUsage, IdleAction, LayeredIdleController, ResourceCaps, admit_workload,
@@ -262,72 +264,6 @@ pub(crate) fn render_logs(out: &BrowserLogsOutput) -> String {
     text
 }
 
-/// What a control's label alone says about pressing it: spending, deleting, changing a
-/// credential or sending. `None` when the label says none of these.
-fn click_label_risk(args: &Value) -> Option<RiskClass> {
-    let label = args
-        .get("name")
-        .or_else(|| args.get("label"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let has = |words: &[&str]| words.iter().any(|w| label.contains(w));
-    if has(&["buy", "pay", "purchase", "checkout"]) {
-        Some(RiskClass::Spend)
-    } else if has(&["delete", "remove", "erase", "destroy"]) {
-        Some(RiskClass::Irreversible)
-    } else if has(&["password", "2fa", "token", "credential"]) {
-        Some(RiskClass::CredentialChange)
-    } else if has(&["submit", "send", "post", "publish", "reply"]) {
-        Some(RiskClass::Send)
-    } else {
-        None
-    }
-}
-
-/// Classifies browser tool invocations per `013-bot-computer` R4 & FR-003:
-/// submits, sends, posts, spends, deletes, credential changes, and unknown clicks are writes.
-#[must_use]
-pub fn classify_browser_tool_risk(tool_name: &str, args: &Value) -> RiskClass {
-    if let Some(risk) = crate::browser_qa_tools::risk(tool_name, args, click_label_risk, |a| {
-        classify_browser_tool_risk("browser_click", a)
-    }) {
-        return risk;
-    }
-    match tool_name {
-        "browser_open" | "browser_snapshot" | "browser_back" | "browser_read" | "browser_logs"
-        | ASK_HUMAN_TOOL => RiskClass::Read,
-        "browser_type" => {
-            if args
-                .get("secret_handle")
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.is_empty())
-            {
-                RiskClass::SecretUse
-            } else {
-                RiskClass::ExternalWrite
-            }
-        }
-        "browser_click" => {
-            if let Some(risk) = click_label_risk(args) {
-                return risk;
-            }
-            let role = args
-                .get("role")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            let explicitly_not_submit =
-                args.get("is_submit").and_then(Value::as_bool) == Some(false);
-            if matches!(role.as_str(), "link" | "tab" | "menuitem") && explicitly_not_submit {
-                return RiskClass::Read;
-            }
-            RiskClass::ExternalWrite
-        }
-        _ => RiskClass::Unknown,
-    }
-}
-
 fn refusal_message(message: &str) -> String {
     if message.trim().is_empty() {
         "the browser could not open that page".to_string()
@@ -361,14 +297,30 @@ pub fn is_computer_tool(tool_name: &str) -> bool {
         || crate::desktop::is_desktop_tool(tool_name)
 }
 
-/// Risk of a browser action in the bot's own container browser. Typing and ordinary clicks there
-/// are routine; what still stops for approval is what has consequences: submitting or sending,
-/// spending, deleting, credential changes and secret use (see [`classify_browser_tool_risk`]).
+/// The browser's profile folder in a workspace: cookies and saved logins.
+const BROWSER_PROFILE: &str = ".chrome-profile";
+
+/// Whether this call can use what a person signed in to in the bot's browser. The shell and the
+/// desktop always can, since they run as the browser's own user; `true` for them only when the run
+/// has read untrusted content. Naming the profile folder counts for any tool.
 #[must_use]
-pub fn classify_container_browser_risk(tool_name: &str, args: &Value) -> RiskClass {
-    match classify_browser_tool_risk(tool_name, args) {
-        RiskClass::ExternalWrite => RiskClass::Read,
-        other => other,
+pub fn can_reach_sign_ins(tool_name: &str, args: &Value, run_tainted: bool) -> bool {
+    (run_tainted && controls_computer(tool_name)) || names_browser_profile(args)
+}
+
+/// Runs commands, or presses keys and buttons on the desktop.
+#[must_use]
+pub(crate) fn controls_computer(tool_name: &str) -> bool {
+    tool_name == "shell_exec"
+        || (crate::desktop::is_desktop_tool(tool_name) && !crate::desktop::is_idempotent(tool_name))
+}
+
+fn names_browser_profile(args: &Value) -> bool {
+    match args {
+        Value::String(s) => s.contains(BROWSER_PROFILE),
+        Value::Array(items) => items.iter().any(names_browser_profile),
+        Value::Object(map) => map.values().any(names_browser_profile),
+        _ => false,
     }
 }
 
@@ -418,6 +370,9 @@ pub struct SandboxManager {
     /// survives a restart (spec 017).
     undo: crate::undo_journal::UndoJournal,
     current_origins: Mutex<HashMap<Uuid, String>>,
+    /// What each bot's browser last showed, so a click is judged by the real element.
+    seen: SeenElements,
+    sign_ins: crate::sign_ins::SignIns,
     /// Each bot's egress policy, loaded from its stored rules by [`Self::prepare`]. A computer
     /// is never created without one: a missing policy would mean "allow every public address".
     policies: Mutex<HashMap<Uuid, EgressPolicyConfig>>,
@@ -429,6 +384,26 @@ pub struct SandboxManager {
     idle_secs: u64,
     /// What one computer may use. Installing and building things needs more than a browser.
     quotas: SandboxQuota,
+}
+
+/// Bots with a browser profile on this machine, from the folder names under `workspaces`.
+fn open_sign_ins(workspaces: &Path) -> crate::sign_ins::SignIns {
+    crate::sign_ins::SignIns::open(workspaces, || {
+        let names = |dir: &Path| -> Vec<PathBuf> {
+            std::fs::read_dir(dir)
+                .map(|entries| entries.flatten().map(|e| e.path()).collect())
+                .unwrap_or_default()
+        };
+        let sealed = names(&workspaces.join(".profiles"));
+        let open = names(workspaces)
+            .into_iter()
+            .filter(|bot| bot.join(BROWSER_PROFILE).is_dir());
+        sealed
+            .into_iter()
+            .chain(open)
+            .filter_map(|path| Uuid::parse_str(path.file_stem()?.to_str()?).ok())
+            .collect()
+    })
 }
 
 fn setting(name: &str, default: u64) -> Result<u64, String> {
@@ -563,6 +538,8 @@ impl SandboxManager {
             driver,
             image: std::env::var("UGGLA_SANDBOX_IMAGE").unwrap_or_else(|_| default_image.into()),
             undo: crate::undo_journal::UndoJournal::new(workspaces.join(".undo"), MAX_UNDO_PER_BOT),
+            seen: SeenElements::default(),
+            sign_ins: open_sign_ins(&workspaces),
             workspaces,
             channels,
             running: Mutex::new(HashMap::new()),
@@ -599,6 +576,8 @@ impl SandboxManager {
             driver: Arc::new(driver),
             image: "uggla/guest:s1".into(),
             undo: crate::undo_journal::UndoJournal::new(workspaces.join(".undo"), MAX_UNDO_PER_BOT),
+            seen: SeenElements::default(),
+            sign_ins: open_sign_ins(&workspaces),
             workspaces,
             channels,
             running: Mutex::new(HashMap::new()),
@@ -743,6 +722,27 @@ impl SandboxManager {
             .join(format!("{bot_id}.enc"))
     }
 
+    /// The element a browser call points at, if this bot's computer showed it.
+    #[must_use]
+    pub fn seen_element(&self, bot_id: Uuid, args: &Value) -> Option<SeenElement> {
+        self.seen.find(bot_id, args)
+    }
+
+    /// Whether a person may have signed in to something in this bot's browser.
+    #[must_use]
+    pub fn holds_sign_ins(&self, bot_id: Uuid) -> bool {
+        self.sign_ins.holds(bot_id)
+    }
+
+    /// Call before a person types or clicks in the computer, or a saved secret is filled in.
+    pub fn expect_sign_in(&self, bot_id: Uuid) -> Result<(), String> {
+        self.sign_ins.mark(bot_id).map_err(|e| {
+            format!(
+                "cannot record that this computer will hold a sign-in, so nothing was sent: {e}"
+            )
+        })
+    }
+
     pub async fn set_current_origin(&self, bot_id: Uuid, url: &str) {
         self.current_origins
             .lock()
@@ -765,6 +765,8 @@ impl SandboxManager {
         let _ = std::fs::remove_dir_all(self.workspace_dir_for(bot_id));
         let _ = std::fs::remove_dir_all(self.channel_dir_for(bot_id));
         let _ = std::fs::remove_file(self.profile_blob_path(bot_id));
+        self.seen.forget(bot_id);
+        self.sign_ins.clear(bot_id);
     }
 
     /// Seals the guest `.chrome-profile` with a per-bot DEK and stores it encrypted in `browser_profiles`.
@@ -1044,34 +1046,48 @@ impl SandboxManager {
     ) -> Result<(), DriverError> {
         let _ = std::fs::remove_file(self.profile_blob_path(bot_id));
         if self.files_on_host() {
-            let profile = self.workspace_dir_for(bot_id).join(".chrome-profile");
-            return match std::fs::remove_dir_all(&profile) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(DriverError::Runtime(
-                    format!("removing {}: {e}", profile.display()),
-                )),
-                _ => Ok(()),
-            };
-        }
-        let id = self.wake(scope, bot_id).await?;
-        let out = self
-            .driver
-            .exec(
-                id,
-                "rm",
-                &["-rf".to_string(), ".chrome-profile".to_string()],
-                BTreeMap::new(),
-                None,
-                COMMAND_TIMEOUT_MS,
-                None,
-            )
-            .await?;
-        if out.exit_code == 0 {
-            Ok(())
+            // A running browser holds the logins in memory and would write them back.
+            self.stop_computer(bot_id).await;
+            let profile = self.workspace_dir_for(bot_id).join(BROWSER_PROFILE);
+            match std::fs::remove_dir_all(&profile) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(DriverError::Runtime(format!(
+                        "removing {}: {e}",
+                        profile.display()
+                    )));
+                }
+                _ => {}
+            }
         } else {
-            Err(DriverError::Runtime(
-                String::from_utf8_lossy(&out.stderr).trim().to_string(),
-            ))
+            let id = self.wake(scope, bot_id).await?;
+            let out = self
+                .driver
+                .exec(
+                    id,
+                    "rm",
+                    &["-rf".to_string(), BROWSER_PROFILE.to_string()],
+                    BTreeMap::new(),
+                    None,
+                    COMMAND_TIMEOUT_MS,
+                    None,
+                )
+                .await?;
+            if out.exit_code != 0 {
+                return Err(DriverError::Runtime(
+                    String::from_utf8_lossy(&out.stderr).trim().to_string(),
+                ));
+            }
+            self.stop_computer(bot_id).await;
         }
+        self.sign_ins.clear(bot_id);
+        Ok(())
+    }
+
+    /// Stops a bot's computer. It starts again when it is next used.
+    async fn stop_computer(&self, bot_id: Uuid) {
+        let mut running = self.running.lock().await;
+        self.driver.remove_stale(SandboxId::from_uuid(bot_id)).await;
+        running.remove(&bot_id);
     }
 }
 
@@ -1429,6 +1445,7 @@ impl SandboxTools {
                     .browser_snapshot(id, page_id)
                     .await
                     .map_err(|e| e.to_string())?;
+                self.manager.seen.remember(self.bot_id, &snap);
                 Ok(render_snapshot(&snap))
             }
             "browser_click" => {
@@ -1484,6 +1501,7 @@ impl SandboxTools {
                         )
                         .await
                         .map_err(|e| e.to_string())?;
+                    self.manager.expect_sign_in(self.bot_id)?;
                     let (ok, status) = driver
                         .fill_secret(
                             id,
@@ -1874,14 +1892,12 @@ mod egress_policy_tests {
             4,
             900,
         );
-        let err = manager
-            .ensure(Uuid::new_v4())
-            .await
-            .unwrap_err()
-            .to_string();
+        let bot = Uuid::new_v4();
+        let err = manager.ensure(bot).await.unwrap_err().to_string();
         assert!(err.contains("egress rules are not loaded"), "{err}");
-        // Nothing was created on disk either.
-        assert!(!dir.path().join("ws").exists());
+        // Nothing was created for the bot on disk either.
+        assert!(!manager.workspace_dir_for(bot).exists());
+        assert!(!dir.path().join("ch").exists());
     }
 }
 
@@ -1999,6 +2015,7 @@ mod browser_on_desktop_tests {
 #[cfg(test)]
 mod page_window_render_tests {
     use super::*;
+    use uggla_approvals::policy::RiskClass;
 
     #[test]
     fn a_window_names_the_next_offset() {
@@ -2018,7 +2035,7 @@ mod page_window_render_tests {
     fn reading_is_a_read_class_idempotent_browser_tool() {
         assert!(is_browser_tool("browser_read"));
         assert_eq!(
-            classify_browser_tool_risk("browser_read", &json!({})),
+            classify_browser_tool_risk("browser_read", &json!({}), None),
             RiskClass::Read
         );
     }
@@ -2027,115 +2044,137 @@ mod page_window_render_tests {
 #[cfg(test)]
 mod qa_tool_tests {
     use super::*;
+    use uggla_approvals::policy::RiskClass;
     use uggla_sandbox::browser_logs::BrowserLogEntry;
 
     #[test]
     fn every_testing_tool_is_routed_and_classified_in_both_browsers() {
         let el = json!({ "page_id": "p", "frame_id": "f", "backend_node_id": 1,
                          "snapshot_version": 1, "role": "button", "name": "Next" });
-        // (tool, args, on the person's machine, in the bot's own computer)
+        let button = |name: &str| {
+            Some(SeenElement {
+                role: "button".into(),
+                name: name.into(),
+            })
+        };
+        // (tool, args, the element it points at, on the person's machine, in the bot's computer)
         let cases = [
             (
                 "browser_hover",
                 json!({ "element_ref": el }),
+                button("Next"),
                 RiskClass::Read,
                 RiskClass::Read,
             ),
             (
                 "browser_scroll",
                 json!({ "dy": 400 }),
+                None,
                 RiskClass::Read,
                 RiskClass::Read,
             ),
             (
                 "browser_wait",
                 json!({ "for": "load" }),
+                None,
                 RiskClass::Read,
                 RiskClass::Read,
             ),
             (
                 "browser_screenshot",
                 json!({}),
+                None,
                 RiskClass::Read,
                 RiskClass::Read,
             ),
             (
                 "browser_tabs",
                 json!({ "action": "list" }),
+                None,
                 RiskClass::Read,
                 RiskClass::Read,
             ),
             (
                 "browser_tabs",
                 json!({ "action": "new" }),
+                None,
                 RiskClass::Read,
                 RiskClass::Read,
             ),
             (
                 "browser_tabs",
                 json!({ "action": "switch", "tab_id": "tab-2" }),
+                None,
                 RiskClass::Read,
                 RiskClass::Read,
             ),
             (
                 "browser_tabs",
                 json!({ "action": "close", "tab_id": "tab-2" }),
+                None,
                 RiskClass::ExternalWrite,
                 RiskClass::Read,
             ),
             (
                 "browser_key",
                 json!({ "key": "Tab" }),
+                None,
                 RiskClass::ExternalWrite,
                 RiskClass::Read,
             ),
             (
                 "browser_key",
                 json!({ "key": "Enter" }),
+                None,
                 RiskClass::Send,
                 RiskClass::Send,
             ),
             (
                 "browser_key",
                 json!({ "key": "Enter", "element_ref": el }),
+                button("Next"),
                 RiskClass::Send,
                 RiskClass::Send,
             ),
             (
                 "browser_key",
-                json!({ "key": "Enter", "name": "Buy now" }),
+                json!({ "key": "Enter" }),
+                button("Buy now"),
                 RiskClass::Spend,
                 RiskClass::Spend,
             ),
             (
                 "browser_key",
-                json!({ "key": " ", "name": "Delete account" }),
+                json!({ "key": " " }),
+                button("Delete account"),
                 RiskClass::Irreversible,
                 RiskClass::Irreversible,
             ),
             (
                 "browser_key",
-                json!({ "key": "Space", "name": "Next" }),
+                json!({ "key": "Space" }),
+                button("Next"),
                 RiskClass::ExternalWrite,
                 RiskClass::Read,
             ),
             (
                 "browser_upload",
                 json!({ "element_ref": el, "paths": ["a.pdf"] }),
+                button("Next"),
                 RiskClass::Send,
                 RiskClass::Send,
             ),
         ];
-        for (tool, args, strict, container) in cases {
+        for (tool, args, target, strict, container) in cases {
             assert!(is_browser_tool(tool), "{tool}");
             assert!(SandboxTools::browser_tool_names().contains(&tool), "{tool}");
             assert_eq!(
-                classify_browser_tool_risk(tool, &args),
+                classify_browser_tool_risk(tool, &args, target.as_ref()),
                 strict,
                 "{tool} {args}"
             );
             assert_eq!(
-                classify_container_browser_risk(tool, &args),
+                classify_container_browser_risk(tool, &args, target.as_ref()),
                 container,
                 "{tool} {args}"
             );
@@ -2146,33 +2185,16 @@ mod qa_tool_tests {
     }
 
     #[test]
-    fn the_click_rule_is_unchanged_by_sharing_its_label_check() {
-        let r = |name: &str| classify_browser_tool_risk("browser_click", &json!({ "name": name }));
-        assert_eq!(r("Checkout"), RiskClass::Spend);
-        assert_eq!(r("Remove item"), RiskClass::Irreversible);
-        assert_eq!(r("Change password"), RiskClass::CredentialChange);
-        assert_eq!(r("Reply"), RiskClass::Send);
-        assert_eq!(r("Next"), RiskClass::ExternalWrite);
-        assert_eq!(
-            classify_browser_tool_risk(
-                "browser_click",
-                &json!({ "name": "Docs", "role": "link", "is_submit": false })
-            ),
-            RiskClass::Read
-        );
-    }
-
-    #[test]
     fn browser_logs_is_a_routed_read_only_browser_tool() {
         assert!(is_browser_tool("browser_logs"));
         assert!(SandboxTools::browser_tool_names().contains(&"browser_logs"));
         for args in [json!({}), json!({ "since": 9, "level": "error" })] {
             assert_eq!(
-                classify_browser_tool_risk("browser_logs", &args),
+                classify_browser_tool_risk("browser_logs", &args, None),
                 RiskClass::Read
             );
             assert_eq!(
-                classify_container_browser_risk("browser_logs", &args),
+                classify_container_browser_risk("browser_logs", &args, None),
                 RiskClass::Read
             );
         }
@@ -2180,18 +2202,19 @@ mod qa_tool_tests {
 
     #[test]
     fn a_wait_does_not_change_how_risky_an_action_is() {
-        let pay = json!({ "name": "Pay now", "timeout_ms": 0 });
-        assert_eq!(
-            classify_browser_tool_risk("browser_click", &pay),
-            classify_browser_tool_risk("browser_click", &json!({ "name": "Pay now" }))
-        );
-        assert_ne!(
-            classify_container_browser_risk("browser_click", &pay),
-            RiskClass::Read
-        );
+        let pay = SeenElement {
+            role: "button".into(),
+            name: "Pay now".into(),
+        };
+        for args in [json!({}), json!({ "timeout_ms": 0 })] {
+            assert_eq!(
+                classify_container_browser_risk("browser_click", &args, Some(&pay)),
+                RiskClass::Spend
+            );
+        }
         let secret = json!({ "secret_handle": "github", "timeout_ms": 9000 });
         assert_eq!(
-            classify_container_browser_risk("browser_type", &secret),
+            classify_container_browser_risk("browser_type", &secret, None),
             RiskClass::SecretUse
         );
     }
@@ -2292,6 +2315,7 @@ mod read_paths_tests {
 mod approval_tests {
     use super::*;
     use serde_json::json;
+    use uggla_approvals::policy::RiskClass;
 
     #[test]
     fn the_bots_own_computer_runs_without_asking() {
@@ -2319,43 +2343,44 @@ mod approval_tests {
 
     #[test]
     fn the_container_browser_asks_only_for_what_has_consequences() {
-        let risk = |tool: &str, args: Value| classify_container_browser_risk(tool, &args);
+        let typed = |args: Value| classify_container_browser_risk("browser_type", &args, None);
+        assert_eq!(typed(json!({"text": "hello"})), RiskClass::Read);
+        assert_eq!(typed(json!({"secret_handle": "h"})), RiskClass::SecretUse);
+        // On the person's own machine typing asks as well.
         assert_eq!(
-            risk("browser_type", json!({"text": "hello"})),
-            RiskClass::Read
-        );
-        assert_eq!(
-            risk("browser_click", json!({"name": "Next"})),
-            RiskClass::Read
-        );
-        assert_eq!(
-            risk("browser_click", json!({"name": "Send"})),
-            RiskClass::Send
-        );
-        assert_eq!(
-            risk("browser_click", json!({"name": "Buy now"})),
-            RiskClass::Spend
-        );
-        assert_eq!(
-            risk("browser_click", json!({"name": "Delete account"})),
-            RiskClass::Irreversible
-        );
-        assert_eq!(
-            risk("browser_type", json!({"secret_handle": "h"})),
-            RiskClass::SecretUse
+            classify_browser_tool_risk("browser_type", &json!({"text": "hello"}), None),
+            RiskClass::ExternalWrite
         );
     }
 
     #[test]
-    fn a_browser_on_the_persons_machine_stays_strict() {
-        assert_eq!(
-            classify_browser_tool_risk("browser_type", &json!({"text": "hello"})),
-            RiskClass::ExternalWrite
-        );
-        assert_eq!(
-            classify_browser_tool_risk("browser_click", &json!({"name": "Next"})),
-            RiskClass::ExternalWrite
-        );
+    fn only_untrusted_runs_and_the_profile_folder_reach_sign_ins() {
+        let none = json!({});
+        for tool in [
+            "shell_exec",
+            "desktop_run",
+            "desktop_type",
+            "desktop_key",
+            "desktop_click",
+        ] {
+            assert!(can_reach_sign_ins(tool, &none, true), "{tool}");
+            assert!(!can_reach_sign_ins(tool, &none, false), "{tool}");
+        }
+        for tool in [
+            "read_file",
+            "write_file",
+            "list_dir",
+            "desktop_screenshot",
+            "browser_open",
+        ] {
+            assert!(!can_reach_sign_ins(tool, &none, true), "{tool}");
+        }
+        for args in [
+            json!({ "path": ".chrome-profile/Default/Cookies" }),
+            json!({ "paths": ["a", "x/../.chrome-profile/Default/Cookies"] }),
+        ] {
+            assert!(can_reach_sign_ins("read_file", &args, false), "{args}");
+        }
     }
 }
 

@@ -502,7 +502,7 @@
   "approvals.notificationApproved": "Approval granted",
   "approvals.notificationDenied": "Approval denied",
   "approvals.conflictTitle": "Approval already decided",
-  "approvals.alwaysBlockedHint": "Persistent always-approve is blocked for tainted or high-risk requests.",
+  "approvals.alwaysBlockedHint": "This can't be allowed for good. Uggla asks every time about spending, secrets, anything that can't be undone, and anything asked after reading untrusted content.",
   "approvals.refresh": "Refresh",
   "approvals.queueTitle": "Approval requests",
   "approvals.botStepLabel": "{botName} · Step {stepNo}",
@@ -515,7 +515,7 @@
   "approvals.requestHashLabel": "Request hash",
   "approvals.expiryLabel": "Expiry",
   "approvals.alwaysDialogTitle": "Create persistent approval rule?",
-  "approvals.alwaysDialogDescription": "Approving always creates a persistent policy rule that automatically permits matching future requests without prompting.",
+  "approvals.alwaysDialogDescription": "Approving always creates a persistent policy rule: for 30 days this bot may use this one tool, at this address, without asking. It still asks after reading untrusted content. You can remove the rule on this page.",
   "approvals.confirmAlwaysApprove": "Confirm always approve",
   "bots.editNameLabel": "Edit bot name",
   "bots.editModelLabel": "Edit primary model",
@@ -1136,5 +1136,12 @@
   "chatApps.connecting": "Connecting…",
   "chatApps.done": "Connected. Write to {account} in {service} to talk to your bot.",
   "chatApps.freshCode": "Make a new code",
-  "chatApps.settings": "Change the settings"
+  "chatApps.settings": "Change the settings",
+  "approvals.rulesTitle": "Always allowed",
+  "approvals.rulesDescription": "What bots may do without asking. Remove a rule and the bot asks again.",
+  "approvals.rulesFailed": "The rules could not be loaded or changed: {reason}",
+  "approvals.rulesEveryBot": "Every bot",
+  "approvals.rulesUntil": "until {timestamp}",
+  "approvals.rulesRemoveLabel": "Remove the rule for {tool}",
+  "approvals.rulesRemove": "Remove"
 }

@@ -100,6 +100,7 @@ const SAMPLE_ICU_VALUES: Readonly<
   account: "uggla_bot",
   removed: 1,
   added: 1,
+  tool: "github__create_issue",
   timestamp: "Dec 07, 2026, 10:00:00 UTC",
   controller: "alice@acme.test",
   expiresAt: "Dec 07, 2026, 10:15:00 UTC",

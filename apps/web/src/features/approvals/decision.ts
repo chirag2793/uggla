@@ -145,9 +145,17 @@ export function normalizeOrigin(origin: string | null): string | null {
   }
 }
 
+/** The server's risk classes that are never allowed for good (`always_refusal`). */
+const HIGH_RISK: ReadonlySet<string> = new Set([
+  "spend",
+  "secret_use",
+  "irreversible",
+  "credential_change",
+  "unknown",
+]);
+
 export function isHighRiskClass(riskClass: string): boolean {
-  const normalized = riskClass.trim().toLowerCase();
-  return normalized === "high" || normalized === "critical";
+  return HIGH_RISK.has(riskClass.trim().toLowerCase());
 }
 
 /**
@@ -200,14 +208,10 @@ export async function buildSignedApprovalPayload({
     `${approval.id}:${approval.request_hash_hex}:${approve ? "approve" : "deny"}:${scope}`,
   );
 
-  const normalizedOrigin = normalizeOrigin(approval.origin);
   const payload: DecideApprovalReq = {
     approve,
     scope,
     request_hash_hex: approval.request_hash_hex,
-    ...(scope === "always" && normalizedOrigin !== null
-      ? { origin_matcher: normalizedOrigin }
-      : {}),
   };
 
   return {

@@ -314,6 +314,7 @@ describe("Security failure-injection suite (T030)", () => {
             new ApiError(503, "Approval store unavailable", "VaultError::BackendUnavailable"),
           ),
         decideApproval: vi.fn(),
+        listPolicyRules: vi.fn().mockResolvedValue([]),
       } as unknown as UgglaApiClient;
 
       const wsStub = {
@@ -374,6 +375,7 @@ describe("Security failure-injection suite (T030)", () => {
       const apiSkew = {
         listApprovals,
         decideApproval,
+        listPolicyRules: vi.fn().mockResolvedValue([]),
       } as unknown as UgglaApiClient;
 
       const user = userEvent.setup();

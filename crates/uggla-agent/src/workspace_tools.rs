@@ -217,7 +217,7 @@ pub fn script_for(name: &str, args: &Value) -> Result<String, String> {
                 _ => String::new(),
             };
             Ok(format!(
-                "grep -rnIi {mode} {include}-e {} -- {dir} 2>/dev/null | head -n {MAX_RESULTS}\n",
+                "grep -rnIi --exclude-dir=.chrome-profile {mode} {include}-e {} -- {dir} 2>/dev/null | head -n {MAX_RESULTS}\n",
                 quote(query)
             ))
         }

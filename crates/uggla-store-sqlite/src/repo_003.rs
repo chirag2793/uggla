@@ -116,6 +116,7 @@ fn parse_approval(r: &SqliteRow) -> Result<ApprovalRecord, StoreError> {
         run_id: parse_uuid_blob(&run_b)?,
         step_no: step_i as i32,
         request_hash,
+        tool_name: r.get("tool_name"),
         summary: r.get("summary"),
         risk_class: r.get("risk_class"),
         origin: r.get("origin"),
@@ -707,8 +708,8 @@ impl ApprovalRepo for SqliteOrgScope {
         sqlx::query(
             "INSERT INTO approvals
                (id, org_id, run_id, step_no, request_hash, summary, risk_class, origin, tainted,
-                state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at, tool_name)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         )
         .bind(record.id.as_bytes().as_slice())
         .bind(self.org_id.as_uuid().as_bytes().as_slice())
@@ -726,6 +727,7 @@ impl ApprovalRepo for SqliteOrgScope {
         .bind(&record.decision_scope)
         .bind(&record.decision_sig)
         .bind(audit::format_timestamp_rfc3339(record.created_at))
+        .bind(&record.tool_name)
         .execute(&self.pool)
         .await
         .map_err(map_sqlx_error)?;
@@ -735,7 +737,7 @@ impl ApprovalRepo for SqliteOrgScope {
     async fn get(&self, id: Uuid) -> Result<Option<ApprovalRecord>, StoreError> {
         let row = sqlx::query(
             "SELECT id, org_id, run_id, step_no, request_hash, summary, risk_class, origin, tainted,
-                    state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at
+                    state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at, tool_name
              FROM approvals WHERE org_id = ?1 AND id = ?2",
         )
         .bind(self.org_id.as_uuid().as_bytes().as_slice())
@@ -749,7 +751,7 @@ impl ApprovalRepo for SqliteOrgScope {
     async fn list_pending(&self) -> Result<Vec<ApprovalRecord>, StoreError> {
         let rows = sqlx::query(
             "SELECT id, org_id, run_id, step_no, request_hash, summary, risk_class, origin, tainted,
-                    state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at
+                    state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at, tool_name
              FROM approvals WHERE org_id = ?1 AND state = 'pending' ORDER BY created_at ASC",
         )
         .bind(self.org_id.as_uuid().as_bytes().as_slice())
@@ -762,7 +764,7 @@ impl ApprovalRepo for SqliteOrgScope {
     async fn list_by_run(&self, run_id: Uuid) -> Result<Vec<ApprovalRecord>, StoreError> {
         let rows = sqlx::query(
             "SELECT id, org_id, run_id, step_no, request_hash, summary, risk_class, origin, tainted,
-                    state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at
+                    state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at, tool_name
              FROM approvals WHERE org_id = ?1 AND run_id = ?2 ORDER BY step_no ASC, created_at ASC",
         )
         .bind(self.org_id.as_uuid().as_bytes().as_slice())
@@ -780,7 +782,7 @@ impl ApprovalRepo for SqliteOrgScope {
     ) -> Result<Vec<ApprovalRecord>, StoreError> {
         let rows = sqlx::query(
             "SELECT id, org_id, run_id, step_no, request_hash, summary, risk_class, origin, tainted,
-                    state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at
+                    state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at, tool_name
              FROM approvals
              WHERE org_id = ?1 AND decided_at IS NOT NULL AND decided_at >= ?2
              ORDER BY decided_at DESC LIMIT ?3",

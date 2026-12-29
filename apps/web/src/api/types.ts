@@ -104,6 +104,7 @@ export type ConnectorGrantView = Schemas["ConnectorGrantView"];
 export type EnterprisePolicyLock = Schemas["EnterprisePolicyLock"];
 export type LocalSurfaceSettings = Schemas["LocalSurfaceSettings"];
 export type PolicyLockState = Schemas["PolicyLockState"];
+export type PolicyRuleView = Schemas["PolicyRuleView"];
 
 /** Mirrors `crates/uggla-agent/src/ws.rs::WsClientFrame`. */
 export type WsClientFrame =

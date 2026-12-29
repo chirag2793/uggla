@@ -317,6 +317,7 @@ pub(crate) async fn spawn_run_execution(
                     gov_ctx = gov_ctx.with_connector_dispatch(cd);
                 }
                 gov_ctx.local_browser = local_browser;
+                gov_ctx.sandboxes = gov.sandboxes.clone();
                 gov_ctx.local_files = Some(Arc::clone(&gov.local_files));
                 // The bot's cheaper model for steps that only read tool output, if it has one.
                 if let Ok(Some(session)) = bg_scope.sessions().get(session_id).await

@@ -779,6 +779,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/policy/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The standing rules that apply now, such as what "always approve" allowed */
+        get: operations["listPolicyRules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/policy/rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a standing rule, so the bot asks again */
+        delete: operations["deletePolicyRule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/policy/lock": {
         parameters: {
             query?: never;
@@ -1913,13 +1949,29 @@ export interface components {
             bot_id?: string | null;
             /** @description That bot's name, shown on the approval. */
             bot_name?: string | null;
+            /** @description Why this can't be allowed for good. Empty when it can. */
+            always_refused?: string | null;
         };
         DecideApprovalReq: {
             approve: boolean;
             scope?: string;
             request_hash_hex?: string | null;
-            tool_glob?: string | null;
-            origin_matcher?: string | null;
+        };
+        PolicyRuleView: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            bot_id: string | null;
+            tool_glob: string;
+            risk_class: string;
+            origin_matcher: string | null;
+            effect: string;
+            scope: string;
+            taint_safe: boolean;
+            version: number;
+            bot_name: string | null;
+            /** Format: date-time */
+            expires_at: string | null;
         };
         /** @enum {string} */
         FigureKind: "provider_reported" | "computed" | "estimated";
@@ -3809,6 +3861,46 @@ export interface operations {
                 content?: never;
             };
             404: components["responses"]["ApiError"];
+        };
+    };
+    listPolicyRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rules */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyRuleView"][];
+                };
+            };
+        };
+    };
+    deletePolicyRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getPolicyLock: {

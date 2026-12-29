@@ -249,14 +249,16 @@ impl Catalogue<'_> {
     /// As in Uggla's own loop: a browser on the person's own machine acts as them, so it is held
     /// to the strict rules.
     async fn browser_risk(&self, name: &str, args: &Value) -> RiskClass {
-        let own_machine = match &self.gov.sandboxes {
-            Some(m) => m.local_browser().is_active(self.run.bot_id).await,
-            None => false,
+        let Some(computers) = &self.gov.sandboxes else {
+            return crate::sandbox::classify_browser_tool_risk(name, args, None);
         };
-        if own_machine {
-            crate::sandbox::classify_browser_tool_risk(name, args)
+        let local = computers.local_browser();
+        if local.is_active(self.run.bot_id).await {
+            let target = local.seen_element(self.run.bot_id, args);
+            crate::sandbox::classify_browser_tool_risk(name, args, target.as_ref())
         } else {
-            crate::sandbox::classify_container_browser_risk(name, args)
+            let target = computers.seen_element(self.run.bot_id, args);
+            crate::sandbox::classify_container_browser_risk(name, args, target.as_ref())
         }
     }
 

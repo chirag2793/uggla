@@ -442,6 +442,7 @@ mod tests {
             run_id: Uuid::new_v4(),
             step_no: 2,
             request_hash: [0; 32],
+            tool_name: Some("send_mail".into()),
             summary: "Run `send_mail`".into(),
             risk_class: risk.into(),
             origin: None,

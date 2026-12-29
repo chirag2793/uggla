@@ -1041,6 +1041,10 @@ async fn per_bot_encrypted_profile_files_and_egress_lifecycle_013() {
             .is_none()
     );
 
+    // A running browser would write the logins back, so clearing them stops the computer.
+    let computer = SandboxId::from_uuid(bot_id);
+    assert!(manager.driver().health(computer).await.is_err());
+
     // Bot files upload/download limits + path escape + taint metadata.
     let escape = http
         .post(format!("http://{addr}/v1/bots/{bot_id}/files"))
@@ -1169,7 +1173,8 @@ async fn per_bot_encrypted_profile_files_and_egress_lifecycle_013() {
     assert_eq!(lb_unknown.status(), reqwest::StatusCode::NOT_FOUND);
 
     // Re-seal profile and delete bot -> cleans up profile, files, and workspace.
-    manager
+    let (awake, second_guest) = attach_guest_to_manager(&dir, bot_id).await;
+    awake
         .seal_and_store_profile(&*scope, &gov.vault, bot_id)
         .await
         .unwrap();
@@ -1200,6 +1205,7 @@ async fn per_bot_encrypted_profile_files_and_egress_lifecycle_013() {
     assert!(validate_file_size(&[0u8; 1024]).is_ok());
     assert_eq!(sanitize_file_name("good.txt").unwrap(), "good.txt");
     guest_task.abort();
+    second_guest.abort();
 }
 
 #[tokio::test]

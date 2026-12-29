@@ -102,7 +102,7 @@ describe("approval decisions", () => {
     expect(confirmed.biometricVerified).toBe(true);
   });
 
-  it("limits an 'always' decision to the request's own origin", async () => {
+  it("leaves what an 'always' decision covers to the server", async () => {
     const always = await buildSignedApprovalPayload({
       approval: approval(),
       approve: true,
@@ -113,7 +113,6 @@ describe("approval decisions", () => {
       approve: true,
       scope: "always",
       request_hash_hex: "abcd",
-      origin_matcher: "https://example.com:8443",
     });
     const once = await buildSignedApprovalPayload({
       approval: approval(),
@@ -121,7 +120,6 @@ describe("approval decisions", () => {
       scope: "once",
       platformCapabilities: platform("web", false),
     });
-    expect(once.payload).not.toHaveProperty("origin_matcher");
     expect(once.biometricVerified).toBe(false);
   });
 
@@ -134,9 +132,12 @@ describe("approval decisions", () => {
   });
 
   it("knows which approvals are high risk, one at a time, or expired", () => {
-    expect(isHighRiskClass(" Critical ")).toBe(true);
-    expect(isHighRiskClass("high")).toBe(true);
-    expect(isHighRiskClass("medium")).toBe(false);
+    for (const risk of [" Spend ", "secret_use", "irreversible", "credential_change", "unknown"]) {
+      expect(isHighRiskClass(risk)).toBe(true);
+    }
+    for (const risk of ["read", "external_write", "send"]) {
+      expect(isHighRiskClass(risk)).toBe(false);
+    }
 
     expect(
       isOneAtATime({ risk_class: "Irreversible", summary: "Run `local_files_delete` on a.txt" }),

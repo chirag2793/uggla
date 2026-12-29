@@ -10,7 +10,7 @@ use uggla_agent::agent_loop::{
     GovernanceContext, RunConfig, ToolExecutor, ToolOutput, execute_or_resume_run_governed,
 };
 use uggla_agent::lease::ControlLeaseService;
-use uggla_agent::sandbox::{SandboxTools, classify_browser_tool_risk};
+use uggla_agent::sandbox::{SandboxTools, SeenElement, classify_browser_tool_risk};
 use uggla_approvals::policy::RiskClass;
 use uggla_core::{
     ActorId, OrgId, OrgResidency, ProviderZdrMetadata, Region, SandboxId, SubjectId, ZdrStatus,
@@ -52,37 +52,37 @@ fn chromium_launch_args_never_disable_sandbox() {
 #[test]
 fn browser_tool_risk_classifier_treats_writes_submits_and_unknown_as_write() {
     assert_eq!(
-        classify_browser_tool_risk("browser_open", &json!({"url": "https://example.com"})),
+        classify_browser_tool_risk("browser_open", &json!({"url": "https://example.com"}), None),
         RiskClass::Read
     );
     assert_eq!(
-        classify_browser_tool_risk("browser_snapshot", &json!({})),
+        classify_browser_tool_risk("browser_snapshot", &json!({}), None),
         RiskClass::Read
     );
     assert_eq!(
-        classify_browser_tool_risk("browser_back", &json!({})),
+        classify_browser_tool_risk("browser_back", &json!({}), None),
         RiskClass::Read
     );
+    // What the model says about the element never lowers the risk; what the host saw decides.
+    let claims = json!({"role": "link", "name": "Next page", "is_submit": false});
+    let submit = SeenElement {
+        role: "button".into(),
+        name: "Submit order".into(),
+    };
     assert_eq!(
-        classify_browser_tool_risk(
-            "browser_click",
-            &json!({"role": "link", "name": "Next page", "is_submit": false})
-        ),
-        RiskClass::Read
-    );
-    assert_eq!(
-        classify_browser_tool_risk(
-            "browser_click",
-            &json!({"role": "button", "name": "Submit order"})
-        ),
-        RiskClass::Send
-    );
-    assert_eq!(
-        classify_browser_tool_risk("browser_click", &json!({"name": "Unknown control"})),
+        classify_browser_tool_risk("browser_click", &claims, None),
         RiskClass::ExternalWrite
     );
     assert_eq!(
-        classify_browser_tool_risk("browser_type", &json!({"text": "hello"})),
+        classify_browser_tool_risk("browser_click", &claims, Some(&submit)),
+        RiskClass::Send
+    );
+    assert_eq!(
+        classify_browser_tool_risk("browser_click", &json!({"name": "Unknown control"}), None),
+        RiskClass::ExternalWrite
+    );
+    assert_eq!(
+        classify_browser_tool_risk("browser_type", &json!({"text": "hello"}), None),
         RiskClass::ExternalWrite
     );
 }

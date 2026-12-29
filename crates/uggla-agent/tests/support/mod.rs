@@ -1,0 +1,135 @@
+//! A bot computer for tests: the real guest daemon, in this process, on its own folder.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use tokio::net::UnixStream;
+use tokio::sync::Mutex;
+use uggla_core::SandboxId;
+use uggla_guest::{GuestConfig, serve_channel};
+use uggla_sandbox::computer::ComputerDriver;
+use uggla_sandbox::driver::{DriverError, IsolationKind, SandboxDriver, SandboxSpec};
+use uggla_sandbox::egress::EgressPolicyConfig;
+use uggla_sandbox::host_channel::{HostChannelListener, HostChannelSession};
+use uggla_sandbox::protocol::{ExecResult, HealthResult};
+use uuid::Uuid;
+
+/// A computer with its own disk (`root`), reached only over the channel.
+pub struct OwnDisk {
+    pub root: PathBuf,
+    pub sockets: PathBuf,
+    pub specs: Mutex<HashMap<SandboxId, SandboxSpec>>,
+    pub live: Mutex<HashMap<SandboxId, Arc<Mutex<HostChannelSession>>>>,
+    pub forgotten: Arc<Mutex<Vec<Uuid>>>,
+}
+
+impl OwnDisk {
+    async fn session(&self, id: SandboxId) -> Result<Arc<Mutex<HostChannelSession>>, DriverError> {
+        self.live
+            .lock()
+            .await
+            .get(&id)
+            .cloned()
+            .ok_or(DriverError::NotFound(id))
+    }
+}
+
+#[async_trait]
+impl SandboxDriver for OwnDisk {
+    fn isolation(&self) -> IsolationKind {
+        IsolationKind::MicroVm
+    }
+    async fn create(&self, spec: SandboxSpec) -> Result<(), DriverError> {
+        assert!(!spec.workspace_dir.exists(), "no host folder is made");
+        self.specs.lock().await.insert(spec.sandbox_id, spec);
+        Ok(())
+    }
+    async fn start(&self, id: SandboxId) -> Result<(), DriverError> {
+        let spec = self.specs.lock().await[&id].clone();
+        let socket = self
+            .sockets
+            .join(format!("{}.sock", Uuid::new_v4().simple()));
+        let listener = HostChannelListener::bind(&socket, id, spec.start_token).await?;
+        let workspace_root = self.root.join(spec.bot_id.to_string());
+        std::fs::create_dir_all(&workspace_root).unwrap();
+        tokio::spawn(async move {
+            let stream = UnixStream::connect(&socket).await.unwrap();
+            let guest = GuestConfig {
+                sandbox_id: id,
+                start_token: spec.start_token,
+                channel_socket: socket,
+                workspace_root,
+            };
+            let _ = serve_channel(stream, guest).await;
+        });
+        let session = listener.accept_authenticated().await?;
+        self.live
+            .lock()
+            .await
+            .insert(id, Arc::new(Mutex::new(session)));
+        Ok(())
+    }
+    async fn stop(&self, id: SandboxId) -> Result<(), DriverError> {
+        self.live.lock().await.remove(&id);
+        Ok(())
+    }
+    async fn destroy(&self, id: SandboxId) -> Result<(), DriverError> {
+        self.stop(id).await
+    }
+    async fn exec(
+        &self,
+        id: SandboxId,
+        cmd: &str,
+        args: &[String],
+        env: BTreeMap<String, String>,
+        cwd: Option<String>,
+        timeout_ms: u64,
+        stdin: Option<Vec<u8>>,
+    ) -> Result<ExecResult, DriverError> {
+        let session = self.session(id).await?;
+        let mut guest = session.lock().await;
+        guest.exec(cmd, args, env, cwd, timeout_ms, stdin).await
+    }
+    async fn put_file(&self, id: SandboxId, path: &str, data: &[u8]) -> Result<(), DriverError> {
+        self.session(id)
+            .await?
+            .lock()
+            .await
+            .put_file(path, data)
+            .await
+    }
+    async fn get_file(&self, id: SandboxId, path: &str) -> Result<Vec<u8>, DriverError> {
+        self.session(id).await?.lock().await.get_file(path).await
+    }
+    async fn screenshot(&self, id: SandboxId) -> Result<Vec<u8>, DriverError> {
+        self.session(id).await?.lock().await.screenshot().await
+    }
+    async fn health(&self, id: SandboxId) -> Result<HealthResult, DriverError> {
+        self.session(id).await?.lock().await.health().await
+    }
+}
+
+#[async_trait]
+impl ComputerDriver for OwnDisk {
+    async fn session_for(
+        &self,
+        id: SandboxId,
+    ) -> Result<Arc<Mutex<HostChannelSession>>, DriverError> {
+        self.session(id).await
+    }
+    async fn remove_stale(&self, id: SandboxId) {
+        let _ = self.stop(id).await;
+    }
+    async fn set_egress_policy(&self, _id: SandboxId, _policy: EgressPolicyConfig) -> bool {
+        true
+    }
+    fn bot_can_be_root(&self) -> bool {
+        true
+    }
+    async fn forget_bot(&self, bot_id: Uuid) -> Result<(), DriverError> {
+        self.forgotten.lock().await.push(bot_id);
+        Ok(())
+    }
+}

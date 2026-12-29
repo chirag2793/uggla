@@ -86,6 +86,7 @@ fn parse_approval(r: &PgRow) -> Result<ApprovalRecord, StoreError> {
         run_id: r.get("run_id"),
         step_no: r.get("step_no"),
         request_hash,
+        tool_name: r.get("tool_name"),
         summary: r.get("summary"),
         risk_class: r.get("risk_class"),
         origin: r.get("origin"),
@@ -638,8 +639,8 @@ impl ApprovalRepo for PgOrgScope {
         sqlx::query(
             "INSERT INTO approvals
                (id, org_id, run_id, step_no, request_hash, summary, risk_class, origin, tainted,
-                state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
+                state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at, tool_name)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
         )
         .bind(record.id)
         .bind(record.org_id.as_uuid())
@@ -657,6 +658,7 @@ impl ApprovalRepo for PgOrgScope {
         .bind(&record.decision_scope)
         .bind(&record.decision_sig)
         .bind(audit::normalize_timestamp(record.created_at))
+        .bind(&record.tool_name)
         .execute(&mut *tx)
         .await
         .map_err(map_sqlx_error)?;
@@ -668,7 +670,7 @@ impl ApprovalRepo for PgOrgScope {
         let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
         let row = sqlx::query(
             "SELECT id, org_id, run_id, step_no, request_hash, summary, risk_class, origin, tainted,
-                    state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at
+                    state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at, tool_name
              FROM approvals WHERE id = $1",
         )
         .bind(id)
@@ -683,7 +685,7 @@ impl ApprovalRepo for PgOrgScope {
         let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
         let rows = sqlx::query(
             "SELECT id, org_id, run_id, step_no, request_hash, summary, risk_class, origin, tainted,
-                    state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at
+                    state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at, tool_name
              FROM approvals WHERE state = 'pending' ORDER BY created_at ASC",
         )
         .fetch_all(&mut *tx)
@@ -697,7 +699,7 @@ impl ApprovalRepo for PgOrgScope {
         let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
         let rows = sqlx::query(
             "SELECT id, org_id, run_id, step_no, request_hash, summary, risk_class, origin, tainted,
-                    state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at
+                    state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at, tool_name
              FROM approvals WHERE run_id = $1 ORDER BY step_no ASC, created_at ASC",
         )
         .bind(run_id)
@@ -716,7 +718,7 @@ impl ApprovalRepo for PgOrgScope {
         let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
         let rows = sqlx::query(
             "SELECT id, org_id, run_id, step_no, request_hash, summary, risk_class, origin, tainted,
-                    state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at
+                    state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at, tool_name
              FROM approvals
              WHERE decided_at IS NOT NULL AND decided_at >= $1
              ORDER BY decided_at DESC LIMIT $2",
@@ -754,7 +756,7 @@ impl ApprovalRepo for PgOrgScope {
                AND request_hash = $7
                AND expires_at > $4
              RETURNING id, org_id, run_id, step_no, request_hash, summary, risk_class, origin, tainted,
-                       state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at",
+                       state, expires_at, decided_by, decided_at, decision_scope, decision_sig, created_at, tool_name",
         )
         .bind(id)
         .bind(state)

@@ -496,7 +496,7 @@ async fn over_budget_approved(
         None => {
             let summary = format!("Budget cap reached for {budget_id}");
             question
-                .ask(ctx, summary, "budget_override".into(), None)
+                .ask(ctx, None, summary, "budget_override".into(), None)
                 .await?
         }
     };

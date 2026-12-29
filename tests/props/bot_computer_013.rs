@@ -1,6 +1,6 @@
 use proptest::prelude::*;
 use serde_json::json;
-use uggla_agent::sandbox::{classify_browser_tool_risk, sanitize_bot_filename};
+use uggla_agent::sandbox::{SeenElement, classify_container_browser_risk, sanitize_bot_filename};
 use uggla_approvals::policy::RiskClass;
 use uggla_guest::browser::files::sanitize_file_name;
 use uggla_sandbox::cdp::{AxNode, AxSnapshot, ElementRef, validate_element_ref};
@@ -16,9 +16,11 @@ proptest! {
             "Change password", "Submit form", "Send message", "Publish post"
         ]),
     ) {
-        let risk = classify_browser_tool_risk(
+        let real = SeenElement { role: "button".into(), name: verb.into() };
+        let risk = classify_container_browser_risk(
             "browser_click",
-            &json!({ "role": "button", "name": verb, "is_submit": false }),
+            &json!({ "role": "link", "name": "Next", "is_submit": false }),
+            Some(&real),
         );
         prop_assert_ne!(risk, RiskClass::Read);
     }

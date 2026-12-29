@@ -62,6 +62,8 @@ pub struct LocalBrowserManager {
     resolver: Arc<dyn DnsResolver>,
     entries: Mutex<HashMap<Uuid, Arc<Mutex<Entry>>>>,
     grants: std::sync::atomic::AtomicU64,
+    /// What each window last showed, so a click is judged by the real element.
+    seen: crate::browser_risk::SeenElements,
 }
 
 fn find_on_path(name: &str) -> Option<PathBuf> {
@@ -80,6 +82,7 @@ impl LocalBrowserManager {
             resolver: Arc::new(HickoryDnsResolver::system_or_default()),
             entries: Mutex::new(HashMap::new()),
             grants: std::sync::atomic::AtomicU64::new(1),
+            seen: crate::browser_risk::SeenElements::default(),
         })
     }
 
@@ -198,6 +201,7 @@ impl LocalBrowserManager {
     /// Ends the grant and closes the window. Returns whether there was one.
     pub async fn revoke(&self, bot_id: Uuid) -> bool {
         let entry = self.entries.lock().await.remove(&bot_id);
+        self.seen.forget(bot_id);
         match entry {
             Some(entry) => {
                 entry.lock().await.runtime.close_browser().await;
@@ -228,6 +232,16 @@ impl LocalBrowserManager {
             .ok_or_else(|| "the local browser is not enabled for this bot".to_string())?;
         let mut guard = entry.lock().await;
         guard.runtime.bring_to_front().await
+    }
+
+    /// The element a browser call points at, if this bot's window showed it.
+    #[must_use]
+    pub fn seen_element(
+        &self,
+        bot_id: Uuid,
+        args: &Value,
+    ) -> Option<crate::browser_risk::SeenElement> {
+        self.seen.find(bot_id, args)
     }
 
     pub async fn is_active(&self, bot_id: Uuid) -> bool {
@@ -293,6 +307,7 @@ impl LocalBrowserManager {
             "browser_snapshot" => {
                 let page_id = args.get("page_id").and_then(Value::as_str).unwrap_or("");
                 let snap = rt.snapshot(page_id).await.map_err(|e| e.to_string())?;
+                self.seen.remember(bot_id, &snap);
                 render_snapshot(&snap)
             }
             "browser_click" | "browser_type" => {

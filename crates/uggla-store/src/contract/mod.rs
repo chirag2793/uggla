@@ -830,6 +830,7 @@ where
             run_id: run.id,
             step_no: 1,
             request_hash: req_hash,
+            tool_name: Some("browser_type".into()),
             summary: "fill login".into(),
             risk_class: "secret_use".into(),
             origin: Some("https://example.com".into()),
@@ -874,6 +875,10 @@ where
         .await
         .unwrap();
     assert_eq!(decided.state, "approved");
+    // The tool a person was asked about comes back from every way of reading an approval.
+    assert_eq!(decided.tool_name.as_deref(), Some("browser_type"));
+    let read = scope_a.approvals().get(appr_id).await.unwrap().unwrap();
+    assert_eq!(read.tool_name.as_deref(), Some("browser_type"));
 
     scope_a
         .token_maps()
@@ -3306,6 +3311,7 @@ pub async fn run_all_018_loops(store: &dyn Store) {
         run_id: run,
         step_no: step,
         request_hash: [step as u8; 32],
+        tool_name: None,
         summary: format!("step {step}"),
         risk_class: "send".into(),
         origin: None,

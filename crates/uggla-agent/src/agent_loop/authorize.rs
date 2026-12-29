@@ -109,12 +109,14 @@ async fn authorize_connector(
             origin,
             reason: _,
         }) => {
-            let eff_origin = extract_origin_hint(&call.tc.arguments_json).or(origin);
-            let app_dec = match check_or_request_approval(ctx, call, risk_class, eff_origin).await?
-            {
-                ApprovalCheckOutcome::Suspended => return Ok(Authorization::Suspended),
-                ApprovalCheckOutcome::Approved(app_dec) => app_dec,
-            };
+            // The names connector rules match: its own tool and its address. Without an address
+            // the tool's name alone could also mean another connector's.
+            let rule_tool = origin.is_some().then(|| tool_name.to_string());
+            let app_dec =
+                match check_or_request_approval(ctx, call, rule_tool, risk_class, origin).await? {
+                    ApprovalCheckOutcome::Suspended => return Ok(Authorization::Suspended),
+                    ApprovalCheckOutcome::Approved(app_dec) => app_dec,
+                };
             // The install or grant may have changed while the person was deciding.
             match check(connector, true).await {
                 Ok(ConnectorAuthOutcome::Authorized(prepared)) => Ok(authorized(app_dec, prepared)),
@@ -135,14 +137,14 @@ async fn authorize_search(
 ) -> Result<Authorization, AgentError> {
     let mut decision = None;
     if ctx.gov.enforce_policy {
-        let origin = extract_origin_hint(&call.tc.arguments_json);
         let rules = applicable_rules(ctx, call).await?;
-        let dec = evaluate_policy(ctx, call, &rules, Some(RiskClass::Read), origin.clone());
+        let dec = evaluate_policy(ctx, call, &rules, Some(RiskClass::Read), None);
         crate::loops::policy::record_rule_hits(ctx.scope, &dec.matched_rule_ids).await;
         decision = match dec.effect {
             PolicyEffect::Deny => return deny(ctx, call, dec.reason).await,
             PolicyEffect::Ask => {
-                match check_or_request_approval(ctx, call, dec.risk_class, origin).await? {
+                let rule_tool = Some(call.tc.name.clone());
+                match check_or_request_approval(ctx, call, rule_tool, dec.risk_class, None).await? {
                     ApprovalCheckOutcome::Suspended => return Ok(Authorization::Suspended),
                     ApprovalCheckOutcome::Approved(app_dec) => Some(app_dec),
                 }
@@ -164,13 +166,16 @@ async fn authorize_built_in(
     let tc = call.tc;
     let mut decision = None;
     if ctx.gov.enforce_policy {
-        let origin = extract_origin_hint(&tc.arguments_json);
+        let origin = destination(tc);
         let dec = evaluate_built_in(ctx, call, origin.clone()).await?;
         crate::loops::policy::record_rule_hits(ctx.scope, &dec.matched_rule_ids).await;
         decision = match dec.effect {
             PolicyEffect::Deny => return deny(ctx, call, dec.reason).await,
             PolicyEffect::Ask => {
-                match check_or_request_approval(ctx, call, dec.risk_class, origin).await? {
+                let rule_tool = Some(tc.name.clone());
+                match check_or_request_approval(ctx, call, rule_tool, dec.risk_class, origin)
+                    .await?
+                {
                     ApprovalCheckOutcome::Suspended => return Ok(Authorization::Suspended),
                     ApprovalCheckOutcome::Approved(app_dec) => Some(app_dec),
                 }
@@ -263,7 +268,7 @@ async fn evaluate_built_in(
     origin: Option<String>,
 ) -> Result<PolicyDecision, AgentError> {
     let rules = applicable_rules(ctx, call).await?;
-    let risk_class = built_in_risk_class(ctx, call.tc).await?;
+    let risk_class = built_in_risk_class(ctx, call).await?;
     let dec = evaluate_policy(ctx, call, &rules, risk_class, origin);
     Ok(crate::local_files::require_asking(&call.tc.name, dec))
 }
@@ -271,11 +276,12 @@ async fn evaluate_built_in(
 /// The risk of one of Uggla's own tools, or `None` to let policy go by its name.
 async fn built_in_risk_class(
     ctx: &RunCtx<'_>,
-    tc: &ToolCall,
+    call: &ProposedCall<'_>,
 ) -> Result<Option<RiskClass>, AgentError> {
     let RunCtx {
         scope, run, gov, ..
     } = *ctx;
+    let tc = call.tc;
     let args: serde_json::Value =
         serde_json::from_str(&tc.arguments_json).unwrap_or(serde_json::Value::Null);
     let risk_class = if tc.name == crate::automation::run_context::REMEMBER_TOOL
@@ -296,29 +302,73 @@ async fn built_in_risk_class(
     } else if crate::local_files::is_local_files_tool(&tc.name) {
         Some(crate::local_files::classify(scope, run.bot_id, &tc.name, &args).await)
     } else if crate::sandbox::is_computer_tool(&tc.name) {
-        // The bot's own computer: routine work goes ahead without asking.
-        Some(RiskClass::Read)
+        let reaches = crate::sandbox::can_reach_sign_ins(&tc.name, &args, call.run_tainted);
+        Some(match &gov.sandboxes {
+            // What it read may be telling it to take or use what the person signed in to.
+            Some(computers) if reaches && computers.holds_sign_ins(computer_of(ctx).await?) => {
+                RiskClass::SecretUse
+            }
+            // The bot's own computer: routine work goes ahead without asking.
+            _ => RiskClass::Read,
+        })
     } else if crate::sandbox::is_browser_tool(&tc.name) {
         // A visible browser on the person's own machine acts as them, so it is held
         // to the strict rules; the bot's container browser is not.
-        let on_users_machine = match gov.local_browser.as_ref() {
-            Some(browser) => {
-                let lender = crate::tasks::shared_computer_owner(scope, run.id)
-                    .await?
-                    .unwrap_or(run.bot_id);
-                browser.is_active(run.bot_id).await || browser.is_active(lender).await
-            }
-            None => false,
+        let computer = computer_of(ctx).await?;
+        let local = match gov.local_browser.as_ref() {
+            Some(local) if local.is_active(computer).await => Some((local, computer)),
+            Some(local) if local.is_active(run.bot_id).await => Some((local, run.bot_id)),
+            _ => None,
         };
-        Some(if on_users_machine {
-            crate::sandbox::classify_browser_tool_risk(&tc.name, &args)
-        } else {
-            crate::sandbox::classify_container_browser_risk(&tc.name, &args)
+        Some(match (local, &gov.sandboxes) {
+            (Some((local, bot)), _) => {
+                let target = local.seen_element(bot, &args);
+                crate::sandbox::classify_browser_tool_risk(&tc.name, &args, target.as_ref())
+            }
+            (None, computers) => {
+                let target = computers
+                    .as_ref()
+                    .and_then(|c| c.seen_element(computer, &args));
+                crate::sandbox::classify_container_browser_risk(&tc.name, &args, target.as_ref())
+            }
         })
     } else {
         None
     };
     Ok(risk_class)
+}
+
+/// Whose computer this run uses: the bot's own, or that of the bot that lent it.
+async fn computer_of(ctx: &RunCtx<'_>) -> Result<Uuid, AgentError> {
+    Ok(crate::tasks::shared_computer_owner(ctx.scope, ctx.run.id)
+        .await?
+        .unwrap_or(ctx.run.bot_id))
+}
+
+/// Whether the person already allowed this tool for the rest of this run. Only for running
+/// commands and using the desktop, where one task can take many calls.
+async fn allowed_for_run(
+    ctx: &RunCtx<'_>,
+    tool: &str,
+    risk_class: RiskClass,
+) -> Result<Option<Uuid>, AgentError> {
+    if !crate::sandbox::controls_computer(tool) {
+        return Ok(None);
+    }
+    let Some(key) = ctx.gov.approval_verifying_key.as_deref() else {
+        return Ok(None);
+    };
+    let given = ctx.scope.approvals().list_by_run(ctx.run.id).await?;
+    Ok(given
+        .into_iter()
+        .find(|a| {
+            a.state == "approved"
+                && a.decision_scope.as_deref() == Some("run")
+                && a.tool_name.as_deref() == Some(tool)
+                && a.risk_class == risk_class.as_db_str()
+                && verify_decision_signature(key, a).is_ok()
+        })
+        .map(|a| a.id))
 }
 
 enum ApprovalCheckOutcome {
@@ -329,10 +379,19 @@ enum ApprovalCheckOutcome {
 async fn check_or_request_approval(
     ctx: &RunCtx<'_>,
     call: &ProposedCall<'_>,
+    rule_tool: Option<String>,
     risk_class: RiskClass,
     origin: Option<String>,
 ) -> Result<ApprovalCheckOutcome, AgentError> {
     let tc = call.tc;
+    if let Some(id) = allowed_for_run(ctx, &tc.name, risk_class).await? {
+        return Ok(ApprovalCheckOutcome::Approved(PolicyDecision {
+            effect: PolicyEffect::Allow,
+            risk_class,
+            matched_rule_ids: vec![id],
+            reason: "human approved for this run".into(),
+        }));
+    }
     let question = Question {
         step_no: call.step_no,
         request_hash: compute_request_hash(
@@ -361,14 +420,16 @@ async fn check_or_request_approval(
                     )
                     .await;
             }
-            let summary = format!(
-                "Execute tool `{}` (risk={}){}",
-                tc.name,
-                risk_class.as_db_str(),
-                approval_detail(tc)
-            );
+            let summary =
+                super::approval_card::summary(tc, risk_class.as_db_str(), &approval_detail(tc));
             question
-                .ask(ctx, summary, risk_class.as_db_str().into(), origin)
+                .ask(
+                    ctx,
+                    rule_tool,
+                    summary,
+                    risk_class.as_db_str().into(),
+                    origin,
+                )
                 .await?
         }
     };
@@ -433,12 +494,15 @@ fn approval_detail(tc: &ToolCall) -> String {
     )
 }
 
-fn extract_origin_hint(args_json: &str) -> Option<String> {
-    let val: serde_json::Value = serde_json::from_str(args_json).ok()?;
-    val.get("origin")
-        .or_else(|| val.get("url"))
-        .and_then(|v| v.as_str())
-        .map(str::to_string)
+/// Where one of Uggla's own tools sends or gets something: the `url` it acts on. Any other tool
+/// has none, since an address it ignores would only be the model's claim.
+fn destination(tc: &ToolCall) -> Option<String> {
+    use crate::workspace_tools::{DOWNLOAD_FILE, FETCH_URL, UPLOAD_FILE};
+    if !["browser_open", FETCH_URL, DOWNLOAD_FILE, UPLOAD_FILE].contains(&tc.name.as_str()) {
+        return None;
+    }
+    let args: serde_json::Value = serde_json::from_str(&tc.arguments_json).ok()?;
+    args.get("url")?.as_str().map(str::to_string)
 }
 
 /// One thing a person must allow. The hash ties their answer to exactly this.
@@ -497,6 +561,7 @@ impl Question {
     pub async fn ask(
         &self,
         ctx: &RunCtx<'_>,
+        tool_name: Option<String>,
         summary: String,
         risk_class: String,
         origin: Option<String>,
@@ -512,6 +577,7 @@ impl Question {
                 run_id: ctx.run.id,
                 step_no: self.step_no as i32,
                 request_hash: self.request_hash,
+                tool_name,
                 summary,
                 risk_class,
                 origin,

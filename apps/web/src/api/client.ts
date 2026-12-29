@@ -63,6 +63,7 @@ import type {
   OidcStartReq,
   OidcStartResp,
   PolicyLockState,
+  PolicyRuleView,
   PostMessageReq,
   PostMessageResp,
   PutSecretReq,
@@ -1102,6 +1103,15 @@ export class UgglaApiClient {
   }
 
   // --- Enterprise Policy Lock (007/core contract) ---
+
+  /** The standing rules that apply now, such as what "always approve" allowed. */
+  listPolicyRules(): Promise<PolicyRuleView[]> {
+    return this.request<PolicyRuleView[]>("GET", "/v1/policy/rules");
+  }
+
+  deletePolicyRule(ruleId: string): Promise<void> {
+    return this.requestNoContent("DELETE", `/v1/policy/rules/${encodeSegment(ruleId)}`);
+  }
 
   getPolicyLock(): Promise<PolicyLockState> {
     return this.request<PolicyLockState>("GET", "/v1/policy/lock");

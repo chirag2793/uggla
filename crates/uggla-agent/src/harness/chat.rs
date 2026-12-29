@@ -945,6 +945,8 @@ pub(crate) async fn request_decision(
             run_id,
             step_no: step,
             request_hash: hash,
+            // Rules are not looked at for a harness's own tools, so there is none to make.
+            tool_name: None,
             summary,
             risk_class: risk.into(),
             origin: None,

@@ -406,7 +406,6 @@ impl World {
             &self.signer,
             self.owner,
             approval.request_hash,
-            None,
             Utc::now(),
         )
         .await

@@ -12,6 +12,8 @@ use uggla_sandbox::browser_qa::{
 };
 use uggla_sandbox::cdp::ElementRef;
 
+use crate::browser_risk::{SeenElement, label_risk, press_risk};
+
 pub const HOVER: &str = "browser_hover";
 pub const KEY: &str = "browser_key";
 pub const SCROLL: &str = "browser_scroll";
@@ -48,16 +50,17 @@ fn key_name(args: &Value) -> String {
     raw.trim().to_ascii_lowercase()
 }
 
-/// How risky a testing tool call is, by the strict rules for a browser that acts as the person
-/// (see `classify_browser_tool_risk`). `label_risk` judges a control's label the way a click
-/// is judged; `click_risk` is the whole click rule. `None` for a tool that is not one of these.
+/// Whether this key press presses the focused button, like a click.
 #[must_use]
-pub fn risk(
-    name: &str,
-    args: &Value,
-    label_risk: impl Fn(&Value) -> Option<RiskClass>,
-    click_risk: impl Fn(&Value) -> RiskClass,
-) -> Option<RiskClass> {
+pub fn is_press(name: &str, args: &Value) -> bool {
+    name == KEY && matches!(key_name(args).as_str(), " " | "space" | "spacebar")
+}
+
+/// How risky a testing tool call is, by the strict rules for a browser that acts as the person
+/// (see `browser_risk::classify_browser_tool_risk`). `target` is the element the host saw the
+/// call point at. `None` for a tool that is not one of these.
+#[must_use]
+pub fn risk(name: &str, args: &Value, target: Option<&SeenElement>) -> Option<RiskClass> {
     Some(match name {
         HOVER | SCROLL | WAIT | SCREENSHOT => RiskClass::Read,
         // The file leaves the computer once the page sends the form.
@@ -68,41 +71,18 @@ pub fn risk(
             Some("close") => RiskClass::ExternalWrite,
             _ => RiskClass::Unknown,
         },
-        KEY => {
-            let args = &with_label(args);
-            match key_name(args).as_str() {
-                // Enter submits the form the focus is in, whatever the field is called, so it
-                // is a send at least; a label can make it a spend, a delete or a credential change.
-                "enter" | "return" | "\r" | "\n" => label_risk(args).unwrap_or(RiskClass::Send),
-                // Space presses the focused button like a click.
-                " " | "space" | "spacebar" => click_risk(args),
-                "" => RiskClass::Unknown,
-                _ => RiskClass::ExternalWrite,
+        KEY if is_press(name, args) => press_risk(target),
+        KEY => match key_name(args).as_str() {
+            // Enter submits the form the focus is in, whatever the field is called, so it is a
+            // send at least; a label can make it a spend, a delete or a credential change.
+            "enter" | "return" | "\r" | "\n" => {
+                target.and_then(label_risk).unwrap_or(RiskClass::Send)
             }
-        }
+            "" => RiskClass::Unknown,
+            _ => RiskClass::ExternalWrite,
+        },
         _ => return None,
     })
-}
-
-/// The label a key press is judged by: the `name` the bot gave, or else the name the snapshot
-/// gave the element it focuses.
-fn with_label(args: &Value) -> Value {
-    let mut args = args.clone();
-    let given = args
-        .get("name")
-        .and_then(Value::as_str)
-        .is_some_and(|n| !n.trim().is_empty());
-    if !given
-        && let Some(name) = args
-            .get("element_ref")
-            .and_then(|e| e.get("name"))
-            .and_then(Value::as_str)
-            .map(str::to_string)
-        && let Some(map) = args.as_object_mut()
-    {
-        map.insert("name".into(), Value::String(name));
-    }
-    args
 }
 
 fn element_ref(args: &Value, required: bool) -> Result<Option<ElementRef>, String> {
@@ -622,28 +602,16 @@ mod tests {
         assert!(!text.contains("saved "));
     }
 
-    fn label(args: &Value) -> Option<RiskClass> {
-        let name = args
-            .get("name")
-            .and_then(Value::as_str)?
-            .to_ascii_lowercase();
-        name.contains("pay").then_some(RiskClass::Spend)
-    }
-
-    fn click(args: &Value) -> RiskClass {
-        label(args).unwrap_or(RiskClass::ExternalWrite)
-    }
-
     #[test]
     fn each_tool_has_a_risk_and_enter_is_at_least_a_send() {
-        let r = |name: &str, args: Value| risk(name, &args, label, click).unwrap();
+        let r = |name: &str, args: Value| risk(name, &args, None).unwrap();
         for name in [HOVER, SCROLL, WAIT, SCREENSHOT] {
             assert_eq!(r(name, json!({})), RiskClass::Read, "{name}");
         }
         assert_eq!(r(UPLOAD, json!({ "paths": ["a"] })), RiskClass::Send);
-        assert_eq!(r(TABS, json!({ "action": "list" })), RiskClass::Read);
-        assert_eq!(r(TABS, json!({ "action": "new" })), RiskClass::Read);
-        assert_eq!(r(TABS, json!({ "action": "switch" })), RiskClass::Read);
+        for action in ["list", "new", "switch"] {
+            assert_eq!(r(TABS, json!({ "action": action })), RiskClass::Read);
+        }
         assert_eq!(
             r(TABS, json!({ "action": "close" })),
             RiskClass::ExternalWrite
@@ -651,31 +619,29 @@ mod tests {
         assert_eq!(r(TABS, json!({ "action": "pin" })), RiskClass::Unknown);
         assert_eq!(r(KEY, json!({ "key": "Enter" })), RiskClass::Send);
         assert_eq!(
-            r(KEY, json!({ "key": "Enter", "name": "Search" })),
-            RiskClass::Send
-        );
-        assert_eq!(
             r(KEY, json!({ "key": "return", "modifiers": ["control"] })),
             RiskClass::Send
-        );
-        assert_eq!(
-            r(KEY, json!({ "key": "Enter", "name": "Pay now" })),
-            RiskClass::Spend
-        );
-        assert_eq!(
-            r(KEY, json!({ "key": " ", "name": "Pay" })),
-            RiskClass::Spend
-        );
-        let mut pay = el();
-        pay["name"] = json!("Pay now");
-        assert_eq!(
-            r(KEY, json!({ "key": "Enter", "element_ref": pay })),
-            RiskClass::Spend
         );
         assert_eq!(r(KEY, json!({ "key": "Space" })), RiskClass::ExternalWrite);
         assert_eq!(r(KEY, json!({ "key": "Tab" })), RiskClass::ExternalWrite);
         assert_eq!(r(KEY, json!({})), RiskClass::Unknown);
-        assert!(risk("browser_open", &json!({}), label, click).is_none());
+        assert!(risk("browser_open", &json!({}), None).is_none());
+
+        let on = |key: &str, label: &str| {
+            let target = SeenElement {
+                role: "button".into(),
+                name: label.into(),
+            };
+            risk(KEY, &json!({ "key": key }), Some(&target)).unwrap()
+        };
+        assert_eq!(on("Enter", "Search"), RiskClass::Send);
+        assert_eq!(on("Enter", "Pay now"), RiskClass::Spend);
+        assert_eq!(on(" ", "Pay"), RiskClass::Spend);
+        // The model's own label for it changes nothing.
+        assert_eq!(
+            r(KEY, json!({ "key": "Enter", "name": "Pay now" })),
+            RiskClass::Send
+        );
     }
 
     #[test]

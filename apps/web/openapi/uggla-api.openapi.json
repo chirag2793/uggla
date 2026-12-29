@@ -1375,6 +1375,41 @@
         }
       }
     },
+    "/v1/policy/rules": {
+      "get": {
+        "operationId": "listPolicyRules",
+        "summary": "The standing rules that apply now, such as what \"always approve\" allowed",
+        "responses": {
+          "200": {
+            "description": "Rules",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/PolicyRuleView" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/policy/rules/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "delete": {
+        "operationId": "deletePolicyRule",
+        "summary": "Remove a standing rule, so the bot asks again",
+        "responses": {
+          "204": {
+            "description": "Removed"
+          }
+        }
+      }
+    },
     "/v1/policy/lock": {
       "get": {
         "operationId": "getPolicyLock",
@@ -3688,6 +3723,10 @@
           "bot_name": {
             "type": ["string", "null"],
             "description": "That bot's name, shown on the approval."
+          },
+          "always_refused": {
+            "type": ["string", "null"],
+            "description": "Why this can't be allowed for good. Empty when it can."
           }
         }
       },
@@ -3703,13 +3742,36 @@
           },
           "request_hash_hex": {
             "type": ["string", "null"]
-          },
-          "tool_glob": {
-            "type": ["string", "null"]
-          },
-          "origin_matcher": {
-            "type": ["string", "null"]
           }
+        }
+      },
+      "PolicyRuleView": {
+        "type": "object",
+        "required": [
+          "id",
+          "bot_id",
+          "tool_glob",
+          "risk_class",
+          "origin_matcher",
+          "effect",
+          "scope",
+          "taint_safe",
+          "version",
+          "bot_name",
+          "expires_at"
+        ],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "bot_id": { "type": ["string", "null"], "format": "uuid" },
+          "tool_glob": { "type": "string" },
+          "risk_class": { "type": "string" },
+          "origin_matcher": { "type": ["string", "null"] },
+          "effect": { "type": "string" },
+          "scope": { "type": "string" },
+          "taint_safe": { "type": "boolean" },
+          "version": { "type": "integer" },
+          "bot_name": { "type": ["string", "null"] },
+          "expires_at": { "type": ["string", "null"], "format": "date-time" }
         }
       },
       "FigureKind": {
