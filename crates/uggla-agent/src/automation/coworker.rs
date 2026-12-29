@@ -13,7 +13,6 @@ use axum::{Extension, Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use uggla_approvals::policy::RiskClass;
 use uggla_llm::{ToolCall, ToolDefinition};
 use uggla_skills::bundle::{SkillBundle, SkillManifest};
 use uggla_skills::loader::SkillStoreService;
@@ -41,20 +40,6 @@ const NOTIFICATION_KIND: &str = "coworker.notification";
 const CHANNELS_KIND: &str = "coworker.channels";
 const WORK_KIND: &str = "coworker.work_item";
 const MAX_TEXT: usize = 8_000;
-
-/// Saving a skill or a routine lasts and acts later without the person, so it asks first.
-/// Reading routines, notifying the person and keeping one's own work items do not.
-pub(crate) fn tool_risk(name: &str) -> Option<RiskClass> {
-    match name {
-        SAVE_SKILL_TOOL | CREATE_ROUTINE_TOOL | UPDATE_ROUTINE_TOOL => {
-            Some(RiskClass::ExternalWrite)
-        }
-        LIST_ROUTINES_TOOL | NOTIFY_TOOL | CREATE_WORK_TOOL | UPDATE_WORK_TOOL | LIST_WORK_TOOL => {
-            Some(RiskClass::Read)
-        }
-        _ => None,
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Notification {
@@ -505,7 +490,17 @@ pub(crate) fn definitions() -> Vec<ToolDefinition> {
 }
 
 fn is_own(name: &str) -> bool {
-    tool_risk(name).is_some()
+    [
+        SAVE_SKILL_TOOL,
+        CREATE_ROUTINE_TOOL,
+        UPDATE_ROUTINE_TOOL,
+        LIST_ROUTINES_TOOL,
+        NOTIFY_TOOL,
+        CREATE_WORK_TOOL,
+        UPDATE_WORK_TOOL,
+        LIST_WORK_TOOL,
+    ]
+    .contains(&name)
 }
 
 fn fail(msg: impl Into<String>) -> Result<ToolOutput, AgentError> {
@@ -1415,17 +1410,6 @@ mod tests {
         assert!(check.is_some());
         assert_eq!(item.status, "waiting");
         assert_eq!(item.waiting_on.as_deref(), Some("Nova"));
-    }
-
-    #[test]
-    fn risky_tools_ask_and_the_rest_do_not() {
-        assert_eq!(tool_risk(SAVE_SKILL_TOOL), Some(RiskClass::ExternalWrite));
-        assert_eq!(
-            tool_risk(CREATE_ROUTINE_TOOL),
-            Some(RiskClass::ExternalWrite)
-        );
-        assert_eq!(tool_risk(NOTIFY_TOOL), Some(RiskClass::Read));
-        assert_eq!(tool_risk("shell_exec"), None);
     }
 
     #[test]

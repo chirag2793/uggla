@@ -35,10 +35,7 @@ function ChangePreview({ approval }: { approval: ApprovalView }): React.ReactEle
   const { api } = useUgglaApp();
   const intl = useIntl();
   const [preview, setPreview] = React.useState<string | null>(null);
-  const forFiles =
-    approval.summary.includes("`local_files_write`") ||
-    approval.summary.includes("`local_files_delete`") ||
-    approval.summary.includes("`local_files_export`");
+  const forFiles = approval.changes_files;
 
   React.useEffect(() => {
     setPreview(null);
@@ -366,7 +363,7 @@ export function ApprovalsView(): React.ReactElement {
     selectedApproval !== null &&
     (selectedApproval.tainted ||
       selectedHighRisk ||
-      typeof selectedApproval.always_refused === "string");
+      !selectedApproval.allowed_scopes.includes("always"));
   const alwaysBlockedReason = alwaysBlocked
     ? intl.formatMessage({
         id: "approvals.alwaysBlockedHint",

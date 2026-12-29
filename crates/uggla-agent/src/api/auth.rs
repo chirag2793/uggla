@@ -101,7 +101,7 @@ pub(crate) fn owner_subject(org_id: OrgId) -> SubjectId {
     SubjectId::from_uuid(uuid::Builder::from_random_bytes(bytes).into_uuid())
 }
 
-fn extract_bearer(headers: &HeaderMap) -> Option<&str> {
+pub(super) fn extract_bearer(headers: &HeaderMap) -> Option<&str> {
     let raw = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     raw.strip_prefix("Bearer ")
         .or_else(|| raw.strip_prefix("bearer "))

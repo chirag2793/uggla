@@ -538,10 +538,10 @@ async fn cache_policy(req: Request, next: Next) -> Response {
     res
 }
 
-/// The web profile and headers from `apps/web/csp.json`, so the server and tests agree.
+/// The web profile and headers from `assets/csp.json`, which the web app's tests read too.
 fn security_headers() -> Vec<(HeaderName, HeaderValue)> {
     let policy: serde_json::Value =
-        serde_json::from_str(include_str!("../../../apps/web/csp.json")).unwrap_or_default();
+        serde_json::from_str(include_str!("../assets/csp.json")).unwrap_or_default();
     let csp = policy["profiles"]["web"]
         .as_object()
         .map(|directives| {

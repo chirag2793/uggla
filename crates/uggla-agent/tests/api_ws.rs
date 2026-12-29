@@ -133,6 +133,69 @@ async fn start_harness() -> TestHarness {
     }
 }
 
+/// The API file lists every route (`check-openapi-drift.mjs` holds it to that), so this knocks at
+/// all of them.
+#[tokio::test]
+async fn only_the_listed_routes_answer_without_signing_in() {
+    let h = start_harness().await;
+    let client = Client::new();
+    let spec = openapi_spec();
+    let (mut tried, mut open) = (0, Vec::new());
+    for (path, item) in spec["paths"].as_object().unwrap() {
+        // The sign-in pages are added around this router.
+        if path.starts_with("/auth/") {
+            continue;
+        }
+        let url: String = path
+            .split('/')
+            .skip(1)
+            .map(|part| {
+                if part.starts_with('{') {
+                    format!("/{}", Uuid::new_v4())
+                } else {
+                    format!("/{part}")
+                }
+            })
+            .collect();
+        for method in ["get", "post", "put", "patch", "delete"] {
+            if item.get(method).is_none() {
+                continue;
+            }
+            tried += 1;
+            let send = |token: Option<&str>| {
+                let mut req = client.request(
+                    method.to_uppercase().parse().unwrap(),
+                    format!("{}{url}", h.base_url),
+                );
+                if let Some(token) = token {
+                    req = req.bearer_auth(token);
+                }
+                req.send()
+            };
+            let status = send(None).await.unwrap().status().as_u16();
+            if status == 401 {
+                assert_eq!(send(Some("wrong")).await.unwrap().status(), 401, "{path}");
+            } else {
+                // A 404 here would be a route that isn't served.
+                open.push(format!("{method} {path}"));
+            }
+        }
+    }
+    assert!(tried > 150, "{tried}");
+    open.sort();
+    assert_eq!(
+        open,
+        [
+            "get /healthz",
+            "get /v1/oauth/callback",
+            "get /v1/openapi.json"
+        ],
+        "webhooks and coding agents are let through too, and refused for want of their own proof"
+    );
+    let missing = client.get(format!("{}/v1/nothing", h.base_url)).send();
+    assert_eq!(missing.await.unwrap().status(), 404);
+}
+
 #[tokio::test]
 async fn rest_bots_sessions_messages_runs_usage_and_openapi_work() {
     let h = start_harness().await;

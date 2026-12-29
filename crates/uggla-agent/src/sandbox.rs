@@ -33,6 +33,7 @@ use crate::error::AgentError;
 use crate::scheduler_hooks::{
     AdmissionDecision, HostUsage, IdleAction, LayeredIdleController, ResourceCaps, admit_workload,
 };
+use crate::tool_registry::{self, Judged};
 
 const OUTPUT_LIMIT: usize = 24 * 1024;
 const COMMAND_TIMEOUT_MS: u64 = 60_000;
@@ -91,17 +92,7 @@ pub fn egress_policy_from_rules(rules: &[uggla_store::BotEgressRuleRecord]) -> E
 
 #[must_use]
 pub fn is_browser_tool(tool_name: &str) -> bool {
-    matches!(
-        tool_name,
-        "browser_open"
-            | "browser_snapshot"
-            | "browser_click"
-            | "browser_type"
-            | "browser_back"
-            | "browser_read"
-            | "browser_logs"
-            | ASK_HUMAN_TOOL
-    ) || crate::browser_qa_tools::is_qa_tool(tool_name)
+    tool_registry::find(tool_name).is_some_and(|t| t.judged == Judged::ByPage)
 }
 
 /// Most files one `read_file` call may batch.
@@ -293,9 +284,7 @@ pub(crate) fn browser_open_outcome(
 /// root user; a microVM where the bot may be root has its own kernel instead. So none of these reach the person's machine or accounts and they just run.
 #[must_use]
 pub fn is_computer_tool(tool_name: &str) -> bool {
-    matches!(tool_name, "shell_exec" | "read_file" | "write_file")
-        || crate::workspace_tools::is_workspace_tool(tool_name)
-        || crate::desktop::is_desktop_tool(tool_name)
+    tool_registry::find(tool_name).is_some_and(|t| matches!(t.judged, Judged::OnComputer(_)))
 }
 
 /// The browser's profile folder in a workspace: cookies and saved logins.
@@ -312,8 +301,7 @@ pub fn can_reach_sign_ins(tool_name: &str, args: &Value, run_tainted: bool) -> b
 /// Runs commands, or presses keys and buttons on the desktop.
 #[must_use]
 pub(crate) fn controls_computer(tool_name: &str) -> bool {
-    tool_name == "shell_exec"
-        || (crate::desktop::is_desktop_tool(tool_name) && !crate::desktop::is_idempotent(tool_name))
+    tool_registry::find(tool_name).is_some_and(|t| t.controls_computer)
 }
 
 fn names_browser_profile(args: &Value) -> bool {

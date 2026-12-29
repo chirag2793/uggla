@@ -172,7 +172,6 @@ fn suggestible(a: &ApprovalRecord) -> bool {
         && a.risk_class != RiskClass::Irreversible.as_db_str()
         && a.risk_class != RiskClass::CredentialChange.as_db_str()
         && a.risk_class != RiskClass::Unknown.as_db_str()
-        && !crate::local_files::one_at_a_time(&a.summary, &a.risk_class)
 }
 
 /// The tool an approval was for, read from the step it paused.

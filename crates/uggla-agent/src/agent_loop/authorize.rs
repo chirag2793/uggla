@@ -21,6 +21,7 @@ use crate::connector_dispatch::{
 };
 use crate::context::AgentEvent;
 use crate::error::AgentError;
+use crate::tool_registry::{self, Judged};
 
 /// A tool call as the model wrote it, before private values go back in, and the step it would
 /// be. Approvals are for exactly this.
@@ -273,7 +274,7 @@ async fn evaluate_built_in(
     Ok(crate::local_files::require_asking(&call.tc.name, dec))
 }
 
-/// The risk of one of Uggla's own tools, or `None` to let policy go by its name.
+/// The risk of one of Uggla's own tools, or `None` for one it doesn't have.
 async fn built_in_risk_class(
     ctx: &RunCtx<'_>,
     call: &ProposedCall<'_>,
@@ -282,60 +283,54 @@ async fn built_in_risk_class(
         scope, run, gov, ..
     } = *ctx;
     let tc = call.tc;
+    let Some(spec) = tool_registry::find(&tc.name) else {
+        return Ok(None);
+    };
     let args: serde_json::Value =
         serde_json::from_str(&tc.arguments_json).unwrap_or(serde_json::Value::Null);
-    let risk_class = if tc.name == crate::automation::run_context::REMEMBER_TOOL
-        || tc.name == crate::plan::UPDATE_PLAN_TOOL
-        || tc.name == crate::session_memory::UPDATE_NOTES_TOOL
-        || tc.name == crate::pages::PUBLISH_PAGE_TOOL
-        || tc.name == crate::background_calls::TASK_RESULT_TOOL
-        || tc.name == crate::ask_user::ASK_USER_TOOL
-        || crate::automation::flow::is_flow_tool(&tc.name)
-    {
-        Some(RiskClass::Read)
-    } else if let Some(risk) = crate::automation::coworker::tool_risk(&tc.name) {
-        Some(risk)
-    } else if let Some(risk) = crate::vault_handles::tool_risk(&tc.name) {
-        Some(risk)
-    } else if let Some(risk) = crate::tasks::tool_risk_for(&tc.name, &args) {
-        Some(risk)
-    } else if crate::local_files::is_local_files_tool(&tc.name) {
-        Some(crate::local_files::classify(scope, run.bot_id, &tc.name, &args).await)
-    } else if crate::sandbox::is_computer_tool(&tc.name) {
-        let reaches = crate::sandbox::can_reach_sign_ins(&tc.name, &args, call.run_tainted);
-        Some(match &gov.sandboxes {
-            // What it read may be telling it to take or use what the person signed in to.
-            Some(computers) if reaches && computers.holds_sign_ins(computer_of(ctx).await?) => {
-                RiskClass::SecretUse
+    Ok(Some(match spec.judged {
+        Judged::As(risk) => risk,
+        Judged::ByLending if crate::tasks::wants_shared_computer(&args) => RiskClass::ExternalWrite,
+        Judged::ByLending => RiskClass::Read,
+        Judged::ByFolder => crate::local_files::classify(scope, run.bot_id, &tc.name, &args).await,
+        Judged::OnComputer(risk) => {
+            let reaches = crate::sandbox::can_reach_sign_ins(&tc.name, &args, call.run_tainted);
+            match &gov.sandboxes {
+                // What it read may be telling it to take or use what the person signed in to.
+                Some(computers) if reaches && computers.holds_sign_ins(computer_of(ctx).await?) => {
+                    RiskClass::SecretUse
+                }
+                // The bot's own computer: routine work goes ahead without asking.
+                _ => risk,
             }
-            // The bot's own computer: routine work goes ahead without asking.
-            _ => RiskClass::Read,
-        })
-    } else if crate::sandbox::is_browser_tool(&tc.name) {
-        // A visible browser on the person's own machine acts as them, so it is held
-        // to the strict rules; the bot's container browser is not.
-        let computer = computer_of(ctx).await?;
-        let local = match gov.local_browser.as_ref() {
-            Some(local) if local.is_active(computer).await => Some((local, computer)),
-            Some(local) if local.is_active(run.bot_id).await => Some((local, run.bot_id)),
-            _ => None,
-        };
-        Some(match (local, &gov.sandboxes) {
-            (Some((local, bot)), _) => {
-                let target = local.seen_element(bot, &args);
-                crate::sandbox::classify_browser_tool_risk(&tc.name, &args, target.as_ref())
+        }
+        Judged::ByPage => {
+            // A visible browser on the person's own machine acts as them, so it is held
+            // to the strict rules; the bot's container browser is not.
+            let computer = computer_of(ctx).await?;
+            let local = match gov.local_browser.as_ref() {
+                Some(local) if local.is_active(computer).await => Some((local, computer)),
+                Some(local) if local.is_active(run.bot_id).await => Some((local, run.bot_id)),
+                _ => None,
+            };
+            match (local, &gov.sandboxes) {
+                (Some((local, bot)), _) => {
+                    let target = local.seen_element(bot, &args);
+                    crate::sandbox::classify_browser_tool_risk(&tc.name, &args, target.as_ref())
+                }
+                (None, computers) => {
+                    let target = computers
+                        .as_ref()
+                        .and_then(|c| c.seen_element(computer, &args));
+                    crate::sandbox::classify_container_browser_risk(
+                        &tc.name,
+                        &args,
+                        target.as_ref(),
+                    )
+                }
             }
-            (None, computers) => {
-                let target = computers
-                    .as_ref()
-                    .and_then(|c| c.seen_element(computer, &args));
-                crate::sandbox::classify_container_browser_risk(&tc.name, &args, target.as_ref())
-            }
-        })
-    } else {
-        None
-    };
-    Ok(risk_class)
+        }
+    }))
 }
 
 /// Whose computer this run uses: the bot's own, or that of the bot that lent it.
@@ -494,15 +489,10 @@ fn approval_detail(tc: &ToolCall) -> String {
     )
 }
 
-/// Where one of Uggla's own tools sends or gets something: the `url` it acts on. Any other tool
-/// has none, since an address it ignores would only be the model's claim.
+/// Where one of Uggla's own tools sends or gets something.
 fn destination(tc: &ToolCall) -> Option<String> {
-    use crate::workspace_tools::{DOWNLOAD_FILE, FETCH_URL, UPLOAD_FILE};
-    if !["browser_open", FETCH_URL, DOWNLOAD_FILE, UPLOAD_FILE].contains(&tc.name.as_str()) {
-        return None;
-    }
-    let args: serde_json::Value = serde_json::from_str(&tc.arguments_json).ok()?;
-    args.get("url")?.as_str().map(str::to_string)
+    let args = serde_json::from_str(&tc.arguments_json).ok()?;
+    tool_registry::find(&tc.name)?.destination(&args)
 }
 
 /// One thing a person must allow. The hash ties their answer to exactly this.

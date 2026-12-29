@@ -19,7 +19,7 @@
     "test:fuzz": "vitest run src/__tests__/fuzz",
     "test:security": "vitest run src/__tests__/security",
     "test:e2e": "playwright test",
-    "codegen:api": "openapi-typescript openapi/uggla-api.openapi.json -o src/api/generated/schema.ts",
+    "codegen:api": "openapi-typescript ../../crates/uggla-agent/assets/openapi.json -o src/api/generated/schema.ts",
     "check:openapi-drift": "node scripts/check-openapi-drift.mjs",
     "check:licenses": "node scripts/check-licenses.mjs",
     "check:csp": "vitest run src/security/csp.test.ts",

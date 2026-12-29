@@ -4,7 +4,7 @@
 //! read-write. The bot reaches those folders, and nothing else, through four tools. Every call
 //! goes through the run's approvals (see [`require_asking`] and [`classify`]): reading and
 //! creating can be allowed for good, overwriting and deleting are approved one at a time
-//! ([`one_at_a_time`]). Revoking a folder stops a read or write already under way.
+//! (`tool_registry::allowed_scopes`). Revoking a folder stops a read or write already under way.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -45,10 +45,8 @@ const MAX_LIST_ENTRIES: usize = 500;
 
 #[must_use]
 pub fn is_local_files_tool(name: &str) -> bool {
-    matches!(
-        name,
-        LIST_TOOL | READ_TOOL | WRITE_TOOL | DELETE_TOOL | IMPORT_TOOL | EXPORT_TOOL
-    )
+    crate::tool_registry::find(name)
+        .is_some_and(|t| t.judged == crate::tool_registry::Judged::ByFolder)
 }
 
 /// The run's approval check already asked the person, or found their standing rule, before the
@@ -533,16 +531,6 @@ pub(crate) fn require_asking(tool: &str, dec: PolicyDecision) -> PolicyDecision 
     dec
 }
 
-/// Overwriting or deleting the person's files is approved one action at a time: never for the
-/// rest of a run, never for good. Recognised from the approval's own summary and risk.
-#[must_use]
-pub(crate) fn one_at_a_time(summary: &str, risk_class: &str) -> bool {
-    risk_class == RiskClass::Irreversible.as_db_str()
-        && [WRITE_TOOL, DELETE_TOOL, EXPORT_TOOL]
-            .iter()
-            .any(|t| summary.contains(&format!("`{t}`")))
-}
-
 /// Wraps a run's tools with the folder tools, when the bot has folders it may use.
 pub struct LocalFilesTools {
     inner: Arc<dyn ToolExecutor>,
@@ -1005,15 +993,6 @@ mod tests {
     }
 
     #[test]
-    fn copying_in_is_a_read_and_copying_out_is_held_like_a_write() {
-        assert!(is_local_files_tool(IMPORT_TOOL) && is_local_files_tool(EXPORT_TOOL));
-        let s = "Execute tool `local_files_export` (risk=irreversible)";
-        assert!(one_at_a_time(s, "irreversible"));
-        let s = "Execute tool `local_files_import` (risk=read)";
-        assert!(!one_at_a_time(s, "irreversible"));
-    }
-
-    #[test]
     fn a_folder_is_named_by_path_or_unique_name() {
         let grants = vec![
             grant("/home/a/project", LocalPcGrantMode::Read),
@@ -1060,22 +1039,6 @@ mod tests {
             require_asking("read_file", allow(vec![])).effect,
             PolicyEffect::Allow
         );
-    }
-
-    #[test]
-    fn overwrite_and_delete_are_approved_one_at_a_time() {
-        let summary = |t: &str, r: &str| (format!("Execute tool `{t}` (risk={r})"), r.to_string());
-        let (s, r) = summary(DELETE_TOOL, "irreversible");
-        assert!(one_at_a_time(&s, &r));
-        let (s, r) = summary(WRITE_TOOL, "irreversible");
-        assert!(one_at_a_time(&s, &r));
-        let (s, r) = summary(WRITE_TOOL, "external_write");
-        assert!(
-            !one_at_a_time(&s, &r),
-            "creating a file may be allowed for good"
-        );
-        let (s, r) = summary("delete_bot", "irreversible");
-        assert!(!one_at_a_time(&s, &r));
     }
 
     #[test]

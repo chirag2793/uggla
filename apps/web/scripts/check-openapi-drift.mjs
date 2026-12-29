@@ -7,7 +7,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(__dirname, "..");
 const repoRoot = path.resolve(webRoot, "../..");
 
-const openApiPath = path.join(webRoot, "openapi", "uggla-api.openapi.json");
+const openApiPath = path.join(repoRoot, "crates", "uggla-agent", "assets", "openapi.json");
 const generatedPath = path.join(webRoot, "src", "api", "generated", "schema.ts");
 const rustSourceDir = path.join(repoRoot, "crates", "uggla-agent", "src");
 
@@ -112,7 +112,7 @@ async function main() {
 
   if (actualGenerated !== expectedGenerated) {
     fail(
-      "Generated schema drift detected between openapi/uggla-api.openapi.json and src/api/generated/schema.ts. Run 'pnpm run codegen:api'.",
+      "Generated schema drift detected between crates/uggla-agent/assets/openapi.json and src/api/generated/schema.ts. Run 'pnpm run codegen:api'.",
     );
   }
 

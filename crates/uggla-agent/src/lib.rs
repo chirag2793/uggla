@@ -40,6 +40,7 @@ pub(crate) mod sign_ins;
 pub(crate) mod steer;
 pub(crate) mod tasks;
 pub(crate) mod text_diff;
+pub(crate) mod tool_registry;
 pub(crate) mod undo_journal;
 pub mod update_check;
 pub(crate) mod vault_handles;

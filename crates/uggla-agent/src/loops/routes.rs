@@ -56,61 +56,6 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route("/v1/experiments/{id}/reject", post(reject_experiment))
 }
 
-pub(crate) fn openapi_paths() -> Value {
-    json!({
-        "/v1/runs/{id}/goal": {
-            "get": {"summary": "The goal a run must meet before it may finish"},
-            "put": {"summary": "Set a goal on a run that has not finished"},
-            "delete": {"summary": "Remove a run's goal"}
-        },
-        "/v1/runs/{id}/verification": {
-            "get": {"summary": "A run's goal-check verdicts, round by round"}
-        },
-        "/v1/runs/{id}/trace": {
-            "get": {"summary": "A run as OpenTelemetry spans (OTLP/JSON), metadata only"}
-        },
-        "/v1/routines/{id}/goal": {
-            "get": {"summary": "The goal every run of a routine gets"},
-            "put": {"summary": "Set a routine's goal"},
-            "delete": {"summary": "Remove a routine's goal"}
-        },
-        "/v1/policy/suggestions": {
-            "get": {"summary": "Suggested rules, unused rules and policy drift"}
-        },
-        "/v1/policy/suggestions/{id}/accept": {
-            "post": {"summary": "Add the rule a suggestion proposes"}
-        },
-        "/v1/policy/suggestions/{id}/dismiss": {
-            "post": {"summary": "Hide a suggestion"}
-        },
-        "/v1/policy/reviewed": {
-            "post": {"summary": "Mark the current rules as reviewed"}
-        },
-        "/v1/policy/rules": {
-            "get": {"summary": "The standing rules that apply now, such as what \"always approve\" allowed"}
-        },
-        "/v1/policy/rules/{id}": {
-            "delete": {"summary": "Remove a standing rule, so the bot asks again"}
-        },
-        "/v1/evals/replay": {
-            "post": {"summary": "Judge recorded runs again against their goal checks"}
-        },
-        "/v1/experiments": {
-            "get": {"summary": "Experiments that score prompt and model variants"},
-            "post": {"summary": "Start an experiment"}
-        },
-        "/v1/experiments/{id}": {
-            "get": {"summary": "One experiment and its scores"}
-        },
-        "/v1/experiments/{id}/promote": {
-            "post": {"summary": "Apply the recommended variant to the bot"}
-        },
-        "/v1/experiments/{id}/reject": {
-            "post": {"summary": "Close an experiment without applying it"}
-        }
-    })
-}
-
 fn bad(e: impl ToString) -> ApiError {
     ApiError::bad_request(e.to_string())
 }

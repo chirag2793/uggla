@@ -290,11 +290,6 @@ pub(crate) fn followers(id: Uuid, routines: &[RoutineRecord]) -> Vec<&RoutineRec
         .collect()
 }
 
-/// Both only write down something about the run itself, so they never ask.
-pub(crate) fn is_flow_tool(name: &str) -> bool {
-    matches!(name, QUIET_TOOL | HAND_OFF_TOOL)
-}
-
 // ---- the tools a run gets ------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

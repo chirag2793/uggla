@@ -158,17 +158,9 @@ export function isHighRiskClass(riskClass: string): boolean {
   return HIGH_RISK.has(riskClass.trim().toLowerCase());
 }
 
-/**
- * Replacing or deleting a file in a folder the person shared (spec 011) is approved one action
- * at a time; the server refuses "for this run" and "always" for it.
- */
-export function isOneAtATime(approval: Pick<ApprovalView, "risk_class" | "summary">): boolean {
-  return (
-    approval.risk_class.trim().toLowerCase() === "irreversible" &&
-    ["`local_files_write`", "`local_files_delete`", "`local_files_export`"].some((tool) =>
-      approval.summary.includes(tool),
-    )
-  );
+/** The server says which scopes a request may be approved with; some allow only this one time. */
+export function isOneAtATime(approval: Pick<ApprovalView, "allowed_scopes">): boolean {
+  return !approval.allowed_scopes.includes("run");
 }
 
 export function isApprovalExpired(approval: ApprovalView, nowMs: number = Date.now()): boolean {

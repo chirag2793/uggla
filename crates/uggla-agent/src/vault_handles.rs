@@ -8,13 +8,12 @@
 //!
 //! The name is chosen with the approval policy in mind: a name containing `secret`, `password`
 //! or `credential` would be classed as using a secret or changing a credential. This tool only
-//! reads, so [`tool_risk`] says so explicitly rather than leaving it to name matching.
+//! reads, and `tool_registry` says so.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::json;
-use uggla_approvals::policy::RiskClass;
 use uggla_core::OrgId;
 use uggla_llm::{ToolCall, ToolDefinition};
 use uuid::Uuid;
@@ -23,11 +22,6 @@ use crate::agent_loop::{ToolExecutor, ToolOutput};
 use crate::error::AgentError;
 
 pub(crate) const LIST_VAULT_HANDLES_TOOL: &str = "list_vault_handles";
-
-/// Explicit risk class, so the tool never depends on the name-based fallback.
-pub(crate) fn tool_risk(name: &str) -> Option<RiskClass> {
-    (name == LIST_VAULT_HANDLES_TOOL).then_some(RiskClass::Read)
-}
 
 /// What a bot is told about saved logins. Added only to runs that have the sandbox browser,
 /// the same runs that get [`LIST_VAULT_HANDLES_TOOL`] and `browser_type` with `secret_handle`.
@@ -117,7 +111,7 @@ mod tests {
     use super::*;
     use chrono::Utc;
     use tempfile::TempDir;
-    use uggla_approvals::policy::{InitiatorKind, PolicyEffect, PolicyInput, evaluate};
+    use uggla_approvals::policy::{InitiatorKind, PolicyEffect, PolicyInput, RiskClass, evaluate};
     use uggla_core::SubjectId;
     use uggla_store::{
         BotRecord, BotState, DekEnvelopeRecord, NewSecretRecord, OrgScope, SecretGrantRecord,
@@ -466,8 +460,11 @@ mod tests {
 
     #[test]
     fn the_tool_is_a_read_and_asks_for_no_approval() {
-        assert_eq!(tool_risk(LIST_VAULT_HANDLES_TOOL), Some(RiskClass::Read));
-        assert_eq!(tool_risk("browser_type"), None);
+        let spec = crate::tool_registry::find(LIST_VAULT_HANDLES_TOOL).unwrap();
+        assert_eq!(
+            spec.judged,
+            crate::tool_registry::Judged::As(RiskClass::Read)
+        );
         for tainted in [false, true] {
             let decision = evaluate(
                 &[],
@@ -475,7 +472,7 @@ mod tests {
                     org_id: OrgId::new(),
                     bot_id: Uuid::new_v4(),
                     tool_name: LIST_VAULT_HANDLES_TOOL.into(),
-                    risk_class: tool_risk(LIST_VAULT_HANDLES_TOOL),
+                    risk_class: Some(RiskClass::Read),
                     origin: None,
                     tainted,
                     initiator: InitiatorKind::Bot,

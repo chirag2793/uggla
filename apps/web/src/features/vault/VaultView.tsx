@@ -39,17 +39,7 @@ interface PendingRevocation {
 }
 
 function isPendingSecretFillApproval(approval: ApprovalView): boolean {
-  if (approval.state !== "pending") {
-    return false;
-  }
-  const risk = approval.risk_class.toLowerCase();
-  const summary = approval.summary.toLowerCase();
-  return (
-    risk === "secret_use" ||
-    risk.includes("secret") ||
-    summary.includes("secret_use") ||
-    summary.includes("secret fill")
-  );
+  return approval.state === "pending" && approval.risk_class === "secret_use";
 }
 
 export function VaultView(): React.ReactElement {

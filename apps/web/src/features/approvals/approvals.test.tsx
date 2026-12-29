@@ -12,7 +12,7 @@ import {
   type PlatformCapabilities,
 } from "../../platform";
 import { UgglaAppProvider, useUgglaApp } from "../../state/sessionStore";
-import { ApprovalsView, buildSignedApprovalPayload, isOneAtATime } from "./ApprovalsView";
+import { ApprovalsView, buildSignedApprovalPayload } from "./ApprovalsView";
 
 const TEST_SESSION: UiSession = {
   authenticated: true,
@@ -43,6 +43,8 @@ function makeApproval(overrides: Partial<ApprovalView> = {}): ApprovalView {
     state: "pending",
     decision_scope: null,
     expires_at: FUTURE_EXPIRY,
+    allowed_scopes: ["once", "run", "always"],
+    changes_files: false,
     ...overrides,
   };
 }
@@ -212,6 +214,8 @@ describe("ApprovalsView (T013)", () => {
           id: "apr-file",
           summary: "Execute tool `local_files_write` (risk=irreversible)",
           risk_class: "irreversible",
+          allowed_scopes: ["once"],
+          changes_files: true,
         }),
       ]),
       getApprovalPreview,
@@ -393,9 +397,7 @@ describe("ApprovalsView (T013)", () => {
 
   it("disables Approve Always when the server refuses it", async () => {
     const api = createMockApi({
-      listApprovals: vi
-        .fn()
-        .mockResolvedValue([makeApproval({ always_refused: "this can only be approved once" })]),
+      listApprovals: vi.fn().mockResolvedValue([makeApproval({ allowed_scopes: ["once", "run"] })]),
     });
     renderApprovalsView(api);
     expect(await screen.findByRole("button", { name: /Always approve/i })).toBeDisabled();
@@ -599,18 +601,5 @@ describe("ApprovalsView (T013)", () => {
     answer([]);
     expect(await screen.findByText("No pending approvals")).toBeInTheDocument();
     expect(screen.getByText("No pending approval requests.")).toBeInTheDocument();
-  });
-});
-
-describe("isOneAtATime (spec 011)", () => {
-  it("holds replacing or deleting shared files to one approval at a time", () => {
-    const of = (tool: string, risk: string) => ({
-      summary: `Execute tool \`${tool}\` (risk=${risk})`,
-      risk_class: risk,
-    });
-    expect(isOneAtATime(of("local_files_delete", "irreversible"))).toBe(true);
-    expect(isOneAtATime(of("local_files_write", "irreversible"))).toBe(true);
-    expect(isOneAtATime(of("local_files_write", "external_write"))).toBe(false);
-    expect(isOneAtATime(of("delete_bot", "irreversible"))).toBe(false);
   });
 });

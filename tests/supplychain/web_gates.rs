@@ -26,14 +26,15 @@ fn web_lockfile_exists_and_is_non_empty() {
 
 #[test]
 fn web_csp_forbids_unsafe_eval_and_frames() {
-    let csp_path = repo_root().join("apps/web/csp.json");
-    let raw = fs::read_to_string(&csp_path).expect("read apps/web/csp.json");
+    let csp_path = repo_root().join("crates/uggla-agent/assets/csp.json");
+    let raw = fs::read_to_string(&csp_path).expect("read crates/uggla-agent/assets/csp.json");
     assert!(
         !raw.contains("'unsafe-eval'"),
-        "apps/web/csp.json must never permit 'unsafe-eval'"
+        "crates/uggla-agent/assets/csp.json must never permit 'unsafe-eval'"
     );
 
-    let parsed: Value = serde_json::from_str(&raw).expect("parse apps/web/csp.json");
+    let parsed: Value =
+        serde_json::from_str(&raw).expect("parse crates/uggla-agent/assets/csp.json");
     let web_profile = parsed
         .get("profiles")
         .and_then(|p| p.get("web"))
@@ -72,7 +73,7 @@ fn web_csp_forbids_unsafe_eval_and_frames() {
 
 #[test]
 fn openapi_secret_metadata_forbids_secret_values() {
-    let openapi_path = repo_root().join("apps/web/openapi/uggla-api.openapi.json");
+    let openapi_path = repo_root().join("crates/uggla-agent/assets/openapi.json");
     let raw = fs::read_to_string(&openapi_path).expect("read uggla-api.openapi.json");
     let parsed: Value = serde_json::from_str(&raw).expect("parse uggla-api.openapi.json");
 

@@ -758,39 +758,6 @@ pub(crate) async fn revoke_local_browser(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(crate) fn openapi_paths() -> serde_json::Value {
-    serde_json::json!({
-        "/v1/runs/{id}/help": {
-            "get": {"summary": "List help requests for run"}
-        },
-        "/v1/runs/{id}/help/resolve": {
-            "post": {"summary": "Mark human help request done or declined and resume run"}
-        },
-        "/v1/bots/{id}/files": {
-            "get": {"summary": "List bot computer uploaded/downloaded files"},
-            "post": {"summary": "Upload a file into the bot workspace"}
-        },
-        "/v1/bots/{id}/files/{file_id}": {
-            "get": {"summary": "Download a bot computer file with size and path confinement checks"}
-        },
-        "/v1/bots/{id}/profile": {
-            "delete": {"summary": "Clear persistent encrypted browser profile for bot"}
-        },
-        "/v1/bots/{id}/egress": {
-            "get": {"summary": "List per-bot egress allow/block domain suffix rules"},
-            "put": {"summary": "Add or update a per-bot egress domain suffix rule"}
-        },
-        "/v1/bots/{id}/local-browser": {
-            "get": {"summary": "Whether the bot may use the visible local browser, and until when"},
-            "post": {"summary": "Grant the bot the local browser for a limited time (explicit user consent)"},
-            "delete": {"summary": "Revoke the grant and close the local browser window"}
-        },
-        "/v1/bots/{id}/egress/{suffix}": {
-            "delete": {"summary": "Remove a per-bot egress domain suffix rule"}
-        }
-    })
-}
-
 pub(crate) async fn cleanup_bot_computer(
     scope: &dyn uggla_store::OrgScope,
     sandboxes: Option<&Arc<SandboxManager>>,

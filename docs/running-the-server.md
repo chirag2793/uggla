@@ -221,8 +221,8 @@ There is no browser sign-in for the hosted edition yet. It has not been run agai
 ## Routines, memory, skills and receipts
 
 Routines, Memory, Skills, Files and Approvals have screens in the app. This table is for using them
-through the API with `Authorization: Bearer <token>`; the full list is in
-`apps/web/openapi/uggla-api.openapi.json`.
+through the API with `Authorization: Bearer <token>`; the server lists every route at
+`/v1/openapi.json`.
 
 | Path | Purpose |
 | --- | --- |

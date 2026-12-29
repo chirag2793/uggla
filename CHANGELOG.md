@@ -42,6 +42,11 @@ All notable changes to Uggla are listed here. The format follows
 - The chat says so when a fallback or the backup model answered.
 - A run may take 100 steps instead of 24. `UGGLA_MAX_STEPS` changes it.
 - An unfinished task list from earlier is continued only when the newest message asks for it.
+- **A tool is judged by what it is, not by its name.** Every tool has an entry that says how risky it
+  is, and one without an entry is refused. An approval says which scopes it can be approved with, so
+  the server and the app no longer read that out of its text.
+- **`/v1/openapi.json` describes the whole API.** It listed only part of it before. Every route except
+  a short, tested list needs you to be signed in.
 
 ### Fixed
 

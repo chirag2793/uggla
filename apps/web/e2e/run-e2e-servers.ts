@@ -52,8 +52,9 @@ import type {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_ROOT = path.resolve(__dirname, "..");
 const DIST_DIR = path.join(WEB_ROOT, "dist");
-const CSP_PATH = path.join(WEB_ROOT, "csp.json");
-const OPENAPI_PATH = path.join(WEB_ROOT, "openapi", "uggla-api.openapi.json");
+const ASSETS = path.resolve(WEB_ROOT, "../../crates/uggla-agent/assets");
+const CSP_PATH = path.join(ASSETS, "csp.json");
+const OPENAPI_PATH = path.join(ASSETS, "openapi.json");
 
 const OPEN_MODE = process.env["E2E_REQUIRE_LOGIN"] !== "1";
 const OPEN_SESSION_ID = "open-testing-session";
@@ -231,6 +232,8 @@ function createInitialState(overrides?: {
     state: "pending",
     decision_scope: null,
     expires_at: nowIso(3_600_000),
+    allowed_scopes: ["once", "run", "always"],
+    changes_files: false,
   });
   approvals.set(TAINTED_APPROVAL_ID, {
     id: TAINTED_APPROVAL_ID,
@@ -244,6 +247,8 @@ function createInitialState(overrides?: {
     state: "pending",
     decision_scope: null,
     expires_at: nowIso(3_600_000),
+    allowed_scopes: ["once", "run"],
+    changes_files: false,
   });
 
   const routines = new Map<string, RoutineView>();
@@ -1288,6 +1293,8 @@ async function handleApiRequest(
         state: body?.state ?? "pending",
         decision_scope: body?.decision_scope ?? null,
         expires_at: body?.expires_at ?? nowIso(3_600_000),
+        allowed_scopes: body?.allowed_scopes ?? ["once", "run", "always"],
+        changes_files: body?.changes_files ?? false,
       };
       state.approvals.set(id, created);
       sendJson(res, 201, created);

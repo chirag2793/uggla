@@ -234,6 +234,8 @@ const APPROVAL: ApprovalView = {
   run_id: "run-1",
   step_no: 1,
   request_hash_hex: "a1b2c3",
+  allowed_scopes: ["once", "run", "always"],
+  changes_files: false,
   summary: "Send the weekly report",
   risk_class: "medium",
   origin: "https://mail.example.invalid",

@@ -13,7 +13,6 @@ use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{Value, json};
-use uggla_approvals::policy::RiskClass;
 use uggla_llm::{ToolCall, ToolDefinition};
 use uggla_store::{
     BackgroundTaskRecord, BotRecord, BotState, MessageRole, OrgScope, RunRecord, RunState,
@@ -59,30 +58,8 @@ const MAX_BOT_PROMPT_CHARS: usize = 8_000;
 /// How much of a bot's prompt `list_bots` shows, so the manager can tell what each one is for.
 const ROLE_SNIPPET_CHARS: usize = 140;
 
-/// Risk class of the tools this module adds. Starting work and looking at bots are reads: what a
-/// delegated bot then does is judged by its own policy. Making or deleting a bot lasts, so it asks first.
-pub(crate) fn tool_risk(name: &str) -> Option<RiskClass> {
-    match name {
-        START_TASK_TOOL | LIST_BOTS_TOOL | DELEGATE_TOOL | MESSAGE_TOOL => Some(RiskClass::Read),
-        // Sends the person's data out of their computer.
-        CREATE_BOT_TOOL
-        | CREATE_BOTS_TOOL
-        | DELETE_BOT_TOOL
-        | crate::workspace_tools::UPLOAD_FILE => Some(RiskClass::ExternalWrite),
-        _ => None,
-    }
-}
-
-/// Like [`tool_risk`], but looks at the arguments: lending this bot's computer to another bot
-/// gives it this bot's files and signed-in sites, so that asks first.
-pub(crate) fn tool_risk_for(name: &str, args: &Value) -> Option<RiskClass> {
-    if matches!(name, DELEGATE_TOOL | MESSAGE_TOOL) && wants_shared_computer(args) {
-        return Some(RiskClass::ExternalWrite);
-    }
-    tool_risk(name)
-}
-
-fn wants_shared_computer(args: &Value) -> bool {
+/// Lending this bot's computer to another bot gives it this bot's files and signed-in sites.
+pub(crate) fn wants_shared_computer(args: &Value) -> bool {
     args.get("share_computer").and_then(Value::as_bool) == Some(true)
 }
 
@@ -1949,20 +1926,6 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route("/v1/runs/{id}/activity", get(run_activity))
 }
 
-pub(crate) fn openapi_paths() -> Value {
-    json!({
-        "/v1/sessions/{id}/tasks": {
-            "get": {"summary": "Background tasks started from a conversation"}
-        },
-        "/v1/sessions/{id}/runs": {
-            "get": {"summary": "What each reply in a conversation did"}
-        },
-        "/v1/runs/{id}/activity": {
-            "get": {"summary": "What one run did, step by step"}
-        }
-    })
-}
-
 #[cfg(test)]
 mod fleet_tests {
     use super::*;
@@ -2015,17 +1978,6 @@ mod fleet_tests {
         assert_eq!(bot_model(&b).as_deref(), Some("m1"));
     }
 
-    #[test]
-    fn only_creating_or_deleting_a_bot_needs_asking() {
-        assert_eq!(tool_risk(LIST_BOTS_TOOL), Some(RiskClass::Read));
-        assert_eq!(tool_risk(DELEGATE_TOOL), Some(RiskClass::Read));
-        assert_eq!(tool_risk(START_TASK_TOOL), Some(RiskClass::Read));
-        assert_eq!(tool_risk(CREATE_BOT_TOOL), Some(RiskClass::ExternalWrite));
-        assert_eq!(tool_risk(DELETE_BOT_TOOL), Some(RiskClass::ExternalWrite));
-        assert_eq!(tool_risk(CREATE_BOTS_TOOL), Some(RiskClass::ExternalWrite));
-        assert_eq!(tool_risk("shell_exec"), None);
-    }
-
     fn named(name: &str) -> BotRecord {
         let mut b = bot(name);
         b.name = name.into();
@@ -2061,19 +2013,14 @@ mod fleet_tests {
     }
 
     #[test]
-    fn lending_the_computer_asks_first() {
-        let lend = json!({"bot": "x", "share_computer": true});
-        let own = json!({"bot": "x", "share_computer": false});
-        assert_eq!(
-            tool_risk_for(DELEGATE_TOOL, &lend),
-            Some(RiskClass::ExternalWrite)
-        );
-        assert_eq!(
-            tool_risk_for(MESSAGE_TOOL, &lend),
-            Some(RiskClass::ExternalWrite)
-        );
-        assert_eq!(tool_risk_for(DELEGATE_TOOL, &own), Some(RiskClass::Read));
-        assert_eq!(tool_risk_for(LIST_BOTS_TOOL, &lend), Some(RiskClass::Read));
+    fn lending_the_computer_is_noticed() {
+        assert!(wants_shared_computer(
+            &json!({"bot": "x", "share_computer": true})
+        ));
+        assert!(!wants_shared_computer(
+            &json!({"bot": "x", "share_computer": false})
+        ));
+        assert!(!wants_shared_computer(&json!({"bot": "x"})));
     }
 }
 

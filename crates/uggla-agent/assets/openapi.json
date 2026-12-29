@@ -5317,7 +5317,9 @@
           "tainted",
           "state",
           "decision_scope",
-          "expires_at"
+          "expires_at",
+          "allowed_scopes",
+          "changes_files"
         ],
         "properties": {
           "id": {
@@ -5368,6 +5370,19 @@
           "always_refused": {
             "type": ["string", "null"],
             "description": "Why this can't be allowed for good. Empty when it can."
+          },
+          "tool_name": {
+            "type": ["string", "null"],
+            "description": "The tool, when it is known."
+          },
+          "allowed_scopes": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["once", "run", "always"] },
+            "description": "The scopes this may be approved with."
+          },
+          "changes_files": {
+            "type": "boolean",
+            "description": "Whether the preview can say what this would change in the person's files."
           }
         }
       },

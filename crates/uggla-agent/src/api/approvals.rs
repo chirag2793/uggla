@@ -46,6 +46,12 @@ pub struct ApprovalView {
     pub tainted: bool,
     pub state: String,
     pub decision_scope: Option<String>,
+    /// The tool, when it is known. The summary's text is the model's, so nothing is read from it.
+    pub tool_name: Option<String>,
+    /// The scopes this may be approved with: `once`, `run`, `always`.
+    pub allowed_scopes: Vec<String>,
+    /// `GET /v1/approvals/{id}/preview` can say what it would change in the person's files.
+    pub changes_files: bool,
     /// Why this can't be allowed for good, or nothing when "always" is a choice.
     pub always_refused: Option<String>,
     pub expires_at: String,
@@ -96,6 +102,16 @@ impl From<ApprovalRecord> for ApprovalView {
     fn from(r: ApprovalRecord) -> Self {
         Self {
             always_refused: always_refusal(&r).map(str::to_string),
+            allowed_scopes: crate::tool_registry::allowed_scopes(&r)
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            changes_files: r
+                .tool_name
+                .as_deref()
+                .and_then(crate::tool_registry::find)
+                .is_some_and(|t| t.changes_their_files),
+            tool_name: r.tool_name,
             id: r.id,
             run_id: r.run_id,
             step_no: r.step_no,
@@ -224,7 +240,7 @@ pub(crate) async fn decide(
     // Overwriting or deleting the person's own files is approved one action at a time (011).
     if req.approve
         && req.scope != "once"
-        && crate::local_files::one_at_a_time(&existing.summary, &existing.risk_class)
+        && !crate::tool_registry::allowed_scopes(&existing).contains(&"run")
     {
         return Err(ApiError::bad_request(
             "Replacing or deleting your files is approved one action at a time.",

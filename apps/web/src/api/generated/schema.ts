@@ -2953,6 +2953,12 @@ export interface components {
             bot_name?: string | null;
             /** @description Why this can't be allowed for good. Empty when it can. */
             always_refused?: string | null;
+            /** @description The tool, when it is known. */
+            tool_name?: string | null;
+            /** @description The scopes this may be approved with. */
+            allowed_scopes: ("once" | "run" | "always")[];
+            /** @description Whether the preview can say what this would change in the person's files. */
+            changes_files: boolean;
         };
         DecideApprovalReq: {
             approve: boolean;

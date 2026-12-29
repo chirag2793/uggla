@@ -16,6 +16,8 @@ function approval(over: Partial<ApprovalView> = {}): ApprovalView {
     run_id: "22222222-2222-4222-8222-222222222222",
     step_no: 1,
     request_hash_hex: "abcd",
+    allowed_scopes: ["once", "run", "always"],
+    changes_files: false,
     summary: "Send an email",
     risk_class: "medium",
     origin: "https://Example.com:8443/path",
@@ -139,11 +141,8 @@ describe("approval decisions", () => {
       expect(isHighRiskClass(risk)).toBe(false);
     }
 
-    expect(
-      isOneAtATime({ risk_class: "Irreversible", summary: "Run `local_files_delete` on a.txt" }),
-    ).toBe(true);
-    expect(isOneAtATime({ risk_class: "irreversible", summary: "Run `shell`" })).toBe(false);
-    expect(isOneAtATime({ risk_class: "low", summary: "`local_files_write`" })).toBe(false);
+    expect(isOneAtATime({ allowed_scopes: ["once"] })).toBe(true);
+    expect(isOneAtATime({ allowed_scopes: ["once", "run"] })).toBe(false);
 
     const now = Date.parse("2026-12-11T12:00:00Z");
     expect(isApprovalExpired(approval({ state: "Expired" }), now)).toBe(true);

@@ -92,6 +92,8 @@ const SAMPLE_APPROVALS: ApprovalView[] = [
     state: "pending",
     decision_scope: null,
     expires_at: "2026-12-07T12:00:00Z",
+    allowed_scopes: ["once", "run", "always"],
+    changes_files: false,
   },
   {
     id: "app-shell-2",
@@ -105,6 +107,8 @@ const SAMPLE_APPROVALS: ApprovalView[] = [
     state: "pending",
     decision_scope: null,
     expires_at: "2026-12-07T12:00:00Z",
+    allowed_scopes: ["once", "run", "always"],
+    changes_files: false,
   },
 ];
 
