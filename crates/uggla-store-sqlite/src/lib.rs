@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -43,6 +44,10 @@ use zeroize::Zeroizing;
 pub use keying::SqliteKeySource;
 
 pub const STORE_BACKEND: &str = "sqlite";
+
+/// How long a write waits for another one to finish before it fails with "database is locked".
+/// Every commit waits for the disk, and a slow or busy disk can hold one up for seconds.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn edition_marker() -> &'static str {
     uggla_core::CRATE_NAME
@@ -94,7 +99,8 @@ impl SqliteStore {
 
         let opts = SqliteConnectOptions::new()
             .filename(&cfg.db_path)
-            .create_if_missing(true);
+            .create_if_missing(true)
+            .busy_timeout(BUSY_TIMEOUT);
 
         // Probe one direct connection first so wrong keys fail immediately as StoreError::WrongKey
         // instead of triggering sqlx pool's acquire_timeout retry loop.
@@ -131,7 +137,6 @@ impl SqliteStore {
                     conn.execute("PRAGMA journal_mode = WAL;").await?;
                     conn.execute("PRAGMA foreign_keys = ON;").await?;
                     conn.execute("PRAGMA secure_delete = ON;").await?;
-                    conn.execute("PRAGMA busy_timeout = 5000;").await?;
 
                     // Verify decryption succeeds before letting callers touch the connection.
                     sqlx::query("SELECT count(*) FROM sqlite_master;")
@@ -1059,4 +1064,32 @@ fn row_to_audit(r: sqlx::sqlite::SqliteRow) -> Result<AuditRow, StoreError> {
         chain_key_version: ver_i64 as u32,
         created_at: parse_rfc3339_utc(&created_str)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_write_waits_for_a_slow_one_instead_of_failing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(SqliteStoreConfig {
+            db_path: dir.path().join("busy.db"),
+            key_source: SqliteKeySource::RawKey(Zeroizing::new([0x61u8; 32])),
+            audit_kek: None,
+            max_connections: 2,
+        })
+        .await
+        .unwrap();
+        store.migrate().await.unwrap();
+
+        // Longer than the 5 seconds a write used to wait.
+        let slow = store.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        let release = async {
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            slow.commit().await.unwrap();
+        };
+        let (scope, ()) = tokio::join!(store.local_scope(), release);
+        scope.unwrap();
+    }
 }

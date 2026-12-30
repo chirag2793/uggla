@@ -24,7 +24,7 @@ async fn a_slow_write_does_not_hold_up_opening_a_scope_and_reading() {
     assert_eq!(store.local_scope().await.unwrap().org_id(), LOCAL_ORG_ID);
 
     let slow_write = store.pool().begin_with("BEGIN IMMEDIATE").await.unwrap();
-    // Shorter than the five seconds SQLite waits for the lock, so waiting for it fails here.
+    // Much shorter than a write waits for the lock, so waiting for it fails here.
     let read = tokio::time::timeout(Duration::from_secs(4), async {
         let scope = store.local_scope().await.unwrap();
         scope.bots().list(false).await.unwrap()
