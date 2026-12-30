@@ -292,10 +292,14 @@ test.describe("Glass themes", () => {
     await expect(html).toHaveAttribute("data-theme", "high-contrast");
     await page.reload();
     await expect(html).toHaveAttribute("data-theme", "high-contrast");
-    await waitForMotionToSettle(page);
-    await runAxeAudit(page, "settings in high contrast");
     await highContrast.click();
     await expect(html).toHaveAttribute("data-theme", "glass-light");
+    // The audit comes last: headless Firefox crashes its page right after axe has read this one
+    // (see playwright.config.ts), and the switch could no longer be clicked.
+    await highContrast.click();
+    await expect(html).toHaveAttribute("data-theme", "high-contrast");
+    await waitForMotionToSettle(page);
+    await runAxeAudit(page, "settings in high contrast");
   });
 
   test("what the removed looks left in the browser is deleted", async ({ page }) => {

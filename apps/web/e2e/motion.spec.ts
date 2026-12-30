@@ -4,8 +4,10 @@ import { openApp, resetE2eServer } from "./helpers.ts";
 /** The names of the CSS animations seen on the newest reply while it arrives. */
 async function animationsWhileReplying(page: Page): Promise<readonly string[]> {
   await openApp(page);
-  // Recorded in the page from the browser's own `animationstart` events, not by sampling frames:
-  // a short animation can start and end between two frames on a busy CI runner.
+  // Recorded from the browser's own `animationstart` events, and by asking which animations exist
+  // after every change to the page. Sampling frames would miss a short one, and so do the events
+  // alone: they are sent with a frame, and WebKit without a GPU can go seconds without drawing one
+  // over the glass, so the card's glow has come and gone before its event is due.
   await page.evaluate(() => {
     const seen = new Set<string>();
     Object.assign(window, { seenAnimations: seen });
@@ -16,6 +18,13 @@ async function animationsWhileReplying(page: Page): Promise<readonly string[]> {
       },
       true,
     );
+    new MutationObserver(() => {
+      for (const animation of document.getAnimations()) {
+        if (animation instanceof CSSAnimation) {
+          seen.add(animation.animationName);
+        }
+      }
+    }).observe(document.body, { attributes: true, childList: true, subtree: true });
   });
   const box = page.getByRole("textbox", { name: /message input/i });
   await box.fill("please inspect the workspace");
