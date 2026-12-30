@@ -85,6 +85,8 @@ libc = "0.2"
 if-addrs = "0.16"
 nix = { version = "0.31", default-features = false }
 jsonschema = { version = "0.64.1", default-features = false, features = ["idna"] }
+# Keep `crypto-rust`: without it, keyring sends secrets to the Linux keychain unencrypted. It also puts
+# zbus 4, which is never built, in Cargo.lock (see .cargo/audit.toml).
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 libsqlite3-sys = { version = "0.30", features = ["bundled-sqlcipher-vendored-openssl"] }
 oauth2 = { version = "5.0.0", default-features = false }
