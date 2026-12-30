@@ -330,23 +330,35 @@ impl Store for SqliteStore {
         org: OrgId,
         residency: OrgResidency,
     ) -> Result<OrganizationRecord, StoreError> {
-        let now = audit::normalize_timestamp(Utc::now());
-        sqlx::query(
-            "INSERT INTO organizations (id, residency, created_at) VALUES (?1, ?2, ?3)
-             ON CONFLICT (id) DO NOTHING",
-        )
-        .bind(org.as_uuid().as_bytes().as_slice())
-        .bind(residency.as_db_str())
-        .bind(audit::format_timestamp_rfc3339(now))
-        .execute(&self.pool)
-        .await
-        .map_err(map_sqlx_error)?;
-
-        let row = sqlx::query("SELECT id, residency, created_at FROM organizations WHERE id = ?1")
-            .bind(org.as_uuid().as_bytes().as_slice())
-            .fetch_one(&self.pool)
+        const FIND: &str = "SELECT id, residency, created_at FROM organizations WHERE id = ?1";
+        let id = org.as_uuid();
+        // This runs each time a scope is opened, reads included. An INSERT takes the one write
+        // lock even when the row is there, so a read would wait for (and fail with) a slow write.
+        let found = sqlx::query(FIND)
+            .bind(id.as_bytes().as_slice())
+            .fetch_optional(&self.pool)
             .await
             .map_err(map_sqlx_error)?;
+        let row = if let Some(row) = found {
+            row
+        } else {
+            let now = audit::normalize_timestamp(Utc::now());
+            sqlx::query(
+                "INSERT INTO organizations (id, residency, created_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (id) DO NOTHING",
+            )
+            .bind(id.as_bytes().as_slice())
+            .bind(residency.as_db_str())
+            .bind(audit::format_timestamp_rfc3339(now))
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx_error)?;
+            sqlx::query(FIND)
+                .bind(id.as_bytes().as_slice())
+                .fetch_one(&self.pool)
+                .await
+                .map_err(map_sqlx_error)?
+        };
 
         let id_bytes: Vec<u8> = row.get("id");
         let res_str: String = row.get("residency");

@@ -23,6 +23,10 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Fixed
 
+- **Reading no longer fails with "database is locked" on a slow disk.** Every request took the
+  database's one write lock, even to read, so it waited for whatever was being written.
+- "Answered by" names a backup model only when that model wrote the reply, not when it only helped on
+  the way.
 - Cancelling over the live connection no longer marks a run that had already ended as cancelled.
 - **After the server stopped in the middle of a step that must not simply be done twice**, such as a
   sent message, the run now shows what the step was and lets you go on without it, do it again or stop.

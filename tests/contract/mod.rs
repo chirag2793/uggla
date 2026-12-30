@@ -22,4 +22,5 @@ mod scheduler_006;
 mod secret_handles;
 mod session_delete_002;
 mod sqlite;
+mod sqlite_slow_writer;
 mod tasks_004;
