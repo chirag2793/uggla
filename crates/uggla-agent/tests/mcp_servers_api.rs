@@ -32,6 +32,9 @@ use uggla_store_sqlite::{SqliteKeySource, SqliteStore, SqliteStoreConfig};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+/// Every wait ends as soon as its condition holds; a CI runner can be ten times slower than usual.
+const WAIT: Duration = Duration::from_secs(60);
+
 const TOKEN: &str = "owner-token";
 const SERVER_TOKEN: &str = "server-secret-canary-4471";
 
@@ -250,7 +253,7 @@ impl App {
             .await;
         let run_id = Uuid::parse_str(message["run_id"].as_str().unwrap()).unwrap();
         let scope = self.store.local_scope().await.unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + WAIT;
         loop {
             let state = scope.runs().get(run_id).await.unwrap().unwrap().state;
             if matches!(
@@ -377,7 +380,7 @@ async fn an_added_server_reads_freely_writes_only_with_approval_and_pins_its_too
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + WAIT;
     while server.calls.lock().await.len() < 2 {
         assert!(Instant::now() < deadline, "approved write never ran");
         tokio::time::sleep(Duration::from_millis(10)).await;

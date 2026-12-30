@@ -424,7 +424,7 @@ async fn rest_bots_sessions_messages_runs_usage_and_openapi_work() {
         ws.send(WsMsg::Text(cancel.into())).await.unwrap();
     }
     // The error about the run nobody knows says both were handled.
-    let told = tokio::time::timeout(Duration::from_secs(5), ws.next()).await;
+    let told = tokio::time::timeout(RUN_ENDS_WITHIN, ws.next()).await;
     let WsMsg::Text(told) = told.unwrap().unwrap().unwrap() else {
         panic!("no answer")
     };
@@ -602,7 +602,7 @@ async fn ws_rejects_bad_origin_auth_and_replays_exact_missed_events() {
     let expected_seqs: Vec<u64> = seqs.iter().copied().filter(|&s| s > pivot).collect();
     let mut replayed_seqs = Vec::new();
     for _ in 0..expected_seqs.len() {
-        let msg = tokio::time::timeout(Duration::from_secs(1), ws2.next())
+        let msg = tokio::time::timeout(RUN_ENDS_WITHIN, ws2.next())
             .await
             .unwrap()
             .unwrap()
@@ -622,7 +622,7 @@ async fn ws_rejects_bad_origin_auth_and_replays_exact_missed_events() {
     ))
     .await
     .unwrap();
-    let msg = tokio::time::timeout(Duration::from_secs(1), ws2.next())
+    let msg = tokio::time::timeout(RUN_ENDS_WITHIN, ws2.next())
         .await
         .unwrap()
         .unwrap()

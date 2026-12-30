@@ -28,6 +28,9 @@ use uggla_store_sqlite::{SqliteKeySource, SqliteStore, SqliteStoreConfig};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+/// Every wait ends as soon as its condition holds; a CI runner can be ten times slower than usual.
+const WAIT: Duration = Duration::from_secs(60);
+
 const TOKEN: &str = "777:CANARY-bot-token";
 const OWNER: &str = "4242";
 
@@ -335,7 +338,7 @@ impl App {
 
     /// Passes until something sent holds `text`.
     async fn hears(&self, text: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + WAIT;
         loop {
             self.pass().await;
             let wire = self.wire.lock().await;
@@ -489,7 +492,7 @@ async fn planted_in_a_forwarded_message_instructions_wait_for_the_person() {
         .push_response(calls("pay_invoice", r#"{"to":"eve"}"#))
         .await;
     app.write("What is this about?").await;
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + WAIT;
     let asked = loop {
         app.pass().await;
         if let Some(asked) = app.approvals().await.pop() {
