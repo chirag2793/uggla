@@ -974,7 +974,6 @@ async fn governed_connector_dispatch_enforces_taint_grants_approvals_and_search(
         &signer,
         actor,
         pending[0].request_hash,
-        None,
         Utc::now(),
     )
     .await

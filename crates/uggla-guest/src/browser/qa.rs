@@ -260,7 +260,13 @@ impl GuestBrowserRuntime {
         }
         let files = paths
             .iter()
-            .map(|p| upload_path(&self.workspace_root, p))
+            .map(|p| {
+                let path = upload_path(&self.workspace_root, p)?;
+                match super::own_home() {
+                    Some(home) => own_copy(&path, &home.join(UPLOADS)),
+                    None => Ok(path),
+                }
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let (node, role, name) = parts(el);
         let session = self.chromium_session().await?;
@@ -362,6 +368,36 @@ fn describe_wait(until: &WaitFor) -> String {
         WaitFor::Load => "the page finished loading".into(),
         WaitFor::Time { ms } => format!("{ms} ms passed"),
     }
+}
+
+/// The folder in the browser's home for copies of files a page was given.
+pub(super) const UPLOADS: &str = "uploads";
+
+/// Copies a file a page is about to get to where only the browser can write. A command runs at
+/// the same time and could otherwise put a link to the browser's own files in its place.
+fn own_copy(path: &Path, uploads: &Path) -> Result<PathBuf, String> {
+    let failed = |e: std::io::Error| format!("could not read the file to upload: {e}");
+    let mut file = std::fs::File::open(path).map_err(failed)?;
+    // `path` has no links left in it, so anything else was put there since it was checked.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd as _;
+        let opened = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()));
+        if opened.map_err(failed)? != path {
+            return Err("the file to upload was replaced meanwhile".into());
+        }
+    }
+    let name = path.file_name().ok_or("the file has no name")?;
+    let dir = uploads.join(format!("{:016x}", rand::random::<u64>()));
+    std::fs::create_dir_all(&dir).map_err(failed)?;
+    let copy = dir.join(name);
+    let mut out = std::fs::File::create_new(&copy).map_err(failed)?;
+    let limit = MAX_UPLOAD_FILE_BYTES + 1;
+    let copied = std::io::copy(&mut std::io::Read::take(&mut file, limit), &mut out);
+    if copied.map_err(failed)? == limit {
+        return Err("the file to upload is over 50 MiB".into());
+    }
+    Ok(copy)
 }
 
 /// Resolves a file to upload. It must be a regular file inside the workspace, given as a path
@@ -480,6 +516,28 @@ mod tests {
         let b = upload_path(ws.path(), "fixtures/cv.pdf").unwrap();
         assert_eq!(a, b);
         assert!(a.ends_with("fixtures/cv.pdf"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_page_gets_a_copy_and_never_what_a_link_put_there_meanwhile_points_to() {
+        let ws = workspace();
+        let own = tempfile::tempdir().unwrap();
+        let uploads = own.path().join(UPLOADS);
+        let checked = upload_path(ws.path(), "fixtures/cv.pdf").unwrap();
+        let copy = own_copy(&checked, &uploads).unwrap();
+        assert!(copy.starts_with(&uploads) && copy.ends_with("cv.pdf"));
+        assert_eq!(
+            std::fs::read(&copy).unwrap(),
+            std::fs::read(&checked).unwrap()
+        );
+
+        let cookies = own.path().join("Cookies");
+        std::fs::write(&cookies, "secret").unwrap();
+        std::fs::remove_file(&checked).unwrap();
+        std::os::unix::fs::symlink(&cookies, &checked).unwrap();
+        let refused = own_copy(&checked, &uploads).unwrap_err();
+        assert!(refused.contains("replaced"), "{refused}");
     }
 
     #[test]

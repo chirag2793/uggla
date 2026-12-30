@@ -53,7 +53,8 @@ fn fuzz_006_targets_never_panic_and_hold_security_invariants() {
             buf.truncate(4096);
         }
         let s = String::from_utf8_lossy(&buf);
-        let _ = verify_webhook_signature(b"fuzz-key", 1_700_000_000, &buf, &s, 1_700_000_005, 300);
+        let _ =
+            verify_webhook_signature(b"fuzz-key", 1_700_000_000, &s, &buf, &s, 1_700_000_005, 300);
     }
 
     // 2. Cron expressions

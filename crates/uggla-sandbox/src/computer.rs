@@ -6,7 +6,6 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use tokio::sync::Mutex;
 use uggla_core::SandboxId;
 use uuid::Uuid;
 
@@ -20,7 +19,35 @@ pub trait ComputerDriver: SandboxDriver {
     async fn session_for(
         &self,
         sandbox_id: SandboxId,
-    ) -> Result<Arc<Mutex<HostChannelSession>>, DriverError>;
+    ) -> Result<Arc<HostChannelSession>, DriverError>;
+
+    /// Whether the browser has a container of its own, so commands can't read its profile.
+    fn browser_apart(&self) -> bool {
+        false
+    }
+
+    /// The channel to the guest the browser is in, started if need be.
+    async fn browser_session_for(
+        &self,
+        sandbox_id: SandboxId,
+    ) -> Result<Arc<HostChannelSession>, DriverError> {
+        self.session_for(sandbox_id).await
+    }
+
+    /// Whether the browser was used since the computer started. Doesn't start it.
+    async fn browser_is_up(&self, _sandbox_id: SandboxId) -> bool {
+        true
+    }
+
+    /// Whether a saved profile should be put back. False when the browser kept its own.
+    async fn wants_saved_profile(&self, _sandbox_id: SandboxId) -> bool {
+        true
+    }
+
+    /// Deletes what the browser keeps outside the workspace. Its computer must be stopped.
+    async fn forget_browser(&self, _bot_id: Uuid) -> Result<(), DriverError> {
+        Ok(())
+    }
 
     /// Removes a computer, also one an earlier process left behind. The bot's files are kept.
     async fn remove_stale(&self, sandbox_id: SandboxId);
@@ -41,15 +68,25 @@ pub trait ComputerDriver: SandboxDriver {
         false
     }
 
+    /// Removes the computers an earlier process of this same server left running.
+    async fn remove_leftovers(&self) -> Result<usize, DriverError> {
+        Ok(0)
+    }
+
+    /// Whether whatever runs the computers is root on this machine, so that a program that broke
+    /// out of one would be root too. False when that is not known.
+    async fn host_is_root(&self) -> bool {
+        false
+    }
+
     /// Deletes what the driver itself keeps for a bot after its computer is gone.
     async fn forget_bot(&self, _bot_id: Uuid) -> Result<(), DriverError> {
         Ok(())
     }
 
     async fn pty_open(&self, sandbox_id: SandboxId, session_id: Uuid) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.pty_open(session_id, 120, 32).await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.pty_open(session_id, 120, 32).await
     }
 
     async fn pty_input(
@@ -58,9 +95,8 @@ pub trait ComputerDriver: SandboxDriver {
         session_id: Uuid,
         data: Vec<u8>,
     ) -> Result<Vec<u8>, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.pty_input(session_id, data).await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.pty_input(session_id, data).await
     }
 
     async fn pty_read(
@@ -68,15 +104,13 @@ pub trait ComputerDriver: SandboxDriver {
         sandbox_id: SandboxId,
         session_id: Uuid,
     ) -> Result<Vec<u8>, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.pty_read(session_id).await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.pty_read(session_id).await
     }
 
     async fn pty_close(&self, sandbox_id: SandboxId, session_id: Uuid) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.pty_close(session_id).await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.pty_close(session_id).await
     }
 
     async fn browser_open(
@@ -85,18 +119,16 @@ pub trait ComputerDriver: SandboxDriver {
         url: &str,
         max_tabs: u32,
     ) -> Result<crate::host_channel::BrowserOpenOutput, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_open(url, max_tabs).await
+        let guest = self.browser_session_for(sandbox_id).await?;
+        guest.browser_open(url, max_tabs).await
     }
 
     async fn browser_back(
         &self,
         sandbox_id: SandboxId,
     ) -> Result<crate::host_channel::BrowserOpenOutput, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_back().await
+        let guest = self.browser_session_for(sandbox_id).await?;
+        guest.browser_back().await
     }
 
     async fn browser_read(
@@ -105,9 +137,8 @@ pub trait ComputerDriver: SandboxDriver {
         offset: u64,
         limit: u64,
     ) -> Result<crate::host_channel::BrowserReadOutput, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_read(offset, limit).await
+        let guest = self.browser_session_for(sandbox_id).await?;
+        guest.browser_read(offset, limit).await
     }
 
     async fn browser_snapshot(
@@ -115,9 +146,8 @@ pub trait ComputerDriver: SandboxDriver {
         sandbox_id: SandboxId,
         page_id: &str,
     ) -> Result<crate::cdp::AxSnapshot, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_snapshot(page_id).await
+        let guest = self.browser_session_for(sandbox_id).await?;
+        guest.browser_snapshot(page_id).await
     }
 
     async fn browser_act(
@@ -126,13 +156,12 @@ pub trait ComputerDriver: SandboxDriver {
         element_ref: crate::cdp::ElementRef,
         action: crate::cdp::CdpActionKind,
     ) -> Result<String, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_act(element_ref, action).await
+        let guest = self.browser_session_for(sandbox_id).await?;
+        guest.browser_act(element_ref, action).await
     }
 
     /// [`Self::browser_act`] with a cap on how long the guest waits for the element to be
-    /// ready. The session stays locked for the wait, so Live View frames pause during it.
+    /// ready. Live View frames keep coming during the wait.
     async fn browser_act_within(
         &self,
         sandbox_id: SandboxId,
@@ -140,9 +169,8 @@ pub trait ComputerDriver: SandboxDriver {
         action: crate::cdp::CdpActionKind,
         wait_ms: Option<u32>,
     ) -> Result<String, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_act_within(element_ref, action, wait_ms).await
+        let guest = self.browser_session_for(sandbox_id).await?;
+        guest.browser_act_within(element_ref, action, wait_ms).await
     }
 
     async fn browser_logs(
@@ -152,9 +180,8 @@ pub trait ComputerDriver: SandboxDriver {
         max: u32,
         min_level: crate::browser_logs::BrowserLogLevel,
     ) -> Result<crate::browser_logs::BrowserLogsOutput, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_logs(since, max, min_level).await
+        let guest = self.browser_session_for(sandbox_id).await?;
+        guest.browser_logs(since, max, min_level).await
     }
 
     async fn browser_qa(
@@ -162,9 +189,8 @@ pub trait ComputerDriver: SandboxDriver {
         sandbox_id: SandboxId,
         op: crate::browser_qa::BrowserQaOp,
     ) -> Result<crate::browser_qa::BrowserQaOutput, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_qa(op).await
+        let guest = self.browser_session_for(sandbox_id).await?;
+        guest.browser_qa(op).await
     }
 
     async fn desktop_input_pointer(
@@ -174,9 +200,8 @@ pub trait ComputerDriver: SandboxDriver {
         y: u32,
         button: u8,
     ) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.desktop_input_pointer(x, y, button).await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.desktop_input_pointer(x, y, button).await
     }
 
     async fn desktop_input_key(
@@ -185,9 +210,8 @@ pub trait ComputerDriver: SandboxDriver {
         key: &str,
         pressed: bool,
     ) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.desktop_input_key(key, pressed).await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.desktop_input_key(key, pressed).await
     }
 
     async fn desktop_input_scroll(
@@ -196,15 +220,13 @@ pub trait ComputerDriver: SandboxDriver {
         dx: i32,
         dy: i32,
     ) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.desktop_input_scroll(dx, dy).await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.desktop_input_scroll(dx, dy).await
     }
 
     async fn desktop_input_release(&self, sandbox_id: SandboxId) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.desktop_input_release().await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.desktop_input_release().await
     }
 
     async fn browser_input_pointer(
@@ -214,9 +236,8 @@ pub trait ComputerDriver: SandboxDriver {
         y: u32,
         button: u8,
     ) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_input_pointer(x, y, button).await
+        let guest = self.browser_session_for(sandbox_id).await?;
+        guest.browser_input_pointer(x, y, button).await
     }
 
     async fn browser_input_key(
@@ -225,9 +246,8 @@ pub trait ComputerDriver: SandboxDriver {
         key: &str,
         pressed: bool,
     ) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_input_key(key, pressed).await
+        let guest = self.browser_session_for(sandbox_id).await?;
+        guest.browser_input_key(key, pressed).await
     }
 
     async fn browser_input_scroll(
@@ -236,9 +256,8 @@ pub trait ComputerDriver: SandboxDriver {
         dx: i32,
         dy: i32,
     ) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.browser_input_scroll(dx, dy).await
+        let guest = self.browser_session_for(sandbox_id).await?;
+        guest.browser_input_scroll(dx, dy).await
     }
 
     /// The whole virtual desktop as a JPEG (see [`HostChannelSession::desktop_screenshot`]).
@@ -247,15 +266,13 @@ pub trait ComputerDriver: SandboxDriver {
         sandbox_id: SandboxId,
         force: bool,
     ) -> Result<crate::stream::DesktopScreen, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.desktop_screenshot(force).await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.desktop_screenshot(force).await
     }
 
     async fn profile_seal(&self, sandbox_id: SandboxId) -> Result<Vec<u8>, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.profile_seal().await
+        let guest = self.browser_session_for(sandbox_id).await?;
+        guest.profile_seal().await
     }
 
     async fn profile_restore(
@@ -263,9 +280,8 @@ pub trait ComputerDriver: SandboxDriver {
         sandbox_id: SandboxId,
         archive_bytes: Vec<u8>,
     ) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.profile_restore(archive_bytes).await
+        let guest = self.browser_session_for(sandbox_id).await?;
+        guest.profile_restore(archive_bytes).await
     }
 
     async fn fill_secret(
@@ -275,11 +291,11 @@ pub trait ComputerDriver: SandboxDriver {
         bound_origin: String,
         nonce: [u8; 16],
         secret_bytes: Vec<u8>,
+        any_field: bool,
     ) -> Result<(bool, String), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard
-            .fill_secret(element_ref, bound_origin, nonce, secret_bytes)
+        let guest = self.browser_session_for(sandbox_id).await?;
+        guest
+            .fill_secret(element_ref, bound_origin, nonce, secret_bytes, any_field)
             .await
     }
 }

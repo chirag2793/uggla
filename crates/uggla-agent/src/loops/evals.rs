@@ -140,7 +140,7 @@ pub(crate) async fn replay(
             goal.review = None;
         }
         let skill_checks = if goal.skill_checks {
-            crate::automation::run_context::skill_checks(scope, run_id, run.bot_id).await?
+            crate::loops::checks::skill_checks(scope, run_id, run.bot_id).await?
         } else {
             Vec::new()
         };

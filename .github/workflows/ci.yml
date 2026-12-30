@@ -84,7 +84,7 @@ jobs:
       # Its tests mock Firecracker; the KVM boot test skips without /dev/kvm.
       - name: MicroVM driver (clippy and mocked tests)
         run: |
-          cargo clippy --locked -p uggla-sandbox -p uggla-agent --features uggla-sandbox/firecracker,uggla-agent/microvm --all-targets -- -D warnings
+          cargo clippy --locked -p uggla-sandbox -p uggla-agent -p uggla-agent-types -p uggla-computer -p uggla-harness -p uggla-runtime --features uggla-sandbox/firecracker,uggla-agent/microvm --all-targets -- -D warnings
           cargo test --locked -p uggla-sandbox --features firecracker --lib --test firecracker_driver --test firecracker_emulated --test firecracker_kvm
       - name: Build hosted edition
         run: |
@@ -148,7 +148,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check and test portable crates
         run: |
-          cargo check --locked -p uggla-core -p uggla-llm -p uggla-agent -p uggla-store -p uggla-store-pg -p uggla-store-sqlite -p uggla-vault -p uggla-approvals -p uggla-tools -p uggla-scheduler -p uggla-receipts -p uggla-memory -p uggla-skills -p uggla-forecast -p uggla-teach -p uggla-mcp -p uggla-mcp-first -p uggla-search -p uggla-mcp-kit
+          cargo check --locked -p uggla-core -p uggla-llm -p uggla-agent -p uggla-agent-types -p uggla-computer -p uggla-harness -p uggla-runtime -p uggla-store -p uggla-store-pg -p uggla-store-sqlite -p uggla-vault -p uggla-approvals -p uggla-tools -p uggla-scheduler -p uggla-receipts -p uggla-memory -p uggla-skills -p uggla-forecast -p uggla-teach -p uggla-mcp -p uggla-mcp-first -p uggla-search -p uggla-mcp-kit
           cargo test --locked -p uggla-core -p uggla-llm -p uggla-store -p uggla-approvals -p uggla-tools -p uggla-scheduler -p uggla-receipts -p uggla-memory -p uggla-skills -p uggla-forecast -p uggla-teach -p uggla-mcp -p uggla-mcp-first -p uggla-search -p uggla-mcp-kit
 
   # 007 T043: cross-platform suites on GitHub-hosted runners.
@@ -192,9 +192,9 @@ jobs:
       - name: Build the local server
         run: cargo build --locked -p server-local
       - name: Clippy
-        run: cargo clippy --locked -p uggla-core -p uggla-sandbox -p uggla-guest -p uggla-mcp -p uggla-store-sqlite -p uggla-agent -p server-local --all-targets -- -D warnings
+        run: cargo clippy --locked -p uggla-core -p uggla-sandbox -p uggla-guest -p uggla-mcp -p uggla-store-sqlite -p uggla-agent -p uggla-agent-types -p uggla-computer -p uggla-harness -p uggla-runtime -p server-local --all-targets -- -D warnings
       - name: Portable tests
-        run: cargo test --locked -p uggla-core -p uggla-sandbox -p uggla-guest -p uggla-store-sqlite -p uggla-agent
+        run: cargo test --locked -p uggla-core -p uggla-sandbox -p uggla-guest -p uggla-store-sqlite -p uggla-agent -p uggla-agent-types -p uggla-computer -p uggla-harness -p uggla-runtime
       # The desktop window (Tauri shell) and its server launcher.
       - name: Desktop shell clippy and tests
         shell: bash

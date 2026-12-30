@@ -4,7 +4,10 @@ pub mod browser_logs;
 #[cfg(feature = "driver")]
 pub mod browser_output;
 pub mod browser_qa;
+#[cfg(feature = "driver")]
+mod calls;
 pub mod cdp;
+pub mod child_env;
 #[cfg(feature = "driver")]
 pub mod computer;
 #[cfg(feature = "driver")]

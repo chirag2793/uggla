@@ -1,0 +1,61 @@
+[package]
+name = "uggla-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Compiles in ways to run the agent with policy and approvals off, for tests. Enable it only from
+# [dev-dependencies]: it must never be enabled by a binary.
+test-util = []
+
+[dependencies]
+reqwest.workspace = true
+async-trait.workspace = true
+rmcp.workspace = true
+base64.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+hmac.workspace = true
+http.workspace = true
+uggla-agent-types.workspace = true
+uggla-approvals.workspace = true
+uggla-computer.workspace = true
+uggla-core.workspace = true
+uggla-llm.workspace = true
+uggla-localpc.workspace = true
+uggla-mcp.workspace = true
+uggla-mcp-first.workspace = true
+uggla-redactor.workspace = true
+uggla-scheduler.workspace = true
+uggla-search.workspace = true
+uggla-skills.workspace = true
+uggla-store.workspace = true
+uggla-tools.workspace = true
+uggla-vault.workspace = true
+rand.workspace = true
+regex.workspace = true
+rustls.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+uggla-store-sqlite.workspace = true
+proptest.workspace = true
+uggla-runtime = { path = ".", features = ["test-util"] }

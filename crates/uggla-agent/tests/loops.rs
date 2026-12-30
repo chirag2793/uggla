@@ -513,6 +513,7 @@ async fn approved_step(scope: &dyn OrgScope, bot_id: Uuid, tool: &str, tainted: 
             run_id,
             step_no: 2,
             request_hash: [7; 32],
+            tool_name: Some(tool.to_string()),
             summary: format!("Run `{tool}`"),
             risk_class: "send".into(),
             origin: None,

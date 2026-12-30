@@ -89,6 +89,10 @@ pub(crate) async fn start_session_run(
         });
     }
 
+    // What earlier runs read is still in front of the model.
+    let tainted = crate::automation::run_context::session_tainted(scope, session.id)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
     let run_id = Uuid::new_v4();
     let run = RunRecord {
         id: run_id,
@@ -99,7 +103,7 @@ pub(crate) async fn start_session_run(
         // Claimed from the start, so no recovery loop picks it up while we execute it.
         claimed_by: Some(gov.worker_id.clone()),
         claim_expires_at: Some(Utc::now() + chrono::Duration::seconds(RUN_LEASE_SECS)),
-        tainted: false,
+        tainted,
         created_at: Utc::now(),
         finished_at: None,
     };
@@ -319,6 +323,7 @@ pub(crate) async fn stop_run(
     }
     // An executor writes the receipt itself, after its last step is recorded.
     if !executing {
+        gov.run_models.lock().await.remove(&run_id);
         receipts::settle_quietly(scope, &gov.automation, run_id).await;
         tasks::report_quietly(scope, run_id).await;
     }

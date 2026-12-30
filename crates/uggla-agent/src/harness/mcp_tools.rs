@@ -36,7 +36,7 @@ pub(crate) const GROUP_CREATE: &str = "group_create";
 pub(crate) const COMPUTER_READ_FILE: &str = "computer_read_file";
 pub(crate) const COMPUTER_WRITE_FILE: &str = "computer_write_file";
 pub(crate) const COMPUTER_SHELL: &str = "computer_shell";
-pub(crate) const NOTIFY_USER: &str = "notify_user";
+pub(crate) use super::mcp_server::NOTIFY_USER;
 pub(crate) const TOOL_SEARCH: &str = "tool_search";
 pub(crate) const TOOL_DESCRIBE: &str = "tool_describe";
 pub(crate) const TOOL_CALL: &str = "tool_call";
@@ -130,6 +130,26 @@ pub(super) async fn mark_tainted(scope: &dyn OrgScope, run_id: Uuid) {
     }
 }
 
+/// Refuses while a person has control of the computer: Uggla's own loop stops there too.
+pub(super) async fn leave_the_person_alone(
+    scope: &dyn OrgScope,
+    manager: &crate::sandbox::SandboxManager,
+    bot_id: Uuid,
+) -> Result<(), String> {
+    let computer = manager.ensure(bot_id).await.map_err(|e| e.to_string())?;
+    let held = crate::lease::ControlLeaseService::is_active(scope, computer, chrono::Utc::now())
+        .await
+        .map_err(|e| e.to_string())?;
+    if held {
+        return Err(
+            "A person has control of this computer right now, so nothing was done. Wait until they \
+             hand it back, or carry on with something that does not need it."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 /// The bots a group is to have, from names or ids, the lead first.
 async fn resolve_members(scope: &dyn OrgScope, args: &Value) -> Result<Vec<Uuid>, String> {
     let wanted: Vec<String> = args
@@ -164,8 +184,7 @@ impl LiveTools {
     ) -> Result<(Box<dyn OrgScope>, Arc<super::mcp_http::RunLive>), String> {
         let live = self
             .gov
-            .harnesses
-            .mcp()
+            .harness_runs
             .live(grant.run_id)
             .ok_or("This run has ended.")?;
         let scope = self
@@ -353,6 +372,7 @@ impl LiveTools {
             .prepare(scope, grant.bot_id)
             .await
             .map_err(|e| format!("could not prepare the computer: {e}"))?;
+        leave_the_person_alone(scope, &manager, grant.bot_id).await?;
         let call = ToolCall {
             id: Uuid::new_v4().to_string(),
             name: tool.to_string(),
@@ -412,8 +432,7 @@ impl UgglaTools for LiveTools {
                 text_arg(args, "name")?;
                 let live = self
                     .gov
-                    .harnesses
-                    .mcp()
+                    .harness_runs
                     .live(grant.run_id)
                     .ok_or("This run has ended.")?;
                 let scope = self
@@ -748,7 +767,7 @@ pub(crate) struct LiveGate {
 #[async_trait]
 impl ApprovalGate for LiveGate {
     async fn approve(&self, grant: &RunGrant, tool: &str, args: &Value, risk: &str) -> bool {
-        let Some(live) = self.gov.harnesses.mcp().live(grant.run_id) else {
+        let Some(live) = self.gov.harness_runs.live(grant.run_id) else {
             return false;
         };
         let Ok(scope) = self.store.scope(live.principal.org_id).await else {
@@ -800,7 +819,7 @@ pub(crate) fn is_own_tool(ask: &Value) -> bool {
     {
         return name
             .strip_prefix("mcp__")
-            .and_then(|n| n.strip_prefix(super::mcp_http::SERVER_NAME))
+            .and_then(|n| n.strip_prefix(super::mcp_server::SERVER_NAME))
             .and_then(|n| n.strip_prefix("__"))
             .is_some_and(|t| ALL_TOOLS.contains(&t));
     }
@@ -811,7 +830,7 @@ pub(crate) fn is_own_tool(ask: &Value) -> bool {
     };
     // After a resume Antigravity suffixes the name (`uggla_ab12cd34`).
     let server = field("ServerName").unwrap_or_default();
-    let ours = server == super::mcp_http::SERVER_NAME
+    let ours = server == super::mcp_server::SERVER_NAME
         || server
             .strip_prefix("uggla_")
             .is_some_and(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric()));

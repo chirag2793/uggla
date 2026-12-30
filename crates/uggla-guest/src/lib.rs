@@ -13,17 +13,21 @@ pub mod profile_archive;
 #[cfg(unix)]
 pub mod proxy_bridge;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
+use futures_util::StreamExt;
+use futures_util::future::{AbortHandle, abortable};
+use futures_util::stream::FuturesUnordered;
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
 #[cfg(unix)]
 use tokio::net::UnixStream;
+use tokio::sync::mpsc;
 use uggla_core::SandboxId;
 use uggla_sandbox::cdp::extract_frame_ids;
 use uggla_sandbox::protocol::{
@@ -211,61 +215,152 @@ where
     let mut browser =
         browser::GuestBrowserRuntime::with_engine(cfg.workspace_root.clone(), proxy_listen, engine);
 
-    loop {
-        let req = match read_frame(&mut stream).await {
-            Ok(f) => f,
-            Err(uggla_sandbox::protocol::ProtocolError::Io(e))
-                if e.kind() == std::io::ErrorKind::UnexpectedEof =>
-            {
-                return Ok(());
-            }
-            Err(e) => return Err(GuestError::Protocol(e.to_string())),
-        };
+    // Commands and files are served side by side. The terminals, the browser and the desktop
+    // each do one thing after another, but don't wait for one another.
+    let (mut from_host, mut to_host) = tokio::io::split(stream);
+    let (answers, mut outbox) = mpsc::unbounded_channel::<Frame>();
+    let (free, mut free_calls) = mpsc::unbounded_channel::<Frame>();
+    let (terminal, mut terminal_calls) = mpsc::unbounded_channel::<Frame>();
+    let (web, mut web_calls) = mpsc::unbounded_channel::<Frame>();
+    let (screen, mut screen_calls) = mpsc::unbounded_channel::<Frame>();
 
-        let req_id = req.id;
-        let (response, maybe_span) = handle_message(
-            &cfg,
-            started,
-            &mut ptys,
-            &mut browser,
-            &mut desktop,
-            req.message,
-        )
-        .await;
-
-        if let Some(span) = maybe_span {
-            write_frame(
-                &mut stream,
-                &Frame {
-                    id: 0,
-                    message: Message::Telemetry { spans: vec![span] },
-                },
-            )
-            .await
-            .map_err(|e| GuestError::Protocol(e.to_string()))?;
+    let read = async {
+        loop {
+            let frame = match read_frame(&mut from_host).await {
+                Ok(f) => f,
+                Err(uggla_sandbox::protocol::ProtocolError::Io(e))
+                    if e.kind() == std::io::ErrorKind::UnexpectedEof =>
+                {
+                    return Ok(());
+                }
+                Err(e) => return Err(GuestError::Protocol(e.to_string())),
+            };
+            let queue = match part_for(&frame.message) {
+                Part::Free => &free,
+                Part::Terminal => &terminal,
+                Part::Browser => &web,
+                Part::Desktop => &screen,
+            };
+            let _ = queue.send(frame);
         }
-
-        write_frame(
-            &mut stream,
-            &Frame {
-                id: req_id,
-                message: response,
-            },
-        )
-        .await
-        .map_err(|e| GuestError::Protocol(e.to_string()))?;
+    };
+    let write = async {
+        while let Some(frame) = outbox.recv().await {
+            write_frame(&mut to_host, &frame)
+                .await
+                .map_err(|e| GuestError::Protocol(e.to_string()))?;
+        }
+        Ok(())
+    };
+    let side_by_side = async {
+        let mut running = FuturesUnordered::new();
+        let mut stops: HashMap<u64, AbortHandle> = HashMap::new();
+        loop {
+            tokio::select! {
+                Some(Frame { id, message }) = free_calls.recv() => {
+                    if let Message::Cancel { call } = message {
+                        // Dropping a command stops it.
+                        if let Some(stop) = stops.remove(&call) {
+                            stop.abort();
+                        }
+                        continue;
+                    }
+                    let (work, stop) = abortable(handle_free(&cfg, started, message));
+                    stops.insert(id, stop);
+                    running.push(async move { (id, work.await) });
+                }
+                Some((id, done)) = running.next() => {
+                    stops.remove(&id);
+                    let Ok((message, span)) = done else { continue };
+                    if let Some(span) = span {
+                        let message = Message::Telemetry { spans: vec![span] };
+                        let _ = answers.send(Frame { id: 0, message });
+                    }
+                    let _ = answers.send(Frame { id, message });
+                }
+                else => break,
+            }
+        }
+    };
+    let in_terminals = async {
+        while let Some(Frame { id, message }) = terminal_calls.recv().await {
+            let message = handle_terminal(&mut ptys, message);
+            let _ = answers.send(Frame { id, message });
+        }
+    };
+    let in_browser = async {
+        while let Some(Frame { id, message }) = web_calls.recv().await {
+            let message = handle_browser(&cfg, &mut browser, message).await;
+            let _ = answers.send(Frame { id, message });
+        }
+    };
+    let on_desktop = async {
+        while let Some(Frame { id, message }) = screen_calls.recv().await {
+            let message = handle_desktop(&mut desktop, message);
+            let _ = answers.send(Frame { id, message });
+        }
+    };
+    // The host hanging up ends everything, running commands too.
+    tokio::select! {
+        ended = read => ended,
+        ended = write => ended,
+        _ = async { tokio::join!(side_by_side, in_terminals, in_browser, on_desktop) } => Ok(()),
     }
 }
 
-async fn handle_message(
+/// The part of the computer a call is for.
+enum Part {
+    Free,
+    Terminal,
+    Browser,
+    Desktop,
+}
+
+const fn part_for(message: &Message) -> Part {
+    match message {
+        Message::PtyOpen { .. }
+        | Message::PtyInput { .. }
+        | Message::PtyResize { .. }
+        | Message::PtyRead { .. }
+        | Message::PtyClose { .. } => Part::Terminal,
+        Message::DesktopScreenshot { .. }
+        | Message::DesktopInputPointer { .. }
+        | Message::DesktopInputKey { .. }
+        | Message::DesktopInputScroll { .. }
+        | Message::DesktopInputRelease => Part::Desktop,
+        Message::Screenshot
+        | Message::CdpSnapshot { .. }
+        | Message::CdpAct { .. }
+        | Message::CdpActWithin { .. }
+        | Message::BrowserLogs { .. }
+        | Message::BrowserQa { .. }
+        | Message::CdpSetOrigin { .. }
+        | Message::FillSecret { .. }
+        | Message::BrowserOpen { .. }
+        | Message::BrowserRead { .. }
+        | Message::BrowserBack
+        | Message::BrowserInputPointer { .. }
+        | Message::BrowserInputKey { .. }
+        | Message::BrowserInputScroll { .. }
+        | Message::ProfileSeal
+        | Message::ProfileRestore { .. } => Part::Browser,
+        _ => Part::Free,
+    }
+}
+
+fn unexpected(other: &Message) -> Message {
+    Message::Error {
+        code: ProtocolErrorCode::ProtocolMismatch,
+        message: format!("unexpected guest request: {other:?}"),
+    }
+}
+
+async fn handle_free(
     cfg: &GuestConfig,
     started: Instant,
-    ptys: &mut PtyManager,
-    browser: &mut browser::GuestBrowserRuntime,
-    desktop: &mut desktop::Desktop,
-    msg: Message,
+    message: Message,
 ) -> (Message, Option<TelemetrySpan>) {
-    match msg {
+    match message {
         Message::Exec {
             cmd,
             args,
@@ -320,17 +415,6 @@ async fn handle_message(
             Ok((data, eof)) => (Message::FileChunk { offset, data, eof }, None),
             Err((code, message)) => (Message::Error { code, message }, None),
         },
-        Message::Screenshot => match browser.screenshot_png().await {
-            Ok(png) => (Message::ScreenshotResult { png }, None),
-            Err(message) => (
-                Message::Error {
-                    code: ProtocolErrorCode::Io,
-                    message,
-                },
-                None,
-            ),
-        },
-        Message::DesktopScreenshot { force } => (desktop_reply(desktop.frames.next(force)), None),
         Message::Health => (
             Message::HealthResult(HealthResult {
                 uptime_secs: started.elapsed().as_secs(),
@@ -339,27 +423,30 @@ async fn handle_message(
             }),
             None,
         ),
+        other => (unexpected(&other), None),
+    }
+}
+
+fn handle_terminal(ptys: &mut PtyManager, message: Message) -> Message {
+    match message {
         Message::PtyOpen {
             session_id,
             cols,
             rows,
         } => match ptys.open(session_id, cols, rows) {
-            Ok(()) => (Message::PtyOpened { session_id }, None),
-            Err(e) => (pty_err_msg(e), None),
+            Ok(()) => Message::PtyOpened { session_id },
+            Err(e) => pty_err_msg(e),
         },
         Message::PtyInput { session_id, data } => {
             match ptys
                 .write_input(session_id, &data)
                 .and_then(|()| ptys.read_output(session_id, Duration::from_millis(30)))
             {
-                Ok(out) => (
-                    Message::PtyOutput {
-                        session_id,
-                        data: out,
-                    },
-                    None,
-                ),
-                Err(e) => (pty_err_msg(e), None),
+                Ok(out) => Message::PtyOutput {
+                    session_id,
+                    data: out,
+                },
+                Err(e) => pty_err_msg(e),
             }
         }
         Message::PtyResize {
@@ -370,36 +457,44 @@ async fn handle_message(
             .resize(session_id, cols, rows)
             .and_then(|()| ptys.read_output(session_id, Duration::from_millis(10)))
         {
-            Ok(out) => (
-                Message::PtyOutput {
-                    session_id,
-                    data: out,
-                },
-                None,
-            ),
-            Err(e) => (pty_err_msg(e), None),
+            Ok(out) => Message::PtyOutput {
+                session_id,
+                data: out,
+            },
+            Err(e) => pty_err_msg(e),
         },
         Message::PtyRead { session_id } => {
             match ptys.read_output(session_id, Duration::from_millis(30)) {
-                Ok(out) => (
-                    Message::PtyOutput {
-                        session_id,
-                        data: out,
-                    },
-                    None,
-                ),
-                Err(e) => (pty_err_msg(e), None),
+                Ok(out) => Message::PtyOutput {
+                    session_id,
+                    data: out,
+                },
+                Err(e) => pty_err_msg(e),
             }
         }
         Message::PtyClose { session_id } => match ptys.close(session_id) {
-            Ok(()) => (
-                Message::PtyOutput {
-                    session_id,
-                    data: Vec::new(),
-                },
-                None,
-            ),
-            Err(e) => (pty_err_msg(e), None),
+            Ok(()) => Message::PtyOutput {
+                session_id,
+                data: Vec::new(),
+            },
+            Err(e) => pty_err_msg(e),
+        },
+        other => unexpected(&other),
+    }
+}
+
+async fn handle_browser(
+    cfg: &GuestConfig,
+    browser: &mut browser::GuestBrowserRuntime,
+    message: Message,
+) -> Message {
+    match message {
+        Message::Screenshot => match browser.screenshot_png().await {
+            Ok(png) => Message::ScreenshotResult { png },
+            Err(message) => Message::Error {
+                code: ProtocolErrorCode::Io,
+                message,
+            },
         },
         Message::CdpSnapshot {
             page_id,
@@ -407,14 +502,11 @@ async fn handle_message(
         } => {
             if raw_cdp_ax_json.is_empty() {
                 match browser.snapshot(&page_id).await {
-                    Ok(snap) => (Message::CdpSnapshotResult(snap), None),
-                    Err(e) => (
-                        Message::Error {
-                            code: ProtocolErrorCode::ProtocolMismatch,
-                            message: e.to_string(),
-                        },
-                        None,
-                    ),
+                    Ok(snap) => Message::CdpSnapshotResult(snap),
+                    Err(e) => Message::Error {
+                        code: ProtocolErrorCode::ProtocolMismatch,
+                        message: e.to_string(),
+                    },
                 }
             } else {
                 let frames = extract_frame_ids(&raw_cdp_ax_json);
@@ -422,14 +514,11 @@ async fn handle_message(
                     .cdp
                     .ingest_snapshot(&page_id, &frames, &raw_cdp_ax_json)
                 {
-                    Ok(snap) => (Message::CdpSnapshotResult(snap), None),
-                    Err(e) => (
-                        Message::Error {
-                            code: ProtocolErrorCode::ProtocolMismatch,
-                            message: e.to_string(),
-                        },
-                        None,
-                    ),
+                    Ok(snap) => Message::CdpSnapshotResult(snap),
+                    Err(e) => Message::Error {
+                        code: ProtocolErrorCode::ProtocolMismatch,
+                        message: e.to_string(),
+                    },
                 }
             }
         }
@@ -437,20 +526,14 @@ async fn handle_message(
             element_ref,
             action,
         } => match browser.act(&element_ref, &action).await {
-            Ok(msg) => (
-                Message::CdpActResult {
-                    ok: true,
-                    message: msg,
-                },
-                None,
-            ),
-            Err(e) => (
-                Message::CdpActResult {
-                    ok: false,
-                    message: e.to_string(),
-                },
-                None,
-            ),
+            Ok(msg) => Message::CdpActResult {
+                ok: true,
+                message: msg,
+            },
+            Err(e) => Message::CdpActResult {
+                ok: false,
+                message: e.to_string(),
+            },
         },
         Message::CdpActWithin {
             element_ref,
@@ -460,138 +543,110 @@ async fn handle_message(
             .act_with_wait(&element_ref, &action, wait_ms.map(u64::from))
             .await
         {
-            Ok(msg) => (
-                Message::CdpActResult {
-                    ok: true,
-                    message: msg,
-                },
-                None,
-            ),
-            Err(e) => (
-                Message::CdpActResult {
-                    ok: false,
-                    message: e.to_string(),
-                },
-                None,
-            ),
+            Ok(msg) => Message::CdpActResult {
+                ok: true,
+                message: msg,
+            },
+            Err(e) => Message::CdpActResult {
+                ok: false,
+                message: e.to_string(),
+            },
         },
         Message::BrowserLogs {
             since,
             max,
             min_level,
-        } => (
-            Message::BrowserLogsResult(browser.read_logs(since, max, min_level)),
-            None,
-        ),
-        Message::BrowserQa { op } => (Message::BrowserQaResult(browser.qa(op).await), None),
+        } => Message::BrowserLogsResult(browser.read_logs(since, max, min_level)),
+        Message::BrowserQa { op } => Message::BrowserQaResult(browser.qa(op).await),
         Message::CdpSetOrigin { page_id, origin } => {
             browser.cdp.set_page_origin(page_id, origin);
-            (Message::CdpSetOriginAck, None)
+            Message::CdpSetOriginAck
         }
         Message::FillSecret {
             element_ref,
             bound_origin,
             nonce: _,
             mut secret_utf8,
+            any_field,
         } => {
             let res = browser
-                .fill_secret(&element_ref, &bound_origin, secret_utf8.expose_bytes())
+                .fill_secret(
+                    &element_ref,
+                    &bound_origin,
+                    secret_utf8.expose_bytes(),
+                    any_field,
+                )
                 .await;
             zeroize::Zeroize::zeroize(&mut secret_utf8);
             match res {
-                Ok(()) => (
-                    Message::FillSecretResult {
-                        ok: true,
-                        status: "filled".into(),
-                    },
-                    None,
-                ),
-                Err(uggla_sandbox::cdp::CdpError::OriginMismatch { expected, actual }) => (
+                Ok(()) => Message::FillSecretResult {
+                    ok: true,
+                    status: "filled".into(),
+                },
+                Err(uggla_sandbox::cdp::CdpError::OriginMismatch { expected, actual }) => {
                     Message::Error {
                         code: ProtocolErrorCode::Unauthorized,
                         message: format!(
                             "origin mismatch on fill: expected {expected}, actual {actual}"
                         ),
-                    },
-                    None,
-                ),
-                Err(e) => (
-                    Message::Error {
-                        code: ProtocolErrorCode::ProtocolMismatch,
-                        message: e.to_string(),
-                    },
-                    None,
-                ),
+                    }
+                }
+                Err(e) => Message::Error {
+                    code: ProtocolErrorCode::ProtocolMismatch,
+                    message: e.to_string(),
+                },
             }
         }
         Message::BrowserOpen { url, max_tabs } => match browser.open_url(&url, max_tabs).await {
-            Ok(page) => (
-                Message::BrowserOpenResult {
-                    ok: true,
-                    page_id: page.page_id,
-                    url: page.url,
-                    title: page.title,
-                    message: "opened".into(),
-                },
-                None,
-            ),
-            Err(err) => (
-                Message::BrowserOpenResult {
-                    ok: false,
-                    page_id: String::new(),
-                    url,
-                    title: String::new(),
-                    message: err,
-                },
-                None,
-            ),
+            Ok(page) => Message::BrowserOpenResult {
+                ok: true,
+                page_id: page.page_id,
+                url: page.url,
+                title: page.title,
+                message: "opened".into(),
+            },
+            Err(err) => Message::BrowserOpenResult {
+                ok: false,
+                page_id: String::new(),
+                url,
+                title: String::new(),
+                message: err,
+            },
         },
         Message::BrowserRead { offset, limit } => {
             let to_usize = |v: u64| usize::try_from(v).unwrap_or(usize::MAX);
             match browser.read_text(to_usize(offset), to_usize(limit)).await {
-                Ok(w) => (
-                    Message::BrowserReadResult {
-                        ok: true,
-                        text: w.text,
-                        total_chars: w.total_chars as u64,
-                        next_offset: w.next_offset.map(|n| n as u64),
-                        message: String::new(),
-                    },
-                    None,
-                ),
-                Err(err) => (
-                    Message::BrowserReadResult {
-                        ok: false,
-                        text: String::new(),
-                        total_chars: 0,
-                        next_offset: None,
-                        message: err,
-                    },
-                    None,
-                ),
+                Ok(w) => Message::BrowserReadResult {
+                    ok: true,
+                    text: w.text,
+                    total_chars: w.total_chars as u64,
+                    next_offset: w.next_offset.map(|n| n as u64),
+                    message: String::new(),
+                },
+                Err(err) => Message::BrowserReadResult {
+                    ok: false,
+                    text: String::new(),
+                    total_chars: 0,
+                    next_offset: None,
+                    message: err,
+                },
             }
         }
         Message::BrowserBack => match browser.back().await {
-            Ok(page) => (
-                Message::BrowserOpenResult {
-                    ok: true,
-                    page_id: page.page_id,
-                    url: page.url,
-                    title: page.title,
-                    message: "navigated back".into(),
-                },
-                None,
-            ),
-            Err(err) => (
-                Message::BrowserOpenResult {
-                    ok: false,
-                    page_id: String::new(),
-                    url: String::new(),
-                    title: String::new(),
-                    message: err,
-                },
-                None,
-            ),
+            Ok(page) => Message::BrowserOpenResult {
+                ok: true,
+                page_id: page.page_id,
+                url: page.url,
+                title: page.title,
+                message: "navigated back".into(),
+            },
+            Err(err) => Message::BrowserOpenResult {
+                ok: false,
+                page_id: String::new(),
+                url: String::new(),
+                title: String::new(),
+                message: err,
+            },
         },
         Message::BrowserInputPointer { x, y, button } => {
             input_ack(browser.input_pointer(x, y, button).await)
@@ -600,6 +655,37 @@ async fn handle_message(
             input_ack(browser.input_key(&key, pressed).await)
         }
         Message::BrowserInputScroll { dx, dy } => input_ack(browser.input_scroll(dx, dy).await),
+        Message::ProfileSeal => {
+            browser.close_browser().await;
+            let prof_dir = browser::profile_dir(&cfg.workspace_root);
+            match profile_archive::pack(&prof_dir) {
+                Ok(blob) => Message::ProfileSealedResult {
+                    archive_bytes: blob,
+                },
+                Err(message) => Message::Error {
+                    code: ProtocolErrorCode::Io,
+                    message,
+                },
+            }
+        }
+        Message::ProfileRestore { archive_bytes } => {
+            browser.close_browser().await;
+            let prof_dir = browser::profile_dir(&cfg.workspace_root);
+            match profile_archive::unpack(&prof_dir, &archive_bytes) {
+                Ok(()) => Message::ProfileRestoreAck,
+                Err(message) => Message::Error {
+                    code: ProtocolErrorCode::Io,
+                    message,
+                },
+            }
+        }
+        other => unexpected(&other),
+    }
+}
+
+fn handle_desktop(desktop: &mut desktop::Desktop, message: Message) -> Message {
+    match message {
+        Message::DesktopScreenshot { force } => desktop_reply(desktop.frames.next(force)),
         Message::DesktopInputPointer { x, y, button } => {
             desktop_input_ack(desktop.input.pointer(x, y, button))
         }
@@ -608,46 +694,7 @@ async fn handle_message(
         }
         Message::DesktopInputScroll { dx, dy } => desktop_input_ack(desktop.input.scroll(dx, dy)),
         Message::DesktopInputRelease => desktop_input_ack(desktop.input.release_all()),
-        Message::ProfileSeal => {
-            browser.close_browser().await;
-            let prof_dir = cfg.workspace_root.join(".chrome-profile");
-            match profile_archive::pack(&prof_dir) {
-                Ok(blob) => (
-                    Message::ProfileSealedResult {
-                        archive_bytes: blob,
-                    },
-                    None,
-                ),
-                Err(message) => (
-                    Message::Error {
-                        code: ProtocolErrorCode::Io,
-                        message,
-                    },
-                    None,
-                ),
-            }
-        }
-        Message::ProfileRestore { archive_bytes } => {
-            browser.close_browser().await;
-            let prof_dir = cfg.workspace_root.join(".chrome-profile");
-            match profile_archive::unpack(&prof_dir, &archive_bytes) {
-                Ok(()) => (Message::ProfileRestoreAck, None),
-                Err(message) => (
-                    Message::Error {
-                        code: ProtocolErrorCode::Io,
-                        message,
-                    },
-                    None,
-                ),
-            }
-        }
-        other => (
-            Message::Error {
-                code: ProtocolErrorCode::ProtocolMismatch,
-                message: format!("unexpected guest request: {other:?}"),
-            },
-            None,
-        ),
+        other => unexpected(&other),
     }
 }
 
@@ -686,31 +733,25 @@ fn desktop_reply(shot: Result<desktop::DesktopShot, String>) -> Message {
     }
 }
 
-fn desktop_input_ack(res: Result<(), String>) -> (Message, Option<TelemetrySpan>) {
+fn desktop_input_ack(res: Result<(), String>) -> Message {
     match res {
-        Ok(()) => (Message::DesktopInputAck, None),
+        Ok(()) => Message::DesktopInputAck,
         // Never what was typed: the errors name the problem only.
-        Err(message) => (
-            Message::Error {
-                code: ProtocolErrorCode::Io,
-                message,
-            },
-            None,
-        ),
+        Err(message) => Message::Error {
+            code: ProtocolErrorCode::Io,
+            message,
+        },
     }
 }
 
-fn input_ack(res: Result<(), String>) -> (Message, Option<TelemetrySpan>) {
+fn input_ack(res: Result<(), String>) -> Message {
     match res {
-        Ok(()) => (Message::BrowserInputAck, None),
+        Ok(()) => Message::BrowserInputAck,
         // The message never includes what was typed; input errors name the failed command only.
-        Err(message) => (
-            Message::Error {
-                code: ProtocolErrorCode::Io,
-                message,
-            },
-            None,
-        ),
+        Err(message) => Message::Error {
+            code: ProtocolErrorCode::Io,
+            message,
+        },
     }
 }
 
@@ -718,6 +759,27 @@ fn pty_err_msg(err: PtyError) -> Message {
     Message::Error {
         code: ProtocolErrorCode::Io,
         message: err.to_string(),
+    }
+}
+
+/// Kills a command and everything it started, unless it ended by itself.
+#[cfg(unix)]
+struct StopWithChildren(Option<u32>);
+
+#[cfg(unix)]
+impl StopWithChildren {
+    fn done(mut self) {
+        self.0 = None;
+    }
+}
+
+#[cfg(unix)]
+impl Drop for StopWithChildren {
+    fn drop(&mut self) {
+        if let Some(group) = self.0.and_then(|pid| i32::try_from(pid).ok()) {
+            let group = nix::unistd::Pid::from_raw(group);
+            let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
+        }
     }
 }
 
@@ -736,6 +798,9 @@ async fn run_exec(
     };
 
     let mut command = tokio::process::Command::new(cmd);
+    for name in uggla_sandbox::child_env::private_names() {
+        command.env_remove(name);
+    }
     command
         .args(args)
         .current_dir(&work_dir)
@@ -748,27 +813,37 @@ async fn run_exec(
             Stdio::null()
         })
         .kill_on_drop(true);
+    #[cfg(unix)]
+    command.process_group(0);
 
     let mut child = command
         .spawn()
         .map_err(|e| (ProtocolErrorCode::Io, format!("spawn {cmd}: {e}")))?;
+    #[cfg(unix)]
+    let started = StopWithChildren(child.id());
 
-    if let Some(input) = stdin_bytes
-        && let Some(mut stdin_pipe) = child.stdin.take()
-    {
-        let _ = stdin_pipe.write_all(&input).await;
-    }
-
+    let stdin_pipe = child.stdin.take();
+    // At the same time: a command may print more than a pipe holds before it reads its input.
+    let give_input = async move {
+        if let (Some(input), Some(mut pipe)) = (stdin_bytes, stdin_pipe) {
+            let _ = pipe.write_all(&input).await;
+        }
+    };
     let timeout = Duration::from_millis(timeout_ms.max(1));
-    let output = tokio::time::timeout(timeout, child.wait_with_output())
-        .await
-        .map_err(|_| {
-            (
-                ProtocolErrorCode::Timeout,
-                format!("exec `{cmd}` timed out"),
-            )
-        })?
-        .map_err(|e| (ProtocolErrorCode::Io, format!("wait {cmd}: {e}")))?;
+    let output = tokio::time::timeout(timeout, async {
+        tokio::join!(child.wait_with_output(), give_input).0
+    })
+    .await
+    .map_err(|_| {
+        (
+            ProtocolErrorCode::Timeout,
+            format!("exec `{cmd}` timed out"),
+        )
+    })?
+    .map_err(|e| (ProtocolErrorCode::Io, format!("wait {cmd}: {e}")))?;
+    // It ended by itself, so what it left running on purpose may go on.
+    #[cfg(unix)]
+    started.done();
 
     let mut stdout = output.stdout;
     let mut stderr = output.stderr;
@@ -1287,6 +1362,55 @@ mod desktop_channel_tests {
         let reply = read_frame(host).await.unwrap();
         assert_eq!(reply.id, id);
         reply.message
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_long_command_holds_nothing_up_and_stops_with_its_children() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = GuestConfig {
+            sandbox_id: SandboxId::new(),
+            start_token: [3; 32],
+            channel_socket: dir.path().join("unused.sock"),
+            workspace_root: dir.path().to_path_buf(),
+        };
+        let (mut host, guest) = tokio::io::duplex(1 << 20);
+        tokio::spawn(serve_channel_with_desktop(
+            guest,
+            cfg,
+            browser::BrowserEngine::TestDouble,
+            desktop::Desktop::none(),
+        ));
+        handshake(&mut host).await;
+        let script = "echo up > up; sh -c 'sleep 2; echo late > late' & wait";
+        let ask = |id, message| Frame { id, message };
+        let exec = Message::Exec {
+            cmd: "sh".into(),
+            args: vec!["-c".into(), script.into()],
+            env: BTreeMap::new(),
+            cwd: None,
+            timeout_ms: 60_000,
+            stdin: None,
+        };
+        write_frame(&mut host, &ask(1, exec)).await.unwrap();
+        while !dir.path().join("up").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        write_frame(&mut host, &ask(2, Message::Health))
+            .await
+            .unwrap();
+        assert_eq!(read_frame(&mut host).await.unwrap().id, 2);
+
+        write_frame(&mut host, &ask(3, Message::Cancel { call: 1 }))
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(2_500)).await;
+        assert!(!dir.path().join("late").exists(), "its child went on");
+        // Neither the command nor the cancel is answered.
+        write_frame(&mut host, &ask(4, Message::Health))
+            .await
+            .unwrap();
+        assert_eq!(read_frame(&mut host).await.unwrap().id, 4);
     }
 
     #[tokio::test]

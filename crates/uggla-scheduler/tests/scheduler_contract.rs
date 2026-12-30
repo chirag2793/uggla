@@ -201,7 +201,7 @@ async fn webhook_hmac_auth_idempotency_concurrency_and_retry_contract() {
 
     let secret = b"webhook-secret-32-bytes-key-material";
     let body = br#"{"event":"build_failed"}"#;
-    let sig = sign_webhook_payload(secret, now.timestamp(), body);
+    let sig = sign_webhook_payload(secret, now.timestamp(), "k1", body);
 
     // Invalid signature rejected fail-closed
     assert!(

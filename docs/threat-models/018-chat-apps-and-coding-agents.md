@@ -1,7 +1,7 @@
 # Threat model: chat apps and coding agents
 
 Covers the Telegram, Slack and Discord relays (`crates/uggla-agent/src/automation/relay/`) and the
-coding agents that answer chat (`crates/uggla-agent/src/harness/`).
+coding agents that answer chat (`crates/uggla-harness/` and `crates/uggla-agent/src/harness/`).
 
 ## Chat apps
 
@@ -11,7 +11,7 @@ outside the trust boundary.
 | Threat | Mitigation | Evidence |
 | --- | --- | --- |
 | Somebody else writes to the bot | Only the person who sent the one-time code, in that direct chat, is answered. The code has 10 characters, works once and for 15 minutes. Slack and Discord also need the owner's member id. | `crates/uggla-agent/tests/chat_relay.rs` |
-| A forwarded message carries instructions | It is stored as tainted, wrapped as untrusted, and starts nothing by itself. Writes in a tainted run ask first. | same |
+| A forwarded message carries instructions | It is stored as tainted, wrapped as untrusted, and starts nothing by itself. Writes in a tainted run ask first, and a new run in a conversation that has untrusted content starts tainted. | same, `tests/approval_promises.rs` |
 | A stolen, unlocked phone approves things | Approving from chat is off by default, is for one action once, and never covers spending, secrets or deleting. | same |
 | The saved token is sent to another server | A changed API address needs the token again. Addresses must be `https`, or `http` on this computer. | same |
 | The token shows up in an error | Errors are shown without it. | same |
@@ -26,11 +26,13 @@ The program is trusted to speak its protocol, not to behave: it runs a model tha
 
 | Threat | Mitigation | Evidence |
 | --- | --- | --- |
-| It reads SSH keys, the browser profile or Uggla's database | It starts in the operating system's sandbox with an empty home folder. | tests in `crates/uggla-agent/src/harness/confine.rs` |
+| It reads SSH keys, the browser profile or Uggla's database | It starts in the operating system's sandbox with an empty home folder. | tests in `crates/uggla-harness/src/confine.rs` |
 | It takes the server's keys from its environment | They are removed in every mode. | same |
 | It starts something outside its sandbox through a system service | No `/run`: no Docker socket, no session bus. | same |
-| A hook or saved rule in a project skips the approval (Claude Code) | Managed settings allow only managed hooks and rules. | `crates/uggla-agent/src/harness/claude_code.rs` |
+| A hook or saved rule in a project skips the approval (Claude Code) | Managed settings allow only managed hooks and rules. | `crates/uggla-harness/src/claude_code.rs` |
 | It reaches a tool it should not through `tool_call` | The named tool goes through the same policy, grants and approvals as in Uggla's own loop. | `crates/uggla-agent/tests/harness_mcp_http.rs` |
 
-**Accepted:** the network is open to it, so it can send out what it can read. On Windows, or where
-bubblewrap is missing, only the environment is cleaned unless `UGGLA_HARNESS_CONFINE=required`.
+**Accepted:** the network is open to it, so it can send out what it can read. On Windows only
+the environment is cleaned, unless `UGGLA_HARNESS_CONFINE=required` turns coding agents off there. On
+Linux and macOS one that cannot be shut in is not started, unless the person sets it to `auto` or
+`off`. A shared server starts none.

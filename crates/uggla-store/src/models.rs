@@ -443,6 +443,9 @@ pub struct SecretGrantRecord {
     pub granted_by: SubjectId,
     pub revoked_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+    /// The bot may type the secret into any field, not only a password field.
+    #[serde(default)]
+    pub any_field: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -469,6 +472,8 @@ pub struct ApprovalRecord {
     pub run_id: Uuid,
     pub step_no: i32,
     pub request_hash: [u8; 32],
+    /// The tool the person was asked about. `None` for approvals made before it was stored.
+    pub tool_name: Option<String>,
     pub summary: String,
     pub risk_class: String,
     pub origin: Option<String>,

@@ -10,7 +10,7 @@ Put a browser in the guest image, give it a filtered route to the network, conne
 - `crates/uggla-sandbox/src/cdp.rs`: accessibility tree parsing, element refs, ref validation, origin-checked secret fill. Not driving a browser.
 - `crates/uggla-sandbox/src/egress.rs`: filtering proxy with DNS checks. Containers run with `network_mode: none`, so nothing can reach it.
 - `crates/uggla-sandbox/src/stream.rs`: stream gateway with lease-checked input.
-- `crates/uggla-agent/src/sandbox.rs`: computer lifecycle and terminal tools.
+- `crates/uggla-computer/src/sandbox.rs`: computer lifecycle and terminal tools.
 - `infra/docker/guest/Dockerfile`: no browser.
 
 ## Technical Context

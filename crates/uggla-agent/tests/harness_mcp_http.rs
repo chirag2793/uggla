@@ -36,6 +36,9 @@ use uggla_store_sqlite::{SqliteKeySource, SqliteStore, SqliteStoreConfig};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+#[cfg(unix)]
+mod support;
+
 struct NoTools;
 
 #[async_trait]
@@ -103,6 +106,12 @@ struct App {
 }
 
 async fn start() -> App {
+    start_with(|gov, _| gov).await
+}
+
+async fn start_with(
+    more: impl FnOnce(GovernanceHandles, &std::path::Path) -> GovernanceHandles,
+) -> App {
     let dir = tempdir().unwrap();
     let store = Arc::new(
         SqliteStore::open(SqliteStoreConfig {
@@ -140,7 +149,7 @@ async fn start() -> App {
         .with_vault(Arc::clone(&gov.vault))
         .with_connector(Arc::new(Issues)),
     ));
-    let gov = Arc::new(gov);
+    let gov = Arc::new(more(gov, dir.path()));
     let app = build_governed_api_router(
         ApiState {
             store: store.clone(),
@@ -242,10 +251,7 @@ async fn run_with_token(app: &App, cancel: CancellationToken) -> (RunGrant, Stri
         subject_id: app.subject,
         residency: OrgResidency::Eu,
     };
-    let token = app
-        .gov
-        .harnesses
-        .serve_run_for_test(grant, principal, tx, cancel);
+    let token = app.gov.serve_run_for_test(grant, principal, tx, cancel);
     (grant, token)
 }
 
@@ -295,7 +301,7 @@ async fn only_a_live_run_token_gets_in() {
         200
     );
     // The run ends, and the same token stops working at once.
-    app.gov.harnesses.end_run_for_test(grant.run_id);
+    app.gov.end_run_for_test(grant.run_id);
     assert_eq!(rpc(&app, Some(&token), hello).await.status().as_u16(), 401);
 }
 
@@ -887,4 +893,52 @@ async fn a_connectors_tools_are_found_and_a_write_through_tool_call_asks_first()
 
     let (err, text) = call_tool(&app, &token, "tool_call", json!({"name": "rm_rf"})).await;
     assert!(err && text.contains("no tool called"), "{text}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_computer_a_person_controls_is_left_alone() {
+    let app = start_with(|gov, dir| {
+        let at = |name: &str| {
+            let path = dir.join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            path
+        };
+        let driver = support::OwnDisk {
+            root: at("d"),
+            sockets: at("s"),
+            ..support::OwnDisk::default()
+        };
+        gov.with_sandboxes(uggla_agent::sandbox::SandboxManager::new_with_driver(
+            driver,
+            dir.join("w"),
+            dir.join("c"),
+            4,
+            900,
+        ))
+    })
+    .await;
+    let (grant, token) = run_with_token(&app, CancellationToken::new()).await;
+    let disk = app._dir.path().join("d").join(grant.bot_id.to_string());
+    std::fs::create_dir_all(&disk).unwrap();
+    std::fs::write(disk.join("a.txt"), "from the disk").unwrap();
+    let read = || call_tool(&app, &token, "computer_read_file", json!({"path":"a.txt"}));
+    let (err, text) = read().await;
+    assert!(!err && text.contains("from the disk"), "{text}");
+
+    // Taken the way the app does it.
+    let lease = app
+        .client
+        .post(
+            app.url
+                .replace("harness/mcp", &format!("sandboxes/{}/lease", grant.bot_id)),
+        )
+        .bearer_auth("web-token")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert!(lease.status().is_success(), "{}", lease.status());
+    let (err, text) = read().await;
+    assert!(err && text.contains("A person has control"), "{text}");
 }

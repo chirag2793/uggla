@@ -304,6 +304,7 @@ async fn fill_secret_end_to_end_guest_origin_recheck_and_sc001_canary_scan() {
         bound_origin: rel.bound_origin.clone(),
         nonce: rel.nonce,
         secret_utf8: RedactedFillBytes::from_vec(rel.secret.expose_bytes().to_vec()),
+        any_field: false,
     };
     assert!(
         !format!("{fill_msg:?}").contains(canary),
@@ -351,6 +352,7 @@ async fn fill_secret_end_to_end_guest_origin_recheck_and_sc001_canary_scan() {
                 bound_origin: "https://portal.example.com".into(),
                 nonce: [8u8; 16],
                 secret_utf8: RedactedFillBytes::from_vec(canary.as_bytes().to_vec()),
+                any_field: false,
             },
         },
     )

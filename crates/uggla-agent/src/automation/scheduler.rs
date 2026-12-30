@@ -10,8 +10,8 @@ use uggla_scheduler::claim::{ClaimEngine, ConcurrencyPolicy, DispatchOutcome, Fi
 use uggla_scheduler::triggers::cron::enqueue_cron_dues;
 use uggla_scheduler::{SchedulerError, TriggerSpec};
 use uggla_store::{
-    BotRecord, BotState, MessageRole, OrgScope, RoutineCatchup, RoutineFireRecord, RoutineRecord,
-    RunState, SessionRecord,
+    BotState, MessageRole, OrgScope, RoutineCatchup, RoutineFireRecord, RoutineRecord, RunState,
+    SessionRecord,
 };
 use uuid::Uuid;
 
@@ -215,13 +215,6 @@ pub(crate) async fn ensure_session(
     Ok(())
 }
 
-pub(crate) fn bot_model(bot: &BotRecord) -> Option<String> {
-    bot.config
-        .get("model")
-        .and_then(|v| v.as_str())
-        .map(str::to_string)
-}
-
 pub(crate) async fn budget_exhausted(
     scope: &dyn OrgScope,
     routine: &RoutineRecord,
@@ -235,6 +228,8 @@ pub(crate) async fn budget_exhausted(
         .await?
         .is_some_and(|b| b.cap_micro_eur - b.spent_micro_eur - b.reserved_micro_eur <= 0))
 }
+
+pub(crate) use crate::model_routing::bot_model;
 
 struct Prepare;
 

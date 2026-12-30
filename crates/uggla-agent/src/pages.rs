@@ -18,7 +18,7 @@ use crate::api::{ApiError, ApiState, AuthPrincipal, append_audit, authenticate};
 use crate::automation::run_context;
 use crate::error::AgentError;
 
-pub(crate) const PUBLISH_PAGE_TOOL: &str = "publish_page";
+pub(crate) use crate::tool_registry::names::PUBLISH_PAGE_TOOL;
 const MAX_TITLE_CHARS: usize = 120;
 const MAX_CONTENT_CHARS: usize = 100_000;
 const MAX_SLUG_CHARS: usize = 60;

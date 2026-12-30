@@ -63,7 +63,7 @@ const CROSS_DEVICE: i32 = 18;
 struct ManagedVm {
     spec: SandboxSpec,
     slot: u32,
-    session: Option<Arc<Mutex<HostChannelSession>>>,
+    session: Option<Arc<HostChannelSession>>,
     tunnels: Option<tokio::task::JoinHandle<()>>,
     live_policy: Arc<std::sync::RwLock<EgressPolicyConfig>>,
 }
@@ -131,10 +131,9 @@ fn check_image_owner(path: &Path) -> Result<(), DriverError> {
 /// Asks the guest to write what it holds in memory to its disks. Killing a VM is pulling its
 /// plug: without this the last files a bot wrote could be lost. A guest that is busy or gone is
 /// not waited for.
-async fn flush_disks(session: &Mutex<HostChannelSession>) {
+async fn flush_disks(session: &HostChannelSession) {
     let flush = async {
-        let mut guest = session.lock().await;
-        let _ = guest
+        let _ = session
             .exec("sync", &[], BTreeMap::new(), None, 5_000, None)
             .await;
     };
@@ -457,7 +456,7 @@ impl SandboxDriver for FirecrackerDriver {
 
         let mut map = self.vms.lock().await;
         if let Some(vm) = map.get_mut(&sandbox_id) {
-            vm.session = Some(Arc::new(Mutex::new(session)));
+            vm.session = Some(Arc::new(session));
             vm.tunnels = Some(tunnels);
             Ok(())
         } else {
@@ -510,9 +509,8 @@ impl SandboxDriver for FirecrackerDriver {
         stdin: Option<Vec<u8>>,
     ) -> Result<ExecResult, DriverError> {
         validate_no_secret_env(&env)?;
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.exec(cmd, args, env, cwd, timeout_ms, stdin).await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.exec(cmd, args, env, cwd, timeout_ms, stdin).await
     }
 
     async fn put_file(
@@ -521,9 +519,8 @@ impl SandboxDriver for FirecrackerDriver {
         rel_path: &str,
         data: &[u8],
     ) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.put_file(rel_path, data).await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.put_file(rel_path, data).await
     }
 
     async fn get_file(
@@ -531,21 +528,18 @@ impl SandboxDriver for FirecrackerDriver {
         sandbox_id: SandboxId,
         rel_path: &str,
     ) -> Result<Vec<u8>, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.get_file(rel_path).await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.get_file(rel_path).await
     }
 
     async fn screenshot(&self, sandbox_id: SandboxId) -> Result<Vec<u8>, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.screenshot().await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.screenshot().await
     }
 
     async fn health(&self, sandbox_id: SandboxId) -> Result<HealthResult, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.health().await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.health().await
     }
 }
 
@@ -563,7 +557,7 @@ impl ComputerDriver for FirecrackerDriver {
     async fn session_for(
         &self,
         sandbox_id: SandboxId,
-    ) -> Result<Arc<Mutex<HostChannelSession>>, DriverError> {
+    ) -> Result<Arc<HostChannelSession>, DriverError> {
         let map = self.vms.lock().await;
         let vm = map
             .get(&sandbox_id)

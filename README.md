@@ -24,8 +24,8 @@ What Uggla gives each bot:
 - **Connectors.** Bots reach outside tools through MCP servers, from the built-in catalog or your own server. Saved logins stay in an encrypted vault and are never shown to the model.
 - **Looks.** Light and dark glass that follows your system, switched from the account menu, and a high-contrast mode in Settings that also turns on when your system asks for more contrast.
 - **From your phone.** Connect Telegram, Slack or Discord to talk to a bot and approve its actions, or install the web app on your home screen. See [docs/chat-apps.md](docs/chat-apps.md).
-- **Your own coding agent, if you want it.** Chat can be answered by Google's Antigravity (`agy`) under your own Google sign-in, by Claude Code with an API key, or by Codex, each shut in by the operating system on Linux, with Uggla asking you before it writes a file or runs a command. Uggla lends it the bot's memory and skills, lets it list your bots and groups, and, each time you approve, create a bot or a group or use the bot's computer. See [docs/harnesses.md](docs/harnesses.md).
-- **Human approvals.** Sending, posting, spending, deleting, using a secret and similar actions stop and ask you first.
+- **Your own coding agent, if you want it.** Chat can be answered by Google's Antigravity (`agy`) under your own Google sign-in, by Claude Code with an API key, or by Codex, each shut in by the operating system on Linux and macOS (not tried on a real Mac yet; on Windows it runs with your own rights), with Uggla asking you before it writes a file or runs a command. Uggla lends it the bot's memory and skills, lets it list your bots and groups, and, each time you approve, create a bot or a group or use the bot's computer. See [docs/harnesses.md](docs/harnesses.md).
+- **Human approvals.** When a bot sends, posts, spends, deletes or uses a secret through its browser, a connector or Uggla itself, it stops and asks you first. Commands in the shell of its own computer run without asking, and they can reach the internet through the filtered proxy; site rules limit where to. Once someone has signed in to a site on that computer, a bot that has read untrusted content asks before it uses the shell too.
 
 Uggla is planned in two editions from one codebase: a **self-hosted** edition that runs on your own machine, and a **hosted** multi-tenant service. Created by [Chirag Panchal](https://github.com/chirag2793).
 
@@ -114,12 +114,12 @@ flowchart LR
     RT --> STORE["Store<br/>SQLite / Postgres"]
 ```
 
-- **Agent loop.** `crates/uggla-agent` runs the model step by step until it stops calling tools, or hits a step limit, a budget or a cancel. Each step is checkpointed, so a run that was interrupted continues from its last step after a restart.
+- **Agent loop.** `crates/uggla-runtime` runs the model step by step until it stops calling tools, or hits a step limit, a budget or a cancel. Each step is checkpointed, so a run that was interrupted continues from its last step after a restart.
 - **Models.** `crates/uggla-llm` calls Anthropic, OpenAI, Gemini, DeepSeek, NVIDIA and OpenAI-compatible endpoints directly over HTTP, with fallback, usage metering, budgets and data-residency checks.
 - **Tools and approvals.** Every tool call passes through policy and approval checks. Content a bot reads from outside is tracked as untrusted, and secrets are kept out of tool output.
-- **Sandbox.** `crates/uggla-sandbox` runs each bot computer as a rootless container with all Linux capabilities dropped and a read-only root filesystem. The container has no network interface of its own; `sandboxd` inside it talks to the host over a local channel, and internet traffic goes through the egress proxy. Chromium is driven over the DevTools protocol, and the desktop uses a virtual X display.
+- **Sandbox.** `crates/uggla-sandbox` runs each bot computer as a container with a non-root user, all Linux capabilities dropped and a read-only root filesystem. The container has no network interface of its own; `sandboxd` inside it talks to the host over a local channel, and internet traffic goes through the egress proxy. Docker itself often runs as root; Uggla warns when it does, and rootless Podman or Docker is safer. Chromium is driven over the DevTools protocol, and the desktop uses a virtual X display.
 - **Connectors.** `crates/uggla-mcp` uses the official `rmcp` MCP SDK behind Uggla's own connector interface.
-- **Harnesses.** `crates/uggla-agent/src/harness` starts an outside agent such as `agy` over ACP and gives it Uggla's tools over MCP, from the server Uggla already runs. Each write it asks for needs your approval, and it never changes who may do what.
+- **Harnesses.** `crates/uggla-harness` starts an outside agent such as `agy` over ACP and gives it Uggla's tools over MCP, from the server Uggla already runs. Each write it asks for needs your approval, and it never changes who may do what.
 - **Routines, memory and skills.** `uggla-scheduler`, `uggla-memory` and `uggla-skills` handle scheduled and triggered work, remembered facts and reusable skills.
 
 ### Repository layout
@@ -127,10 +127,14 @@ flowchart LR
 | Path | What it is |
 | --- | --- |
 | [`bins/server-local`](bins/server-local) | Self-hosted server and control plane API; installed as `uggla-server` |
-| [`bins/server-hosted`](bins/server-hosted) | Hosted multi-tenant server (not yet run against real cloud infrastructure) |
+| [`bins/server-hosted`](bins/server-hosted) | Hosted server. One organisation only so far: every token belongs to the same one, so it is not multi-tenant yet. Not yet run against real cloud infrastructure |
 | [`bins/worker`](bins/worker) | Optional hosted worker that takes over runs left by a stopped server |
-| [`bins/sandboxd-host`](bins/sandboxd-host) | Host-side helper that serves the guest channel and the egress proxy for a bot computer |
-| [`crates/uggla-agent`](crates/uggla-agent) | Agent runtime: loop, checkpoints, chat API, live view, bot computers, groups, pages |
+| [`bins/sandboxd-host`](bins/sandboxd-host) | Serves the guest channel and the egress proxy for one computer, by hand. The server does this itself and never starts it |
+| [`crates/uggla-agent`](crates/uggla-agent) | The web API: chat, live view, groups, pages, routines, approvals, and putting the crates below together |
+| [`crates/uggla-runtime`](crates/uggla-runtime) | The agent loop: context, tool registry, who approves what, checkpoints, goals |
+| [`crates/uggla-computer`](crates/uggla-computer) | A bot's computer as tools: files, commands, desktop and browser |
+| [`crates/uggla-harness`](crates/uggla-harness) | Coding agents that answer chat: finding them, shutting them in, their sessions |
+| [`crates/uggla-agent-types`](crates/uggla-agent-types) | What those four agree on: how a tool is described and run, and how a run fails |
 | [`crates/uggla-llm`](crates/uggla-llm) | Model provider adapters, budgets, pricing, residency |
 | [`crates/uggla-tools`](crates/uggla-tools) | Taint tracking, redaction and policy-gated rehydration of tool data |
 | [`crates/uggla-approvals`](crates/uggla-approvals) | Deny-first policy engine and approvals queue |

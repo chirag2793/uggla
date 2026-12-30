@@ -25,6 +25,9 @@ use uggla_store_sqlite::{SqliteKeySource, SqliteStore, SqliteStoreConfig};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+/// Every wait ends as soon as its condition holds; a CI runner can be ten times slower than usual.
+const WAIT: Duration = Duration::from_secs(60);
+
 /// The bot's workspace on disk for the tests that copy files in and out. Set per test; the
 /// tests that never copy leave it unset.
 static WORKSPACE: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
@@ -180,7 +183,7 @@ async fn serve(
 
 async fn wait_for(store: &SqliteStore, run_id: Uuid, want: RunState) {
     let scope = store.local_scope().await.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + WAIT;
     loop {
         let run = scope.runs().get(run_id).await.unwrap().unwrap();
         if run.state == want {

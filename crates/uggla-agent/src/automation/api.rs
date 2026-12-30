@@ -88,86 +88,6 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route("/v1/proposals/{id}/decide", post(decide_proposal))
 }
 
-pub(crate) fn openapi_paths() -> Value {
-    json!({
-        "/v1/routines": {
-            "get": {"summary": "List routines"},
-            "post": {"summary": "Create a cron, webhook, event or manual routine"}
-        },
-        "/v1/routines/{id}": {
-            "delete": {"summary": "Delete a routine"}
-        },
-        "/v1/routines/{id}/toggle": {
-            "post": {"summary": "Enable or disable a routine"}
-        },
-        "/v1/routines/{id}/trigger": {
-            "post": {"summary": "Run a routine now"}
-        },
-        "/v1/routines/{id}/runs": {
-            "get": {"summary": "List a routine's recent runs"}
-        },
-        "/v1/routines/{id}/runs/{run_id}/stop": {
-            "post": {"summary": "Stop a routine run or its pending retry"}
-        },
-        "/v1/routines/{id}/forecast": {
-            "get": {"summary": "Estimate the cost of one run"}
-        },
-        "/v1/routines/{id}/webhook": {
-            "get": {"summary": "Get the signing secret of a webhook routine"}
-        },
-        "/v1/routines/{id}/away": {
-            "get": {"summary": "What an event routine did since a time"}
-        },
-        "/v1/routines/runs/{run_id}/receipt": {
-            "get": {"summary": "Get a run's receipt with its verification result"}
-        },
-        "/v1/runs/{id}/receipt": {
-            "get": {"summary": "Get the signed receipt for offline verification"}
-        },
-        "/v1/receipts/public-key": {
-            "get": {"summary": "Get the receipt verification key"}
-        },
-        "/v1/hooks/{id}": {
-            "post": {"summary": "Signed webhook delivery that starts a routine"}
-        },
-        "/v1/bots/{id}/memories": {
-            "get": {"summary": "List a bot's memories"},
-            "post": {"summary": "Add a memory"}
-        },
-        "/v1/memories/{id}": {
-            "patch": {"summary": "Edit a memory"},
-            "delete": {"summary": "Delete a memory"}
-        },
-        "/v1/memories/{id}/promote": {
-            "post": {"summary": "Approve a pending memory"}
-        },
-        "/v1/skills": {
-            "get": {"summary": "List skills and versions"},
-            "post": {"summary": "Publish a skill version"}
-        },
-        "/v1/bots/{id}/skills": {
-            "get": {"summary": "List the skills a bot may use"},
-            "post": {"summary": "Allow a pinned skill version for a bot"}
-        },
-        "/v1/bots/{id}/skills/{skill_id}": {
-            "delete": {"summary": "Remove a skill from a bot"}
-        },
-        "/v1/bots/{id}/learning": {
-            "get": {"summary": "Whether a bot may suggest memories and skills"},
-            "put": {"summary": "Let a bot suggest memories and skills, or stop it"}
-        },
-        "/v1/bots/{id}/teach": {
-            "post": {"summary": "Turn recorded actions into a skill proposal"}
-        },
-        "/v1/proposals": {
-            "get": {"summary": "List open proposals"}
-        },
-        "/v1/proposals/{id}/decide": {
-            "post": {"summary": "Approve or reject a proposal"}
-        }
-    })
-}
-
 fn internal(err: impl std::fmt::Display) -> ApiError {
     ApiError::internal(err.to_string())
 }
@@ -812,8 +732,8 @@ async fn webhook_info(
         "secret": secret.as_str(),
         "headers": {
             "x-uggla-timestamp": "unix seconds",
-            "x-uggla-signature": "sha256=<hex HMAC-SHA256 of `v1:{timestamp}:{body}`>",
-            "x-uggla-delivery": "unique id per delivery"
+            "x-uggla-signature": "sha256=<hex HMAC-SHA256 of `v2:{timestamp}:{delivery}:{body}`>",
+            "x-uggla-delivery": "unique id per delivery, without a colon"
         }
     })))
 }
@@ -831,7 +751,7 @@ async fn webhook(
     let (Some(timestamp), Some(signature), Some(delivery)) = (
         header("x-uggla-timestamp").and_then(|v| v.parse::<i64>().ok()),
         header("x-uggla-signature"),
-        header("x-uggla-delivery").filter(|d| !d.is_empty() && d.len() <= 200),
+        header("x-uggla-delivery"),
     ) else {
         return Err(ApiError::unauthorized());
     };
@@ -841,6 +761,7 @@ async fn webhook(
     verify_webhook_signature(
         secret.as_bytes(),
         timestamp,
+        delivery,
         &body,
         signature,
         now.timestamp(),

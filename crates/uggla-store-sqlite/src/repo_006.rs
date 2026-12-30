@@ -289,7 +289,13 @@ impl RoutineRepo for SqliteOrgScope {
         let _guard = self.append_lock.lock().await;
         let org = self.org_id.as_uuid().as_bytes().to_vec();
         let id = id.as_bytes().to_vec();
-        let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
+        // It reads before it writes, so it takes the write lock first: a write by somebody else in
+        // between would make SQLite refuse this one at once, without waiting.
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_sqlx_error)?;
         let busy: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM routine_fires rf
              LEFT JOIN runs r ON r.id = rf.run_id

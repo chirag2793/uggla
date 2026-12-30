@@ -90,6 +90,7 @@ async fn approvals_signing_substitution_guard_scope_and_expiry() {
             run_id,
             step_no: 1,
             request_hash: req_hash,
+            tool_name: Some("fill_secret".into()),
             summary: "fill login".into(),
             risk_class: "secret_use".into(),
             origin: Some("https://example.com".into()),
@@ -119,15 +120,14 @@ async fn approvals_signing_substitution_guard_scope_and_expiry() {
         &signer,
         sub,
         bad_hash,
-        None,
         now + Duration::seconds(1),
     )
     .await
     .unwrap_err();
     assert!(matches!(sub_err, ApprovalsError::Conflict(_)));
 
-    // Valid signed approval with "always" scope creates policy rule (taint_safe=false)
-    let decided = ApprovalService::decide_approval(
+    // Using a secret never becomes a standing rule, and refusing that leaves it undecided.
+    let always = ApprovalService::decide_approval(
         scope.as_ref(),
         pending.id,
         true,
@@ -135,7 +135,21 @@ async fn approvals_signing_substitution_guard_scope_and_expiry() {
         &signer,
         sub,
         req_hash,
-        Some(("fill_secret", Some("https://example.com"))),
+        now + Duration::seconds(1),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(always, ApprovalsError::InvalidInput(_)));
+    assert!(scope.policy_rules().list().await.unwrap().is_empty());
+
+    let decided = ApprovalService::decide_approval(
+        scope.as_ref(),
+        pending.id,
+        true,
+        "once",
+        &signer,
+        sub,
+        req_hash,
         now + Duration::seconds(2),
     )
     .await
@@ -153,7 +167,6 @@ async fn approvals_signing_substitution_guard_scope_and_expiry() {
             &signer,
             sub,
             req_hash,
-            None,
             now + Duration::seconds(3),
         )
         .await
@@ -167,6 +180,7 @@ async fn approvals_signing_substitution_guard_scope_and_expiry() {
             run_id,
             step_no: 2,
             request_hash: bad_hash,
+            tool_name: Some("fill_secret".into()),
             summary: "expiring action".into(),
             risk_class: "send".into(),
             origin: None,

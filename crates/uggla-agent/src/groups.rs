@@ -15,7 +15,6 @@ use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use uggla_store::{BotRecord, BotState, OrgScope, SessionRecord};
 use uuid::Uuid;
 
@@ -315,17 +314,4 @@ pub(crate) fn routes() -> Router<ApiState> {
             "/v1/groups/{id}",
             axum::routing::put(update_group).delete(delete_group),
         )
-}
-
-pub(crate) fn openapi_paths() -> Value {
-    json!({
-        "/v1/groups": {
-            "get": {"summary": "The bot groups"},
-            "post": {"summary": "Make a group of two or more bots; the first leads its conversation"}
-        },
-        "/v1/groups/{id}": {
-            "put": {"summary": "Rename a group or change its members"},
-            "delete": {"summary": "Delete a group; its conversation stays"}
-        }
-    })
 }

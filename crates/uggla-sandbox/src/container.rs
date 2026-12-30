@@ -22,6 +22,8 @@ use crate::host_channel::{HostChannelListener, HostChannelSession, MuxAcceptor};
 use crate::mux::Mux;
 use crate::protocol::{ExecResult, HealthResult};
 
+pub mod browser;
+
 /// Writes a file only this user can read, creating it fresh.
 fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
@@ -76,11 +78,34 @@ struct ManagedSandbox {
     spec: SandboxSpec,
     container_name: String,
     proxy: Option<EgressProxy>,
-    session: Option<Arc<Mutex<HostChannelSession>>>,
-    /// Serves the guest's loopback-proxy tunnels over the channel socket (browser egress).
-    tunnels: Option<tokio::task::JoinHandle<()>>,
+    session: Option<Arc<HostChannelSession>>,
+    tunnels: Option<Tunnels>,
+    browser: browser::BrowserHalf,
+    /// The bot's profile is still in its workspace; [`SandboxDriver::start`] moves it.
+    old_profile: bool,
     /// The policy the tunnels consult for every new connection.
     live_policy: Arc<std::sync::RwLock<crate::egress::EgressPolicyConfig>>,
+}
+
+/// Serves a guest's loopback-proxy tunnels over its channel, until dropped.
+struct Tunnels(tokio::task::JoinHandle<()>);
+
+impl Tunnels {
+    /// The policy is asked for every new connection.
+    fn serve(
+        listener: HostChannelListener,
+        policy: Arc<std::sync::RwLock<crate::egress::EgressPolicyConfig>>,
+    ) -> Self {
+        let resolver: Arc<dyn crate::egress::DnsResolver> =
+            Arc::new(HickoryDnsResolver::system_or_default());
+        Self(tokio::spawn(listener.serve_proxy_tunnels(policy, resolver)))
+    }
+}
+
+impl Drop for Tunnels {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// Which engine answers the Docker API. Podman's compatible API reads `seccomp=` as a path to a
@@ -104,7 +129,21 @@ pub struct ContainerDriver {
     /// When set (with the browser), the guest shows Chromium on its desktop instead of running
     /// it headless ([`Self::show_browser_on_desktop`]).
     browser_on_desktop: bool,
+    /// See [`browser`].
+    browser_apart: bool,
     channel: ChannelTransport,
+    /// Which server's computers these are ([`Self::with_owner`]).
+    owner: Option<String>,
+    host_is_root: tokio::sync::OnceCell<bool>,
+}
+
+/// The label that says which server a container belongs to.
+const OWNER_LABEL: &str = "uggla.owner";
+
+/// Whether a container service with these security options runs as root. Docker Desktop runs in a
+/// virtual machine of its own, so there it does not matter.
+fn is_rootful(security_options: &[String], operating_system: &str) -> bool {
+    operating_system != "Docker Desktop" && !security_options.iter().any(|o| o.contains("rootless"))
 }
 
 /// Where Podman's Docker-compatible socket usually is: this user's (rootless) first, then the
@@ -137,7 +176,10 @@ impl ContainerDriver {
             sandboxes: Mutex::new(HashMap::new()),
             browser_enabled: false,
             browser_on_desktop: false,
+            browser_apart: false,
             channel: ChannelTransport::from_env(),
+            owner: None,
+            host_is_root: tokio::sync::OnceCell::new(),
         })
     }
 
@@ -182,7 +224,10 @@ impl ContainerDriver {
             sandboxes: Mutex::new(HashMap::new()),
             browser_enabled: false,
             browser_on_desktop: false,
+            browser_apart: false,
             channel: ChannelTransport::from_env(),
+            owner: None,
+            host_is_root: tokio::sync::OnceCell::new(),
         })
     }
 
@@ -267,6 +312,22 @@ impl ContainerDriver {
     #[must_use]
     pub fn with_browser_on_desktop(mut self, enabled: bool) -> Self {
         self.browser_on_desktop = enabled;
+        self
+    }
+
+    /// Runs each computer's browser in a container of its own ([`browser`]), so commands can't
+    /// read what a person signed in to. No effect while the browser is shown on the desktop.
+    #[must_use]
+    pub fn with_browser_apart(mut self, enabled: bool) -> Self {
+        self.browser_apart = enabled;
+        self
+    }
+
+    /// Labels the containers with the server they belong to, so [`ComputerDriver::remove_leftovers`]
+    /// finds this server's and leaves another's alone.
+    #[must_use]
+    pub fn with_owner(mut self, owner: String) -> Self {
+        self.owner = Some(owner);
         self
     }
 
@@ -457,18 +518,15 @@ impl SandboxDriver for ContainerDriver {
         if self.browser_enabled && self.browser_on_desktop {
             Self::show_browser_on_desktop(&mut config);
         }
-        if self.channel == ChannelTransport::Relay {
-            Self::use_relay_channel(&mut config);
-        }
-        if self.engine == ContainerEngine::Podman {
-            // The channel folder's parent is private to this user and not mounted in a guest.
-            let dir = spec
-                .channel_dir
-                .parent()
-                .map_or_else(|| spec.channel_dir.clone(), std::path::Path::to_path_buf);
-            Self::seccomp_as_file(&mut config, &dir)?;
-        }
+        let config = self.for_this_engine(config, &spec)?;
         self.ensure_image(&spec.image).await?;
+
+        let (mut empty, mut old_profile) = (false, false);
+        if self.splits_browser() {
+            empty = self.ensure_browser_volume(spec.bot_id).await?;
+            // Only for a new volume: whatever appears there later was put there by a command.
+            old_profile = empty && spec.workspace_dir.join(browser::OLD_PROFILE).is_dir();
+        }
 
         self.docker
             .create_container(
@@ -492,6 +550,8 @@ impl SandboxDriver for ContainerDriver {
                 proxy: None,
                 session: None,
                 tunnels: None,
+                browser: Self::new_browser_half(empty),
+                old_profile,
             },
         );
         Ok(())
@@ -506,62 +566,7 @@ impl SandboxDriver for ContainerDriver {
             (entry.spec.clone(), entry.container_name.clone())
         };
 
-        let relay = self.channel == ChannelTransport::Relay;
-        let mut relay_listener = None;
-        #[cfg_attr(not(unix), allow(unused_mut))]
-        let mut socket_listener = None;
-        #[cfg(unix)]
-        if !relay {
-            let sock_path = spec.channel_dir.join("chan.sock");
-            let listener =
-                HostChannelListener::bind(&sock_path, sandbox_id, spec.start_token).await?;
-            // The guest runs as an unprivileged user that is not the host user, so it needs to
-            // reach the socket through its own mount. The caller keeps `channel_dir`'s parent
-            // private (0700), which keeps other host users out, and the guest must still
-            // authenticate with the start token.
-            use std::os::unix::fs::PermissionsExt;
-            for (path, mode) in [(&spec.channel_dir, 0o711), (&sock_path, 0o666)] {
-                std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
-                    .map_err(|e| DriverError::Runtime(e.to_string()))?;
-            }
-            socket_listener = Some(listener);
-        }
-        if relay {
-            // Attach before the container starts so nothing the relay writes is missed.
-            let attached = self
-                .docker
-                .attach_container(
-                    &container_name,
-                    Some(
-                        bollard::query_parameters::AttachContainerOptionsBuilder::default()
-                            .stdin(true)
-                            .stdout(true)
-                            .stderr(true)
-                            .stream(true)
-                            .build(),
-                    ),
-                )
-                .await
-                .map_err(|e| DriverError::Runtime(e.to_string()))?;
-            let (reader, writer) = (attach_reader(attached.output, sandbox_id), attached.input);
-            let (mux, incoming) = Mux::start(reader, writer);
-            // The carrier lives as long as the listener holds the incoming side.
-            drop(mux);
-            relay_listener = Some(HostChannelListener::from_acceptor(
-                Box::new(MuxAcceptor::new(incoming)),
-                sandbox_id,
-                spec.start_token,
-            ));
-        }
-        let listener = match (socket_listener, relay_listener) {
-            (Some(l), _) | (None, Some(l)) => l,
-            (None, None) => {
-                return Err(DriverError::Runtime(
-                    "this host cannot reach bot computers over a Unix socket; use the relay channel"
-                        .into(),
-                ));
-            }
-        };
+        let listener = self.listen(&spec, &container_name).await?;
         let resolver = Arc::new(HickoryDnsResolver::system_or_default());
         let proxy = EgressProxy::start(
             spec.egress_proxy_addr,
@@ -577,34 +582,34 @@ impl SandboxDriver for ContainerDriver {
             .await
             .map_err(|e| DriverError::Runtime(e.to_string()))?;
 
-        let session = tokio::time::timeout(
-            std::time::Duration::from_secs(15),
-            listener.accept_authenticated(),
-        )
-        .await
-        .map_err(|_| DriverError::Runtime("timed out waiting for guest Hello".into()))??;
+        let session = Arc::new(Self::greet(&listener).await?);
 
-        // After the guest has authenticated, the same socket carries its proxy tunnels. The
-        // listener moves into the server task; each tunnel is validated by `connect_validated`.
-        let tunnels = if self.browser_enabled {
-            let policy = {
-                let map = self.sandboxes.lock().await;
-                map.get(&sandbox_id)
-                    .map(|e| Arc::clone(&e.live_policy))
-                    .ok_or(DriverError::NotFound(sandbox_id))?
-            };
-            let resolver: Arc<dyn crate::egress::DnsResolver> =
-                Arc::new(HickoryDnsResolver::system_or_default());
-            Some(tokio::spawn(listener.serve_proxy_tunnels(policy, resolver)))
-        } else {
-            None
+        // After the guest has authenticated, the same socket carries its proxy tunnels. Each is
+        // validated by `connect_validated`.
+        let (policy, old_profile) = {
+            let map = self.sandboxes.lock().await;
+            let entry = map
+                .get(&sandbox_id)
+                .ok_or(DriverError::NotFound(sandbox_id))?;
+            (Arc::clone(&entry.live_policy), entry.old_profile)
         };
+        let tunnels = self
+            .browser_enabled
+            .then(|| Tunnels::serve(listener, policy));
 
         let mut map = self.sandboxes.lock().await;
         if let Some(entry) = map.get_mut(&sandbox_id) {
             entry.proxy = Some(proxy);
-            entry.session = Some(Arc::new(Mutex::new(session)));
+            entry.session = Some(Arc::clone(&session));
             entry.tunnels = tunnels;
+            entry.old_profile = false;
+        }
+        drop(map);
+        if old_profile && let Err(err) = self.move_old_profile(sandbox_id, &session).await {
+            tracing::warn!(
+                %sandbox_id, %err,
+                "the browser's saved sign-ins could not be moved out of the workspace"
+            );
         }
         Ok(())
     }
@@ -616,12 +621,13 @@ impl SandboxDriver for ContainerDriver {
                 .get_mut(&sandbox_id)
                 .ok_or(DriverError::NotFound(sandbox_id))?;
             entry.session = None;
-            if let Some(t) = entry.tunnels.take() {
-                t.abort();
-            }
+            entry.tunnels = None;
+            entry.browser = Self::new_browser_half(false);
             (entry.container_name.clone(), entry.proxy.take())
         };
 
+        self.remove_container(&browser::container_name(&container_name))
+            .await;
         let _ = self
             .docker
             .stop_container(
@@ -642,7 +648,7 @@ impl SandboxDriver for ContainerDriver {
             let entry = map
                 .remove(&sandbox_id)
                 .ok_or(DriverError::NotFound(sandbox_id))?;
-            entry.container_name
+            entry.container_name.clone()
         };
 
         self.docker
@@ -666,9 +672,8 @@ impl SandboxDriver for ContainerDriver {
         stdin: Option<Vec<u8>>,
     ) -> Result<ExecResult, DriverError> {
         Self::validate_no_secret_env(&env)?;
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.exec(cmd, args, env, cwd, timeout_ms, stdin).await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.exec(cmd, args, env, cwd, timeout_ms, stdin).await
     }
 
     async fn put_file(
@@ -677,9 +682,8 @@ impl SandboxDriver for ContainerDriver {
         rel_path: &str,
         data: &[u8],
     ) -> Result<(), DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.put_file(rel_path, data).await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.put_file(rel_path, data).await
     }
 
     async fn get_file(
@@ -687,21 +691,22 @@ impl SandboxDriver for ContainerDriver {
         sandbox_id: SandboxId,
         rel_path: &str,
     ) -> Result<Vec<u8>, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.get_file(rel_path).await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.get_file(rel_path).await
     }
 
     async fn screenshot(&self, sandbox_id: SandboxId) -> Result<Vec<u8>, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.screenshot().await
+        // Looking doesn't start the browser: without one the computer answers with a blank page.
+        let guest = match self.running_browser(sandbox_id).await {
+            Some(browser) => browser,
+            None => self.session_for(sandbox_id).await?,
+        };
+        guest.screenshot().await
     }
 
     async fn health(&self, sandbox_id: SandboxId) -> Result<HealthResult, DriverError> {
-        let session = self.session_for(sandbox_id).await?;
-        let mut guard = session.lock().await;
-        guard.health().await
+        let guest = self.session_for(sandbox_id).await?;
+        guest.health().await
     }
 }
 
@@ -733,20 +738,116 @@ impl ComputerDriver for ContainerDriver {
 
     /// Removes a container left behind by an earlier process, if there is one.
     async fn remove_stale(&self, sandbox_id: SandboxId) {
-        let _ = self
-            .docker
-            .remove_container(
-                &format!("uggla-sbx-{sandbox_id}"),
-                Some(RemoveContainerOptionsBuilder::default().force(true).build()),
-            )
-            .await;
+        let name = format!("uggla-sbx-{sandbox_id}");
+        let browser = browser::container_name(&name);
+        // First, so that a browser that is starting finds its computer gone.
         self.sandboxes.lock().await.remove(&sandbox_id);
+        tokio::join!(
+            self.remove_container(&browser),
+            self.remove_container(&name),
+        );
+    }
+
+    fn browser_apart(&self) -> bool {
+        self.splits_browser()
+    }
+
+    async fn browser_session_for(
+        &self,
+        sandbox_id: SandboxId,
+    ) -> Result<Arc<HostChannelSession>, DriverError> {
+        if self.splits_browser() {
+            self.browser_half(sandbox_id).await
+        } else {
+            self.session_for(sandbox_id).await
+        }
+    }
+
+    async fn browser_is_up(&self, sandbox_id: SandboxId) -> bool {
+        !self.splits_browser() || self.running_browser(sandbox_id).await.is_some()
+    }
+
+    async fn wants_saved_profile(&self, sandbox_id: SandboxId) -> bool {
+        !self.splits_browser() || self.has_empty_browser(sandbox_id).await
+    }
+
+    async fn forget_browser(&self, bot_id: uuid::Uuid) -> Result<(), DriverError> {
+        if self.splits_browser() {
+            self.remove_browser_volume(bot_id).await?;
+        }
+        Ok(())
+    }
+
+    async fn forget_bot(&self, bot_id: uuid::Uuid) -> Result<(), DriverError> {
+        // Also when the browser no longer runs apart: it may have before.
+        self.remove_browser_volume(bot_id).await
+    }
+
+    async fn remove_leftovers(&self) -> Result<usize, DriverError> {
+        let Some(owner) = &self.owner else {
+            return Ok(0);
+        };
+        let failed = |e: bollard::errors::Error| DriverError::Runtime(e.to_string());
+        let label = format!("{OWNER_LABEL}={owner}");
+        let found = self
+            .docker
+            .list_containers(Some(
+                bollard::query_parameters::ListContainersOptionsBuilder::default()
+                    .all(true)
+                    .filters(&HashMap::from([("label".to_string(), vec![label])]))
+                    .build(),
+            ))
+            .await
+            .map_err(failed)?;
+        let ours: Vec<String> = {
+            let map = self.sandboxes.lock().await;
+            map.values()
+                .flat_map(|s| {
+                    let browser = browser::container_name(&s.container_name);
+                    [s.container_name.clone(), browser]
+                })
+                .collect()
+        };
+        let mut removed = 0;
+        for container in found {
+            let names = container.names.unwrap_or_default();
+            let Some(name) = names.first().map(|n| n.trim_start_matches('/')) else {
+                continue;
+            };
+            if ours.iter().any(|n| n == name) {
+                continue;
+            }
+            self.docker
+                .remove_container(
+                    name,
+                    Some(RemoveContainerOptionsBuilder::default().force(true).build()),
+                )
+                .await
+                .map_err(failed)?;
+            removed += 1;
+        }
+        Ok(removed)
+    }
+
+    async fn host_is_root(&self) -> bool {
+        self.host_is_root
+            .get_or_try_init(|| async {
+                self.docker.info().await.map(|info| {
+                    is_rootful(
+                        &info.security_options.unwrap_or_default(),
+                        &info.operating_system.unwrap_or_default(),
+                    )
+                })
+            })
+            .await
+            .copied()
+            .unwrap_or(false)
     }
 
     async fn session_for(
         &self,
         sandbox_id: SandboxId,
-    ) -> Result<Arc<Mutex<HostChannelSession>>, DriverError> {
+    ) -> Result<Arc<HostChannelSession>, DriverError> {
         let map = self.sandboxes.lock().await;
         let entry = map
             .get(&sandbox_id)
@@ -756,11 +857,112 @@ impl ComputerDriver for ContainerDriver {
 }
 
 impl ContainerDriver {
+    async fn remove_container(&self, name: &str) {
+        let options = RemoveContainerOptionsBuilder::default().force(true).build();
+        let _ = self.docker.remove_container(name, Some(options)).await;
+    }
+
+    /// Fits a container to how this host and engine work, and says whose it is.
+    fn for_this_engine(
+        &self,
+        mut config: ContainerCreateBody,
+        spec: &SandboxSpec,
+    ) -> Result<ContainerCreateBody, DriverError> {
+        if self.channel == ChannelTransport::Relay {
+            Self::use_relay_channel(&mut config);
+        }
+        if self.engine == ContainerEngine::Podman {
+            // The channel folder's parent is private to this user and not mounted in a guest.
+            let dir = spec
+                .channel_dir
+                .parent()
+                .map_or_else(|| spec.channel_dir.clone(), std::path::Path::to_path_buf);
+            Self::seccomp_as_file(&mut config, &dir)?;
+        }
+        if let Some(owner) = &self.owner {
+            config.labels = Some(HashMap::from([(OWNER_LABEL.to_string(), owner.clone())]));
+        }
+        Ok(config)
+    }
+
+    /// Waits for a guest that was just started to say who it is.
+    async fn greet(listener: &HostChannelListener) -> Result<HostChannelSession, DriverError> {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            listener.accept_authenticated(),
+        )
+        .await
+        .map_err(|_| DriverError::Runtime("timed out waiting for guest Hello".into()))?
+    }
+
+    /// The host's end of a container's channel. Call it before the container starts.
+    async fn listen(
+        &self,
+        spec: &SandboxSpec,
+        container_name: &str,
+    ) -> Result<HostChannelListener, DriverError> {
+        let sandbox_id = spec.sandbox_id;
+        let relay = self.channel == ChannelTransport::Relay;
+        let mut relay_listener = None;
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut socket_listener = None;
+        #[cfg(unix)]
+        if !relay {
+            let sock_path = spec.channel_dir.join("chan.sock");
+            let listener =
+                HostChannelListener::bind(&sock_path, sandbox_id, spec.start_token).await?;
+            // The guest runs as an unprivileged user that is not the host user, so it needs to
+            // reach the socket through its own mount. The caller keeps `channel_dir`'s parent
+            // private (0700), which keeps other host users out, and the guest must still
+            // authenticate with the start token.
+            use std::os::unix::fs::PermissionsExt;
+            for (path, mode) in [(&spec.channel_dir, 0o711), (&sock_path, 0o666)] {
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+                    .map_err(|e| DriverError::Runtime(e.to_string()))?;
+            }
+            socket_listener = Some(listener);
+        }
+        if relay {
+            // Attach before the container starts so nothing the relay writes is missed.
+            let attached = self
+                .docker
+                .attach_container(
+                    container_name,
+                    Some(
+                        bollard::query_parameters::AttachContainerOptionsBuilder::default()
+                            .stdin(true)
+                            .stdout(true)
+                            .stderr(true)
+                            .stream(true)
+                            .build(),
+                    ),
+                )
+                .await
+                .map_err(|e| DriverError::Runtime(e.to_string()))?;
+            let (reader, writer) = (attach_reader(attached.output, sandbox_id), attached.input);
+            let (mux, incoming) = Mux::start(reader, writer);
+            // The carrier lives as long as the listener holds the incoming side.
+            drop(mux);
+            relay_listener = Some(HostChannelListener::from_acceptor(
+                Box::new(MuxAcceptor::new(incoming)),
+                sandbox_id,
+                spec.start_token,
+            ));
+        }
+        match (socket_listener, relay_listener) {
+            (Some(l), _) | (None, Some(l)) => Ok(l),
+            (None, None) => Err(DriverError::Runtime(
+                "this host cannot reach bot computers over a Unix socket; use the relay channel"
+                    .into(),
+            )),
+        }
+    }
+
     /// Registers an already-connected host channel session (for local/test runners without Docker).
     pub async fn register_connected_session(
         &self,
         spec: SandboxSpec,
-        session: Arc<Mutex<HostChannelSession>>,
+        session: Arc<HostChannelSession>,
     ) {
         let sandbox_id = spec.sandbox_id;
         let container_name = format!("uggla-sbx-{sandbox_id}");
@@ -773,6 +975,8 @@ impl ContainerDriver {
                 proxy: None,
                 session: Some(session),
                 tunnels: None,
+                browser: browser::BrowserHalf::default(),
+                old_profile: false,
             },
         );
     }
@@ -782,6 +986,15 @@ impl ContainerDriver {
 mod tests {
     use super::*;
     use crate::egress::EgressPolicyConfig;
+
+    #[test]
+    fn a_rootful_service_is_recognised() {
+        let opts = |o: &[&str]| o.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let stock = opts(&["name=apparmor", "name=seccomp,profile=builtin"]);
+        assert!(is_rootful(&stock, "Ubuntu 24.04 LTS"));
+        assert!(!is_rootful(&stock, "Docker Desktop"));
+        assert!(!is_rootful(&opts(&["name=rootless"]), "Debian"));
+    }
 
     #[test]
     fn validate_no_secret_env_rejects_all_forbidden_patterns() {
@@ -1036,6 +1249,8 @@ mod tests {
                     proxy: None,
                     session: None,
                     tunnels: None,
+                    browser: browser::BrowserHalf::default(),
+                    old_profile: false,
                     live_policy: Arc::new(std::sync::RwLock::new(EgressPolicyConfig::default())),
                 },
             );

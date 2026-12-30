@@ -1,0 +1,7523 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Uggla Control & Web BFF API",
+    "version": "0.2.0",
+    "description": "OpenAPI 3.1 contract covering Uggla core control plane endpoints and 004 Web UI BFF/downstream endpoints."
+  },
+  "security": [
+    {
+      "cookieAuth": []
+    }
+  ],
+  "paths": {
+    "/healthz": {
+      "get": {
+        "operationId": "getHealthz",
+        "summary": "Liveness and store readiness",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Service is healthy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service is unhealthy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/openapi.json": {
+      "get": {
+        "operationId": "getOpenApiSpec",
+        "summary": "OpenAPI 3.1 document",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.1 JSON document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/session": {
+      "get": {
+        "operationId": "getAuthSession",
+        "summary": "Get current BFF Web UI session",
+        "responses": {
+          "200": {
+            "description": "Current session state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/auth/local/login": {
+      "post": {
+        "operationId": "localLogin",
+        "summary": "Authenticate local edition owner via per-install token and issue HttpOnly BFF cookie",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalLoginReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authenticated session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "operationId": "logout",
+        "summary": "Revoke BFF session and clear HttpOnly cookie",
+        "responses": {
+          "200": {
+            "description": "Session revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogoutResp"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots": {
+      "get": {
+        "operationId": "listBots",
+        "summary": "List active bots",
+        "responses": {
+          "200": {
+            "description": "Active bots for organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BotRecord"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createBot",
+        "summary": "Create bot (no default model assumed)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBotReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created bot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getBot",
+        "summary": "Get bot",
+        "responses": {
+          "200": {
+            "description": "Bot record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotRecord"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateBot",
+        "summary": "Update bot",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateBotReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated bot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteBot",
+        "summary": "Soft-delete bot (Deleting state)",
+        "responses": {
+          "204": {
+            "description": "Bot marked deleting"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/sessions": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "listBotSessions",
+        "summary": "List sessions for bot",
+        "responses": {
+          "200": {
+            "description": "Sessions for bot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SessionRecord"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createBotSession",
+        "summary": "Create session for bot",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSessionReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/sessions/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "delete": {
+        "operationId": "deleteSession",
+        "summary": "Delete a conversation; its receipts and audit entries stay",
+        "responses": {
+          "204": {
+            "description": "Conversation deleted"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/sessions/{id}/messages": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "listSessionMessages",
+        "summary": "Paginated session transcript",
+        "parameters": [
+          {
+            "name": "after_seq",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Message page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MessageView"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "postSessionMessage",
+        "summary": "Append user message and start agent run",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostMessageReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Message accepted and run queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostMessageResp"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/runs/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getRun",
+        "summary": "Get run state",
+        "responses": {
+          "200": {
+            "description": "Run record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunRecord"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/runs/{id}/cancel": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "cancelRun",
+        "summary": "Cancel active run",
+        "responses": {
+          "200": {
+            "description": "Cancelled run record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunRecord"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/approvals": {
+      "get": {
+        "operationId": "listApprovals",
+        "summary": "List pending approvals for org",
+        "responses": {
+          "200": {
+            "description": "Pending approvals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApprovalView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/approvals/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getApproval",
+        "summary": "Get approval details",
+        "responses": {
+          "200": {
+            "description": "Approval details",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalView"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/approvals/{id}/decide": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "decideApproval",
+        "summary": "Submit signed approval or denial decision",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideApprovalReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decided approval",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/usage": {
+      "get": {
+        "operationId": "listUsage",
+        "summary": "List org usage records with provenance figure_kind",
+        "responses": {
+          "200": {
+            "description": "Usage records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UsageRecord"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/budgets": {
+      "get": {
+        "operationId": "listBudgets",
+        "summary": "List configured budgets",
+        "responses": {
+          "200": {
+            "description": "Configured budgets with provenance labels",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LabelledBudgetView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "upsertBudget",
+        "summary": "Create or update a budget cap",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertBudgetReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Upserted budget",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelledBudgetView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/usage/limits": {
+      "get": {
+        "operationId": "getUsageLimits",
+        "summary": "Get budget caps, spend, provenance labels, and fallback status",
+        "responses": {
+          "200": {
+            "description": "Usage limits summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageLimitsView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/usage/limits/fallback": {
+      "put": {
+        "operationId": "setUsageFallback",
+        "summary": "Configure user-approved provider fallback chain",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoredFallbackChain"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated fallback chain",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoredFallbackChain"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/secrets": {
+      "get": {
+        "operationId": "listSecrets",
+        "summary": "List secret handles/metadata only (never values)",
+        "responses": {
+          "200": {
+            "description": "Secret metadata handles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SecretMetadataRecord"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "putSecret",
+        "summary": "Store sealed secret; returns handle metadata only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutSecretReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Stored secret metadata handle",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretMetadataRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/secrets/{id}/grants": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "grantSecret",
+        "summary": "Grant a secret handle to a bot",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantSecretReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created secret grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretGrantRecord"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/secrets/{id}/grants/{grant_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        },
+        {
+          "$ref": "#/components/parameters/GrantId"
+        }
+      ],
+      "delete": {
+        "operationId": "revokeSecretGrant",
+        "summary": "Revoke a bot secret grant",
+        "responses": {
+          "204": {
+            "description": "Secret grant revoked"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/erasure": {
+      "post": {
+        "operationId": "requestErasure",
+        "summary": "Execute synchronous O(1) GDPR Art. 17 shredding + tombstone write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestErasureBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Erasure receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErasureReceipt"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/sandboxes/{id}/lease": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "acquireSandboxLease",
+        "summary": "Acquire exclusive ControlLease",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcquireLeaseReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Active control lease",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ControlLeaseRecord"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "releaseSandboxLease",
+        "summary": "Release held ControlLease",
+        "parameters": [
+          {
+            "name": "lease_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Control lease released"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/sandboxes/{id}/stream": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "connectSandboxStream",
+        "summary": "Authenticated sandbox stream WS (view-only or lease control)",
+        "responses": {
+          "101": {
+            "description": "WebSocket upgrade"
+          }
+        }
+      }
+    },
+    "/v1/sandboxes/{id}/terminal": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "connectSandboxTerminal",
+        "summary": "Authenticated sandbox terminal WS (typing requires ControlLease)",
+        "responses": {
+          "101": {
+            "description": "WebSocket upgrade"
+          }
+        }
+      }
+    },
+    "/v1/ws": {
+      "get": {
+        "operationId": "connectWs",
+        "summary": "Authenticated WebSocket stream with monotonic replay",
+        "responses": {
+          "101": {
+            "description": "WebSocket upgrade"
+          }
+        }
+      }
+    },
+    "/v1/routines": {
+      "get": {
+        "operationId": "listRoutines",
+        "summary": "List configured routines",
+        "responses": {
+          "200": {
+            "description": "Routines list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RoutineView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postV1Routines",
+        "summary": "Create a cron, webhook, event or manual routine",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/routines/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "delete": {
+        "operationId": "deleteRoutine",
+        "summary": "Delete a routine",
+        "responses": {
+          "204": {
+            "description": "Routine deleted"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/routines/{id}/toggle": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "toggleRoutine",
+        "summary": "Enable or disable a routine",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToggleRoutineReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated routine",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutineView"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/routines/{id}/trigger": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "triggerRoutine",
+        "summary": "Trigger an immediate routine run",
+        "responses": {
+          "200": {
+            "description": "Triggered routine run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutineRunView"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/routines/{id}/runs/{run_id}/stop": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        },
+        {
+          "$ref": "#/components/parameters/RunId"
+        }
+      ],
+      "post": {
+        "operationId": "stopRoutineRun",
+        "summary": "Stop an active routine run",
+        "responses": {
+          "200": {
+            "description": "Stopped routine run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutineRunView"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/routines/{id}/runs": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "listRoutineRuns",
+        "summary": "List run history for a routine",
+        "responses": {
+          "200": {
+            "description": "Routine run history",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RoutineRunView"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/routines/runs/{run_id}/receipt": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RunId"
+        }
+      ],
+      "get": {
+        "operationId": "getRoutineReceipt",
+        "summary": "Get signed execution receipt for a routine run",
+        "responses": {
+          "200": {
+            "description": "Signed execution receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutineReceiptView"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/connectors": {
+      "get": {
+        "operationId": "listConnectors",
+        "summary": "List connector catalog entries and install states",
+        "responses": {
+          "200": {
+            "description": "Connector listings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ConnectorListingView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/connectors/{id}/install": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "installConnector",
+        "summary": "Install a connector listing with digest pinning and EnterprisePolicyLock enforcement",
+        "responses": {
+          "201": {
+            "description": "Installed connector record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorInstallView"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/connectors/{id}/connect": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "connectConnector",
+        "summary": "Store OAuth or API-key credentials in Vault and mark connector connected",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectConnectorReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Connected connector install record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorInstallView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/connectors/{id}/revoke": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "revokeConnector",
+        "summary": "Disable connector install and revoke active bot grants",
+        "responses": {
+          "200": {
+            "description": "Disabled connector install record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorInstallView"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/grants": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "grantBotConnector",
+        "summary": "Grant connector tools to a specific bot",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BotGrantReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created connector grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorGrantView"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/connectors/{id}/grants": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "grantConnector",
+        "summary": "Grant a connector install to a bot",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantConnectorReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created connector grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorGrantView"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/connectors/{id}/grants/{grant_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        },
+        {
+          "$ref": "#/components/parameters/GrantId"
+        }
+      ],
+      "delete": {
+        "operationId": "revokeConnectorGrant",
+        "summary": "Revoke a bot connector grant",
+        "responses": {
+          "204": {
+            "description": "Connector grant revoked"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/policy/rules": {
+      "get": {
+        "operationId": "listPolicyRules",
+        "summary": "The standing rules that apply now, such as what \"always approve\" allowed",
+        "responses": {
+          "200": {
+            "description": "Rules",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PolicyRuleView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/policy/rules/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "delete": {
+        "operationId": "deletePolicyRule",
+        "summary": "Remove a standing rule, so the bot asks again",
+        "responses": {
+          "204": {
+            "description": "Removed"
+          }
+        }
+      }
+    },
+    "/v1/policy/lock": {
+      "get": {
+        "operationId": "getPolicyLock",
+        "summary": "Get EnterprisePolicyLock and LocalSurfaceSettings",
+        "responses": {
+          "200": {
+            "description": "Current policy lock and surface settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyLockState"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sessions/{id}/tasks": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "listSessionTasks",
+        "summary": "Background tasks started from a conversation",
+        "responses": {
+          "200": {
+            "description": "Background tasks started from a conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BackgroundTask"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/sessions/{id}/runs": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "listSessionRuns",
+        "summary": "What each reply in a conversation did",
+        "responses": {
+          "200": {
+            "description": "What each reply in a conversation did",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RunActivity"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/runs/{id}/activity": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getRunActivity",
+        "summary": "What one run did, step by step",
+        "responses": {
+          "200": {
+            "description": "What one run did, step by step",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunActivity"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/runs/{id}/help": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1RunsIdHelp",
+        "summary": "GET /v1/runs/{id}/help",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/runs/{id}/help/resolve": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "postV1RunsIdHelpResolve",
+        "summary": "POST /v1/runs/{id}/help/resolve",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/files": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1BotsIdFiles",
+        "summary": "GET /v1/bots/{id}/files",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "postV1BotsIdFiles",
+        "summary": "Upload a file into the bot workspace",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/files/{file_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        },
+        {
+          "name": "file_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getV1BotsIdFilesFileId",
+        "summary": "GET /v1/bots/{id}/files/{file_id}",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/profile": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "delete": {
+        "operationId": "deleteV1BotsIdProfile",
+        "summary": "DELETE /v1/bots/{id}/profile",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/egress": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1BotsIdEgress",
+        "summary": "GET /v1/bots/{id}/egress",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putV1BotsIdEgress",
+        "summary": "Add or update a per-bot egress domain suffix rule",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/local-browser": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1BotsIdLocalBrowser",
+        "summary": "GET /v1/bots/{id}/local-browser",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "postV1BotsIdLocalBrowser",
+        "summary": "Grant the bot the local browser for a limited time (explicit user consent)",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteV1BotsIdLocalBrowser",
+        "summary": "Revoke the grant and close the local browser window",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/local-browser/focus": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "postV1BotsIdLocalBrowserFocus",
+        "summary": "Bring the bot's local browser window to the front (spec 016)",
+        "responses": {
+          "200": {
+            "description": "`shown` is false until the window has opened",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["shown"],
+                  "properties": {
+                    "shown": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/egress/{suffix}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        },
+        {
+          "name": "suffix",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "delete": {
+        "operationId": "deleteV1BotsIdEgressSuffix",
+        "summary": "DELETE /v1/bots/{id}/egress/{suffix}",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/pages": {
+      "get": {
+        "operationId": "listPages",
+        "summary": "List pages",
+        "parameters": [
+          {
+            "name": "bot_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pages, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PageSummary"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/pages/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getPage",
+        "summary": "Read a page",
+        "responses": {
+          "200": {
+            "description": "The page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageView"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deletePage",
+        "summary": "Delete a page",
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/connectors/{id}/oauth/start": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "startConnectorOAuth",
+        "summary": "Begin one-click OAuth with the caller's own OAuth app; returns the provider authorization URL",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthStartReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorization URL to open in the browser",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthStartResp"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/oauth/callback": {
+      "get": {
+        "operationId": "oauthCallback",
+        "summary": "Provider redirect target; exchanges the code, stores tokens in the vault, returns a small HTML page",
+        "security": [],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Connected",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown, expired or cancelled authorization",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider rejected the code",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/models": {
+      "get": {
+        "operationId": "listModels",
+        "summary": "Models the configured provider offers, detected from the provider, and the default for a new bot",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detected models",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/undo/{undo_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        },
+        {
+          "name": "undo_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "undoWrite",
+        "summary": "Put a file back as it was before one of the bot's recent writes",
+        "responses": {
+          "204": {
+            "description": "The file was restored"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/auth/password/login": {
+      "post": {
+        "operationId": "passwordLogin",
+        "summary": "Sign in with the owner's username and password (local edition)",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordLoginReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/auth/password/change": {
+      "post": {
+        "operationId": "changePassword",
+        "summary": "Choose a new password; required while the starting one is in place",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChangeReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiSession"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/auth/setup": {
+      "post": {
+        "operationId": "setupOwner",
+        "summary": "Create the owner's account on a fresh install (local edition). Needs the install token or the setup token printed at start; refused once an account exists.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupOwnerReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Account created and signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/computer": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getBotComputer",
+        "summary": "Whether the bot's computer is awake or asleep",
+        "responses": {
+          "200": {
+            "description": "Computer state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "wakeBotComputer",
+        "summary": "Wake the bot's computer",
+        "responses": {
+          "200": {
+            "description": "Computer state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/model": {
+      "get": {
+        "operationId": "getModelSettings",
+        "summary": "The model provider and whether a key is saved",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSettingsView"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putModelSettings",
+        "summary": "Choose the model provider and save its key",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveModelReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveModelResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteModelSettings",
+        "summary": "Forget the saved key",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSettingsView"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/model/keys": {
+      "post": {
+        "operationId": "postModelKey",
+        "summary": "Add another key for the provider in use",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddModelKeyReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveModelResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/model/keys/{id}": {
+      "delete": {
+        "operationId": "deleteModelKey",
+        "summary": "Forget one of the added keys",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSettingsView"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/model/backup": {
+      "put": {
+        "operationId": "putModelBackup",
+        "summary": "Choose the provider to use when the first one has nothing left",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveModelBackupReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveModelResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteModelBackup",
+        "summary": "Stop using the backup provider",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSettingsView"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/model/residency-waiver": {
+      "put": {
+        "operationId": "putResidencyWaiver",
+        "summary": "Accept the current provider's unverified data retention for an EU organisation",
+        "responses": {
+          "200": {
+            "description": "Recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSettingsView"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "backup",
+            "in": "query",
+            "required": false,
+            "description": "True for the backup provider.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deleteResidencyWaiver",
+        "summary": "Withdraw the acceptance; runs are blocked again",
+        "responses": {
+          "200": {
+            "description": "Withdrawn",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSettingsView"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "backup",
+            "in": "query",
+            "required": false,
+            "description": "True for the backup provider.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/harness/mcp": {
+      "post": {
+        "operationId": "harnessMcp",
+        "summary": "Uggla's tools for a running harness turn (MCP over HTTP). Not for the web app",
+        "description": "One JSON-RPC message in, one out. Open only to a per-run bearer token minted when a harness turn starts and revoked when it ends; the web app's own token is refused with 401. Writes wait for the person's approval.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A JSON-RPC reply",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "A notification, which gets no body"
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/harnesses": {
+      "get": {
+        "operationId": "listHarnesses",
+        "summary": "List the agent harnesses on this server (ACP handshake only: no session, no sign-in)",
+        "responses": {
+          "200": {
+            "description": "Harnesses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessesView"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/harnesses/select": {
+      "post": {
+        "operationId": "selectHarness",
+        "summary": "Make a ready harness the active one",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectHarnessReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Harnesses after the switch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessesView"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/harnesses/active": {
+      "get": {
+        "operationId": "getActiveHarness",
+        "summary": "Which harness answers chat, if any; starts nothing",
+        "responses": {
+          "200": {
+            "description": "The active harness, or none",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveHarness"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "clearActiveHarness",
+        "summary": "Stop using a harness; chat goes back to Uggla's own model",
+        "responses": {
+          "200": {
+            "description": "No harness is active now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveHarness"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/harnesses/{id}/login": {
+      "post": {
+        "operationId": "loginHarness",
+        "summary": "Start the harness's own ACP sign-in; Uggla never sees a token",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sign-in outcome",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessLoginResp"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/harnesses/{id}/prewarm": {
+      "post": {
+        "operationId": "prewarmHarness",
+        "summary": "Start or reuse a harness session for a conversation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrewarmHarnessReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessPrewarmResp"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/runs/{id}/pause": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "pauseRun",
+        "summary": "Pause a run at its next step (017)",
+        "responses": {
+          "200": {
+            "description": "Paused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PauseState"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/runs/{id}/resume": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "resumeRun",
+        "summary": "Resume a paused run from where it stopped (017)",
+        "responses": {
+          "200": {
+            "description": "Resumed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PauseState"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/runs/{id}/restart": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "restartRun",
+        "summary": "Restart a stuck run from its last checkpoint (017)",
+        "responses": {
+          "200": {
+            "description": "Restarted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartState"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/runs/{id}/interrupted": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getInterruptedStep",
+        "summary": "The call a run was making when it was cut off, when it waits for a decision about it",
+        "responses": {
+          "200": {
+            "description": "The interrupted call",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterruptedStep"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "decideInterruptedStep",
+        "summary": "Make the interrupted call again, or go on without it",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideInterruptedReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "The run goes on"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/runs/{id}/progress": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getRunProgress",
+        "summary": "How far a run has got, whether it is stuck, and its cost (017)",
+        "responses": {
+          "200": {
+            "description": "Progress",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunProgress"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/forecast": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getBotForecast",
+        "summary": "Likely cost and duration of a job for this bot (017)",
+        "responses": {
+          "200": {
+            "description": "Forecast",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobForecast"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/sessions/{id}/memory": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getSessionMemory",
+        "summary": "A conversation's summary and notes (017)",
+        "responses": {
+          "200": {
+            "description": "Summary and notes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionMemory"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/sessions/{id}/summary": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "put": {
+        "operationId": "putSessionSummary",
+        "summary": "Edit a conversation's summary (017)",
+        "responses": {
+          "204": {
+            "description": "Saved"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextBody"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sessions/{id}/notes": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "put": {
+        "operationId": "putSessionNotes",
+        "summary": "Edit a conversation's notes (017)",
+        "responses": {
+          "204": {
+            "description": "Saved"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextBody"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sessions/{id}/branch": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "branchSession",
+        "summary": "Start a new conversation from this one at a point (017)",
+        "responses": {
+          "201": {
+            "description": "The new conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionRecord"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BranchRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sessions/{id}/handover": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "handoverSession",
+        "summary": "Continue this conversation with another bot (017)",
+        "responses": {
+          "201": {
+            "description": "The new conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionRecord"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandoverRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sessions/{id}/export": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "exportSession",
+        "summary": "The conversation as Markdown (017)",
+        "responses": {
+          "200": {
+            "description": "Markdown",
+            "content": {
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/sessions/{id}/timeline": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getSessionTimeline",
+        "summary": "Every run of a conversation with cost and approvals (017)",
+        "responses": {
+          "200": {
+            "description": "Timeline",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TimelineEntry"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/search": {
+      "get": {
+        "operationId": "searchMessages",
+        "summary": "Find messages across conversations (017)",
+        "responses": {
+          "200": {
+            "description": "Matches, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SearchHit"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 2
+            }
+          },
+          {
+            "name": "bot_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/surfaces/enable": {
+      "post": {
+        "operationId": "postV1SurfacesEnable",
+        "summary": "Turn a surface on or off for the install (spec 011)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["surface", "enabled"],
+                "properties": {
+                  "surface": {
+                    "type": "string",
+                    "enum": [
+                      "local_pc",
+                      "chrome_ext",
+                      "cloud_stt",
+                      "windows_guest",
+                      "macos_guest",
+                      "guest_gpu"
+                    ]
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "bot_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/local-pc/roots": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1BotsIdLocalPcRoots",
+        "summary": "Folders shared with this bot, revoked ones included",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "description": "A folder on the person's computer shared with one bot (spec 011)."
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "postV1BotsIdLocalPcRoots",
+        "summary": "Share a folder with this bot",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["root_path", "mode"],
+                "properties": {
+                  "root_path": {
+                    "type": "string"
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": ["read", "read_write"]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Shared",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "description": "A folder on the person's computer shared with one bot (spec 011)."
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/local-pc/roots/{grant_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        },
+        {
+          "name": "grant_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "delete": {
+        "operationId": "deleteV1BotsIdLocalPcRootsGrantId",
+        "summary": "Stop sharing a folder; stops calls in flight",
+        "responses": {
+          "204": {
+            "description": "Stopped"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/updates": {
+      "get": {
+        "operationId": "getUpdates",
+        "summary": "Whether a newer release exists (informs only; off unless UGGLA_UPDATE_CHECK is on)",
+        "responses": {
+          "200": {
+            "description": "Update status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/approvals/{id}/preview": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getApprovalPreview",
+        "summary": "What approving would do to one of the person's own files, as a diff (memory only; null when none)",
+        "responses": {
+          "200": {
+            "description": "The preview",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalPreview"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/artifacts": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1BotsIdArtifacts",
+        "summary": "List the files a bot made on its computer",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/artifacts/preview": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1BotsIdArtifactsPreview",
+        "summary": "Read a text file a bot made",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/bots/{id}/artifacts/file": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1BotsIdArtifactsFile",
+        "summary": "Download a file a bot made",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/bots/{id}/artifacts/history": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1BotsIdArtifactsHistory",
+        "summary": "List the earlier versions of a file a bot changed",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/bots/{id}/extension/pairings": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1BotsIdExtensionPairings",
+        "summary": "List the browser extensions paired with a bot",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "postV1BotsIdExtensionPairings",
+        "summary": "Pair a browser extension with a bot",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/extension/pairings/{pairing_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        },
+        {
+          "name": "pairing_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "delete": {
+        "operationId": "deleteV1BotsIdExtensionPairingsPairingId",
+        "summary": "Remove a paired browser extension",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/groups": {
+      "get": {
+        "operationId": "getV1Groups",
+        "summary": "The bot groups",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "postV1Groups",
+        "summary": "Make a group of two or more bots; the first leads its conversation",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/groups/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "put": {
+        "operationId": "putV1GroupsId",
+        "summary": "Rename a group or change its members",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteV1GroupsId",
+        "summary": "Delete a group; its conversation stays",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/mcp-servers": {
+      "post": {
+        "operationId": "postV1McpServers",
+        "summary": "Add an MCP server by URL and pin its tools",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/mcp-servers/{id}/refresh": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "postV1McpServersIdRefresh",
+        "summary": "Read a server's tools again and accept changes",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/routines/{id}/forecast": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1RoutinesIdForecast",
+        "summary": "Estimate the cost of one run",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/routines/{id}/webhook": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1RoutinesIdWebhook",
+        "summary": "Get the signing secret of a webhook routine",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/routines/{id}/away": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1RoutinesIdAway",
+        "summary": "What an event routine did since a time",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/runs/{id}/receipt": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1RunsIdReceipt",
+        "summary": "Get the signed receipt for offline verification",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/receipts/public-key": {
+      "get": {
+        "operationId": "getV1ReceiptsPublicKey",
+        "summary": "Get the receipt verification key",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/hooks/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "postV1HooksId",
+        "summary": "Signed webhook delivery that starts a routine",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/memories": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1BotsIdMemories",
+        "summary": "List a bot's memories",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "postV1BotsIdMemories",
+        "summary": "Add a memory",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/memories/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "patch": {
+        "operationId": "patchV1MemoriesId",
+        "summary": "Edit a memory",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteV1MemoriesId",
+        "summary": "Delete a memory",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/memories/{id}/promote": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "postV1MemoriesIdPromote",
+        "summary": "Approve a pending memory",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/skills": {
+      "get": {
+        "operationId": "getV1Skills",
+        "summary": "List skills and versions",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "postV1Skills",
+        "summary": "Publish a skill version",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/skills": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1BotsIdSkills",
+        "summary": "List the skills a bot may use",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "postV1BotsIdSkills",
+        "summary": "Allow a pinned skill version for a bot",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/skills/{skill_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        },
+        {
+          "name": "skill_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "delete": {
+        "operationId": "deleteV1BotsIdSkillsSkillId",
+        "summary": "Remove a skill from a bot",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/teach": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "postV1BotsIdTeach",
+        "summary": "Turn recorded actions into a skill proposal",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/proposals": {
+      "get": {
+        "operationId": "getV1Proposals",
+        "summary": "List open proposals",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/proposals/{id}/decide": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "postV1ProposalsIdDecide",
+        "summary": "Approve or reject a proposal",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/notifications": {
+      "get": {
+        "operationId": "getV1Notifications",
+        "summary": "List notifications",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/notifications/test": {
+      "post": {
+        "operationId": "postV1NotificationsTest",
+        "summary": "Send a test notification to the chosen channels",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/notifications/{id}/read": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "postV1NotificationsIdRead",
+        "summary": "Mark a notification as read",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/channels": {
+      "get": {
+        "operationId": "getV1SettingsChannels",
+        "summary": "Where notifications are sent; addresses are masked",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putV1SettingsChannels",
+        "summary": "Choose where notifications are sent",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/work-items": {
+      "get": {
+        "operationId": "getV1WorkItems",
+        "summary": "List work items",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "postV1WorkItems",
+        "summary": "Add a work item",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/work-items/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "patch": {
+        "operationId": "patchV1WorkItemsId",
+        "summary": "Change a work item",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/egress/allow": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "postV1BotsIdEgressAllow",
+        "summary": "Let a bot's computer reach a site it was refused",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/role": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1BotsIdRole",
+        "summary": "A bot's job, what it owns and whom it turns to",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putV1BotsIdRole",
+        "summary": "Set a bot's job, what it owns and whom it turns to",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/digest": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1BotsIdDigest",
+        "summary": "A summary of a bot's recent work",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/digest/send": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "postV1BotsIdDigestSend",
+        "summary": "Send the summary of a bot's recent work now",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/oauth/defaults": {
+      "get": {
+        "operationId": "getV1OauthDefaults",
+        "summary": "Which connectors come with a ready-made OAuth app",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/bots/{id}/learning": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1BotsIdLearning",
+        "summary": "Whether a bot may suggest memories and skills",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putV1BotsIdLearning",
+        "summary": "Let a bot suggest memories and skills, or stop it",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/runs/{id}/goal": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1RunsIdGoal",
+        "summary": "The goal a run must meet before it may finish",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putV1RunsIdGoal",
+        "summary": "Set a goal on a run that has not finished",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteV1RunsIdGoal",
+        "summary": "Remove a run's goal",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/runs/{id}/verification": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1RunsIdVerification",
+        "summary": "A run's goal-check verdicts, round by round",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/runs/{id}/trace": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1RunsIdTrace",
+        "summary": "A run as OpenTelemetry spans (OTLP/JSON), metadata only",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/routines/{id}/goal": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1RoutinesIdGoal",
+        "summary": "The goal every run of a routine gets",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putV1RoutinesIdGoal",
+        "summary": "Set a routine's goal",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteV1RoutinesIdGoal",
+        "summary": "Remove a routine's goal",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/policy/suggestions": {
+      "get": {
+        "operationId": "getV1PolicySuggestions",
+        "summary": "Suggested rules, unused rules and policy drift",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/policy/suggestions/{id}/accept": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "postV1PolicySuggestionsIdAccept",
+        "summary": "Add the rule a suggestion proposes",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/policy/suggestions/{id}/dismiss": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "postV1PolicySuggestionsIdDismiss",
+        "summary": "Hide a suggestion",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/policy/reviewed": {
+      "post": {
+        "operationId": "postV1PolicyReviewed",
+        "summary": "Mark the current rules as reviewed",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/evals/replay": {
+      "post": {
+        "operationId": "postV1EvalsReplay",
+        "summary": "Judge recorded runs again against their goal checks",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/experiments": {
+      "get": {
+        "operationId": "getV1Experiments",
+        "summary": "Experiments that score prompt and model variants",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "postV1Experiments",
+        "summary": "Start an experiment",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/experiments/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getV1ExperimentsId",
+        "summary": "One experiment and its scores",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/experiments/{id}/promote": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "postV1ExperimentsIdPromote",
+        "summary": "Apply the recommended variant to the bot",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/experiments/{id}/reject": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "postV1ExperimentsIdReject",
+        "summary": "Close an experiment without applying it",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/chat-apps": {
+      "get": {
+        "operationId": "getV1SettingsChatApps",
+        "summary": "Which chat apps are connected; never their tokens",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/chat-apps/{service}": {
+      "parameters": [
+        {
+          "name": "service",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "putV1SettingsChatAppsService",
+        "summary": "Connect a chat app or change its settings",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteV1SettingsChatAppsService",
+        "summary": "Disconnect a chat app and forget its token",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/routines/schedule-preview": {
+      "post": {
+        "operationId": "previewSchedule",
+        "summary": "Show when a schedule would run next, before saving it",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "cookieAuth": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "uggla_session"
+      }
+    },
+    "parameters": {
+      "ResourceId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "GrantId": {
+        "name": "grant_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "RunId": {
+        "name": "run_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "responses": {
+      "ApiError": {
+        "description": "Error response",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorBody"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Edition": {
+        "type": "string",
+        "enum": ["hosted", "local"]
+      },
+      "HealthResponse": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["ok", "unhealthy"]
+          },
+          "edition": {
+            "$ref": "#/components/schemas/Edition"
+          },
+          "version": {
+            "type": "string",
+            "description": "The server's release version, for bug reports."
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "ApiErrorBody": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          }
+        }
+      },
+      "UiSession": {
+        "type": "object",
+        "required": [
+          "authenticated",
+          "edition",
+          "subject_id",
+          "org_id",
+          "display_name",
+          "roles",
+          "device_id",
+          "device_bound",
+          "csrf_token",
+          "expires_at"
+        ],
+        "properties": {
+          "authenticated": {
+            "type": "boolean"
+          },
+          "edition": {
+            "$ref": "#/components/schemas/Edition"
+          },
+          "subject_id": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "org_id": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "display_name": {
+            "type": ["string", "null"]
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "device_id": {
+            "type": ["string", "null"]
+          },
+          "device_bound": {
+            "type": "boolean"
+          },
+          "csrf_token": {
+            "type": ["string", "null"]
+          },
+          "expires_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "password_sign_in": {
+            "type": "boolean",
+            "description": "True when this server signs in with a username and password."
+          },
+          "account_exists": {
+            "type": ["boolean", "null"],
+            "description": "Local edition with password sign-in: false until the owner has created their account, which shows the first-run screen. Null when password sign-in is off."
+          },
+          "listen_addr": {
+            "type": "string",
+            "description": "The address the server listens on, such as 127.0.0.1:8081."
+          },
+          "listen_exposed": {
+            "type": "boolean",
+            "description": "True when the server is reachable from other devices, not only this computer."
+          },
+          "server_version": {
+            "type": "string",
+            "description": "The server's version."
+          }
+        }
+      },
+      "OidcStartReq": {
+        "type": "object",
+        "properties": {
+          "redirect_uri": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "OidcStartResp": {
+        "type": "object",
+        "required": ["authorization_url", "state", "code_challenge_method"],
+        "properties": {
+          "authorization_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "state": {
+            "type": "string"
+          },
+          "code_challenge_method": {
+            "type": "string"
+          }
+        }
+      },
+      "LocalLoginReq": {
+        "type": "object",
+        "required": ["token"],
+        "properties": {
+          "token": {
+            "type": "string"
+          }
+        }
+      },
+      "LogoutResp": {
+        "type": "object",
+        "required": ["revoked"],
+        "properties": {
+          "revoked": {
+            "type": "boolean"
+          }
+        }
+      },
+      "BotState": {
+        "type": "string",
+        "enum": ["active", "archived", "deleting"]
+      },
+      "BotRecord": {
+        "type": "object",
+        "required": [
+          "id",
+          "org_id",
+          "name",
+          "owner_subject",
+          "config",
+          "state",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner_subject": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "config": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "state": {
+            "$ref": "#/components/schemas/BotState"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CreateBotReq": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "config": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "model": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "UpdateBotReq": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": ["string", "null"]
+          },
+          "config": {
+            "type": ["object", "null"],
+            "additionalProperties": true
+          },
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BotState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SessionRecord": {
+        "type": "object",
+        "required": ["id", "org_id", "bot_id", "subject_id", "title", "created_at"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "bot_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "subject_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": ["string", "null"]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CreateSessionReq": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "MessageRole": {
+        "type": "string",
+        "enum": ["user", "assistant", "tool", "system"]
+      },
+      "MessageView": {
+        "type": "object",
+        "required": ["id", "seq", "role", "content", "tainted"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "role": {
+            "$ref": "#/components/schemas/MessageRole"
+          },
+          "content": {
+            "type": "string"
+          },
+          "tainted": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PostMessageReq": {
+        "type": "object",
+        "required": ["content", "model"],
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        }
+      },
+      "PostMessageResp": {
+        "type": "object",
+        "required": ["message_id", "run_id", "seq"],
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "RunState": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "paused_lease",
+          "suspended_approval",
+          "needs_attention",
+          "completed",
+          "failed",
+          "cancelled"
+        ]
+      },
+      "RunRecord": {
+        "type": "object",
+        "required": [
+          "id",
+          "org_id",
+          "session_id",
+          "bot_id",
+          "state",
+          "claimed_by",
+          "claim_expires_at",
+          "tainted",
+          "created_at",
+          "finished_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "bot_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RunState"
+          },
+          "claimed_by": {
+            "type": ["string", "null"]
+          },
+          "claim_expires_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "tainted": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "ApprovalView": {
+        "type": "object",
+        "required": [
+          "id",
+          "run_id",
+          "step_no",
+          "request_hash_hex",
+          "summary",
+          "risk_class",
+          "origin",
+          "tainted",
+          "state",
+          "decision_scope",
+          "expires_at",
+          "allowed_scopes",
+          "changes_files"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "step_no": {
+            "type": "integer"
+          },
+          "request_hash_hex": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "risk_class": {
+            "type": "string"
+          },
+          "origin": {
+            "type": ["string", "null"]
+          },
+          "tainted": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string"
+          },
+          "decision_scope": {
+            "type": ["string", "null"]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "bot_id": {
+            "type": ["string", "null"],
+            "format": "uuid",
+            "description": "The bot whose run asked."
+          },
+          "bot_name": {
+            "type": ["string", "null"],
+            "description": "That bot's name, shown on the approval."
+          },
+          "always_refused": {
+            "type": ["string", "null"],
+            "description": "Why this can't be allowed for good. Empty when it can."
+          },
+          "tool_name": {
+            "type": ["string", "null"],
+            "description": "The tool, when it is known."
+          },
+          "allowed_scopes": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["once", "run", "always"] },
+            "description": "The scopes this may be approved with."
+          },
+          "changes_files": {
+            "type": "boolean",
+            "description": "Whether the preview can say what this would change in the person's files."
+          }
+        }
+      },
+      "DecideApprovalReq": {
+        "type": "object",
+        "required": ["approve"],
+        "properties": {
+          "approve": {
+            "type": "boolean"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "request_hash_hex": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "PolicyRuleView": {
+        "type": "object",
+        "required": [
+          "id",
+          "bot_id",
+          "tool_glob",
+          "risk_class",
+          "origin_matcher",
+          "effect",
+          "scope",
+          "taint_safe",
+          "version",
+          "bot_name",
+          "expires_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "bot_id": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "tool_glob": {
+            "type": "string"
+          },
+          "risk_class": {
+            "type": "string"
+          },
+          "origin_matcher": {
+            "type": ["string", "null"]
+          },
+          "effect": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "taint_safe": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "bot_name": {
+            "type": ["string", "null"]
+          },
+          "expires_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "FigureKind": {
+        "type": "string",
+        "enum": ["provider_reported", "computed", "estimated"]
+      },
+      "ProviderKind": {
+        "type": "string",
+        "enum": ["anthropic", "openai", "gemini", "deepseek", "openai_compat", "fake"]
+      },
+      "TokenUsage": {
+        "type": "object",
+        "required": ["input_tokens", "output_tokens"],
+        "properties": {
+          "input_tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "output_tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cached_tokens": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          }
+        }
+      },
+      "LabelledFigure": {
+        "type": "object",
+        "required": ["kind", "metric", "value", "unit"],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/FigureKind"
+          },
+          "metric": {
+            "type": "string"
+          },
+          "value": {
+            "type": "integer"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "price_table_version": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "UsageSummary": {
+        "type": "object",
+        "required": ["provider", "model", "usage", "figures"],
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/ProviderKind"
+          },
+          "model": {
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/TokenUsage"
+          },
+          "cost_micro_eur": {
+            "type": ["integer", "null"]
+          },
+          "price_table_version": {
+            "type": ["string", "null"]
+          },
+          "figures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabelledFigure"
+            }
+          }
+        }
+      },
+      "UsageRecord": {
+        "type": "object",
+        "required": [
+          "id",
+          "org_id",
+          "run_id",
+          "provider",
+          "model",
+          "input_tokens",
+          "output_tokens",
+          "figure_kind",
+          "cost_micro_eur",
+          "price_table_version",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "run_id": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "input_tokens": {
+            "type": ["integer", "null"]
+          },
+          "output_tokens": {
+            "type": ["integer", "null"]
+          },
+          "figure_kind": {
+            "$ref": "#/components/schemas/FigureKind"
+          },
+          "cost_micro_eur": {
+            "type": ["integer", "null"]
+          },
+          "price_table_version": {
+            "type": ["string", "null"]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "LabelledBudgetView": {
+        "type": "object",
+        "required": [
+          "id",
+          "org_id",
+          "scope",
+          "scope_id",
+          "period",
+          "cap_micro_eur",
+          "cap_figure_kind",
+          "spent_micro_eur",
+          "spent_figure_kind",
+          "reserved_micro_eur",
+          "remaining_micro_eur",
+          "on_cap"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["org", "bot", "session"]
+          },
+          "scope_id": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "period": {
+            "type": "string",
+            "enum": ["daily", "monthly", "total"]
+          },
+          "cap_micro_eur": {
+            "type": "integer"
+          },
+          "cap_figure_kind": {
+            "$ref": "#/components/schemas/FigureKind"
+          },
+          "spent_micro_eur": {
+            "type": "integer"
+          },
+          "spent_figure_kind": {
+            "$ref": "#/components/schemas/FigureKind"
+          },
+          "reserved_micro_eur": {
+            "type": "integer"
+          },
+          "remaining_micro_eur": {
+            "type": "integer"
+          },
+          "on_cap": {
+            "type": "string",
+            "enum": ["stop", "ask", "degrade"]
+          }
+        }
+      },
+      "UpsertBudgetReq": {
+        "type": "object",
+        "required": ["scope", "period", "cap_micro_eur", "on_cap"],
+        "properties": {
+          "id": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["org", "bot", "session"]
+          },
+          "scope_id": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "period": {
+            "type": "string",
+            "enum": ["daily", "monthly", "total"]
+          },
+          "cap_micro_eur": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "on_cap": {
+            "type": "string",
+            "enum": ["stop", "ask", "degrade"]
+          }
+        }
+      },
+      "StoredFallbackEntry": {
+        "type": "object",
+        "required": ["provider", "model"],
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/ProviderKind"
+          },
+          "model": {
+            "type": "string"
+          }
+        }
+      },
+      "StoredFallbackChain": {
+        "type": "object",
+        "required": ["user_approved", "chain"],
+        "properties": {
+          "user_approved": {
+            "type": "boolean"
+          },
+          "chain": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StoredFallbackEntry"
+            }
+          },
+          "cheapest_first": {
+            "type": "boolean",
+            "description": "Try the cheapest approved model first instead of going down the list in order. Only models on the same provider as the running model are tried."
+          }
+        }
+      },
+      "UsageSummaryTotals": {
+        "type": "object",
+        "required": ["total_records", "total_cost_micro_eur", "cost_figure_kind"],
+        "properties": {
+          "total_records": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total_cost_micro_eur": {
+            "type": "integer"
+          },
+          "cost_figure_kind": {
+            "$ref": "#/components/schemas/FigureKind"
+          }
+        }
+      },
+      "UsageLimitsView": {
+        "type": "object",
+        "required": ["budgets", "usage_summary", "fallback_chain"],
+        "properties": {
+          "budgets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabelledBudgetView"
+            }
+          },
+          "usage_summary": {
+            "$ref": "#/components/schemas/UsageSummaryTotals"
+          },
+          "fallback_chain": {
+            "$ref": "#/components/schemas/StoredFallbackChain"
+          }
+        }
+      },
+      "SecretMetadataRecord": {
+        "type": "object",
+        "description": "Metadata-only projection of a vault secret. Never includes secret value or ciphertext.",
+        "additionalProperties": false,
+        "required": ["id", "org_id", "handle", "kind", "key_id", "origin_pattern", "created_at"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "key_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "origin_pattern": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PutSecretReq": {
+        "type": "object",
+        "required": ["handle", "value", "origin_pattern"],
+        "properties": {
+          "handle": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "origin_pattern": {
+            "type": "string"
+          },
+          "scope": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "SecretGrantRecord": {
+        "type": "object",
+        "required": [
+          "id",
+          "org_id",
+          "secret_id",
+          "bot_id",
+          "granted_by",
+          "revoked_at",
+          "created_at",
+          "any_field"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "secret_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "bot_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "granted_by": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revoked_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "any_field": {
+            "type": "boolean"
+          }
+        }
+      },
+      "GrantSecretReq": {
+        "type": "object",
+        "required": ["bot_id"],
+        "properties": {
+          "bot_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "any_field": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RequestErasureBody": {
+        "type": "object",
+        "properties": {
+          "subject_id": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          }
+        }
+      },
+      "ErasureReceipt": {
+        "type": "object",
+        "required": [
+          "request_id",
+          "subject_id",
+          "tombstone_key",
+          "shredded_key_ids",
+          "tombstoned_counts",
+          "state"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "subject_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tombstone_key": {
+            "type": "string"
+          },
+          "shredded_key_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "tombstoned_counts": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "integer",
+                "minimum": 0
+              }
+            ],
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "state": {
+            "type": "string"
+          }
+        }
+      },
+      "ControlLeaseRecord": {
+        "type": "object",
+        "required": [
+          "id",
+          "org_id",
+          "sandbox_id",
+          "holder_subject",
+          "acquired_at",
+          "heartbeat_at",
+          "expires_at",
+          "released_at",
+          "release_reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sandbox_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "holder_subject": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "acquired_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "heartbeat_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "released_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "release_reason": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "AcquireLeaseReq": {
+        "type": "object",
+        "properties": {
+          "ttl_secs": {
+            "type": ["integer", "null"]
+          }
+        }
+      },
+      "RoutineTriggerKind": {
+        "type": "string",
+        "enum": ["cron", "webhook", "manual", "event", "after"]
+      },
+      "RoutineOutputField": {
+        "type": "object",
+        "required": ["name", "type"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["text", "number", "yes_no", "list"]
+          },
+          "about": {
+            "type": "string"
+          },
+          "optional": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RoutineView": {
+        "type": "object",
+        "required": [
+          "id",
+          "org_id",
+          "bot_id",
+          "name",
+          "trigger_kind",
+          "trigger",
+          "tz",
+          "autonomy",
+          "enabled",
+          "version",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "bot_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "trigger_kind": {
+            "$ref": "#/components/schemas/RoutineTriggerKind"
+          },
+          "trigger": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "tz": {
+            "type": "string"
+          },
+          "autonomy": {
+            "type": "string",
+            "enum": ["supervised", "autonomous"]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "quiet": {
+            "type": "boolean",
+            "description": "A run may end without telling anyone, when there is nothing to tell."
+          },
+          "output": {
+            "type": "array",
+            "description": "The fields a run hands to the routines after it.",
+            "items": {
+              "$ref": "#/components/schemas/RoutineOutputField"
+            }
+          }
+        }
+      },
+      "ToggleRoutineReq": {
+        "type": "object",
+        "required": ["enabled"],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RoutineRunState": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "started",
+          "running",
+          "completed",
+          "quiet",
+          "failed",
+          "stopped",
+          "skipped"
+        ]
+      },
+      "RoutineRunView": {
+        "type": "object",
+        "required": [
+          "id",
+          "routine_id",
+          "run_id",
+          "state",
+          "due_at",
+          "started_at",
+          "finished_at",
+          "attempt",
+          "error"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "routine_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "run_id": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RoutineRunState"
+          },
+          "due_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "error": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "RoutineReceiptView": {
+        "type": "object",
+        "required": [
+          "id",
+          "org_id",
+          "run_id",
+          "entries_hash_hex",
+          "final_hash_hex",
+          "signature_hex",
+          "key_id",
+          "algo",
+          "verified",
+          "body",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entries_hash_hex": {
+            "type": "string"
+          },
+          "final_hash_hex": {
+            "type": "string"
+          },
+          "signature_hex": {
+            "type": "string"
+          },
+          "key_id": {
+            "type": "string"
+          },
+          "algo": {
+            "type": "string"
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "body": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ConnectorTrust": {
+        "type": "string",
+        "enum": ["verified", "unverified"]
+      },
+      "ConnectorInstallState": {
+        "type": "string",
+        "enum": ["installed", "connected", "needs_reauth", "disabled"]
+      },
+      "ConnectorReviewStatus": {
+        "type": "string",
+        "enum": ["unreviewed", "in_review", "verified", "rejected", "revoked"]
+      },
+      "ConnectorListingView": {
+        "type": "object",
+        "required": [
+          "id",
+          "connector_id",
+          "version",
+          "publisher",
+          "review_status",
+          "visibility",
+          "trust",
+          "install_state",
+          "permissions",
+          "tools",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "connector_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "The name the owner gave a server they added"
+          },
+          "added_by_you": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          },
+          "publisher": {
+            "type": "string"
+          },
+          "review_status": {
+            "$ref": "#/components/schemas/ConnectorReviewStatus"
+          },
+          "visibility": {
+            "type": "string",
+            "enum": ["first_party", "public", "org"]
+          },
+          "trust": {
+            "$ref": "#/components/schemas/ConnectorTrust"
+          },
+          "install_state": {
+            "$ref": "#/components/schemas/ConnectorInstallState"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "install_id": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorGrantView"
+            }
+          }
+        }
+      },
+      "ConnectorInstallView": {
+        "type": "object",
+        "required": ["id", "org_id", "listing_id", "trust", "state", "installed_by", "created_at"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "listing_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pinned_digest": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "trust": {
+            "$ref": "#/components/schemas/ConnectorTrust"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ConnectorInstallState"
+          },
+          "oauth_app_ref": {
+            "type": ["string", "null"]
+          },
+          "token_secret_id": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "installed_by": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ConnectConnectorReq": {
+        "type": "object",
+        "properties": {
+          "access_token": {
+            "type": "string"
+          },
+          "refresh_token": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scope": {
+            "type": "string"
+          }
+        }
+      },
+      "BotGrantReq": {
+        "type": "object",
+        "required": ["install_id", "tools_allowed"],
+        "properties": {
+          "install_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tools_allowed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "GrantConnectorReq": {
+        "type": "object",
+        "required": ["bot_id", "tools_allowed"],
+        "properties": {
+          "bot_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tools_allowed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ConnectorGrantView": {
+        "type": "object",
+        "required": [
+          "id",
+          "org_id",
+          "install_id",
+          "bot_id",
+          "tools_allowed",
+          "granted_by",
+          "revoked_at",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "install_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "bot_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tools_allowed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "granted_by": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revoked_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "EnterprisePolicyLock": {
+        "type": "object",
+        "required": [
+          "disable_local_pc",
+          "disable_chrome_ext",
+          "require_verified_marketplace",
+          "disable_cloud_stt"
+        ],
+        "properties": {
+          "disable_local_pc": {
+            "type": "boolean"
+          },
+          "disable_chrome_ext": {
+            "type": "boolean"
+          },
+          "require_verified_marketplace": {
+            "type": "boolean"
+          },
+          "disable_cloud_stt": {
+            "type": "boolean"
+          },
+          "disable_windows_guest": {
+            "type": "boolean"
+          },
+          "disable_macos_guest": {
+            "type": "boolean"
+          },
+          "disable_guest_gpu": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LocalSurfaceSettings": {
+        "type": "object",
+        "required": ["local_pc_enabled", "chrome_ext_enabled", "cloud_stt_enabled"],
+        "properties": {
+          "local_pc_enabled": {
+            "type": "boolean"
+          },
+          "chrome_ext_enabled": {
+            "type": "boolean"
+          },
+          "cloud_stt_enabled": {
+            "type": "boolean"
+          },
+          "windows_guest_enabled": {
+            "type": "boolean"
+          },
+          "macos_guest_enabled": {
+            "type": "boolean"
+          },
+          "guest_gpu_enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PolicyLockState": {
+        "type": "object",
+        "required": ["lock", "settings"],
+        "properties": {
+          "lock": {
+            "$ref": "#/components/schemas/EnterprisePolicyLock"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/LocalSurfaceSettings"
+          }
+        }
+      },
+      "ActivityStep": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["note", "tool"]
+          },
+          "text": {
+            "type": "string"
+          },
+          "call_id": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "args_redacted": {
+            "type": "string"
+          },
+          "summary_redacted": {
+            "type": ["string", "null"]
+          },
+          "tainted": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["pending", "completed", "failed", "stopped"],
+            "description": "pending: still running. completed: finished as asked. failed: the tool reported an error or a non-zero exit code. stopped: the run ended before the step finished."
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "RunActivity": {
+        "type": "object",
+        "required": ["run_id", "state", "tainted", "created_at", "steps", "outputs", "links"],
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RunState"
+          },
+          "tainted": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivityStep"
+            }
+          },
+          "reply": {
+            "type": ["string", "null"]
+          },
+          "failure": {
+            "type": ["string", "null"],
+            "description": "Why it stopped, when it failed and the reason was recorded."
+          },
+          "answered_by": {
+            "type": ["string", "null"],
+            "description": "The model that answered, when the one asked could not."
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobOutput"
+            }
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "BackgroundTask": {
+        "type": "object",
+        "required": [
+          "run_id",
+          "bot_id",
+          "bot_name",
+          "kind",
+          "title",
+          "instructions",
+          "state",
+          "tainted",
+          "created_at",
+          "task_session_id",
+          "waiting",
+          "paused",
+          "stalled",
+          "last_progress_at",
+          "cost_micro_eur"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "bot_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "bot_name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["task", "thread"]
+          },
+          "reply": {
+            "type": ["string", "null"]
+          },
+          "failure": {
+            "type": ["string", "null"]
+          },
+          "task_session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "waiting": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RunState"
+          },
+          "tainted": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "stalled": {
+            "type": "boolean"
+          },
+          "last_progress_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cost_micro_eur": {
+            "type": "integer"
+          }
+        }
+      },
+      "PageSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "bot_id",
+          "bot_name",
+          "slug",
+          "title",
+          "version",
+          "tainted",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "bot_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "bot_name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "tainted": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PageView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PageSummary"
+          },
+          {
+            "type": "object",
+            "required": ["content"],
+            "properties": {
+              "content": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "OAuthStartReq": {
+        "type": "object",
+        "required": ["client_id"],
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret": {
+            "type": ["string", "null"]
+          },
+          "redirect_uri": {
+            "type": ["string", "null"]
+          },
+          "scope": {
+            "type": ["string", "null"],
+            "description": "\"subject\" to keep tokens private to the caller; default org-wide"
+          }
+        }
+      },
+      "OAuthStartResp": {
+        "type": "object",
+        "required": ["authorization_url", "redirect_uri"],
+        "properties": {
+          "authorization_url": {
+            "type": "string"
+          },
+          "redirect_uri": {
+            "type": "string"
+          }
+        }
+      },
+      "ModelInfo": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "ModelsView": {
+        "type": "object",
+        "required": ["provider", "models", "detected"],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelInfo"
+            }
+          },
+          "default_model": {
+            "type": ["string", "null"]
+          },
+          "detected": {
+            "type": "boolean",
+            "description": "False when the provider cannot list models or was unreachable; the person types a model id."
+          }
+        }
+      },
+      "PasswordLoginReq": {
+        "type": "object",
+        "required": ["username", "password"],
+        "properties": {
+          "username": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        }
+      },
+      "SetupOwnerReq": {
+        "type": "object",
+        "required": ["token", "username", "password"],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "The install token, or the setup token printed in the terminal at start."
+          },
+          "username": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        }
+      },
+      "PasswordChangeReq": {
+        "type": "object",
+        "required": ["current_password", "new_password"],
+        "properties": {
+          "current_password": {
+            "type": "string"
+          },
+          "new_password": {
+            "type": "string"
+          },
+          "new_username": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "ComputerStatus": {
+        "type": "object",
+        "required": ["state", "rootful"],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": ["awake", "asleep", "unavailable"]
+          },
+          "rootful": {
+            "type": "boolean",
+            "description": "The container service runs as root on the server's machine."
+          }
+        }
+      },
+      "ModelSettingsView": {
+        "type": "object",
+        "required": [
+          "source",
+          "provider",
+          "base_url",
+          "has_key",
+          "key_hint",
+          "providers",
+          "residency",
+          "residency_waiver_at",
+          "keys",
+          "backup"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": ["saved", "environment", "none"]
+          },
+          "provider": {
+            "type": ["string", "null"]
+          },
+          "base_url": {
+            "type": ["string", "null"]
+          },
+          "has_key": {
+            "type": "boolean"
+          },
+          "key_hint": {
+            "type": ["string", "null"]
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "residency": {
+            "type": "string",
+            "enum": ["eu", "other"],
+            "description": "With eu, a provider with unverified data retention is blocked until an owner accepts it."
+          },
+          "residency_waiver_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When an owner accepted the current provider's unverified data retention."
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelKeyView"
+            },
+            "description": "Every key saved here for this provider, in the order they are used."
+          },
+          "backup": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelBackupView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SaveModelReq": {
+        "type": "object",
+        "required": ["provider"],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "api_key": {
+            "type": ["string", "null"]
+          },
+          "base_url": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "SaveModelResult": {
+        "type": "object",
+        "required": ["settings", "verified", "detail"],
+        "properties": {
+          "settings": {
+            "$ref": "#/components/schemas/ModelSettingsView"
+          },
+          "verified": {
+            "type": ["boolean", "null"]
+          },
+          "detail": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "PauseState": {
+        "type": "object",
+        "required": ["run_id", "paused"],
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "paused": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RestartState": {
+        "type": "object",
+        "required": ["run_id", "restarted"],
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "restarted": {
+            "type": "boolean"
+          }
+        }
+      },
+      "InterruptedStep": {
+        "type": "object",
+        "required": ["step_no", "tool", "arguments", "started_at"],
+        "properties": {
+          "step_no": {
+            "type": "integer"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "arguments": {
+            "type": "string",
+            "description": "JSON text with secrets and personal data masked"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "DecideInterruptedReq": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["step_no", "choice"],
+        "properties": {
+          "step_no": {
+            "type": "integer"
+          },
+          "choice": {
+            "type": "string",
+            "enum": ["again", "skip"]
+          }
+        }
+      },
+      "BudgetUse": {
+        "type": "object",
+        "required": ["budget_id", "scope", "used_pct", "warning"],
+        "properties": {
+          "budget_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "used_pct": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "warning": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RunProgress": {
+        "type": "object",
+        "required": [
+          "run_id",
+          "state",
+          "paused",
+          "steps",
+          "last_progress_at",
+          "stalled",
+          "elapsed_secs",
+          "cost_micro_eur",
+          "budgets"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RunState"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "last_progress_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "stalled": {
+            "type": "boolean"
+          },
+          "elapsed_secs": {
+            "type": "integer"
+          },
+          "cost_micro_eur": {
+            "type": "integer"
+          },
+          "budgets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BudgetUse"
+            }
+          }
+        }
+      },
+      "JobForecast": {
+        "type": "object",
+        "required": ["estimated_micro_eur", "high_micro_eur", "sample_count", "basis"],
+        "properties": {
+          "estimated_micro_eur": {
+            "type": "integer"
+          },
+          "high_micro_eur": {
+            "type": "integer"
+          },
+          "typical_minutes": {
+            "type": ["integer", "null"]
+          },
+          "sample_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "basis": {
+            "type": "string",
+            "enum": ["history", "estimate"]
+          }
+        }
+      },
+      "SessionMemory": {
+        "type": "object",
+        "required": ["summary_covers_seq"],
+        "properties": {
+          "summary": {
+            "type": ["string", "null"]
+          },
+          "summary_covers_seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "summary_updated_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "notes": {
+            "type": ["string", "null"]
+          },
+          "notes_updated_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "TextBody": {
+        "type": "object",
+        "required": ["text"],
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "BranchRequest": {
+        "type": "object",
+        "properties": {
+          "up_to_seq": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          }
+        }
+      },
+      "HandoverRequest": {
+        "type": "object",
+        "required": ["bot_id"],
+        "properties": {
+          "bot_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "SearchHit": {
+        "type": "object",
+        "required": [
+          "session_id",
+          "session_title",
+          "bot_id",
+          "seq",
+          "role",
+          "snippet",
+          "created_at"
+        ],
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "session_title": {
+            "type": ["string", "null"]
+          },
+          "bot_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "role": {
+            "type": "string",
+            "enum": ["user", "assistant", "tool", "system"]
+          },
+          "snippet": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "TimelineEntry": {
+        "type": "object",
+        "required": [
+          "run_id",
+          "state",
+          "created_at",
+          "finished_at",
+          "cost_micro_eur",
+          "approvals",
+          "paused"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RunState"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "cost_micro_eur": {
+            "type": "integer"
+          },
+          "approvals": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "paused": {
+            "type": "boolean"
+          }
+        }
+      },
+      "JobOutput": {
+        "type": "object",
+        "required": ["kind", "label"],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["file", "page"]
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      },
+      "UpdateStatus": {
+        "type": "object",
+        "required": ["enabled", "current", "available", "check_failed"],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "current": {
+            "type": "string"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "latest": {
+            "type": ["string", "null"]
+          },
+          "notes": {
+            "type": ["string", "null"]
+          },
+          "url": {
+            "type": ["string", "null"]
+          },
+          "check_failed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ApprovalPreview": {
+        "type": "object",
+        "required": ["preview"],
+        "properties": {
+          "preview": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "HarnessStatus": {
+        "type": "string",
+        "enum": ["not_installed", "unauthenticated", "ready", "in_use", "error"]
+      },
+      "HarnessModel": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "HarnessInfo": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "status",
+          "models",
+          "install_command",
+          "api_key_env",
+          "api_key_configured",
+          "can_sign_in"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HarnessStatus"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HarnessModel"
+            }
+          },
+          "error": {
+            "type": "string"
+          },
+          "auth_hint": {
+            "type": "string"
+          },
+          "install_command": {
+            "type": "string"
+          },
+          "api_key_env": {
+            "type": "string"
+          },
+          "api_key_configured": {
+            "type": "boolean"
+          },
+          "can_sign_in": {
+            "type": "boolean",
+            "description": "False when Uggla never starts this harness's sign-in (Claude Code runs with an API key only)."
+          },
+          "account": {
+            "type": "string",
+            "description": "The plan the harness reported at the last sign-in."
+          }
+        }
+      },
+      "ActiveHarness": {
+        "type": "object",
+        "properties": {
+          "active_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "HarnessesView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["shared_server_mode", "harnesses"],
+        "properties": {
+          "shared_server_mode": {
+            "type": "boolean"
+          },
+          "active_id": {
+            "type": "string"
+          },
+          "harnesses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HarnessInfo"
+            }
+          }
+        }
+      },
+      "SelectHarnessReq": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "PrewarmHarnessReq": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "conversation_id": {
+            "type": "string"
+          }
+        }
+      },
+      "HarnessLoginResp": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ok", "id"],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "HarnessPrewarmResp": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ok", "id", "session_id"],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          }
+        }
+      },
+      "ModelKeyView": {
+        "type": "object",
+        "required": ["id", "hint", "state", "until"],
+        "properties": {
+          "id": {
+            "type": ["string", "null"],
+            "format": "uuid",
+            "description": "Null for the first key, which is changed by saving the provider."
+          },
+          "hint": {
+            "type": ["string", "null"]
+          },
+          "state": {
+            "type": "string",
+            "enum": ["ready", "resting", "limited", "rejected"]
+          },
+          "until": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When a key that is not ready is used again."
+          }
+        }
+      },
+      "ModelBackupView": {
+        "type": "object",
+        "required": ["provider", "base_url", "model", "key_hint", "residency_waiver_at"],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": ["string", "null"]
+          },
+          "model": {
+            "type": "string"
+          },
+          "key_hint": {
+            "type": ["string", "null"]
+          },
+          "residency_waiver_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "AddModelKeyReq": {
+        "type": "object",
+        "required": ["api_key"],
+        "properties": {
+          "api_key": {
+            "type": "string"
+          }
+        }
+      },
+      "SaveModelBackupReq": {
+        "type": "object",
+        "required": ["provider", "model"],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "api_key": {
+            "type": ["string", "null"]
+          },
+          "base_url": {
+            "type": ["string", "null"]
+          }
+        }
+      }
+    }
+  }
+}

@@ -88,6 +88,8 @@ function makeApproval(overrides: Partial<ApprovalView> = {}): ApprovalView {
     run_id: "run-fi-1",
     step_no: 2,
     request_hash_hex: "deadbeef12345678deadbeef12345678",
+    allowed_scopes: ["once", "run", "always"],
+    changes_files: false,
     summary: "Run read-only lookup",
     risk_class: "low",
     origin: "https://api.github.com",
@@ -314,6 +316,7 @@ describe("Security failure-injection suite (T030)", () => {
             new ApiError(503, "Approval store unavailable", "VaultError::BackendUnavailable"),
           ),
         decideApproval: vi.fn(),
+        listPolicyRules: vi.fn().mockResolvedValue([]),
       } as unknown as UgglaApiClient;
 
       const wsStub = {
@@ -374,6 +377,7 @@ describe("Security failure-injection suite (T030)", () => {
       const apiSkew = {
         listApprovals,
         decideApproval,
+        listPolicyRules: vi.fn().mockResolvedValue([]),
       } as unknown as UgglaApiClient;
 
       const user = userEvent.setup();

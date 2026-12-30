@@ -197,6 +197,9 @@ pub trait RunRepo: Send + Sync {
         now: DateTime<Utc>,
         lease_ttl_secs: i64,
     ) -> Result<Option<RunRecord>, StoreError>;
+    /// How often [`Self::claim_next`] took this run over from an executor that died, without the
+    /// run finishing another step in between.
+    async fn recoveries(&self, run_id: Uuid) -> Result<u32, StoreError>;
     /// Takes or renews the execution lease on an unfinished run. Returns `false` when
     /// another executor holds a lease that has not expired.
     async fn claim(
@@ -233,6 +236,9 @@ pub trait StepRepo: Send + Sync {
         step_no: u32,
         started_at: DateTime<Utc>,
     ) -> Result<(), StoreError>;
+    /// Forgets a step that has no result, so it can be taken again from the start. `false` when
+    /// there is none, or it is finished.
+    async fn discard_open_step(&self, run_id: Uuid, step_no: u32) -> Result<bool, StoreError>;
     async fn list_steps(&self, run_id: Uuid) -> Result<Vec<RunStepRecord>, StoreError>;
 }
 

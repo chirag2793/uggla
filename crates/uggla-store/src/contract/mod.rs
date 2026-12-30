@@ -480,6 +480,17 @@ where
         .unwrap()
         .expect("reclaim expired");
     assert_eq!(reclaimed.claimed_by.as_deref(), Some("worker-2"));
+    // A first claim is not a recovery. Each takeover without a finished step in between counts.
+    assert_eq!(scope_a.runs().recoveries(run.id).await.unwrap(), 1);
+    let again = scope_a
+        .runs()
+        .claim_next("worker-2", now + ChronoDuration::seconds(62), 30)
+        .await
+        .unwrap()
+        .expect("reclaim again");
+    assert_eq!(again.id, run.id);
+    assert_eq!(scope_a.runs().recoveries(run.id).await.unwrap(), 2);
+    assert_eq!(scope_b.runs().recoveries(run.id).await.unwrap(), 0);
 
     let intent_enc = scope_a.seal_interim(b"{\"tool\":\"web_open\"}").unwrap();
     let step = RunStepRecord {
@@ -518,6 +529,14 @@ where
         .unwrap();
     let started = scope_a.steps().list_steps(run.id).await.unwrap()[0].started_at;
     assert_eq!(started, crate::audit::normalize_timestamp(restarted));
+    // It can also be forgotten and recorded anew, again by its own organisation only.
+    assert!(!scope_b.steps().discard_open_step(run.id, 1).await.unwrap());
+    assert!(scope_a.steps().discard_open_step(run.id, 1).await.unwrap());
+    assert!(!scope_a.steps().discard_open_step(run.id, 1).await.unwrap());
+    assert!(scope_a.steps().list_steps(run.id).await.unwrap().is_empty());
+    let mut again = step.clone();
+    again.started_at = restarted;
+    scope_a.steps().record_intent(again).await.unwrap();
     let res_enc = scope_a.seal_interim(b"{\"ok\":true}").unwrap();
     scope_a
         .steps()
@@ -527,6 +546,10 @@ where
     let steps = scope_a.steps().list_steps(run.id).await.unwrap();
     assert_eq!(steps.len(), 1);
     assert!(steps[0].result_enc.is_some());
+    assert!(
+        !scope_a.steps().discard_open_step(run.id, 1).await.unwrap(),
+        "a finished step stays"
+    );
     scope_a
         .steps()
         .restart_step(run.id, 1, now + ChronoDuration::seconds(9))
@@ -763,6 +786,7 @@ where
     scope_a
         .secret_grants()
         .grant(SecretGrantRecord {
+            any_field: true,
             id: grant_id,
             org_id: org_a,
             secret_id: sec_id,
@@ -780,6 +804,13 @@ where
         .unwrap()
         .expect("active grant allows ciphertext fetch");
     assert_eq!(released.1, vec![1, 2, 3, 4, 5]);
+    let kept = scope_a
+        .secret_grants()
+        .get_active(sec_id, bot.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(kept.any_field, "the grant's own setting is kept");
     assert!(scope_a.secret_grants().revoke(grant_id, now).await.unwrap());
     assert!(
         scope_a
@@ -830,6 +861,7 @@ where
             run_id: run.id,
             step_no: 1,
             request_hash: req_hash,
+            tool_name: Some("browser_type".into()),
             summary: "fill login".into(),
             risk_class: "secret_use".into(),
             origin: Some("https://example.com".into()),
@@ -874,6 +906,10 @@ where
         .await
         .unwrap();
     assert_eq!(decided.state, "approved");
+    // The tool a person was asked about comes back from every way of reading an approval.
+    assert_eq!(decided.tool_name.as_deref(), Some("browser_type"));
+    let read = scope_a.approvals().get(appr_id).await.unwrap().unwrap();
+    assert_eq!(read.tool_name.as_deref(), Some("browser_type"));
 
     scope_a
         .token_maps()
@@ -3306,6 +3342,7 @@ pub async fn run_all_018_loops(store: &dyn Store) {
         run_id: run,
         step_no: step,
         request_hash: [step as u8; 32],
+        tool_name: None,
         summary: format!("step {step}"),
         risk_class: "send".into(),
         origin: None,

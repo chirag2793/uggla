@@ -260,6 +260,9 @@ fn display_answers(display: &str) -> bool {
 /// so a desktop that is closed or crashes leaves no zombie behind.
 fn spawn_and_reap(bin: &str, args: &[&str], display: Option<&str>) -> std::io::Result<()> {
     let mut cmd = tokio::process::Command::new(bin);
+    for name in uggla_sandbox::child_env::private_names() {
+        cmd.env_remove(name);
+    }
     cmd.args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

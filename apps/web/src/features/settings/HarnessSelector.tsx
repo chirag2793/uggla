@@ -221,7 +221,7 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
           <Banner variant="warning" role="alert" data-testid="harness-shared-warning">
             <FormattedMessage
               id="settings.harness.sharedWarning"
-              defaultMessage="Shared server mode detected: each harness requires an explicit API key (GEMINI_API_KEY / ADC for Antigravity, ANTHROPIC_API_KEY for Claude Code, OPENAI_API_KEY for Codex) so coworkers do not share a personal subscription."
+              defaultMessage="Coding agents are turned off on a shared server: they would run on the server itself, with its network."
             />
           </Banner>
         ) : null}
@@ -359,6 +359,14 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
                           <FormattedMessage
                             id="settings.harness.unconfined"
                             defaultMessage="Runs without a sandbox on this computer"
+                          />
+                        </span>
+                      ) : harness.confinement !== undefined &&
+                        harness.status !== "not_installed" ? (
+                        <span className="harness-card__status-text">
+                          <FormattedMessage
+                            id="settings.harness.confined"
+                            defaultMessage="Shut in by this computer's sandbox"
                           />
                         </span>
                       ) : null}

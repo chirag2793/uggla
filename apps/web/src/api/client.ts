@@ -50,11 +50,13 @@ import type {
   CreateBotReq,
   CreateSessionReq,
   DecideApprovalReq,
+  DecideInterruptedReq,
   ErasureReceipt,
   GrantConnectorReq,
   GrantSecretReq,
   HealthResponse,
   HelpRequestRecord,
+  InterruptedStepView,
   LabelledBudgetView,
   LocalLoginReq,
   LogoutResp,
@@ -63,6 +65,7 @@ import type {
   OidcStartReq,
   OidcStartResp,
   PolicyLockState,
+  PolicyRuleView,
   PostMessageReq,
   PostMessageResp,
   PutSecretReq,
@@ -733,6 +736,16 @@ export class UgglaApiClient {
     });
   }
 
+  getInterruptedStep(runId: string): Promise<InterruptedStepView> {
+    return this.request<InterruptedStepView>("GET", `/v1/runs/${encodeSegment(runId)}/interrupted`);
+  }
+
+  decideInterruptedStep(runId: string, req: DecideInterruptedReq): Promise<void> {
+    return this.requestNoContent("POST", `/v1/runs/${encodeSegment(runId)}/interrupted`, {
+      body: req,
+    });
+  }
+
   getRunProgress(runId: string): Promise<RunProgress> {
     return this.request<RunProgress>("GET", `/v1/runs/${encodeSegment(runId)}/progress`);
   }
@@ -1102,6 +1115,15 @@ export class UgglaApiClient {
   }
 
   // --- Enterprise Policy Lock (007/core contract) ---
+
+  /** The standing rules that apply now, such as what "always approve" allowed. */
+  listPolicyRules(): Promise<PolicyRuleView[]> {
+    return this.request<PolicyRuleView[]>("GET", "/v1/policy/rules");
+  }
+
+  deletePolicyRule(ruleId: string): Promise<void> {
+    return this.requestNoContent("DELETE", `/v1/policy/rules/${encodeSegment(ruleId)}`);
+  }
 
   getPolicyLock(): Promise<PolicyLockState> {
     return this.request<PolicyLockState>("GET", "/v1/policy/lock");

@@ -49,6 +49,9 @@ impl PtyManager {
         let mut cmd = CommandBuilder::new("cmd.exe");
         #[cfg(not(windows))]
         let mut cmd = CommandBuilder::new("/bin/sh");
+        for name in crate::child_env::private_names() {
+            cmd.env_remove(name);
+        }
         cmd.env("TERM", "xterm-256color");
 
         let child = pair

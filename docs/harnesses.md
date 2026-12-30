@@ -22,8 +22,9 @@ by mistake, or a tool that never asked, still cannot read your SSH keys or Uggla
 | macOS | `sandbox-exec` | The same rules for files. Written from the documentation and unit-tested as text; **not run on a Mac yet** |
 | Windows | nothing | Only the environment is cleaned |
 
-`UGGLA_HARNESS_CONFINE` is `auto` (the default: confine where the host can), `required` (start no
-harness otherwise) or `off`. A shared server is always `required`. In every mode the server's own
+`UGGLA_HARNESS_CONFINE` is `required` (the default on Linux and macOS: a harness that cannot be shut
+in is not started, and its card says why), `auto` (the default on Windows, which has nothing to use:
+confine where the host can) or `off`. A shared server starts no harness at all. In every mode the server's own
 keys and tokens are removed from the program's environment.
 
 What it does not do:
@@ -46,7 +47,6 @@ What it does not do:
 - **Checking the card:** the card runs only the ACP `initialize` handshake. It never opens a session, because `agy` saves every session (about 400 KB) to the person's history, and it never starts a sign-in on its own. So **Ready** means "installed and speaks ACP", not "signed in".
 - **Sign in:** this calls ACP `authenticate`, using a method `agy` advertises:
   - Locally it uses `oauth-personal`, your own Google account. When you are already signed in, `agy` answers at once with your plan (for example "Google AI Pro · Trial"), and the card shows it.
-  - On a shared server it uses `gemini-api-key`.
   - The flow for someone who is signed out has not been tested yet.
 - **Sessions:** `session/new` needs an absolute `cwd`. Without one, Uggla uses its own folder, `~/.uggla/harness-workspace` (readable only by you), never the shared temp folder or the server's working directory. A session that fails with "authentication required" turns the card to **Signed out**.
 
@@ -89,18 +89,14 @@ What it does not do:
 ## Codex
 
 - **How Uggla talks to it:** `codex app-server`, which has a protocol of its own. `harness/codex.rs` translates it, so chat, approvals and Stop work the same as for the others.
-- **Setup:** install the `codex` CLI, or set `UGGLA_CODEX_BIN`. Sign in with your own ChatGPT account through Codex's own page, or set `OPENAI_API_KEY`. A key is kept in memory only. A shared server accepts the key only.
+- **Setup:** install the `codex` CLI, or set `UGGLA_CODEX_BIN`. Sign in with your own ChatGPT account through Codex's own page, or set `OPENAI_API_KEY`. A key is kept in memory only.
 - **Asks first:** every conversation starts with approval policy `untrusted` and the `workspace-write` sandbox without network. Each request becomes a card and is only ever accepted once.
 - **Its own home folder:** `~/.uggla/codex-home`, so your own Codex settings, rules and plugins do not apply here, and signing in there is separate.
 - **Checked:** the real Codex 0.180.0 opens a thread inside the confinement. Not checked: a real answer.
 
 ## Shared server mode
 
-On a hosted server (`Edition::Hosted`), nobody's personal account may be shared with coworkers, so a harness can be made active only when its API key is set:
-
-- **Antigravity:** `GEMINI_API_KEY` or `GOOGLE_APPLICATION_CREDENTIALS`
-- **Claude Code:** `ANTHROPIC_API_KEY`
-- **Codex:** `OPENAI_API_KEY`
+On a hosted server (`Edition::Hosted`) harnesses are turned off, with or without an API key. A harness runs on the server itself, and its network stays open, so it could reach the cloud's metadata service and other internal services. They can come back there once a harness runs inside a bot's computer.
 
 ## Endpoints
 

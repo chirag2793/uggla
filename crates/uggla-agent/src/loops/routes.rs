@@ -44,6 +44,8 @@ pub(crate) fn routes() -> Router<ApiState> {
             post(dismiss_suggestion),
         )
         .route("/v1/policy/reviewed", post(mark_policy_reviewed))
+        .route("/v1/policy/rules", get(list_rules))
+        .route("/v1/policy/rules/{id}", axum::routing::delete(delete_rule))
         .route("/v1/evals/replay", post(replay_evals))
         .route(
             "/v1/experiments",
@@ -52,55 +54,6 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route("/v1/experiments/{id}", get(get_experiment))
         .route("/v1/experiments/{id}/promote", post(promote_experiment))
         .route("/v1/experiments/{id}/reject", post(reject_experiment))
-}
-
-pub(crate) fn openapi_paths() -> Value {
-    json!({
-        "/v1/runs/{id}/goal": {
-            "get": {"summary": "The goal a run must meet before it may finish"},
-            "put": {"summary": "Set a goal on a run that has not finished"},
-            "delete": {"summary": "Remove a run's goal"}
-        },
-        "/v1/runs/{id}/verification": {
-            "get": {"summary": "A run's goal-check verdicts, round by round"}
-        },
-        "/v1/runs/{id}/trace": {
-            "get": {"summary": "A run as OpenTelemetry spans (OTLP/JSON), metadata only"}
-        },
-        "/v1/routines/{id}/goal": {
-            "get": {"summary": "The goal every run of a routine gets"},
-            "put": {"summary": "Set a routine's goal"},
-            "delete": {"summary": "Remove a routine's goal"}
-        },
-        "/v1/policy/suggestions": {
-            "get": {"summary": "Suggested rules, unused rules and policy drift"}
-        },
-        "/v1/policy/suggestions/{id}/accept": {
-            "post": {"summary": "Add the rule a suggestion proposes"}
-        },
-        "/v1/policy/suggestions/{id}/dismiss": {
-            "post": {"summary": "Hide a suggestion"}
-        },
-        "/v1/policy/reviewed": {
-            "post": {"summary": "Mark the current rules as reviewed"}
-        },
-        "/v1/evals/replay": {
-            "post": {"summary": "Judge recorded runs again against their goal checks"}
-        },
-        "/v1/experiments": {
-            "get": {"summary": "Experiments that score prompt and model variants"},
-            "post": {"summary": "Start an experiment"}
-        },
-        "/v1/experiments/{id}": {
-            "get": {"summary": "One experiment and its scores"}
-        },
-        "/v1/experiments/{id}/promote": {
-            "post": {"summary": "Apply the recommended variant to the bot"}
-        },
-        "/v1/experiments/{id}/reject": {
-            "post": {"summary": "Close an experiment without applying it"}
-        }
-    })
 }
 
 fn bad(e: impl ToString) -> ApiError {
@@ -284,6 +237,52 @@ async fn dismiss_suggestion(
     )
     .await?;
     Ok(Json(json!({ "dismissed": true })))
+}
+
+/// A standing rule as the person sees it.
+#[derive(Debug, serde::Serialize)]
+struct RuleView {
+    #[serde(flatten)]
+    rule: super::policy::RuleSnapshot,
+    bot_name: Option<String>,
+    expires_at: Option<String>,
+}
+
+async fn list_rules(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<RuleView>>, ApiError> {
+    let (_principal, scope) = authenticate(&state, &headers).await?;
+    let now = Utc::now();
+    let mut views = Vec::new();
+    for rule in scope.policy_rules().list().await? {
+        if rule.expires_at.is_some_and(|at| at <= now) {
+            continue;
+        }
+        let bot_name = match rule.bot_id {
+            Some(id) => scope.bots().get(id).await?.map(|bot| bot.name),
+            None => None,
+        };
+        views.push(RuleView {
+            bot_name,
+            expires_at: rule.expires_at.map(|at| at.to_rfc3339()),
+            rule: super::policy::RuleSnapshot::from(&rule),
+        });
+    }
+    Ok(Json(views))
+}
+
+async fn delete_rule(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let (principal, scope) = authenticate(&state, &headers).await?;
+    if !scope.policy_rules().delete(id).await? {
+        return Err(ApiError::not_found("no such rule"));
+    }
+    append_audit(&*scope, &principal, "policy.rule.deleted", &id.to_string()).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 async fn mark_policy_reviewed(

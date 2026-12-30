@@ -7,44 +7,68 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(__dirname, "..");
 const repoRoot = path.resolve(webRoot, "../..");
 
-const openApiPath = path.join(webRoot, "openapi", "uggla-api.openapi.json");
+const openApiPath = path.join(repoRoot, "crates", "uggla-agent", "assets", "openapi.json");
 const generatedPath = path.join(webRoot, "src", "api", "generated", "schema.ts");
-const rustApiPath = path.join(repoRoot, "crates", "uggla-agent", "src", "api.rs");
+const rustSourceDir = path.join(repoRoot, "crates", "uggla-agent", "src");
 
 function fail(message) {
   console.error(`ERROR: ${message}`);
   process.exitCode = 1;
 }
 
-function parseRustRouterRoutes(rustSource) {
-  const fnMarker = "fn build_api_router_with_gov";
-  const start = rustSource.indexOf(fnMarker);
-  if (start === -1) {
-    throw new Error(`Could not find '${fnMarker}' in ${rustApiPath}`);
-  }
-  const body = rustSource.slice(start);
-  const end = body.indexOf(".layer(");
-  const routerBlock = end === -1 ? body : body.slice(0, end);
+const METHODS = ["get", "post", "put", "patch", "delete"];
 
-  const routeRegex = /\.route\(\s*"([^"]+)"\s*,\s*([^)]+)\)/gs;
-  const routes = new Map();
-
-  for (const match of routerBlock.matchAll(routeRegex)) {
-    const routePath = match[1];
-    const handlerExpr = match[2];
-    const methods = [];
-    for (const method of ["get", "post", "put", "patch", "delete"]) {
-      const methodPattern = new RegExp(`\\b${method}\\(`);
-      if (methodPattern.test(handlerExpr)) {
-        methods.push(method);
+/** The text between the bracket at `open` and the one that closes it. */
+function bracketed(source, open) {
+  let depth = 0;
+  let quoted = false;
+  for (let i = open; i < source.length; i += 1) {
+    const c = source[i];
+    if (quoted) {
+      if (c === "\\") {
+        i += 1;
+      } else if (c === '"') {
+        quoted = false;
+      }
+    } else if (c === '"') {
+      quoted = true;
+    } else if (c === "(") {
+      depth += 1;
+    } else if (c === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        return source.slice(open + 1, i);
       }
     }
-    if (methods.length === 0) {
-      throw new Error(`No HTTP methods detected for Rust route ${routePath}: ${handlerExpr}`);
-    }
-    routes.set(routePath, methods);
   }
+  throw new Error(`Unclosed bracket at ${open}`);
+}
 
+/** Every `.route("/path", …)` in the crate, outside its tests, with the methods it answers. */
+function rustRoutes(dir) {
+  const routes = new Map();
+  for (const entry of fs.readdirSync(dir, { recursive: true })) {
+    const file = path.join(dir, String(entry));
+    if (!file.endsWith(".rs")) {
+      continue;
+    }
+    const source = fs
+      .readFileSync(file, "utf8")
+      .split(/^#\[cfg\([^\n]*\btest\b[^\n]*\)\]\n(?:pub(?:\([^)]*\))? )?mod /m)[0]
+      .replace(/^\s*\/\/.*$/gm, "");
+    for (const match of source.matchAll(/\.route\(/g)) {
+      const call = bracketed(source, match.index + ".route".length);
+      const routePath = /^\s*"([^"]+)"/.exec(call)?.[1];
+      if (routePath === undefined) {
+        throw new Error(`${file}: a route whose path is not a plain string: ${call.trim()}`);
+      }
+      const methods = METHODS.filter((m) => new RegExp(`(^|[^\\w])${m}\\(`).test(call));
+      if (methods.length === 0) {
+        throw new Error(`${file}: no HTTP method found for ${routePath}`);
+      }
+      routes.set(routePath, [...new Set([...(routes.get(routePath) ?? []), ...methods])]);
+    }
+  }
   return routes;
 }
 
@@ -88,34 +112,27 @@ async function main() {
 
   if (actualGenerated !== expectedGenerated) {
     fail(
-      "Generated schema drift detected between openapi/uggla-api.openapi.json and src/api/generated/schema.ts. Run 'pnpm run codegen:api'.",
+      "Generated schema drift detected between crates/uggla-agent/assets/openapi.json and src/api/generated/schema.ts. Run 'pnpm run codegen:api'.",
     );
   }
 
-  // 3. Check Rust backend routes in crates/uggla-agent/src/api.rs are all covered
-  if (!fs.existsSync(rustApiPath)) {
-    fail(`Missing Rust API source at ${rustApiPath}`);
-    return;
-  }
-  const rustSource = fs.readFileSync(rustApiPath, "utf8");
-  const rustRoutes = parseRustRouterRoutes(rustSource);
-
-  if (rustRoutes.size === 0) {
-    fail(`Parsed 0 routes from ${rustApiPath}`);
-    return;
-  }
-
+  // 3. The file lists exactly the routes the server has, in any of its routers
+  const served = rustRoutes(rustSourceDir);
   const specPaths = spec.paths ?? {};
-  for (const [routePath, methods] of rustRoutes.entries()) {
-    const pathItem = specPaths[routePath];
-    if (!pathItem) {
-      fail(`Backend route '${routePath}' from api.rs is missing in openapi/uggla-api.openapi.json`);
-      continue;
-    }
+  let operations = 0;
+  for (const [routePath, methods] of served) {
     for (const method of methods) {
-      if (!pathItem[method]) {
+      operations += 1;
+      if (!specPaths[routePath]?.[method]) {
+        fail(`${method.toUpperCase()} ${routePath} is missing in ${openApiPath}`);
+      }
+    }
+  }
+  for (const [specPath, item] of Object.entries(specPaths)) {
+    for (const method of METHODS) {
+      if (item[method] && !served.get(specPath)?.includes(method)) {
         fail(
-          `Backend route '${method.toUpperCase()} ${routePath}' from api.rs is missing in openapi/uggla-api.openapi.json`,
+          `${method.toUpperCase()} ${specPath} is in ${openApiPath}, but the server has no such route`,
         );
       }
     }
@@ -126,7 +143,7 @@ async function main() {
   }
 
   console.log(
-    `OpenAPI contract drift check passed: ${rustRoutes.size} backend routes verified, ${Object.keys(specPaths).length} total OpenAPI paths, schema up-to-date.`,
+    `OpenAPI contract drift check passed: ${operations} operations on ${served.size} paths, schema up-to-date.`,
   );
 }
 

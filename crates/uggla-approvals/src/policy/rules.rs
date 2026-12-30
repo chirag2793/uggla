@@ -108,60 +108,6 @@ impl RuleScope {
     }
 }
 
-/// Default risk class table (`FR-005`): unknown tools classify as `Unknown` (fail closed).
-#[must_use]
-pub fn default_risk_class_for_tool(tool_name: &str) -> RiskClass {
-    let lower = tool_name.trim().to_ascii_lowercase();
-    if lower.is_empty() {
-        return RiskClass::Unknown;
-    }
-    if lower.contains("password") || lower.contains("credential") || lower.contains("rotate_secret")
-    {
-        return RiskClass::CredentialChange;
-    }
-    if lower.contains("fill_secret") || lower.contains("secret") || lower == "vault_fill" {
-        return RiskClass::SecretUse;
-    }
-    if lower.contains("delete")
-        || lower.contains("destroy")
-        || lower.contains("erase")
-        || lower.contains("drop")
-    {
-        return RiskClass::Irreversible;
-    }
-    if lower.contains("send")
-        || lower.contains("email")
-        || lower.contains("message")
-        || lower.contains("webhook")
-    {
-        return RiskClass::Send;
-    }
-    if lower.contains("spend") || lower.contains("pay") || lower.contains("purchase") {
-        return RiskClass::Spend;
-    }
-    if lower.contains("write")
-        || lower.contains("post")
-        || lower.contains("put")
-        || lower.contains("click")
-        || lower.contains("type")
-        || lower.contains("exec")
-        || lower.contains("cdp_act")
-    {
-        return RiskClass::ExternalWrite;
-    }
-    if lower.contains("read")
-        || lower.contains("get")
-        || lower.contains("list")
-        || lower.contains("snapshot")
-        || lower.contains("open")
-        || lower.contains("search")
-        || lower.contains("health")
-    {
-        return RiskClass::Read;
-    }
-    RiskClass::Unknown
-}
-
 /// Default fail-closed policy decision for a risk class when no explicit rule overrides it.
 #[must_use]
 pub const fn default_effect_for_risk_class(risk: RiskClass) -> PolicyEffect {

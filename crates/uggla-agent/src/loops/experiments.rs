@@ -473,6 +473,7 @@ impl Runner<'_> {
         };
         let gov_ctx = GovernanceContext::enforced(Some(self.gov.signer.verifying_key()))
             .with_vault_tokenization(Arc::clone(&self.gov.vault), false);
+        let cancel = tokio_util::sync::CancellationToken::new();
         let execution = execute_or_resume_run_governed(
             scope,
             self.state.provider.as_ref(),
@@ -481,12 +482,12 @@ impl Runner<'_> {
             &cfg,
             &self.state.price_table,
             None,
-            tokio_util::sync::CancellationToken::new(),
+            cancel.clone(),
             &gov_ctx,
         );
         let result = tokio::select! {
             r = execution => Some(r),
-            () = crate::api::keep_lease(scope, run_id, &self.gov.worker_id) => None,
+            () = crate::api::keep_lease(scope, run_id, &self.gov.worker_id, &cancel) => None,
         };
         if let Some(Err(err)) = &result {
             tracing::info!(%run_id, %err, "evaluation run ended with an error");

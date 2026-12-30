@@ -10,7 +10,6 @@ use chrono::Utc;
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::broadcast;
 use uggla_core::{ActorId, SandboxId};
-use uggla_store::RunState;
 use uuid::Uuid;
 
 use super::{
@@ -126,16 +125,10 @@ async fn handle_ws_socket(
                                 }
                             }
                             Ok(WsClientFrame::Cancel { run_id }) => {
-                                if let Some(tok) = state.run_cancels.lock().await.get(&run_id) {
-                                    tok.cancel();
-                                }
-                                if let Ok(Some(run)) = scope.runs().get(run_id).await {
-                                    let _ = scope.runs().update_state(run_id, RunState::Cancelled, run.tainted, Some(Utc::now())).await;
-                                    let _ = state.ws_hub.publish(run.session_id, AgentEvent::RunState {
-                                        run_id,
-                                        state: RunState::Cancelled,
-                                        reason: Some("cancelled_via_ws".into()),
-                                    }).await;
+                                if let Err(err) = super::runs::stop_run(&state, &gov, &*scope, run_id).await
+                                    && !send_ws_error(&mut sender, Uuid::nil(), run_id, err.message).await
+                                {
+                                    return;
                                 }
                             }
                             Ok(WsClientFrame::LeaseAcquire { sandbox_id }) => {

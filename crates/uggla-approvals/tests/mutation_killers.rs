@@ -219,6 +219,7 @@ fn decision_signing_canonical_bytes_pkcs8_and_debug_redaction() {
         run_id,
         step_no: 1,
         request_hash: hash,
+        tool_name: Some("send_email".into()),
         summary: "s".into(),
         risk_class: "send".into(),
         origin: Some("https://a.com".into()),
@@ -317,6 +318,7 @@ async fn expiry_zero_rows_creates_no_audit_and_always_rule_audit_is_recorded() {
             run_id,
             step_no: 1,
             request_hash: req_hash,
+            tool_name: Some("send_email".into()),
             summary: "send".into(),
             risk_class: "send".into(),
             origin: None,
@@ -339,7 +341,6 @@ async fn expiry_zero_rows_creates_no_audit_and_always_rule_audit_is_recorded() {
             &signer,
             sub,
             req_hash,
-            None,
             now,
         )
         .await
@@ -347,15 +348,7 @@ async fn expiry_zero_rows_creates_no_audit_and_always_rule_audit_is_recorded() {
     );
 
     let decided = ApprovalService::decide_approval(
-        &*scope,
-        appr.id,
-        true,
-        "always",
-        &signer,
-        sub,
-        req_hash,
-        Some(("send_email", None)),
-        now,
+        &*scope, appr.id, true, "always", &signer, sub, req_hash, now,
     )
     .await
     .unwrap();
@@ -370,6 +363,7 @@ async fn expiry_zero_rows_creates_no_audit_and_always_rule_audit_is_recorded() {
     let rules = scope.policy_rules().list().await.unwrap();
     assert_eq!(rules.len(), 1);
     assert_eq!(rules[0].version, 1);
+    assert_eq!(rules[0].tool_glob, "send_email");
 
     // Expiring an already decided row yields 0, requesting a fresh one and skewing time yields 1 + audit row
     assert_eq!(
@@ -385,6 +379,7 @@ async fn expiry_zero_rows_creates_no_audit_and_always_rule_audit_is_recorded() {
             run_id,
             step_no: 2,
             request_hash: h2,
+            tool_name: Some("send_email".into()),
             summary: "send2".into(),
             risk_class: "send".into(),
             origin: None,

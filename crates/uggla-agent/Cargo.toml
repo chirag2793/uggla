@@ -11,15 +11,14 @@ workspace = true
 [features]
 # Compiles the Firecracker microVM driver in (Linux).
 # A server started with UGGLA_SANDBOX=firecracker uses it, as root on a Linux host with KVM.
-microvm = ["uggla-sandbox/firecracker"]
+microvm = ["uggla-computer/microvm"]
 # Compiles in ways to run the agent with policy and approvals off, for tests. Enable it only from
 # [dev-dependencies]: it must never be enabled by a binary.
-test-util = []
+test-util = ["uggla-runtime/test-util"]
 
 [dependencies]
 reqwest.workspace = true
 async-trait.workspace = true
-rmcp.workspace = true
 axum.workspace = true
 argon2.workspace = true
 base64.workspace = true
@@ -28,10 +27,13 @@ futures-util.workspace = true
 hex.workspace = true
 hmac.workspace = true
 http.workspace = true
+uggla-agent-types.workspace = true
 uggla-approvals.workspace = true
+uggla-computer.workspace = true
 uggla-core.workspace = true
 uggla-extdriver.workspace = true
 uggla-forecast.workspace = true
+uggla-harness.workspace = true
 uggla-llm.workspace = true
 uggla-localpc.workspace = true
 uggla-mcp.workspace = true
@@ -39,10 +41,9 @@ uggla-mcp-first.workspace = true
 uggla-memory.workspace = true
 uggla-receipts.workspace = true
 uggla-redactor.workspace = true
-uggla-guest.workspace = true
+uggla-runtime.workspace = true
 uggla-sandbox.workspace = true
 uggla-scheduler.workspace = true
-uggla-search.workspace = true
 uggla-skills.workspace = true
 uggla-store.workspace = true
 uggla-teach.workspace = true
@@ -50,14 +51,11 @@ uggla-tools.workspace = true
 uggla-vault.workspace = true
 rand.workspace = true
 regex.workspace = true
-rustls.workspace = true
-secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 subtle.workspace = true
 tempfile.workspace = true
-thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tower-http.workspace = true
@@ -69,6 +67,8 @@ zeroize.workspace = true
 criterion.workspace = true
 ed25519-dalek.workspace = true
 uggla-agent = { path = ".", features = ["test-util"] }
+uggla-guest.workspace = true
+uggla-search.workspace = true
 uggla-store-sqlite.workspace = true
 uggla-stt.workspace = true
 proptest.workspace = true

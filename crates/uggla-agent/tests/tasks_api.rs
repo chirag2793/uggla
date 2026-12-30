@@ -1101,6 +1101,71 @@ async fn a_failed_run_keeps_its_reason_and_a_message_sent_meanwhile_is_answered(
     assert!(runs[1]["failure"].is_null());
 }
 
+/// "Answered by" names the model that wrote the reply, not one that only helped on the way.
+#[tokio::test]
+async fn a_run_names_another_model_only_when_that_one_wrote_the_reply() {
+    use uggla_agent::checkpoint::{StepIntent, StepKind, StepResult};
+    let app = App::start().await;
+    let (_bot, session) = app.conversation().await;
+    let scope = app.scope().await;
+    for (helped, wrote) in [(Some("other"), None), (None, Some("other"))] {
+        app.model.chat.push_response(say("Hello.")).await;
+        let sent = app.say(&session, "hello").await;
+        let id = sent["run_id"].as_str().unwrap();
+        app.until(&format!("/v1/runs/{id}/activity"), |a| {
+            a["state"] == "completed"
+        })
+        .await;
+        let run_id = Uuid::parse_str(id).unwrap();
+        // Two model steps after the real one, as stored when a backup model answers.
+        for (step_no, text, by) in [(50, "Looking.", helped), (51, "All done.", wrote)] {
+            let intent = StepIntent {
+                kind: StepKind::LlmCall,
+                model: "fake-eu".into(),
+                tool_call: None,
+            };
+            let calls = (step_no == 50).then(|| ToolCall {
+                id: "c1".into(),
+                name: "list_bots".into(),
+                arguments_json: "{}".into(),
+            });
+            let result = StepResult {
+                assistant_text: text.into(),
+                tool_calls: calls.into_iter().collect(),
+                tool_output: None,
+                tainted: false,
+                answered_by: by.map(Into::into),
+            };
+            let seal = |v: Vec<u8>| scope.seal_interim(&v).unwrap();
+            scope
+                .steps()
+                .record_intent(uggla_store::RunStepRecord {
+                    run_id,
+                    org_id: scope.org_id(),
+                    step_no,
+                    kind: "llm_call".into(),
+                    idempotency_key: format!("{run_id}:{step_no}"),
+                    idempotent: true,
+                    intent_enc: seal(serde_json::to_vec(&intent).unwrap()),
+                    result_enc: None,
+                    started_at: Utc::now(),
+                    finished_at: None,
+                })
+                .await
+                .unwrap();
+            let sealed = seal(serde_json::to_vec(&result).unwrap());
+            scope
+                .steps()
+                .record_result(run_id, step_no, sealed, Utc::now())
+                .await
+                .unwrap();
+        }
+        let seen = app.get(&format!("/v1/runs/{id}/activity")).await;
+        assert_eq!(seen["reply"], "All done.");
+        assert_eq!(seen["answered_by"].as_str(), wrote, "{seen}");
+    }
+}
+
 #[tokio::test]
 async fn the_bot_keeps_a_task_list_the_person_can_read_back() {
     let app = App::start().await;

@@ -22,15 +22,15 @@ else
       .github/* | scripts/ci-changed-areas.sh)
         rust=true web=true extension=true js=true python=true actions=true
         ;;
-      # Web files that Rust also reads (embedded CSP, supply chain tests).
-      apps/web/csp.json | apps/web/openapi/* | apps/web/package.json | apps/web/pnpm-lock.yaml)
+      # Files that both the server and the web app's tests read.
+      crates/uggla-agent/assets/* | apps/web/package.json | apps/web/pnpm-lock.yaml)
         web=true rust=true
         ;;
       apps/web/*) web=true ;;
       apps/chrome-extension/manifest.json) extension=true rust=true ;;
       apps/chrome-extension/*) extension=true ;;
       # The web app's OpenAPI drift check reads the server's routes.
-      crates/uggla-agent/src/api.rs) rust=true web=true ;;
+      crates/uggla-agent/src/*) rust=true web=true ;;
       # Documents that Rust tests read.
       docs/release-signing.md | specs/004-web-ui/data-model.md) rust=true ;;
       docs/* | specs/* | assets/* | .specify/* | .agents/* | *.md | LICENSE | NOTICE) ;;

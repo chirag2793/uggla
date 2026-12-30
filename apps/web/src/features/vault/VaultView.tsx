@@ -20,6 +20,7 @@ import {
   Select,
   Skeleton,
   type SelectOption,
+  Switch,
 } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
@@ -38,17 +39,7 @@ interface PendingRevocation {
 }
 
 function isPendingSecretFillApproval(approval: ApprovalView): boolean {
-  if (approval.state !== "pending") {
-    return false;
-  }
-  const risk = approval.risk_class.toLowerCase();
-  const summary = approval.summary.toLowerCase();
-  return (
-    risk === "secret_use" ||
-    risk.includes("secret") ||
-    summary.includes("secret_use") ||
-    summary.includes("secret fill")
-  );
+  return approval.state === "pending" && approval.risk_class === "secret_use";
 }
 
 export function VaultView(): React.ReactElement {
@@ -86,6 +77,7 @@ export function VaultView(): React.ReactElement {
   const [manualBotIdBySecret, setManualBotIdBySecret] = React.useState<
     Readonly<Record<string, string>>
   >({});
+  const [anyFieldBySecret, setAnyFieldBySecret] = React.useState<Record<string, boolean>>({});
   const [trackedGrants, setTrackedGrants] = React.useState<readonly TrackedSecretGrant[]>([]);
   const [pendingRevocation, setPendingRevocation] = React.useState<PendingRevocation | null>(null);
 
@@ -114,8 +106,12 @@ export function VaultView(): React.ReactElement {
   });
 
   const grantSecretMutation = useMutation({
-    mutationFn: (vars: { secret: SecretMetadataRecord; botId: string; botName: string }) =>
-      api.grantSecret(vars.secret.id, { bot_id: vars.botId }),
+    mutationFn: (vars: {
+      secret: SecretMetadataRecord;
+      botId: string;
+      botName: string;
+      anyField: boolean;
+    }) => api.grantSecret(vars.secret.id, { bot_id: vars.botId, any_field: vars.anyField }),
     onSuccess: (grant, vars) => {
       setTrackedGrants((prev) => [
         {
@@ -482,6 +478,7 @@ export function VaultView(): React.ReactElement {
                             secret,
                             botId: effectiveBotId,
                             botName: matchedBot?.name ?? effectiveBotId,
+                            anyField: anyFieldBySecret[secret.id] ?? false,
                           });
                         }}
                       >
@@ -489,6 +486,22 @@ export function VaultView(): React.ReactElement {
                         <FormattedMessage id="vault.grantAccess" defaultMessage="Grant access" />
                       </Button>
                     </div>
+                    <Switch
+                      label={intl.formatMessage({
+                        id: "vault.anyField",
+                        defaultMessage: "Also in fields that show what is typed",
+                      })}
+                      checked={anyFieldBySecret[secret.id] ?? false}
+                      onCheckedChange={(on) => {
+                        setAnyFieldBySecret((prev) => ({ ...prev, [secret.id]: on }));
+                      }}
+                    />
+                    <p className="ui-field__hint">
+                      <FormattedMessage
+                        id="vault.anyFieldAbout"
+                        defaultMessage="Off, the bot can only type this into password fields. Turn it on for a user name or a code."
+                      />
+                    </p>
                   </div>
                 </article>
               );

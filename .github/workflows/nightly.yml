@@ -51,8 +51,8 @@ jobs:
           - name: uggla-sandbox egress
             args: -p uggla-sandbox -f egress.rs
             timeouts_ok: true
-          - name: uggla-agent lease
-            args: -p uggla-agent -f lease.rs
+          - name: uggla-runtime lease
+            args: -p uggla-runtime -f lease.rs
             timeouts_ok: true
           - name: uggla-sandbox 002
             args: -p uggla-sandbox -f derived_creds.rs -f stream.rs -f cdp.rs

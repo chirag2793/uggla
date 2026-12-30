@@ -13,7 +13,6 @@ use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{Value, json};
-use uggla_approvals::policy::RiskClass;
 use uggla_llm::{ToolCall, ToolDefinition};
 use uggla_store::{
     BackgroundTaskRecord, BotRecord, BotState, MessageRole, OrgScope, RunRecord, RunState,
@@ -29,8 +28,13 @@ use crate::api::{
 use crate::automation::{derived_id, receipts, run_context};
 use crate::checkpoint::{StepIntent, StepKind, StepResult};
 use crate::error::AgentError;
+use crate::run_failure::FAILURE_PREFIX;
+use crate::shared_computer::{SHARED_TITLE_SUFFIX, wants_shared_computer};
 
-pub(crate) const START_TASK_TOOL: &str = "start_background_task";
+pub(crate) use crate::tool_registry::names::{
+    CREATE_BOT_TOOL, CREATE_BOTS_TOOL, DELEGATE_TOOL, DELETE_BOT_TOOL, LIST_BOTS_TOOL,
+    MESSAGE_TOOL, START_TASK_TOOL,
+};
 /// The tool's replies are fixed text, so they never carry anything untrusted.
 pub(crate) const STARTED: &str = "Started in the background. The result will be posted in this \
                                   conversation when it finishes.";
@@ -40,12 +44,6 @@ pub(crate) const QUEUED: &str = "Queued. It will start as soon as a slot or that
                                  the result will be posted in this conversation.";
 pub(crate) const BAD_REQUEST: &str = "Not started: give a short `title` and `instructions` of at \
                                       most 8000 characters.";
-pub(crate) const LIST_BOTS_TOOL: &str = "list_bots";
-pub(crate) const CREATE_BOT_TOOL: &str = "create_bot";
-pub(crate) const DELETE_BOT_TOOL: &str = "delete_bot";
-pub(crate) const CREATE_BOTS_TOOL: &str = "create_bots";
-pub(crate) const DELEGATE_TOOL: &str = "delegate_to_bot";
-pub(crate) const MESSAGE_TOOL: &str = "message_bot";
 /// Replies from other bots that may start a turn here in a row, before a person has to step in.
 const MAX_AUTO_TURNS: usize = 3;
 /// Opens a message that was not typed by a person but is a bot's reply arriving.
@@ -58,62 +56,6 @@ const MAX_BOT_NAME_CHARS: usize = 80;
 const MAX_BOT_PROMPT_CHARS: usize = 8_000;
 /// How much of a bot's prompt `list_bots` shows, so the manager can tell what each one is for.
 const ROLE_SNIPPET_CHARS: usize = 140;
-
-/// Risk class of the tools this module adds. Starting work and looking at bots are reads: what a
-/// delegated bot then does is judged by its own policy. Making or deleting a bot lasts, so it asks first.
-pub(crate) fn tool_risk(name: &str) -> Option<RiskClass> {
-    match name {
-        START_TASK_TOOL | LIST_BOTS_TOOL | DELEGATE_TOOL | MESSAGE_TOOL => Some(RiskClass::Read),
-        // Sends the person's data out of their computer.
-        CREATE_BOT_TOOL
-        | CREATE_BOTS_TOOL
-        | DELETE_BOT_TOOL
-        | crate::workspace_tools::UPLOAD_FILE => Some(RiskClass::ExternalWrite),
-        _ => None,
-    }
-}
-
-/// Like [`tool_risk`], but looks at the arguments: lending this bot's computer to another bot
-/// gives it this bot's files and signed-in sites, so that asks first.
-pub(crate) fn tool_risk_for(name: &str, args: &Value) -> Option<RiskClass> {
-    if matches!(name, DELEGATE_TOOL | MESSAGE_TOOL) && wants_shared_computer(args) {
-        return Some(RiskClass::ExternalWrite);
-    }
-    tool_risk(name)
-}
-
-fn wants_shared_computer(args: &Value) -> bool {
-    args.get("share_computer").and_then(Value::as_bool) == Some(true)
-}
-
-/// Ends the title of a task session that works on its parent's computer.
-const SHARED_TITLE_SUFFIX: &str = " [shared computer]";
-
-/// The bot whose computer a task should work on, when its parent lent it: the parent
-/// conversation's bot. `None` for a task on its own computer, and for anything else.
-pub(crate) async fn shared_computer_owner(
-    scope: &dyn OrgScope,
-    run_id: Uuid,
-) -> Result<Option<Uuid>, AgentError> {
-    let Some(task) = scope.background_tasks().get(run_id).await? else {
-        return Ok(None);
-    };
-    let Some(session) = scope.sessions().get(task.task_session_id).await? else {
-        return Ok(None);
-    };
-    if !session
-        .title
-        .as_deref()
-        .is_some_and(|t| t.ends_with(SHARED_TITLE_SUFFIX))
-    {
-        return Ok(None);
-    }
-    Ok(scope
-        .sessions()
-        .get(task.parent_session_id)
-        .await?
-        .map(|p| p.bot_id))
-}
 
 const MAX_ACTIVE: usize = 3;
 /// How many handoffs may wait for a free slot, per conversation.
@@ -1262,9 +1204,6 @@ async fn final_reply(scope: &dyn OrgScope, session_id: Uuid) -> Result<String, A
     }
 }
 
-/// Starts the task session's note of why a run stopped.
-const FAILURE_PREFIX: &str = "Stopped: ";
-
 /// Why a failed task stopped, when it was recorded.
 async fn failure_reason(
     scope: &dyn OrgScope,
@@ -1274,42 +1213,6 @@ async fn failure_reason(
         .await?
         .strip_prefix(FAILURE_PREFIX)
         .map(str::to_string))
-}
-
-/// Keeps why a run failed. For a background task the reason is also noted in the task's own
-/// conversation, so it can be shown on the task and reported to whoever asked for it.
-pub(crate) async fn record_failure(scope: &dyn OrgScope, run_id: Uuid, reason: &str) {
-    if let Err(err) = crate::run_failure::record(scope, run_id, reason).await {
-        tracing::warn!(%run_id, %err, "could not record why a run failed");
-    }
-    let result: Result<(), AgentError> = async {
-        let Some(task) = scope.background_tasks().get(run_id).await? else {
-            return Ok(());
-        };
-        let Some(session) = scope.sessions().get(task.task_session_id).await? else {
-            return Ok(());
-        };
-        let text = format!(
-            "{FAILURE_PREFIX}{}",
-            reason.chars().take(300).collect::<String>()
-        );
-        scope
-            .messages()
-            .append(
-                session.id,
-                session.subject_id,
-                MessageRole::Assistant,
-                scope.seal_interim(text.as_bytes())?,
-                "interim-v1",
-                false,
-            )
-            .await?;
-        Ok(())
-    }
-    .await;
-    if let Err(err) = result {
-        tracing::warn!(%run_id, %err, "could not record why a task failed");
-    }
 }
 
 /// Starts waiting handoffs that have a free slot, in every conversation. Normally a finishing
@@ -1596,13 +1499,11 @@ pub(crate) async fn wake_after_reply(
         )
         .await?;
     let _ = msg;
-    let model = gov
-        .run_models
-        .lock()
-        .await
-        .get(&task.parent_run_id)
-        .cloned()
-        .unwrap_or_else(|| fallback_model.to_string());
+    let model = match scope.runs().get(task.parent_run_id).await? {
+        Some(asked_by) => crate::api::run_model(gov, scope.as_ref(), &asked_by).await,
+        None => None,
+    }
+    .unwrap_or_else(|| fallback_model.to_string());
     let new_run = Uuid::new_v4();
     let now = Utc::now();
     scope
@@ -1675,7 +1576,8 @@ struct RunActivityView {
     reply: Option<String>,
     /// Why it stopped, when it failed and the reason was recorded.
     failure: Option<String>,
-    /// The model that answered, when the one asked could not.
+    /// The model that wrote the reply (the latest step, while there is none), when the one asked
+    /// could not.
     answered_by: Option<String>,
     /// Files it wrote and pages it published (spec 017 results).
     outputs: Vec<crate::long_running::JobOutput>,
@@ -1753,9 +1655,7 @@ async fn activity(scope: &dyn OrgScope, run: RunRecord) -> Result<RunActivityVie
             for call in &result.tool_calls {
                 requested.insert(call.id.clone(), redact_tool_args(&call.arguments_json));
             }
-            if result.answered_by.is_some() {
-                answered_by = result.answered_by;
-            }
+            answered_by = result.answered_by;
             if !result.assistant_text.is_empty() {
                 if result.tool_calls.is_empty() {
                     reply = Some(result.assistant_text);
@@ -1951,20 +1851,6 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route("/v1/runs/{id}/activity", get(run_activity))
 }
 
-pub(crate) fn openapi_paths() -> Value {
-    json!({
-        "/v1/sessions/{id}/tasks": {
-            "get": {"summary": "Background tasks started from a conversation"}
-        },
-        "/v1/sessions/{id}/runs": {
-            "get": {"summary": "What each reply in a conversation did"}
-        },
-        "/v1/runs/{id}/activity": {
-            "get": {"summary": "What one run did, step by step"}
-        }
-    })
-}
-
 #[cfg(test)]
 mod fleet_tests {
     use super::*;
@@ -2017,17 +1903,6 @@ mod fleet_tests {
         assert_eq!(bot_model(&b).as_deref(), Some("m1"));
     }
 
-    #[test]
-    fn only_creating_or_deleting_a_bot_needs_asking() {
-        assert_eq!(tool_risk(LIST_BOTS_TOOL), Some(RiskClass::Read));
-        assert_eq!(tool_risk(DELEGATE_TOOL), Some(RiskClass::Read));
-        assert_eq!(tool_risk(START_TASK_TOOL), Some(RiskClass::Read));
-        assert_eq!(tool_risk(CREATE_BOT_TOOL), Some(RiskClass::ExternalWrite));
-        assert_eq!(tool_risk(DELETE_BOT_TOOL), Some(RiskClass::ExternalWrite));
-        assert_eq!(tool_risk(CREATE_BOTS_TOOL), Some(RiskClass::ExternalWrite));
-        assert_eq!(tool_risk("shell_exec"), None);
-    }
-
     fn named(name: &str) -> BotRecord {
         let mut b = bot(name);
         b.name = name.into();
@@ -2063,19 +1938,14 @@ mod fleet_tests {
     }
 
     #[test]
-    fn lending_the_computer_asks_first() {
-        let lend = json!({"bot": "x", "share_computer": true});
-        let own = json!({"bot": "x", "share_computer": false});
-        assert_eq!(
-            tool_risk_for(DELEGATE_TOOL, &lend),
-            Some(RiskClass::ExternalWrite)
-        );
-        assert_eq!(
-            tool_risk_for(MESSAGE_TOOL, &lend),
-            Some(RiskClass::ExternalWrite)
-        );
-        assert_eq!(tool_risk_for(DELEGATE_TOOL, &own), Some(RiskClass::Read));
-        assert_eq!(tool_risk_for(LIST_BOTS_TOOL, &lend), Some(RiskClass::Read));
+    fn lending_the_computer_is_noticed() {
+        assert!(wants_shared_computer(
+            &json!({"bot": "x", "share_computer": true})
+        ));
+        assert!(!wants_shared_computer(
+            &json!({"bot": "x", "share_computer": false})
+        ));
+        assert!(!wants_shared_computer(&json!({"bot": "x"})));
     }
 }
 

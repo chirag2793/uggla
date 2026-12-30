@@ -22,6 +22,8 @@ ignore = [
     { id = "RUSTSEC-2026-0440", reason = "Dev/test-only transitive via testcontainers 0.28; not included in production binaries" },
     # Transitive via sqlx-mysql/sqlx-core optional or dev deps (no RSA PKCS#1 v1.5 decryption used).
     { id = "RUSTSEC-2023-0071", reason = "No patched >=0.10 rsa crate in sqlx 0.8.6 graph; RSA decryption is unused" },
+    # eventsource-stream 0.2.3 is the latest release. uggla-llm removes the mark before it (`without_bom`).
+    { id = "RUSTSEC-2026-0733", reason = "No fixed release; uggla-llm strips a leading byte order mark before the parser, with tests" },
 ]
 
 [licenses]

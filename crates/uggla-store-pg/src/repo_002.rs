@@ -482,7 +482,16 @@ impl RunRepo for PgOrgScope {
 
         let row = sqlx::query(
             "UPDATE runs
-             SET state = 'running', claimed_by = $1, claim_expires_at = $2
+             SET state = 'running', claimed_by = $1, claim_expires_at = $2,
+                 recoveries = CASE
+                   WHEN state <> 'running' THEN recoveries
+                   WHEN recovered_steps = (SELECT COUNT(*) FROM run_steps s
+                        WHERE s.run_id = runs.id AND s.result_enc IS NOT NULL) THEN recoveries + 1
+                   ELSE 1 END,
+                 recovered_steps = CASE
+                   WHEN state <> 'running' THEN recovered_steps
+                   ELSE (SELECT COUNT(*) FROM run_steps s
+                        WHERE s.run_id = runs.id AND s.result_enc IS NOT NULL) END
              WHERE id = $3
              RETURNING id, org_id, session_id, bot_id, state, claimed_by, claim_expires_at, tainted, created_at, finished_at",
         )
@@ -494,6 +503,17 @@ impl RunRepo for PgOrgScope {
         .map_err(map_sqlx_error)?;
         tx.commit().await.map_err(map_sqlx_error)?;
         parse_run(&row).map(Some)
+    }
+
+    async fn recoveries(&self, run_id: Uuid) -> Result<u32, StoreError> {
+        let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
+        let n: Option<i32> = sqlx::query_scalar("SELECT recoveries FROM runs WHERE id = $1")
+            .bind(run_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(n.and_then(|n| u32::try_from(n).ok()).unwrap_or(0))
     }
 
     async fn claim(
@@ -625,6 +645,20 @@ impl StepRepo for PgOrgScope {
         .map_err(map_sqlx_error)?;
         tx.commit().await.map_err(map_sqlx_error)?;
         Ok(())
+    }
+
+    async fn discard_open_step(&self, run_id: Uuid, step_no: u32) -> Result<bool, StoreError> {
+        let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
+        let res = sqlx::query(
+            "DELETE FROM run_steps WHERE run_id = $1 AND step_no = $2 AND result_enc IS NULL",
+        )
+        .bind(run_id)
+        .bind(step_no as i32)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(res.rows_affected() > 0)
     }
 
     async fn list_steps(&self, run_id: Uuid) -> Result<Vec<RunStepRecord>, StoreError> {

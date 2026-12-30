@@ -8,8 +8,10 @@ use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use uggla_approvals::queue::ApprovalService;
+use uggla_approvals::queue::{ApprovalService, always_refusal};
 use uggla_store::{ApprovalRecord, OrgScope, RunState};
+use uggla_tools::tokenize::Tokenizer;
+use uggla_vault::VaultService;
 use uuid::Uuid;
 
 use super::{
@@ -26,8 +28,6 @@ pub struct DecideApprovalReq {
     #[serde(default = "default_decision_scope")]
     pub scope: String,
     pub request_hash_hex: Option<String>,
-    pub tool_glob: Option<String>,
-    pub origin_matcher: Option<String>,
 }
 
 fn default_decision_scope() -> String {
@@ -46,6 +46,14 @@ pub struct ApprovalView {
     pub tainted: bool,
     pub state: String,
     pub decision_scope: Option<String>,
+    /// The tool, when it is known. The summary's text is the model's, so nothing is read from it.
+    pub tool_name: Option<String>,
+    /// The scopes this may be approved with: `once`, `run`, `always`.
+    pub allowed_scopes: Vec<String>,
+    /// `GET /v1/approvals/{id}/preview` can say what it would change in the person's files.
+    pub changes_files: bool,
+    /// Why this can't be allowed for good, or nothing when "always" is a choice.
+    pub always_refused: Option<String>,
     pub expires_at: String,
     /// The bot that asked, so the person knows who wants to act (004 US4).
     pub bot_id: Option<Uuid>,
@@ -56,6 +64,7 @@ impl ApprovalView {
     /// Names the bot behind each approval, looking each run up once.
     async fn with_bots(
         scope: &dyn OrgScope,
+        vault: &VaultService,
         rows: Vec<ApprovalRecord>,
     ) -> Result<Vec<Self>, ApiError> {
         let mut bots: HashMap<Uuid, Option<(Uuid, String)>> = HashMap::new();
@@ -76,7 +85,9 @@ impl ApprovalView {
                     found
                 }
             };
+            let run_id = row.run_id;
             let mut view = Self::from(row);
+            view.summary = with_private_values(scope, vault, run_id, view.summary).await;
             if let Some((id, name)) = bot {
                 view.bot_id = Some(id);
                 view.bot_name = Some(name);
@@ -90,6 +101,17 @@ impl ApprovalView {
 impl From<ApprovalRecord> for ApprovalView {
     fn from(r: ApprovalRecord) -> Self {
         Self {
+            always_refused: always_refusal(&r).map(str::to_string),
+            allowed_scopes: crate::tool_registry::allowed_scopes(&r)
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            changes_files: r
+                .tool_name
+                .as_deref()
+                .and_then(crate::tool_registry::find)
+                .is_some_and(|t| t.changes_their_files),
+            tool_name: r.tool_name,
             id: r.id,
             run_id: r.run_id,
             step_no: r.step_no,
@@ -107,17 +129,43 @@ impl From<ApprovalRecord> for ApprovalView {
     }
 }
 
+/// The model works with stand-ins for private values such as addresses. The person deciding must
+/// see the real ones, or they can't tell who gets a message. They are put in for display only:
+/// the stored text and what a chat app is sent keep the stand-ins.
+async fn with_private_values(
+    scope: &dyn OrgScope,
+    vault: &VaultService,
+    run_id: Uuid,
+    summary: String,
+) -> String {
+    if !summary.contains('[') {
+        return summary;
+    }
+    match Tokenizer::load_map(scope, vault, run_id).await {
+        Ok(Some((map, _))) => crate::agent_loop::redact_tool_args(&map.rehydrate(&summary)),
+        Ok(None) => summary,
+        Err(err) => {
+            tracing::warn!(%run_id, %err, "an approval is shown with stand-ins for private values");
+            summary
+        }
+    }
+}
+
 pub(super) async fn list_approvals(
     State(state): State<ApiState>,
+    Extension(gov): Extension<Arc<GovernanceHandles>>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<ApprovalView>>, ApiError> {
     let (_principal, scope) = authenticate(&state, &headers).await?;
     let rows = scope.approvals().list_pending().await?;
-    Ok(Json(ApprovalView::with_bots(&*scope, rows).await?))
+    Ok(Json(
+        ApprovalView::with_bots(&*scope, &gov.vault, rows).await?,
+    ))
 }
 
 pub(super) async fn get_approval(
     State(state): State<ApiState>,
+    Extension(gov): Extension<Arc<GovernanceHandles>>,
     headers: HeaderMap,
     Path(approval_id): Path<Uuid>,
 ) -> Result<Json<ApprovalView>, ApiError> {
@@ -127,7 +175,7 @@ pub(super) async fn get_approval(
         .get(approval_id)
         .await?
         .ok_or_else(|| ApiError::not_found("approval not found"))?;
-    let mut views = ApprovalView::with_bots(&*scope, vec![row]).await?;
+    let mut views = ApprovalView::with_bots(&*scope, &gov.vault, vec![row]).await?;
     Ok(Json(views.remove(0)))
 }
 
@@ -158,7 +206,8 @@ pub(super) async fn decide_approval(
 ) -> Result<Json<ApprovalView>, ApiError> {
     let (principal, scope) = authenticate(&state, &headers).await?;
     let decided = decide(&state, &gov, scope.as_ref(), &principal, approval_id, &req).await?;
-    Ok(Json(ApprovalView::from(decided)))
+    let mut views = ApprovalView::with_bots(&*scope, &gov.vault, vec![decided]).await?;
+    Ok(Json(views.remove(0)))
 }
 
 /// Records a person's decision and lets the run that waited for it go on, or ends it.
@@ -191,16 +240,12 @@ pub(crate) async fn decide(
     // Overwriting or deleting the person's own files is approved one action at a time (011).
     if req.approve
         && req.scope != "once"
-        && crate::local_files::one_at_a_time(&existing.summary, &existing.risk_class)
+        && !crate::tool_registry::allowed_scopes(&existing).contains(&"run")
     {
         return Err(ApiError::bad_request(
             "Replacing or deleting your files is approved one action at a time.",
         ));
     }
-    let always_target = req
-        .tool_glob
-        .as_deref()
-        .map(|tg| (tg, req.origin_matcher.as_deref()));
     let decided = ApprovalService::decide_approval(
         scope,
         approval_id,
@@ -209,7 +254,6 @@ pub(crate) async fn decide(
         &gov.signer,
         principal.subject_id,
         expected_hash,
-        always_target,
         Utc::now(),
     )
     .await

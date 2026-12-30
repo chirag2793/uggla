@@ -9,7 +9,6 @@ use axum::routing::post;
 use axum::{Extension, Json, Router};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use uggla_core::{Edition, Surface, may_enable};
 use uggla_mcp::custom::{self, CUSTOM_ID_PREFIX, CUSTOM_PUBLISHER};
 use uggla_mcp::manifest::ManifestTool;
@@ -368,15 +367,4 @@ pub(crate) fn routes() -> Router<ApiState> {
     Router::new()
         .route("/v1/mcp-servers", post(add_server))
         .route("/v1/mcp-servers/{id}/refresh", post(refresh_server))
-}
-
-pub(crate) fn openapi_paths() -> Value {
-    json!({
-        "/v1/mcp-servers": {
-            "post": {"summary": "Add an MCP server by URL and pin its tools"}
-        },
-        "/v1/mcp-servers/{id}/refresh": {
-            "post": {"summary": "Read a server's tools again and accept changes"}
-        }
-    })
 }

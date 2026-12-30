@@ -512,6 +512,12 @@ async fn forward_display_input(
         manager,
         sandbox_id,
     };
+    // The person may be signing in to something.
+    if !matches!(client_msg, StreamClientMessage::Scroll { .. })
+        && let Err(message) = manager.expect_sign_in(sandbox_id.0)
+    {
+        return StreamOut::Json(StreamServerMessage::Error { message });
+    }
     match route_input(picker.shown, &client_msg, &screens).await {
         Ok(ScreenSource::Desktop) => *desktop_input = true,
         Ok(ScreenSource::Browser) => {}

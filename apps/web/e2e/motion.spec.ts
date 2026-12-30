@@ -1,11 +1,20 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openApp, resetE2eServer } from "./helpers.ts";
 
-/** The names of the CSS animations seen on the newest reply while it arrives. */
-async function animationsWhileReplying(page: Page): Promise<readonly string[]> {
+/** The names of the CSS animations that have started since the reply was asked for. */
+async function animationsSeen(page: Page): Promise<readonly string[]> {
+  return page.evaluate(() => [
+    ...(window as unknown as { seenAnimations: Set<string> }).seenAnimations,
+  ]);
+}
+
+/** Asks for a reply that takes a few seconds and waits until it is written. */
+async function watchReply(page: Page): Promise<void> {
   await openApp(page);
-  // Recorded in the page from the browser's own `animationstart` events, not by sampling frames:
-  // a short animation can start and end between two frames on a busy CI runner.
+  // Recorded from the browser's own `animationstart` events, and by asking which animations exist
+  // after every change to the page. Sampling frames would miss a short one, and so do the events
+  // alone: they are sent with a frame, and WebKit without a GPU can go seconds without drawing one
+  // over the glass, so the card's glow has come and gone before its event is due.
   await page.evaluate(() => {
     const seen = new Set<string>();
     Object.assign(window, { seenAnimations: seen });
@@ -16,15 +25,18 @@ async function animationsWhileReplying(page: Page): Promise<readonly string[]> {
       },
       true,
     );
+    new MutationObserver(() => {
+      for (const animation of document.getAnimations()) {
+        if (animation instanceof CSSAnimation) {
+          seen.add(animation.animationName);
+        }
+      }
+    }).observe(document.body, { attributes: true, childList: true, subtree: true });
   });
   const box = page.getByRole("textbox", { name: /message input/i });
-  await box.fill("please inspect the workspace");
+  await box.fill("please inspect the workspace, unhurried");
   await box.press("Enter");
   await expect(page.getByText("Here is your streamed reply.")).toBeVisible();
-  await page.waitForTimeout(500);
-  return page.evaluate(() => [
-    ...(window as unknown as { seenAnimations: Set<string> }).seenAnimations,
-  ]);
 }
 
 const MOTION = ["ug-card-glow", "ug-fresh-in", "ug-tick-pop", "ug-turn-settle"];
@@ -41,7 +53,10 @@ test.describe("Motion while a reply is written", () => {
       await page.addInitScript((name) => {
         window.localStorage.setItem("uggla.theme", name);
       }, theme);
-      expect(await animationsWhileReplying(page)).toEqual(expect.arrayContaining(MOTION));
+      await watchReply(page);
+      await expect
+        .poll(() => animationsSeen(page), { timeout: 10_000 })
+        .toEqual(expect.arrayContaining(MOTION));
     });
   }
 
@@ -94,7 +109,9 @@ test.describe("Motion while a reply is written", () => {
 
   test("nothing of it moves when the person asked for less motion", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
-    const seen = await animationsWhileReplying(page);
+    await watchReply(page);
+    await page.waitForTimeout(500);
+    const seen = await animationsSeen(page);
     expect(seen.filter((name) => name.startsWith("ug-"))).toEqual([]);
   });
 });

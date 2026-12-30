@@ -1,4 +1,5 @@
 import * as React from "react";
+import { InterruptedStep } from "../chat/InterruptedStep";
 import { TaintBadge } from "../chat/TaintBadge";
 import {
   ChevronDown,
@@ -313,6 +314,7 @@ function TaskDialog({
               <JobResults activity={activity} />
             </>
           ) : null}
+          {task.state === "needs_attention" ? <InterruptedStep runId={task.run_id} /> : null}
           {active && task.stalled ? (
             <Banner variant="warning">
               <FormattedMessage

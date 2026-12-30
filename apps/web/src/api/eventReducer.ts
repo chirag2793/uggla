@@ -77,6 +77,18 @@ function createEmptySessionState(sessionId: string): SessionEventState {
 /** How the server marks, in a running run's reason, that another model took over. */
 const ANSWERED_BY = "answered_by: ";
 
+/** Who is answering after this change: another model, or (null) the usual one. */
+function answeredByAfter(
+  change: { readonly state: string; readonly reason: string | null },
+  before: string | null,
+): string | null {
+  if (change.reason?.startsWith(ANSWERED_BY)) {
+    return change.reason.slice(ANSWERED_BY.length);
+  }
+  // Running with nothing to explain: the usual model is (back) at work.
+  return change.state === "running" && change.reason === null ? null : before;
+}
+
 function createEmptyRunState(sessionId: string, runId: string): RunStreamState {
   return {
     runId,
@@ -209,9 +221,7 @@ export function reduceAgentEvent(
       ...run,
       state: rs.state,
       reason: rs.reason,
-      answeredBy: rs.reason?.startsWith(ANSWERED_BY)
-        ? rs.reason.slice(ANSWERED_BY.length)
-        : run.answeredBy,
+      answeredBy: answeredByAfter(rs, run.answeredBy),
     }));
   } else if ("lease_state" in frame) {
     const ls = frame.lease_state;

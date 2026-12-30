@@ -145,22 +145,22 @@ export function normalizeOrigin(origin: string | null): string | null {
   }
 }
 
+/** The server's risk classes that are never allowed for good (`always_refusal`). */
+const HIGH_RISK: ReadonlySet<string> = new Set([
+  "spend",
+  "secret_use",
+  "irreversible",
+  "credential_change",
+  "unknown",
+]);
+
 export function isHighRiskClass(riskClass: string): boolean {
-  const normalized = riskClass.trim().toLowerCase();
-  return normalized === "high" || normalized === "critical";
+  return HIGH_RISK.has(riskClass.trim().toLowerCase());
 }
 
-/**
- * Replacing or deleting a file in a folder the person shared (spec 011) is approved one action
- * at a time; the server refuses "for this run" and "always" for it.
- */
-export function isOneAtATime(approval: Pick<ApprovalView, "risk_class" | "summary">): boolean {
-  return (
-    approval.risk_class.trim().toLowerCase() === "irreversible" &&
-    ["`local_files_write`", "`local_files_delete`", "`local_files_export`"].some((tool) =>
-      approval.summary.includes(tool),
-    )
-  );
+/** The server says which scopes a request may be approved with; some allow only this one time. */
+export function isOneAtATime(approval: Pick<ApprovalView, "allowed_scopes">): boolean {
+  return !approval.allowed_scopes.includes("run");
 }
 
 export function isApprovalExpired(approval: ApprovalView, nowMs: number = Date.now()): boolean {
@@ -200,14 +200,10 @@ export async function buildSignedApprovalPayload({
     `${approval.id}:${approval.request_hash_hex}:${approve ? "approve" : "deny"}:${scope}`,
   );
 
-  const normalizedOrigin = normalizeOrigin(approval.origin);
   const payload: DecideApprovalReq = {
     approve,
     scope,
     request_hash_hex: approval.request_hash_hex,
-    ...(scope === "always" && normalizedOrigin !== null
-      ? { origin_matcher: normalizedOrigin }
-      : {}),
   };
 
   return {

@@ -407,8 +407,11 @@ impl ChromiumSession {
             }
         };
         command.stderr(Stdio::piped()).kill_on_drop(true);
-        // The computer's desktop, for a browser shown there. Otherwise the environment is
-        // left as it is: the local browser on the user's own machine uses their display.
+        for name in uggla_sandbox::child_env::private_names() {
+            command.env_remove(name);
+        }
+        // The computer's desktop, for a browser shown there. Otherwise the rest of the
+        // environment is left as it is: the local browser on the user's own machine uses their display.
         if let Some(display) = display {
             command.env("DISPLAY", display);
         }
@@ -1101,6 +1104,22 @@ impl ChromiumSession {
             Err(e) if e.contains("No node") || e.contains("not found") => Ok(None),
             Err(e) => Err(e),
         }
+    }
+
+    /// Whether what is typed into this node is hidden. A node that is gone is not.
+    pub async fn is_password_field(&mut self, backend_node_id: i64) -> Result<bool, String> {
+        let context = self.isolated_context().await?;
+        let Some(node) = self.resolve_isolated(backend_node_id, context).await? else {
+            return Ok(false);
+        };
+        let hidden = self
+            .call_on(
+                &node,
+                "function(){return this instanceof HTMLInputElement && this.type === 'password';}",
+                None,
+            )
+            .await?;
+        Ok(hidden == Value::Bool(true))
     }
 
     async fn call_on(
@@ -2279,9 +2298,7 @@ mod press_guard_tests {
         )
     }
 
-    #[tokio::test]
-    #[ignore = "needs a Chromium: set UGGLA_TEST_CHROMIUM to its path; run with --ignored"]
-    async fn a_dialog_that_opens_under_the_pointer_does_not_get_the_click() {
+    async fn headless() -> (ChromiumSession, tempfile::TempDir) {
         let bin = std::env::var("UGGLA_TEST_CHROMIUM").expect("UGGLA_TEST_CHROMIUM");
         let dir = tempfile::tempdir().unwrap();
         let profile = dir.path().join("p").display().to_string();
@@ -2290,7 +2307,7 @@ mod press_guard_tests {
             .local_addr()
             .unwrap()
             .port();
-        let mut s = ChromiumSession::launch(
+        let s = ChromiumSession::launch(
             Path::new(&bin),
             vec![
                 "--headless=new".into(),
@@ -2308,26 +2325,65 @@ mod press_guard_tests {
         )
         .await
         .unwrap();
+        (s, dir)
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a Chromium: set UGGLA_TEST_CHROMIUM to its path; run with --ignored"]
+    async fn only_a_password_input_is_a_password_field() {
+        let (mut s, _dir) = headless().await;
+        let page = "data:text/html,<body><input id=pw type=password><input id=text name=password>\
+                    <textarea id=area></textarea><div id=div role=textbox contenteditable></div>\
+                    <script>Object.defineProperty(document.getElementById('text'),'type',\
+                    {get(){return 'password'}})</script>";
+        s.call("Page.navigate", json!({ "url": page }))
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        for (selector, hidden) in [
+            ("#pw", true),
+            // The page's own scripts say it is one; the browser does not.
+            ("#text", false),
+            ("#area", false),
+            ("#div", false),
+        ] {
+            let node = backend_node(&mut s, selector).await;
+            assert_eq!(
+                s.is_password_field(node).await.unwrap(),
+                hidden,
+                "{selector}"
+            );
+        }
+        s.shutdown().await;
+    }
+
+    async fn backend_node(s: &mut ChromiumSession, selector: &str) -> i64 {
+        let doc = s.call("DOM.getDocument", json!({})).await.unwrap();
+        let found = s
+            .call(
+                "DOM.querySelector",
+                json!({ "nodeId": doc.pointer("/root/nodeId").unwrap(), "selector": selector }),
+            )
+            .await
+            .unwrap();
+        s.call("DOM.describeNode", json!({ "nodeId": found["nodeId"] }))
+            .await
+            .unwrap()
+            .pointer("/node/backendNodeId")
+            .and_then(Value::as_i64)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a Chromium: set UGGLA_TEST_CHROMIUM to its path; run with --ignored"]
+    async fn a_dialog_that_opens_under_the_pointer_does_not_get_the_click() {
+        let (mut s, _dir) = headless().await;
         for (ambush, title) in [(false, "saved"), (true, "")] {
             s.call("Page.navigate", json!({ "url": page(ambush) }))
                 .await
                 .unwrap();
             tokio::time::sleep(Duration::from_millis(500)).await;
-            let doc = s.call("DOM.getDocument", json!({})).await.unwrap();
-            let found = s
-                .call(
-                    "DOM.querySelector",
-                    json!({ "nodeId": doc.pointer("/root/nodeId").unwrap(), "selector": "#ok" }),
-                )
-                .await
-                .unwrap();
-            let node = s
-                .call("DOM.describeNode", json!({ "nodeId": found["nodeId"] }))
-                .await
-                .unwrap()
-                .pointer("/node/backendNodeId")
-                .and_then(Value::as_i64)
-                .unwrap();
+            let node = backend_node(&mut s, "#ok").await;
             let clicked = s.click_node_when_ready(node, 2_000, "button", "Save").await;
             if ambush {
                 let why = clicked.unwrap_err();

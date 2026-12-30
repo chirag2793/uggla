@@ -4,6 +4,10 @@ members = [
     "crates/uggla-core",
     "crates/uggla-llm",
     "crates/uggla-agent",
+    "crates/uggla-agent-types",
+    "crates/uggla-computer",
+    "crates/uggla-harness",
+    "crates/uggla-runtime",
     "crates/uggla-store",
     "crates/uggla-store-pg",
     "crates/uggla-store-sqlite",
@@ -78,8 +82,11 @@ hmac = "0.12"
 http = "1"
 idna = "1"
 libc = "0.2"
+if-addrs = "0.16"
 nix = { version = "0.31", default-features = false }
 jsonschema = { version = "0.64.1", default-features = false, features = ["idna"] }
+# Keep `crypto-rust`: without it, keyring sends secrets to the Linux keychain unencrypted. It also puts
+# zbus 4, which is never built, in Cargo.lock (see .cargo/audit.toml).
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 libsqlite3-sys = { version = "0.30", features = ["bundled-sqlcipher-vendored-openssl"] }
 oauth2 = { version = "5.0.0", default-features = false }
@@ -117,6 +124,10 @@ webpki-roots = "1"
 zeroize = { version = "1", features = ["derive"] }
 
 uggla-agent = { version = "0.1.0-beta.1", path = "crates/uggla-agent" }
+uggla-agent-types = { version = "0.1.0-beta.1", path = "crates/uggla-agent-types" }
+uggla-computer = { version = "0.1.0-beta.1", path = "crates/uggla-computer" }
+uggla-harness = { version = "0.1.0-beta.1", path = "crates/uggla-harness" }
+uggla-runtime = { version = "0.1.0-beta.1", path = "crates/uggla-runtime" }
 uggla-core = { version = "0.1.0-beta.1", path = "crates/uggla-core" }
 uggla-llm = { version = "0.1.0-beta.1", path = "crates/uggla-llm" }
 uggla-store = { version = "0.1.0-beta.1", path = "crates/uggla-store" }

@@ -32,8 +32,7 @@ use crate::agent_loop::{ToolExecutor, ToolOutput};
 use crate::error::AgentError;
 use crate::loops::{clip, get_doc, list_docs, put_doc};
 
-pub(crate) const QUIET_TOOL: &str = "nothing_to_report";
-pub(crate) const HAND_OFF_TOOL: &str = "hand_off";
+pub(crate) use crate::tool_registry::names::{HAND_OFF_TOOL, QUIET_TOOL};
 
 const QUIET_KIND: &str = "routine.quiet";
 const HAND_OFF_KIND: &str = "routine.hand_off";
@@ -288,11 +287,6 @@ pub(crate) fn followers(id: Uuid, routines: &[RoutineRecord]) -> Vec<&RoutineRec
         .iter()
         .filter(|r| after_of(&r.trigger).is_some_and(|a| a.routines.contains(&id)))
         .collect()
-}
-
-/// Both only write down something about the run itself, so they never ask.
-pub(crate) fn is_flow_tool(name: &str) -> bool {
-    matches!(name, QUIET_TOOL | HAND_OFF_TOOL)
 }
 
 // ---- the tools a run gets ------------------------------------------------------------------

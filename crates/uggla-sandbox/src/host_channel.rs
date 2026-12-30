@@ -3,23 +3,22 @@ use std::collections::BTreeMap;
 use std::fs;
 #[cfg(unix)]
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::Utc;
 use tokio::io::{AsyncRead, AsyncWrite, DuplexStream};
 #[cfg(unix)]
 use tokio::net::UnixListener;
 use tokio::sync::{Mutex, mpsc};
 use uggla_core::SandboxId;
 
+use crate::calls::Calls;
 use crate::driver::DriverError;
 use crate::egress::{self, DnsResolver, EgressPolicyConfig};
 use crate::protocol::{
     ExecResult, Frame, HealthResult, Message, PROTO_VERSION, ProtocolErrorCode, TelemetrySpan,
     read_frame, verify_hello_mac, write_frame,
 };
-use crate::telemetry::{TelemetryConfig, TelemetryScrubber};
 
 /// A connection from the guest, whatever carries it.
 pub trait ChannelIo: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -199,13 +198,7 @@ impl HostChannelListener {
                 .await
                 .map_err(|_| DriverError::Disconnected)?;
 
-                Ok(HostChannelSession {
-                    stream,
-                    sandbox_id,
-                    next_id: AtomicU64::new(1),
-                    scrubber: TelemetryScrubber::new(TelemetryConfig::default()),
-                    accepted_telemetry: Vec::new(),
-                })
+                Ok(HostChannelSession::over(stream, sandbox_id))
             }
             _ => Err(DriverError::Protocol {
                 code: ProtocolErrorCode::Unauthorized,
@@ -371,65 +364,71 @@ fn unexpected(message: &Message) -> DriverError {
     }
 }
 
+/// How much longer than a command's own time limit the host waits for its result.
+const EXEC_GRACE: Duration = Duration::from_secs(30);
+/// The longest wait for anything else. The guest gives up well before this by itself.
+const CALL_LIMIT: Duration = Duration::from_secs(120);
+
 /// Authenticated host↔guest session. Never retries non-idempotent commands after disconnect.
+///
+/// Calls run at the same time, except that each part of the computer below does one thing after
+/// another: a click waits for the page to open, but a screenshot doesn't wait for a command. A
+/// call's time limit starts when it is its turn. Once the guest stopped answering, every call
+/// says [`DriverError::Disconnected`].
 pub struct HostChannelSession {
-    stream: BoxedChannel,
-    sandbox_id: SandboxId,
-    next_id: AtomicU64,
-    scrubber: TelemetryScrubber,
-    accepted_telemetry: Vec<TelemetrySpan>,
+    calls: Calls,
+    /// Held for a whole file, which travels in parts.
+    files: Mutex<()>,
+    terminal: Mutex<()>,
+    browser: Mutex<()>,
+    desktop: Mutex<()>,
 }
 
 impl HostChannelSession {
-    async fn round_trip(&mut self, message: Message) -> Result<Message, DriverError> {
-        let req_id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        write_frame(
-            &mut self.stream,
-            &Frame {
-                id: req_id,
-                message,
-            },
-        )
-        .await
-        .map_err(|_| DriverError::Disconnected)?;
-
-        loop {
-            let resp = read_frame(&mut self.stream)
-                .await
-                .map_err(|_| DriverError::Disconnected)?;
-
-            if let Message::Telemetry { spans } = resp.message {
-                let kept = self.scrubber.ingest(self.sandbox_id, spans, Utc::now());
-                self.accepted_telemetry.extend(kept);
-                continue;
-            }
-
-            if resp.id != req_id {
-                return Err(DriverError::Protocol {
-                    code: ProtocolErrorCode::ProtocolMismatch,
-                    message: format!("mismatched response id {} (expected {req_id})", resp.id),
-                });
-            }
-
-            if let Message::Error { code, message } = resp.message {
-                return Err(DriverError::Protocol { code, message });
-            }
-            return Ok(resp.message);
+    fn over(stream: BoxedChannel, sandbox_id: SandboxId) -> Self {
+        Self {
+            calls: Calls::over(stream, sandbox_id),
+            files: Mutex::default(),
+            terminal: Mutex::default(),
+            browser: Mutex::default(),
+            desktop: Mutex::default(),
         }
     }
 
+    /// False once the guest hung up or stopped answering.
+    #[must_use]
+    pub fn is_connected(&self) -> bool {
+        self.calls.is_connected()
+    }
+
+    async fn ask(&self, message: Message) -> Result<Message, DriverError> {
+        self.calls.call(message, CALL_LIMIT).await
+    }
+
+    async fn ask_in_turn(
+        &self,
+        part: &Mutex<()>,
+        message: Message,
+    ) -> Result<Message, DriverError> {
+        let _turn = part.lock().await;
+        self.ask(message).await
+    }
+
     pub async fn pty_open(
-        &mut self,
+        &self,
         session_id: uuid::Uuid,
         cols: u16,
         rows: u16,
     ) -> Result<(), DriverError> {
         match self
-            .round_trip(Message::PtyOpen {
-                session_id,
-                cols,
-                rows,
-            })
+            .ask_in_turn(
+                &self.terminal,
+                Message::PtyOpen {
+                    session_id,
+                    cols,
+                    rows,
+                },
+            )
             .await?
         {
             Message::PtyOpened { .. } => Ok(()),
@@ -439,12 +438,12 @@ impl HostChannelSession {
 
     /// Writes terminal input and returns whatever output it produced straight away.
     pub async fn pty_input(
-        &mut self,
+        &self,
         session_id: uuid::Uuid,
         data: Vec<u8>,
     ) -> Result<Vec<u8>, DriverError> {
         match self
-            .round_trip(Message::PtyInput { session_id, data })
+            .ask_in_turn(&self.terminal, Message::PtyInput { session_id, data })
             .await?
         {
             Message::PtyOutput { data, .. } => Ok(data),
@@ -452,21 +451,24 @@ impl HostChannelSession {
         }
     }
 
-    pub async fn pty_read(&mut self, session_id: uuid::Uuid) -> Result<Vec<u8>, DriverError> {
-        match self.round_trip(Message::PtyRead { session_id }).await? {
+    pub async fn pty_read(&self, session_id: uuid::Uuid) -> Result<Vec<u8>, DriverError> {
+        match self
+            .ask_in_turn(&self.terminal, Message::PtyRead { session_id })
+            .await?
+        {
             Message::PtyOutput { data, .. } => Ok(data),
             other => Err(unexpected(&other)),
         }
     }
 
-    pub async fn pty_close(&mut self, session_id: uuid::Uuid) -> Result<(), DriverError> {
-        self.round_trip(Message::PtyClose { session_id })
+    pub async fn pty_close(&self, session_id: uuid::Uuid) -> Result<(), DriverError> {
+        self.ask_in_turn(&self.terminal, Message::PtyClose { session_id })
             .await
             .map(|_| ())
     }
 
     pub async fn exec(
-        &mut self,
+        &self,
         cmd: &str,
         args: &[String],
         env: BTreeMap<String, String>,
@@ -474,17 +476,16 @@ impl HostChannelSession {
         timeout_ms: u64,
         stdin: Option<Vec<u8>>,
     ) -> Result<ExecResult, DriverError> {
-        match self
-            .round_trip(Message::Exec {
-                cmd: cmd.to_string(),
-                args: args.to_vec(),
-                env,
-                cwd,
-                timeout_ms,
-                stdin,
-            })
-            .await?
-        {
+        let limit = Duration::from_millis(timeout_ms).saturating_add(EXEC_GRACE);
+        let command = Message::Exec {
+            cmd: cmd.to_string(),
+            args: args.to_vec(),
+            env,
+            cwd,
+            timeout_ms,
+            stdin,
+        };
+        match self.calls.call(command, limit).await? {
             Message::ExecResult(res) => Ok(res),
             other => Err(DriverError::Protocol {
                 code: ProtocolErrorCode::ProtocolMismatch,
@@ -493,13 +494,14 @@ impl HostChannelSession {
         }
     }
 
-    pub async fn put_file(&mut self, rel_path: &str, data: &[u8]) -> Result<(), DriverError> {
+    pub async fn put_file(&self, rel_path: &str, data: &[u8]) -> Result<(), DriverError> {
+        let _turn = self.files.lock().await;
         let mut offset = 0usize;
         loop {
             let end = (offset + crate::protocol::FILE_CHUNK_SIZE).min(data.len());
             let eof = end == data.len();
             let resp = self
-                .round_trip(Message::PutFile {
+                .ask(Message::PutFile {
                     path: rel_path.to_string(),
                     offset: offset as u64,
                     data: data[offset..end].to_vec(),
@@ -519,12 +521,13 @@ impl HostChannelSession {
         }
     }
 
-    pub async fn get_file(&mut self, rel_path: &str) -> Result<Vec<u8>, DriverError> {
+    pub async fn get_file(&self, rel_path: &str) -> Result<Vec<u8>, DriverError> {
+        let _turn = self.files.lock().await;
         let mut out = Vec::new();
         let mut offset = 0u64;
         loop {
             let resp = self
-                .round_trip(Message::GetFile {
+                .ask(Message::GetFile {
                     path: rel_path.to_string(),
                     offset,
                     max_bytes: crate::protocol::FILE_CHUNK_SIZE as u32,
@@ -548,8 +551,8 @@ impl HostChannelSession {
         }
     }
 
-    pub async fn screenshot(&mut self) -> Result<Vec<u8>, DriverError> {
-        match self.round_trip(Message::Screenshot).await? {
+    pub async fn screenshot(&self) -> Result<Vec<u8>, DriverError> {
+        match self.ask_in_turn(&self.browser, Message::Screenshot).await? {
             Message::ScreenshotResult { png } => Ok(png),
             _ => Err(DriverError::Protocol {
                 code: ProtocolErrorCode::ProtocolMismatch,
@@ -560,9 +563,9 @@ impl HostChannelSession {
 
     /// The whole virtual desktop as a JPEG. Frames stay in memory: they are never written to
     /// disk. With `force` false an unchanged screen comes back as [`DesktopScreen::Unchanged`].
-    pub async fn desktop_screenshot(&mut self, force: bool) -> Result<DesktopScreen, DriverError> {
+    pub async fn desktop_screenshot(&self, force: bool) -> Result<DesktopScreen, DriverError> {
         match self
-            .round_trip(Message::DesktopScreenshot { force })
+            .ask_in_turn(&self.desktop, Message::DesktopScreenshot { force })
             .await?
         {
             Message::DesktopScreenshotResult { running: false, .. } => {
@@ -583,8 +586,8 @@ impl HostChannelSession {
         }
     }
 
-    pub async fn health(&mut self) -> Result<HealthResult, DriverError> {
-        match self.round_trip(Message::Health).await? {
+    pub async fn health(&self) -> Result<HealthResult, DriverError> {
+        match self.ask(Message::Health).await? {
             Message::HealthResult(h) => Ok(h),
             _ => Err(DriverError::Protocol {
                 code: ProtocolErrorCode::ProtocolMismatch,
@@ -594,20 +597,23 @@ impl HostChannelSession {
     }
 
     #[must_use]
-    pub fn accepted_telemetry(&self) -> &[TelemetrySpan] {
-        &self.accepted_telemetry
+    pub fn accepted_telemetry(&self) -> Vec<TelemetrySpan> {
+        self.calls.telemetry()
     }
 
     pub async fn browser_open(
-        &mut self,
+        &self,
         url: &str,
         max_tabs: u32,
     ) -> Result<BrowserOpenOutput, DriverError> {
         match self
-            .round_trip(Message::BrowserOpen {
-                url: url.to_string(),
-                max_tabs,
-            })
+            .ask_in_turn(
+                &self.browser,
+                Message::BrowserOpen {
+                    url: url.to_string(),
+                    max_tabs,
+                },
+            )
             .await?
         {
             Message::BrowserOpenResult {
@@ -627,8 +633,11 @@ impl HostChannelSession {
         }
     }
 
-    pub async fn browser_back(&mut self) -> Result<BrowserOpenOutput, DriverError> {
-        match self.round_trip(Message::BrowserBack).await? {
+    pub async fn browser_back(&self) -> Result<BrowserOpenOutput, DriverError> {
+        match self
+            .ask_in_turn(&self.browser, Message::BrowserBack)
+            .await?
+        {
             Message::BrowserOpenResult {
                 ok,
                 page_id,
@@ -647,12 +656,12 @@ impl HostChannelSession {
     }
 
     pub async fn browser_read(
-        &mut self,
+        &self,
         offset: u64,
         limit: u64,
     ) -> Result<BrowserReadOutput, DriverError> {
         match self
-            .round_trip(Message::BrowserRead { offset, limit })
+            .ask_in_turn(&self.browser, Message::BrowserRead { offset, limit })
             .await?
         {
             Message::BrowserReadResult {
@@ -673,14 +682,17 @@ impl HostChannelSession {
     }
 
     pub async fn browser_snapshot(
-        &mut self,
+        &self,
         page_id: &str,
     ) -> Result<crate::cdp::AxSnapshot, DriverError> {
         match self
-            .round_trip(Message::CdpSnapshot {
-                page_id: page_id.to_string(),
-                raw_cdp_ax_json: Vec::new(),
-            })
+            .ask_in_turn(
+                &self.browser,
+                Message::CdpSnapshot {
+                    page_id: page_id.to_string(),
+                    raw_cdp_ax_json: Vec::new(),
+                },
+            )
             .await?
         {
             Message::CdpSnapshotResult(snap) => Ok(snap),
@@ -689,7 +701,7 @@ impl HostChannelSession {
     }
 
     pub async fn browser_act(
-        &mut self,
+        &self,
         element_ref: crate::cdp::ElementRef,
         action: crate::cdp::CdpActionKind,
     ) -> Result<String, DriverError> {
@@ -702,7 +714,7 @@ impl HostChannelSession {
 
     /// [`Self::browser_act`] with a cap on the guest's wait for the element to be ready.
     pub async fn browser_act_within(
-        &mut self,
+        &self,
         element_ref: crate::cdp::ElementRef,
         action: crate::cdp::CdpActionKind,
         wait_ms: Option<u32>,
@@ -717,17 +729,20 @@ impl HostChannelSession {
 
     /// Reads the page's problem log. See [`Message::BrowserLogs`].
     pub async fn browser_logs(
-        &mut self,
+        &self,
         since: u64,
         max: u32,
         min_level: crate::browser_logs::BrowserLogLevel,
     ) -> Result<crate::browser_logs::BrowserLogsOutput, DriverError> {
         match self
-            .round_trip(Message::BrowserLogs {
-                since,
-                max,
-                min_level,
-            })
+            .ask_in_turn(
+                &self.browser,
+                Message::BrowserLogs {
+                    since,
+                    max,
+                    min_level,
+                },
+            )
             .await?
         {
             Message::BrowserLogsResult(out) => Ok(out),
@@ -737,17 +752,20 @@ impl HostChannelSession {
 
     /// Runs one QA browser tool. See [`Message::BrowserQa`].
     pub async fn browser_qa(
-        &mut self,
+        &self,
         op: crate::browser_qa::BrowserQaOp,
     ) -> Result<crate::browser_qa::BrowserQaOutput, DriverError> {
-        match self.round_trip(Message::BrowserQa { op }).await? {
+        match self
+            .ask_in_turn(&self.browser, Message::BrowserQa { op })
+            .await?
+        {
             Message::BrowserQaResult(out) => Ok(out),
             other => Err(unexpected(&other)),
         }
     }
 
-    async fn act_reply(&mut self, request: Message) -> Result<String, DriverError> {
-        match self.round_trip(request).await? {
+    async fn act_reply(&self, request: Message) -> Result<String, DriverError> {
+        match self.ask_in_turn(&self.browser, request).await? {
             Message::CdpActResult { ok, message } => {
                 if ok {
                     Ok(message)
@@ -764,7 +782,7 @@ impl HostChannelSession {
 
     /// Mouse input on the whole desktop (take control). See [`Message::DesktopInputPointer`].
     pub async fn desktop_input_pointer(
-        &mut self,
+        &self,
         x: u32,
         y: u32,
         button: u8,
@@ -773,7 +791,7 @@ impl HostChannelSession {
             .await
     }
 
-    pub async fn desktop_input_key(&mut self, key: &str, pressed: bool) -> Result<(), DriverError> {
+    pub async fn desktop_input_key(&self, key: &str, pressed: bool) -> Result<(), DriverError> {
         self.desktop_input(Message::DesktopInputKey {
             key: key.to_string(),
             pressed,
@@ -781,31 +799,31 @@ impl HostChannelSession {
         .await
     }
 
-    pub async fn desktop_input_scroll(&mut self, dx: i32, dy: i32) -> Result<(), DriverError> {
+    pub async fn desktop_input_scroll(&self, dx: i32, dy: i32) -> Result<(), DriverError> {
         self.desktop_input(Message::DesktopInputScroll { dx, dy })
             .await
     }
 
     /// Lets go of every key and button still held on the desktop.
-    pub async fn desktop_input_release(&mut self) -> Result<(), DriverError> {
+    pub async fn desktop_input_release(&self) -> Result<(), DriverError> {
         self.desktop_input(Message::DesktopInputRelease).await
     }
 
-    async fn desktop_input(&mut self, msg: Message) -> Result<(), DriverError> {
-        match self.round_trip(msg).await? {
+    async fn desktop_input(&self, msg: Message) -> Result<(), DriverError> {
+        match self.ask_in_turn(&self.desktop, msg).await? {
             Message::DesktopInputAck => Ok(()),
             other => Err(unexpected(&other)),
         }
     }
 
     pub async fn browser_input_pointer(
-        &mut self,
+        &self,
         x: u32,
         y: u32,
         button: u8,
     ) -> Result<(), DriverError> {
         match self
-            .round_trip(Message::BrowserInputPointer { x, y, button })
+            .ask_in_turn(&self.browser, Message::BrowserInputPointer { x, y, button })
             .await?
         {
             Message::BrowserInputAck => Ok(()),
@@ -813,12 +831,15 @@ impl HostChannelSession {
         }
     }
 
-    pub async fn browser_input_key(&mut self, key: &str, pressed: bool) -> Result<(), DriverError> {
+    pub async fn browser_input_key(&self, key: &str, pressed: bool) -> Result<(), DriverError> {
         match self
-            .round_trip(Message::BrowserInputKey {
-                key: key.to_string(),
-                pressed,
-            })
+            .ask_in_turn(
+                &self.browser,
+                Message::BrowserInputKey {
+                    key: key.to_string(),
+                    pressed,
+                },
+            )
             .await?
         {
             Message::BrowserInputAck => Ok(()),
@@ -826,9 +847,9 @@ impl HostChannelSession {
         }
     }
 
-    pub async fn browser_input_scroll(&mut self, dx: i32, dy: i32) -> Result<(), DriverError> {
+    pub async fn browser_input_scroll(&self, dx: i32, dy: i32) -> Result<(), DriverError> {
         match self
-            .round_trip(Message::BrowserInputScroll { dx, dy })
+            .ask_in_turn(&self.browser, Message::BrowserInputScroll { dx, dy })
             .await?
         {
             Message::BrowserInputAck => Ok(()),
@@ -836,16 +857,19 @@ impl HostChannelSession {
         }
     }
 
-    pub async fn profile_seal(&mut self) -> Result<Vec<u8>, DriverError> {
-        match self.round_trip(Message::ProfileSeal).await? {
+    pub async fn profile_seal(&self) -> Result<Vec<u8>, DriverError> {
+        match self
+            .ask_in_turn(&self.browser, Message::ProfileSeal)
+            .await?
+        {
             Message::ProfileSealedResult { archive_bytes } => Ok(archive_bytes),
             other => Err(unexpected(&other)),
         }
     }
 
-    pub async fn profile_restore(&mut self, archive_bytes: Vec<u8>) -> Result<(), DriverError> {
+    pub async fn profile_restore(&self, archive_bytes: Vec<u8>) -> Result<(), DriverError> {
         match self
-            .round_trip(Message::ProfileRestore { archive_bytes })
+            .ask_in_turn(&self.browser, Message::ProfileRestore { archive_bytes })
             .await?
         {
             Message::ProfileRestoreAck => Ok(()),
@@ -854,19 +878,24 @@ impl HostChannelSession {
     }
 
     pub async fn fill_secret(
-        &mut self,
+        &self,
         element_ref: crate::cdp::ElementRef,
         bound_origin: String,
         nonce: [u8; 16],
         secret_bytes: Vec<u8>,
+        any_field: bool,
     ) -> Result<(bool, String), DriverError> {
         match self
-            .round_trip(Message::FillSecret {
-                element_ref,
-                bound_origin,
-                nonce,
-                secret_utf8: crate::protocol::RedactedFillBytes::from_vec(secret_bytes),
-            })
+            .ask_in_turn(
+                &self.browser,
+                Message::FillSecret {
+                    element_ref,
+                    bound_origin,
+                    nonce,
+                    secret_utf8: crate::protocol::RedactedFillBytes::from_vec(secret_bytes),
+                    any_field,
+                },
+            )
             .await?
         {
             Message::FillSecretResult { ok, status } => Ok((ok, status)),
@@ -1123,7 +1152,7 @@ mod tests {
             .unwrap();
         });
 
-        let mut sess = listener.accept_authenticated().await.unwrap();
+        let sess = listener.accept_authenticated().await.unwrap();
         let big = vec![0xAAu8; crate::protocol::FILE_CHUNK_SIZE + 10];
         sess.put_file("big.bin", &big).await.unwrap();
         assert_eq!(sess.get_file("f.bin").await.unwrap(), vec![1, 2, 3]);
@@ -1195,7 +1224,7 @@ mod tests {
             }
             drop(st);
         });
-        let mut s2 = listener.accept_authenticated().await.unwrap();
+        let s2 = listener.accept_authenticated().await.unwrap();
         assert_eq!(
             s2.exec("x", &[], BTreeMap::new(), None, 10, None)
                 .await

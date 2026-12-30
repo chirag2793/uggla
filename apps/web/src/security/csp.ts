@@ -1,4 +1,4 @@
-import cspConfig from "../../csp.json" with { type: "json" };
+import cspConfig from "../../../../crates/uggla-agent/assets/csp.json" with { type: "json" };
 
 export type CspProfile = "web" | "tauri";
 

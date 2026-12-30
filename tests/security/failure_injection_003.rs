@@ -166,6 +166,7 @@ async fn failure_injection_kms_outage_s3_outage_clock_skew_and_sig_tampering_fai
             run_id,
             step_no: 1,
             request_hash: req_hash,
+            tool_name: Some("http_post".into()),
             summary: "test".into(),
             risk_class: "send".into(),
             origin: None,
@@ -189,7 +190,6 @@ async fn failure_injection_kms_outage_s3_outage_clock_skew_and_sig_tampering_fai
         &wrong_signer,
         sub,
         tampered_hash,
-        None,
         now,
     )
     .await
@@ -199,7 +199,7 @@ async fn failure_injection_kms_outage_s3_outage_clock_skew_and_sig_tampering_fai
     // Valid signer decides, then verifying with wrong public key fails closed
     let signer = ApprovalSigner::generate();
     let decided = ApprovalService::decide_approval(
-        &*scope, appr.id, true, "once", &signer, sub, req_hash, None, now,
+        &*scope, appr.id, true, "once", &signer, sub, req_hash, now,
     )
     .await
     .unwrap();
@@ -217,6 +217,7 @@ async fn failure_injection_kms_outage_s3_outage_clock_skew_and_sig_tampering_fai
             run_id,
             step_no: 2,
             request_hash: pending_req_hash,
+            tool_name: Some("http_post".into()),
             summary: "expiring".into(),
             risk_class: "send".into(),
             origin: None,

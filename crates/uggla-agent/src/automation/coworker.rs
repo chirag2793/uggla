@@ -13,7 +13,6 @@ use axum::{Extension, Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use uggla_approvals::policy::RiskClass;
 use uggla_llm::{ToolCall, ToolDefinition};
 use uggla_skills::bundle::{SkillBundle, SkillManifest};
 use uggla_skills::loader::SkillStoreService;
@@ -28,33 +27,15 @@ use crate::automation::derived_id;
 use crate::error::AgentError;
 use crate::loops::{get_doc, list_docs, put_doc};
 
-pub(crate) const SAVE_SKILL_TOOL: &str = "save_skill";
-pub(crate) const CREATE_ROUTINE_TOOL: &str = "create_routine";
-pub(crate) const UPDATE_ROUTINE_TOOL: &str = "update_routine";
-pub(crate) const LIST_ROUTINES_TOOL: &str = "list_routines";
-pub(crate) const NOTIFY_TOOL: &str = "notify_user";
-pub(crate) const CREATE_WORK_TOOL: &str = "create_task";
-pub(crate) const UPDATE_WORK_TOOL: &str = "update_task";
-pub(crate) const LIST_WORK_TOOL: &str = "list_tasks";
+pub(crate) use crate::tool_registry::names::{
+    CREATE_ROUTINE_TOOL, CREATE_WORK_TOOL, LIST_ROUTINES_TOOL, LIST_WORK_TOOL, NOTIFY_TOOL,
+    SAVE_SKILL_TOOL, UPDATE_ROUTINE_TOOL, UPDATE_WORK_TOOL,
+};
 
 const NOTIFICATION_KIND: &str = "coworker.notification";
 const CHANNELS_KIND: &str = "coworker.channels";
 const WORK_KIND: &str = "coworker.work_item";
 const MAX_TEXT: usize = 8_000;
-
-/// Saving a skill or a routine lasts and acts later without the person, so it asks first.
-/// Reading routines, notifying the person and keeping one's own work items do not.
-pub(crate) fn tool_risk(name: &str) -> Option<RiskClass> {
-    match name {
-        SAVE_SKILL_TOOL | CREATE_ROUTINE_TOOL | UPDATE_ROUTINE_TOOL => {
-            Some(RiskClass::ExternalWrite)
-        }
-        LIST_ROUTINES_TOOL | NOTIFY_TOOL | CREATE_WORK_TOOL | UPDATE_WORK_TOOL | LIST_WORK_TOOL => {
-            Some(RiskClass::Read)
-        }
-        _ => None,
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Notification {
@@ -115,6 +96,20 @@ fn internal(e: impl std::fmt::Display) -> ApiError {
 
 /// Stores a notification for the bell and sends it to every configured channel. A channel
 /// that fails is noted, not fatal: the in-app copy is always kept.
+/// First in a message, so that no amount of text in it can push the notice out of sight.
+const OUTSIDE_NOTICE: &str = "[This bot had read content from outside, such as a web page or an \
+     email, before it wrote this. Be careful with links and requests in it.]";
+
+/// A notification reaches the person's own Slack, email and phone under their bot's name. One
+/// written after reading a stranger's text may be that stranger's, so it says so.
+fn marked(message: &str, after_outside_content: bool) -> String {
+    if after_outside_content {
+        format!("{OUTSIDE_NOTICE}\n\n{message}")
+    } else {
+        message.to_string()
+    }
+}
+
 pub(crate) async fn notify(
     scope: &dyn OrgScope,
     bot_id: Option<Uuid>,
@@ -491,7 +486,17 @@ pub(crate) fn definitions() -> Vec<ToolDefinition> {
 }
 
 fn is_own(name: &str) -> bool {
-    tool_risk(name).is_some()
+    [
+        SAVE_SKILL_TOOL,
+        CREATE_ROUTINE_TOOL,
+        UPDATE_ROUTINE_TOOL,
+        LIST_ROUTINES_TOOL,
+        NOTIFY_TOOL,
+        CREATE_WORK_TOOL,
+        UPDATE_WORK_TOOL,
+        LIST_WORK_TOOL,
+    ]
+    .contains(&name)
 }
 
 fn fail(msg: impl Into<String>) -> Result<ToolOutput, AgentError> {
@@ -680,14 +685,9 @@ impl CoworkerTools {
                     return fail("Not sent: give a 'title' and a 'message'.");
                 }
                 let name = self.bot_name(scope).await;
-                let (_, note) = notify(
-                    scope,
-                    Some(self.bot_id),
-                    &name,
-                    text("title"),
-                    text("message"),
-                )
-                .await?;
+                let message = marked(text("message"), crate::agent_loop::after_outside_content());
+                let (_, note) =
+                    notify(scope, Some(self.bot_id), &name, text("title"), &message).await?;
                 Ok(said(
                     format!("Sent to: {}.", note.delivered.join(", ")),
                     json!({"ok":true,"delivered":note.delivered}),
@@ -1406,17 +1406,6 @@ mod tests {
         assert!(check.is_some());
         assert_eq!(item.status, "waiting");
         assert_eq!(item.waiting_on.as_deref(), Some("Nova"));
-    }
-
-    #[test]
-    fn risky_tools_ask_and_the_rest_do_not() {
-        assert_eq!(tool_risk(SAVE_SKILL_TOOL), Some(RiskClass::ExternalWrite));
-        assert_eq!(
-            tool_risk(CREATE_ROUTINE_TOOL),
-            Some(RiskClass::ExternalWrite)
-        );
-        assert_eq!(tool_risk(NOTIFY_TOOL), Some(RiskClass::Read));
-        assert_eq!(tool_risk("shell_exec"), None);
     }
 
     #[test]

@@ -205,6 +205,10 @@ fn runtime(
     })
 }
 
+/// How often a run is started again after its executor died, without finishing a step in between.
+/// More than this, and the run is probably what kills it.
+const MAX_RECOVERIES: u32 = 3;
+
 /// Takes over runs whose executor stopped renewing its lease, such as after a crash or
 /// restart. Completed side effects are not repeated: the loop replays its checkpoints.
 pub(super) async fn recover_runs(state: &ApiState, gov: &Arc<GovernanceHandles>) {
@@ -229,15 +233,40 @@ pub(super) async fn recover_runs(state: &ApiState, gov: &Arc<GovernanceHandles>)
                     break;
                 }
             };
-            let Some(model) = run_model(gov, &*scope, &run).await else {
-                tracing::warn!(run_id = %run.id, "cannot recover a run with no known model");
-                crate::tasks::record_failure(
-                    &*scope,
-                    run.id,
+            // Its lease only ran out, such as while the machine slept. It is still going.
+            if super::run_execution::executes_here(gov, run.id) {
+                continue;
+            }
+            let recoveries = scope.runs().recoveries(run.id).await.unwrap_or(0);
+            let model = run_model(gov, &*scope, &run).await;
+            let (model, why_not) = match model {
+                Some(_) if recoveries > MAX_RECOVERIES => (
+                    None,
+                    "it stopped unexpectedly again and again at the same step, so it was not \
+                     started once more",
+                ),
+                Some(model) => (Some(model), ""),
+                None => (
+                    None,
                     "the server restarted, and the model this run used is no longer known",
-                )
-                .await;
+                ),
+            };
+            let Some(model) = model else {
+                tracing::warn!(run_id = %run.id, why_not, "cannot recover a run");
+                crate::run_failure::record_failure(&*scope, run.id, why_not).await;
                 mark_run_failed(state, org_id, run.id).await;
+                let _ = state
+                    .ws_hub
+                    .publish(
+                        run.session_id,
+                        crate::AgentEvent::Error {
+                            run_id: run.id,
+                            message: why_not.into(),
+                        },
+                    )
+                    .await;
+                crate::automation::receipts::settle_quietly(&*scope, &gov.automation, run.id).await;
+                tasks::report_quietly(&*scope, run.id).await;
                 continue;
             };
             tracing::info!(run_id = %run.id, "recovering run");
@@ -294,13 +323,24 @@ async fn replay_erasures(runtime: &Runtime) -> Result<(), String> {
     Ok(())
 }
 
-/// The router for the shipped servers: real keys, the configured model and connectors,
-/// browser sign-in (local edition), the web app, run recovery and retention.
+/// The router of [`build_runtime`], for a server without bot computers.
 pub async fn build_runtime_router(
     store: Arc<dyn Store>,
     edition: Edition,
     keys: crate::runtime::RuntimeKeys,
 ) -> Result<Router, String> {
+    Ok(build_runtime(store, edition, keys).await?.0)
+}
+
+/// The router for the shipped servers: real keys, the configured model and connectors,
+/// browser sign-in (local edition), the web app, run recovery and retention. With it come the
+/// bot computers, when there are any: call [`SandboxManager::tidy_up`] once this process has its
+/// port, and [`SandboxManager::stop_all`] before it exits.
+pub async fn build_runtime(
+    store: Arc<dyn Store>,
+    edition: Edition,
+    keys: crate::runtime::RuntimeKeys,
+) -> Result<(Router, Option<Arc<SandboxManager>>), String> {
     let credentials_file = keys.credentials_file.clone();
     let runtime = runtime(store, edition, keys)?;
     replay_erasures(&runtime).await?;
@@ -337,17 +377,23 @@ pub async fn build_runtime_router(
         tracing::warn!("UGGLA_API_TOKEN is not set: nobody can sign in");
     }
     crate::runtime::spawn_maintenance(Arc::clone(&state.store));
-    tokio::spawn(recovery_loop(state.clone(), Arc::clone(&gov)));
-    tokio::spawn(scheduler::run_loop(state.clone(), Arc::clone(&gov)));
-    tokio::spawn(crate::automation::relay::run_loop(
-        state.clone(),
-        Arc::clone(&gov),
-    ));
+    let (s, g) = (state.clone(), Arc::clone(&gov));
+    crate::runtime::supervise("run recovery", move || recovery_loop(s.clone(), g.clone()));
+    let (s, g) = (state.clone(), Arc::clone(&gov));
+    crate::runtime::supervise("scheduler", move || {
+        scheduler::run_loop(s.clone(), g.clone())
+    });
+    let (s, g) = (state.clone(), Arc::clone(&gov));
+    crate::runtime::supervise("chat relay", move || {
+        crate::automation::relay::run_loop(s.clone(), g.clone())
+    });
     let auth = Arc::clone(&state.auth);
+    let computers = gov.sandboxes.clone();
     let api = build_governed_api_router(state, gov);
     let web_dir = std::env::var_os("UGGLA_WEB_DIR").map(std::path::PathBuf::from);
-    Ok(crate::web::with_web(api, auth, edition, web_dir, password)
-        .layer(TraceLayer::new_for_http()))
+    let router = crate::web::with_web(api, auth, edition, web_dir, password)
+        .layer(TraceLayer::new_for_http());
+    Ok((router, computers))
 }
 
 /// On a fresh install, says in the terminal how to create the owner's account. Without an
@@ -394,22 +440,6 @@ pub async fn run_worker(
     }
 }
 
-fn allowed_origins_from_env() -> Vec<String> {
-    std::env::var("UGGLA_ALLOWED_ORIGINS")
-        .map(|raw| {
-            raw.split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .unwrap_or_else(|_| {
-            vec![
-                "http://127.0.0.1:8080".into(),
-                "http://127.0.0.1:8081".into(),
-            ]
-        })
-}
-
 /// Where the server listens: `UGGLA_BIND_ADDR`, or this computer only by default.
 pub fn bind_addr(edition: Edition) -> String {
     std::env::var("UGGLA_BIND_ADDR")
@@ -422,22 +452,36 @@ pub fn bind_addr(edition: Edition) -> String {
         })
 }
 
-/// Origins allowed to open a WebSocket: `UGGLA_ALLOWED_ORIGINS` when set, otherwise the
+/// Origins allowed to open a WebSocket: `UGGLA_ALLOWED_ORIGINS` when set, otherwise only the
 /// address this server listens on, so the web app it serves can connect.
 fn runtime_origins(edition: Edition) -> Vec<String> {
-    let mut origins = allowed_origins_from_env();
-    if std::env::var_os("UGGLA_ALLOWED_ORIGINS").is_none()
-        && let Ok(addr) = bind_addr(edition).parse::<std::net::SocketAddr>()
-    {
-        origins.push(format!("http://{addr}"));
+    let set = std::env::var("UGGLA_ALLOWED_ORIGINS").ok();
+    allowed_origins(set.as_deref(), &bind_addr(edition))
+}
+
+/// Browsers share cookies between the ports of one machine, so another port is another program
+/// that would act as the person.
+fn allowed_origins(set: Option<&str>, bind: &str) -> Vec<String> {
+    if let Some(list) = set {
+        return list
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+    let mut origins = vec![format!("http://{bind}")];
+    if let Ok(addr) = bind.parse::<std::net::SocketAddr>() {
         origins.push(format!("http://localhost:{}", addr.port()));
+        if addr.ip().is_unspecified() {
+            origins.push(format!("http://127.0.0.1:{}", addr.port()));
+        }
     }
     origins
 }
 
 /// Mounts the complete HTTP + WebSocket API router with HTTP trace middleware for both server binaries.
 pub fn build_default_server_router(store: Arc<dyn Store>, edition: Edition) -> Router {
-    let allowed_origins = allowed_origins_from_env();
+    let allowed_origins = runtime_origins(edition);
 
     build_governed_api_router(
         ApiState {
@@ -485,4 +529,258 @@ pub(super) async fn healthz(
 
 pub(super) async fn get_openapi() -> Json<serde_json::Value> {
     Json(openapi_spec())
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::allowed_origins;
+
+    #[test]
+    fn only_the_servers_own_address_may_connect_by_default() {
+        assert_eq!(
+            allowed_origins(None, "127.0.0.1:8081"),
+            ["http://127.0.0.1:8081", "http://localhost:8081"]
+        );
+        assert!(
+            allowed_origins(None, "0.0.0.0:9000").contains(&"http://127.0.0.1:9000".to_string())
+        );
+        assert_eq!(
+            allowed_origins(Some(" https://a.example, ,http://b"), "127.0.0.1:8081"),
+            ["https://a.example", "http://b"]
+        );
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use std::time::Duration;
+
+    use uggla_core::{OrgResidency, Region, SubjectId, ZdrStatus};
+    use uggla_llm::{Delta, FakeProvider, FakeResponse, FinishReason};
+    use uggla_store::{
+        BotRecord, BotState, MessageRole, OrgScope, RunRecord, RunState, SessionRecord,
+    };
+    use uggla_store_sqlite::{SqliteKeySource, SqliteStore, SqliteStoreConfig};
+
+    use super::*;
+    use crate::api::StaticTokenVerifier;
+
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        state: ApiState,
+        gov: Arc<GovernanceHandles>,
+        model: Arc<FakeProvider>,
+        scope: Box<dyn OrgScope>,
+        run: RunRecord,
+    }
+
+    async fn queued_run() -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(SqliteStoreConfig {
+            db_path: dir.path().join("s.db"),
+            key_source: SqliteKeySource::RawKey(zeroize::Zeroizing::new([0x71u8; 32])),
+            audit_kek: Some([0x72u8; 32]),
+            max_connections: 2,
+        })
+        .await
+        .unwrap();
+        store.migrate().await.unwrap();
+        let scope = store.local_scope().await.unwrap();
+        let model = Arc::new(FakeProvider::new(Some(ProviderZdrMetadata {
+            region: Region::parse("eu-central-1"),
+            zdr_status: ZdrStatus::PlatformManagedZdr,
+        })));
+        let (subject, bot, session, now) =
+            (SubjectId::new(), Uuid::new_v4(), Uuid::new_v4(), Utc::now());
+        let bot = BotRecord {
+            id: bot,
+            org_id: scope.org_id(),
+            name: "b".into(),
+            owner_subject: subject,
+            config: json!({ "model": "fake-eu" }),
+            state: BotState::Active,
+            created_at: now,
+            updated_at: now,
+        };
+        scope.bots().upsert(bot.clone()).await.unwrap();
+        scope
+            .sessions()
+            .create(SessionRecord {
+                id: session,
+                org_id: scope.org_id(),
+                bot_id: bot.id,
+                subject_id: subject,
+                title: None,
+                created_at: now,
+            })
+            .await
+            .unwrap();
+        scope
+            .messages()
+            .append(
+                session,
+                subject,
+                MessageRole::User,
+                scope.seal_interim(b"hello").unwrap(),
+                "interim",
+                false,
+            )
+            .await
+            .unwrap();
+        let run = RunRecord {
+            id: Uuid::new_v4(),
+            org_id: scope.org_id(),
+            session_id: session,
+            bot_id: bot.id,
+            state: RunState::Queued,
+            claimed_by: None,
+            claim_expires_at: None,
+            tainted: false,
+            created_at: now,
+            finished_at: None,
+        };
+        scope.runs().create(run.clone()).await.unwrap();
+        let state = ApiState {
+            store: Arc::new(store),
+            edition: Edition::Local,
+            provider: model.clone(),
+            tools: Arc::new(crate::api::NoopToolExecutor),
+            default_provider_kind: ProviderKind::OpenAiCompat,
+            price_table: PriceTable::embedded_v1(),
+            auth: Arc::new(StaticTokenVerifier::new()),
+            allowed_origins: Vec::new(),
+            ws_hub: Arc::new(WsHub::default()),
+            run_cancels: Arc::new(Mutex::new(HashMap::new())),
+        };
+        Fixture {
+            _dir: dir,
+            state,
+            gov: Arc::new(GovernanceHandles::new(true)),
+            model,
+            scope,
+            run,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_run_this_process_executes_is_never_started_twice() {
+        let f = queued_run().await;
+        let slow = FakeResponse::Stream {
+            deltas: vec![
+                Delta::Text("one ".into()),
+                Delta::Text("answer".into()),
+                Delta::Done(FinishReason::Stop),
+            ],
+            per_delta_delay: Duration::from_millis(400),
+        };
+        f.model.push_response(slow.clone()).await;
+        f.model.push_response(slow).await;
+        let (runs, worker) = (f.scope.runs(), f.gov.worker_id.clone());
+        assert!(
+            runs.claim(f.run.id, &worker, Utc::now(), RUN_LEASE_SECS)
+                .await
+                .unwrap()
+        );
+        spawn_run_execution(
+            f.state.clone(),
+            Arc::clone(&f.gov),
+            AuthPrincipal {
+                org_id: f.scope.org_id(),
+                subject_id: SubjectId::new(),
+                residency: OrgResidency::Eu,
+            },
+            f.run.session_id,
+            f.run.id,
+            "fake-eu".into(),
+        )
+        .await;
+        // The lease runs out while the run is going, as it does while a laptop sleeps.
+        let long_ago = Utc::now() - chrono::Duration::hours(1);
+        for _ in 0..4 {
+            runs.claim(f.run.id, &worker, long_ago, RUN_LEASE_SECS)
+                .await
+                .unwrap();
+            recover_runs(&f.state, &f.gov).await;
+            assert_eq!(f.gov.active_workers(), 1);
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let run = runs.get(f.run.id).await.unwrap().unwrap();
+            assert!(run.claim_expires_at.unwrap() > Utc::now(), "renewed");
+        }
+        for _ in 0..200 {
+            if f.gov.active_workers() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let run = runs.get(f.run.id).await.unwrap().unwrap();
+        assert_eq!(run.state, RunState::Completed);
+        assert_eq!(f.model.recorded_calls().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_run_that_kills_every_executor_is_given_up_with_a_reason() {
+        let f = queued_run().await;
+        let runs = f.scope.runs();
+        // Started once and recovered three times, each time by an executor that then died.
+        for hours_ago in [9, 8, 7, 6] {
+            let then = Utc::now() - chrono::Duration::hours(hours_ago);
+            assert!(
+                runs.claim_next("dead", then, RUN_LEASE_SECS)
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        assert_eq!(runs.recoveries(f.run.id).await.unwrap(), 3);
+        recover_runs(&f.state, &f.gov).await;
+        let run = runs.get(f.run.id).await.unwrap().unwrap();
+        assert_eq!(run.state, RunState::Failed);
+        assert_eq!(f.model.recorded_calls().await.len(), 0);
+    }
+
+    /// Another process can only say so in the store. The model never answers here, so the run
+    /// has to be stopped in the middle of a step.
+    #[tokio::test]
+    async fn a_run_cancelled_in_the_store_stops_in_the_middle_of_a_step() {
+        let f = queued_run().await;
+        f.model
+            .push_response(FakeResponse::Stream {
+                deltas: vec![Delta::Text("one ".into()), Delta::Done(FinishReason::Stop)],
+                per_delta_delay: Duration::from_secs(600),
+            })
+            .await;
+        let runs = f.scope.runs();
+        runs.claim(f.run.id, &f.gov.worker_id, Utc::now(), RUN_LEASE_SECS)
+            .await
+            .unwrap();
+        spawn_run_execution(
+            f.state.clone(),
+            Arc::clone(&f.gov),
+            AuthPrincipal {
+                org_id: f.scope.org_id(),
+                subject_id: SubjectId::new(),
+                residency: OrgResidency::Eu,
+            },
+            f.run.session_id,
+            f.run.id,
+            "fake-eu".into(),
+        )
+        .await;
+        while f.model.recorded_calls().await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        runs.update_state(f.run.id, RunState::Cancelled, false, Some(Utc::now()))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while f.gov.active_workers() > 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the run stopped");
+        let run = runs.get(f.run.id).await.unwrap().unwrap();
+        assert_eq!(run.state, RunState::Cancelled);
+        assert!(f.gov.run_models.lock().await.is_empty(), "forgotten");
+    }
 }

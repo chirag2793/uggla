@@ -90,7 +90,7 @@ async fn s1_exit_bot_flow_with_checkpoint_and_mid_run_kill_resume() {
     let guest1 = tokio::spawn(async move {
         let _ = run_guest(guest_cfg1).await;
     });
-    let mut sess1 = listener1.accept_authenticated().await.unwrap();
+    let sess1 = listener1.accept_authenticated().await.unwrap();
 
     // Guest executes minimal page-open & stores fetched content to workspace checkpoint file.
     let exec_res = sess1
@@ -147,7 +147,7 @@ async fn s1_exit_bot_flow_with_checkpoint_and_mid_run_kill_resume() {
     let guest2 = tokio::spawn(async move {
         let _ = run_guest(guest_cfg2).await;
     });
-    let mut sess2 = listener2.accept_authenticated().await.unwrap();
+    let sess2 = listener2.accept_authenticated().await.unwrap();
 
     let fetched = sess2.get_file("fetched.txt").await.unwrap();
     let summary_text = format!("Summary: {}", String::from_utf8_lossy(&fetched).trim());

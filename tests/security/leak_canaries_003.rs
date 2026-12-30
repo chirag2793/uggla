@@ -70,6 +70,7 @@ async fn leak_canaries_003_dek_secrets_and_pii_absent_from_debug_errors_logs_and
         },
         bound_origin: "https://login.example.com".into(),
         secret_utf8: RedactedFillBytes::from_vec(secret_canary.as_bytes().to_vec()),
+        any_field: false,
         nonce: [0x11u8; 16],
     };
     observed_surfaces.push(format!("{pdek:?}"));

@@ -1,8 +1,7 @@
 use chrono::{Duration, Utc};
 use proptest::prelude::*;
 use uggla_approvals::policy::{
-    InitiatorKind, PolicyEffect, PolicyInput, RiskClass, default_risk_class_for_tool,
-    dry_run_evaluate, evaluate,
+    InitiatorKind, PolicyEffect, PolicyInput, RiskClass, dry_run_evaluate, evaluate,
 };
 use uggla_core::{OrgId, SubjectId};
 use uggla_store::PolicyRuleRecord;
@@ -36,47 +35,18 @@ fn make_rule(
 }
 
 #[test]
-fn default_risk_table_and_unknown_tool_fail_closed() {
-    assert_eq!(default_risk_class_for_tool("web_read"), RiskClass::Read);
-    // The vault listing tool is a read; a "secret" in its name would have made it SecretUse.
-    assert_eq!(
-        default_risk_class_for_tool("list_vault_handles"),
-        RiskClass::Read
-    );
-    assert_eq!(
-        default_risk_class_for_tool("web_write"),
-        RiskClass::ExternalWrite
-    );
-    assert_eq!(default_risk_class_for_tool("send_email"), RiskClass::Send);
-    assert_eq!(default_risk_class_for_tool("llm_spend"), RiskClass::Spend);
-    assert_eq!(
-        default_risk_class_for_tool("fill_secret"),
-        RiskClass::SecretUse
-    );
-    assert_eq!(
-        default_risk_class_for_tool("delete_account"),
-        RiskClass::Irreversible
-    );
-    assert_eq!(
-        default_risk_class_for_tool("change_password"),
-        RiskClass::CredentialChange
-    );
-    assert_eq!(
-        default_risk_class_for_tool("mystery_tool_xyz"),
-        RiskClass::Unknown
-    );
-
+fn a_tool_nobody_judged_is_refused_whatever_its_name() {
     let org_id = OrgId::new();
     let bot_id = Uuid::new_v4();
     let now = Utc::now();
 
-    // Unknown tool -> Deny
+    // A harmless name says nothing about the tool -> Deny
     let dec = evaluate(
         &[],
         &PolicyInput {
             org_id,
             bot_id,
-            tool_name: "mystery_tool_xyz".into(),
+            tool_name: "read_something".into(),
             risk_class: None,
             origin: None,
             tainted: false,
@@ -93,7 +63,7 @@ fn default_risk_table_and_unknown_tool_fail_closed() {
             org_id,
             bot_id,
             tool_name: "change_password".into(),
-            risk_class: None,
+            risk_class: Some(RiskClass::CredentialChange),
             origin: Some("https://example.com".into()),
             tainted: false,
             initiator: InitiatorKind::Bot,
@@ -109,7 +79,7 @@ fn default_risk_table_and_unknown_tool_fail_closed() {
             org_id,
             bot_id,
             tool_name: "web_read".into(),
-            risk_class: None,
+            risk_class: Some(RiskClass::Read),
             origin: None,
             tainted: false,
             initiator: InitiatorKind::Bot,

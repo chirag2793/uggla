@@ -169,7 +169,11 @@ uggla/
     uggla-store        # repository traits + contract tests
     uggla-store-pg     # sqlx Postgres + pgvector (hosted)
     uggla-store-sqlite # sqlx SQLite + sqlite-vec (self-host)
-    uggla-agent        # LLM loop, checkpointing, hiring
+    uggla-agent        # web API, hiring, routines; puts the four below together
+    uggla-runtime      # LLM loop, tool registry, checkpointing
+    uggla-computer     # a bot's computer as tools
+    uggla-harness      # coding agents that answer chat
+    uggla-agent-types  # Tool contract and errors shared by the above
     uggla-llm          # provider trait + implementations
     uggla-tools        # Tool trait, built-ins, policy hook, redaction
     uggla-mcp          # Connector trait, rmcp adapter, marketplace

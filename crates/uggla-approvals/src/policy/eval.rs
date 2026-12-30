@@ -5,8 +5,7 @@ use uggla_store::PolicyRuleRecord;
 use uuid::Uuid;
 
 use crate::policy::rules::{
-    PolicyEffect, RiskClass, RuleScope, TaintCondition, default_effect_for_risk_class,
-    default_risk_class_for_tool, glob_match,
+    PolicyEffect, RiskClass, RuleScope, TaintCondition, default_effect_for_risk_class, glob_match,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -54,9 +53,8 @@ pub fn evaluate(rules: &[PolicyRuleRecord], input: &PolicyInput) -> PolicyDecisi
         return deny(RiskClass::Unknown, "invalid or empty tool name");
     }
 
-    let risk = input
-        .risk_class
-        .unwrap_or_else(|| default_risk_class_for_tool(tool));
+    // Whoever has the tool says how risky it is. A name says nothing.
+    let risk = input.risk_class.unwrap_or(RiskClass::Unknown);
 
     if risk == RiskClass::Unknown {
         return deny(risk, "unknown tool denied fail-closed");

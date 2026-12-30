@@ -18,7 +18,7 @@ use uggla_core::{Edition, OrgResidency, ProviderZdrMetadata, Region, SubjectId, 
 use uggla_llm::{
     Delta, FakeProvider, FakeResponse, FinishReason, LlmError, PriceTable, ProviderKind, TokenUsage,
 };
-use uggla_store::{BotRecord, BotState, OrgScope, Store};
+use uggla_store::{BotRecord, BotState, OrgScope, RunRecord, RunState, RunStepRecord, Store};
 use uggla_store_sqlite::{SqliteKeySource, SqliteStore, SqliteStoreConfig};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -715,4 +715,125 @@ async fn search_reaches_every_conversation_not_only_the_first_two_hundred() {
     let hits = hits.as_array().unwrap();
     assert_eq!(hits.len(), 1, "{hits:?}");
     assert_eq!(hits[0]["session_id"], newest.to_string());
+}
+
+/// A run cut off in the middle of a call that must not be repeated by itself.
+async fn interrupted_run(app: &App) -> Uuid {
+    let (bot, session) = app.conversation().await;
+    let scope = app.scope().await;
+    let (run, now) = (Uuid::new_v4(), Utc::now());
+    scope
+        .runs()
+        .create(RunRecord {
+            id: run,
+            org_id: scope.org_id(),
+            session_id: session.parse().unwrap(),
+            bot_id: bot,
+            state: RunState::NeedsAttention,
+            claimed_by: None,
+            claim_expires_at: None,
+            tainted: false,
+            created_at: now,
+            finished_at: None,
+        })
+        .await
+        .unwrap();
+    let plan = json!({"items": [{"text": "Draft", "status": "done"}], "password": "hunter2"});
+    let call = uggla_llm::ToolCall {
+        id: "c1".into(),
+        name: "update_plan".into(),
+        arguments_json: plan.to_string(),
+    };
+    let asked = uggla_agent::StepResult {
+        assistant_text: String::new(),
+        tool_calls: vec![call.clone()],
+        tool_output: None,
+        tainted: false,
+        answered_by: None,
+    };
+    let steps = [
+        (uggla_agent::StepKind::LlmCall, None, Some(asked)),
+        (uggla_agent::StepKind::ToolCall, Some(call), None),
+    ];
+    for (n, (kind, tool_call, result)) in (1u32..).zip(steps) {
+        let seal = |v: Value| scope.seal_interim(v.to_string().as_bytes()).unwrap();
+        let intent = uggla_agent::StepIntent {
+            kind,
+            model: "fake-eu".into(),
+            tool_call,
+        };
+        scope
+            .steps()
+            .record_intent(RunStepRecord {
+                run_id: run,
+                org_id: scope.org_id(),
+                step_no: n,
+                kind: if n == 1 { "llm_call" } else { "tool_call" }.into(),
+                idempotency_key: format!("{run}:{n}"),
+                idempotent: false,
+                intent_enc: seal(json!(intent)),
+                result_enc: result.as_ref().map(|r| seal(json!(r))),
+                started_at: now,
+                finished_at: result.is_some().then_some(now),
+            })
+            .await
+            .unwrap();
+        if let Some(r) = result {
+            scope
+                .steps()
+                .record_result(run, n, seal(json!(r)), now)
+                .await
+                .unwrap();
+        }
+    }
+    run
+}
+
+#[tokio::test]
+async fn an_interrupted_call_the_person_leaves_alone_is_not_repeated() {
+    let app = App::start().await;
+    let run = interrupted_run(&app).await;
+    let path = format!("/v1/runs/{run}/interrupted");
+    let shown = app.get(&path).await;
+    assert_eq!(shown["tool"], "update_plan", "{shown}");
+    assert_eq!(shown["step_no"], 2);
+    let arguments = shown["arguments"].as_str().unwrap();
+    assert!(arguments.contains("Draft") && !arguments.contains("hunter2"));
+
+    app.model.push_response(say("I left it.")).await;
+    app.post(&path, json!({"step_no": 2, "choice": "skip"}))
+        .await;
+    let done = app.finished(&run.to_string()).await;
+    assert_eq!(done["reply"], "I left it.", "{done}");
+    let calls = app.model.recorded_calls().await;
+    let told = calls[0].messages.last().unwrap();
+    assert_eq!(told.tool_call_id.as_deref(), Some("c1"));
+    assert!(told.content.contains("decided not to"), "{}", told.content);
+}
+
+#[tokio::test]
+async fn an_interrupted_call_is_made_again_when_the_person_says_so() {
+    let app = App::start().await;
+    let run = interrupted_run(&app).await;
+    let path = format!("/v1/runs/{run}/interrupted");
+    let send = |step: u32| {
+        app.http
+            .post(format!("{}{path}", app.base))
+            .bearer_auth(TOKEN)
+            .json(&json!({"step_no": step, "choice": "again"}))
+            .send()
+    };
+    assert_eq!(send(1).await.unwrap().status(), 409, "not the step shown");
+
+    app.model.push_response(say("Done now.")).await;
+    let (one, two) = tokio::join!(send(2), send(2));
+    let mut statuses = [one.unwrap().status(), two.unwrap().status()].map(|s| s.as_u16());
+    statuses.sort_unstable();
+    assert_eq!(statuses, [204, 404], "two clicks decide once");
+    let done = app.finished(&run.to_string()).await;
+    assert_eq!(done["reply"], "Done now.", "{done}");
+    let calls = app.model.recorded_calls().await;
+    let told = calls[0].messages.last().unwrap();
+    assert_eq!(told.tool_call_id.as_deref(), Some("c1"));
+    assert!(!told.content.contains("decided not to"));
 }

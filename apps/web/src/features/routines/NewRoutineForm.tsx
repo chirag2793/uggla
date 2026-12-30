@@ -178,12 +178,12 @@ export function NewRoutineForm({
   if (created) {
     const url = api.apiOrigin() + created.hook.path;
     const curl =
-      'BODY=\'{"hello":"world"}\'; TS=$(date +%s); ' +
-      'SIG=$(printf \'v1:%s:%s\' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | cut -d\' \' -f2); ' +
+      'BODY=\'{"hello":"world"}\'; TS=$(date +%s); ID=$(uuidgen); ' +
+      'SIG=$(printf \'v2:%s:%s:%s\' "$TS" "$ID" "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | cut -d\' \' -f2); ' +
       "curl -X POST " +
       url +
       ' -H "x-uggla-timestamp: $TS" -H "x-uggla-signature: sha256=$SIG" ' +
-      '-H "x-uggla-delivery: $(uuidgen)" -d "$BODY"';
+      '-H "x-uggla-delivery: $ID" -d "$BODY"';
     return (
       <Card className="routine-form" data-testid="webhook-created">
         <div className="stack">

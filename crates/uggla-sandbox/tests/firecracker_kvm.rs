@@ -176,7 +176,7 @@ async fn boots_the_guest_image_without_the_jailer_kvm() {
     let started = std::time::Instant::now();
     let session =
         tokio::time::timeout(Duration::from_secs(30), listener.accept_authenticated()).await;
-    let Ok(Ok(mut guest)) = session else {
+    let Ok(Ok(guest)) = session else {
         panic!(
             "the guest did not connect; console:\n{}",
             std::fs::read_to_string(at("console.log")).unwrap_or_default()

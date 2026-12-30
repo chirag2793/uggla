@@ -189,21 +189,7 @@ async fn merged_trust_roots(
     Ok(roots)
 }
 
-pub(crate) fn derive_origin_pattern(manifest: &ConnectorManifest) -> String {
-    manifest
-        .auth
-        .token_url
-        .clone()
-        .or_else(|| manifest.transport.endpoint.clone())
-        .or_else(|| {
-            manifest
-                .egress
-                .domains
-                .first()
-                .map(|d| format!("https://{}", d.trim_start_matches("*.")))
-        })
-        .unwrap_or_else(|| "https://localhost".to_string())
-}
+pub(crate) use crate::connector_dispatch::derive_origin_pattern;
 
 pub(super) async fn list_connectors(
     State(state): State<ApiState>,

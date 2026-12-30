@@ -16,8 +16,8 @@ This directory implements **Bot Computer** (browser runtime in an isolated netwo
   - `tests/security/egress_escape_013.rs`
 - **Guest Browser Runtime, CDP & Agent Tools**:
   - `crates/uggla-guest/src/browser/{mod,launch,devtools,snapshot,input,screencast,files}.rs`
-  - `crates/uggla-agent/src/sandbox.rs` (`classify_browser_tool_risk`, `browser_*`, `ask_human`, Vault fill, DEK profile seal/restore)
-  - `crates/uggla-agent/src/agent_loop.rs` (`ask_human` durable `NeedsAttention` pause & checkpointed resume)
+  - `crates/uggla-computer/src/sandbox.rs` (`classify_browser_tool_risk`, `browser_*`, `ask_human`, Vault fill, DEK profile seal/restore)
+  - `crates/uggla-runtime/src/agent_loop.rs` (`ask_human` durable `NeedsAttention` pause & checkpointed resume)
   - `tests/security/browser_cdp_013.rs`, `tests/security/leak_canaries_013.rs`, `tests/security/failure_injection_013.rs`
 - **Live Screen Stream, Control Lease, Help, Files, Egress & UI**:
   - `crates/uggla-sandbox/src/stream.rs` (`Scroll`, `StatusLine`, lease gating)
@@ -50,7 +50,7 @@ An audit found that the first implementation was largely simulated: it never lau
 
 - Profile size is capped at 3 MiB (one channel frame). Larger profiles are refused with an error; chunked transfer is not built.
 - The bot opens, switches and closes its own tabs with `browser_tabs`, up to the 8-tab limit; tabs a page tries to open itself are still blocked. The viewport is fixed at 1280×800. Whether `Target.createTarget` works with `--block-new-web-contents` has not been seen live; `real_chromium_hovers_presses_waits_scrolls_shoots_uploads_and_uses_tabs_013` checks it and has not yet been run.
-- The testing tools (`browser_hover`, `browser_key`, `browser_scroll`, `browser_wait`, `browser_screenshot`, `browser_upload`, `browser_tabs`; `crates/uggla-agent/src/browser_qa_tools.rs`, `crates/uggla-guest/src/browser/qa.rs`) are unit-tested; their live test needs Docker and has not been run. In the local browser on the user's machine, upload and screenshot are refused.
+- The testing tools (`browser_hover`, `browser_key`, `browser_scroll`, `browser_wait`, `browser_screenshot`, `browser_upload`, `browser_tabs`; `crates/uggla-computer/src/browser_qa_tools.rs`, `crates/uggla-guest/src/browser/qa.rs`) are unit-tested; their live test needs Docker and has not been run. In the local browser on the user's machine, upload and screenshot are refused.
 - HTTPS is tunnelled (`CONNECT`): policy is by host name, and page content is not inspected. Each new connection, including redirect targets, is re-validated.
 - Chromium's network service runs outside its own sandbox (upstream default on Linux).
 - DevTools runs over a private pipe (`--remote-debugging-pipe`), not a loopback port the bot's shell could reach. The live probe for it in `browser_live_013` was added with that change and has not yet been run.

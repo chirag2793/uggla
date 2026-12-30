@@ -22,8 +22,9 @@ use uggla_store::{MessageRole, OrgScope, RunState};
 use uuid::Uuid;
 
 use super::acp::{AcpClient, AcpError, AcpEvent, PermissionAsk};
-use super::mcp_http::{RunLive, servers_json};
+use super::mcp_http::RunLive;
 use super::mcp_server::RunGrant;
+use super::mcp_server::servers_json;
 use super::mcp_tools::is_own_tool;
 use crate::api::{ApiState, AuthPrincipal, GovernanceHandles};
 use crate::automation::receipts;
@@ -71,6 +72,9 @@ pub(crate) async fn spawn_turn(
         .await
         .insert(run_id, cancel.clone());
     gov.harnesses.claim_run(run_id);
+    // Without the run's lease a turn that takes more than half a minute looks abandoned, and the
+    // recovery pass would take it over and answer it with Uggla's own model.
+    let hold = crate::api::RunHold::take(&state, &gov, principal.org_id, run_id, cancel.clone());
     let mcp_url = super::mcp_http::endpoint_url(state.edition);
     tokio::spawn(async move {
         let (tx, mut rx) = mpsc::unbounded_channel::<AgentEvent>();
@@ -84,18 +88,6 @@ pub(crate) async fn spawn_turn(
         let mut read_until = None;
         match state.store.scope(principal.org_id).await {
             Ok(scope) => {
-                // Keep the run's lease, as Uggla's own loop does. Without it a turn that takes
-                // more than half a minute looks abandoned, and the recovery pass would take it
-                // over and answer it with Uggla's own model.
-                let lease = {
-                    let (state, worker, org_id) =
-                        (state.clone(), gov.worker_id.clone(), principal.org_id);
-                    tokio::spawn(async move {
-                        if let Ok(scope) = state.store.scope(org_id).await {
-                            crate::api::keep_lease(scope.as_ref(), run_id, &worker).await;
-                        }
-                    })
-                };
                 let outcome = run_turn(
                     &mut read_until,
                     scope.as_ref(),
@@ -109,9 +101,9 @@ pub(crate) async fn spawn_turn(
                     &cancel,
                 )
                 .await;
-                lease.abort();
+                drop(hold);
                 // The run's token stops working the moment its turn is over.
-                gov.harnesses.mcp().end(run_id);
+                gov.harness_runs.end(gov.harnesses.tokens(), run_id);
                 finish(scope.as_ref(), run_id, outcome, &tx).await;
             }
             Err(err) => {
@@ -170,7 +162,7 @@ async fn finish(
         Ok(TurnEnd::Cancelled) => (RunState::Cancelled, Some("cancelled_by_user".to_string())),
         Err(message) => {
             tracing::warn!(%run_id, %message, "harness turn failed");
-            tasks::record_failure(scope, run_id, &message).await;
+            crate::run_failure::record_failure(scope, run_id, &message).await;
             let _ = tx.send(AgentEvent::Error { run_id, message });
             (RunState::Failed, None)
         }
@@ -310,9 +302,9 @@ async fn run_turn(
         say: say_tx,
     };
     let live = match &session.token {
-        Some(token) => gov.harnesses.mcp().begin_on(token, grant, serve),
+        Some(token) => gov.harness_runs.begin_on(token, grant, serve),
         None => {
-            let (token, live) = gov.harnesses.mcp().begin(grant, serve);
+            let (token, live) = gov.harness_runs.begin(gov.harnesses.tokens(), grant, serve);
             if let Err(err) = client
                 .resume_session(
                     &session.session_id,
@@ -937,7 +929,9 @@ pub(crate) async fn request_decision(
     tx: &mpsc::UnboundedSender<AgentEvent>,
     cancel: &CancellationToken,
 ) -> (bool, bool) {
-    let hash = compute_request_hash(run_id, step, tool, args.as_bytes(), None, false);
+    // A run that cannot be read is taken to have seen content from outside.
+    let tainted = !matches!(scope.runs().get(run_id).await, Ok(Some(run)) if !run.tainted);
+    let hash = compute_request_hash(run_id, step, tool, args.as_bytes(), None, tainted);
     let now = Utc::now();
     let requested = ApprovalService::request_approval(
         scope,
@@ -945,10 +939,12 @@ pub(crate) async fn request_decision(
             run_id,
             step_no: step,
             request_hash: hash,
+            // Rules are not looked at for a harness's own tools, so there is none to make.
+            tool_name: None,
             summary,
             risk_class: risk.into(),
             origin: None,
-            tainted: false,
+            tainted,
             ttl: ChronoDuration::seconds(APPROVAL_TTL_SECS),
             actor: SubjectId::from_uuid(bot_id),
             now,

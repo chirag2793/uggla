@@ -128,6 +128,50 @@ async fn encrypted_token_map_roundtrip_ephemeral_ttl_and_policy_gated_rehydratio
     let rec = scope.token_maps().get(run_id).await.unwrap().unwrap();
     assert!(!rec.map_enc.windows(8).any(|w| w == b"jane.doe"));
 
+    // Many texts cost one write, and texts with nothing new cost none. Every write is sealed
+    // afresh, so an unchanged ciphertext was not written.
+    let stored = async || {
+        scope
+            .token_maps()
+            .get(run_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .map_enc
+    };
+    let day = Duration::hours(24);
+    let before = stored().await;
+    let mut session = Tokenizer::open(scope.as_ref(), &vault, run_id)
+        .await
+        .unwrap();
+    assert_eq!(session.tokenize(raw), tokenized);
+    assert_eq!(session.tokenize("nothing private"), "nothing private");
+    session
+        .save(scope.as_ref(), &vault, sub, now + day, now)
+        .await
+        .unwrap();
+    assert_eq!(stored().await, before);
+    session.tokenize("write to new.person@example.org");
+    session
+        .save(scope.as_ref(), &vault, sub, now + day, now)
+        .await
+        .unwrap();
+    let after = stored().await;
+    assert_ne!(after, before);
+    // Late in the day it is written again, so that it outlives the run.
+    let later = now + Duration::hours(13);
+    session
+        .save(scope.as_ref(), &vault, sub, later + day, later)
+        .await
+        .unwrap();
+    assert_ne!(stored().await, after);
+    // Back to a map that ends with the first day, for what follows.
+    session.tokenize("and to another.person@example.org");
+    session
+        .save(scope.as_ref(), &vault, sub, now + day, now)
+        .await
+        .unwrap();
+
     // Denied / Ask policy decision blocks rehydration (fail closed)
     let ask_dec = PolicyDecision {
         effect: PolicyEffect::Ask,

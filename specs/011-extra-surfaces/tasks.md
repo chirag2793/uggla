@@ -12,7 +12,7 @@ Tests first. Depends on 007 (drivers, policy-lock client), 008 (fleet, admission
 
 ## Phase B — Local-PC mode (US3)
 - [X] T004 Tests: path-escape corpus (symlink, junction, `..`, case/Unicode, TOCTOU race) per OS
-- [X] T005 `uggla-localpc` handle-relative confined fs ops (R4); root grants UI/API — bot tools `local_files_list/read/write/delete` (`crates/uggla-agent/src/local_files.rs`), Folders tab in bot settings, Settings switch saved on the server and kept across restarts; end-to-end test `crates/uggla-agent/tests/local_files_api.rs`
+- [X] T005 `uggla-localpc` handle-relative confined fs ops (R4); root grants UI/API — bot tools `local_files_list/read/write/delete` (`crates/uggla-runtime/src/local_files.rs`), Folders tab in bot settings, Settings switch saved on the server and kept across restarts; end-to-end test `crates/uggla-agent/tests/local_files_api.rs`
 - [X] T006 Per-action approvals (no always-allow for delete/overwrite); kill-switch revoke ≤ 1 s — every action asks (reads included) unless the person allowed it; overwrite and delete are `irreversible` and the server refuses `run`/`always` for them; revoke trips the shared engine's kill switch for calls in flight
 - **Gate B**: SC-002, SC-003.
 

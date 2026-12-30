@@ -512,7 +512,7 @@ pub(crate) async fn stop_unanswered(state: &ApiState, gov: &GovernanceHandles) {
             {
                 continue;
             }
-            crate::tasks::record_failure(scope.as_ref(), run_id, &reason).await;
+            crate::run_failure::record_failure(scope.as_ref(), run_id, &reason).await;
             let _ = state
                 .ws_hub
                 .publish(
@@ -632,6 +632,7 @@ mod unanswered_tests {
                 run_id: run,
                 step_no: 1,
                 request_hash: [7; 32],
+                tool_name: Some("send_mail".into()),
                 summary: "Send the newsletter".into(),
                 risk_class: "external_write".into(),
                 origin: None,

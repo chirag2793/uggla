@@ -57,7 +57,7 @@ obvious guess). The account is kept as an Argon2id hash, mode 0600, in
 ### Where your data lives
 
 Everything the local edition keeps is on this computer, next to the database
-(`UGGLA_DB_PATH`, default `./uggla-local.db`):
+(`UGGLA_DB_PATH`; see [Settings](#settings) for the default):
 
 | File | What it holds |
 | --- | --- |
@@ -76,7 +76,9 @@ and calls to the connectors and websites your bots use, subject to the approvals
 | --- | --- | --- |
 | `UGGLA_API_TOKEN` | none | Install token: creates the first account, signs in when locked out, and authorises scripts. Without it a one-time setup token is printed on first run. Hosted edition requires it. |
 | `UGGLA_BIND_ADDR` | `127.0.0.1:8081` (hosted `:8080`) | Listen address. Keep it on `127.0.0.1` unless you have put TLS in front; the sign-in page warns otherwise. |
-| `UGGLA_ALLOWED_ORIGINS` | the listen address | Browser origins allowed to open a WebSocket. |
+| `UGGLA_ALLOWED_ORIGINS` | the listen address | Browser origins allowed to open a WebSocket, separated by commas. Nothing else on this computer is allowed by default, whatever its port. |
+| `UGGLA_SECURE_COOKIE` | off | `1` marks the sign-in cookie `Secure`, so it never travels over plain HTTP. Set it when TLS is in front. |
+| `UGGLA_TRUSTED_PROXY` | none | Addresses of your reverse proxies, separated by commas. Wrong passwords are then counted per client, taken from the `X-Forwarded-For` they add, and not for the proxy as a whole. |
 | `UGGLA_WEB_DIR` | none | Built web app to serve. |
 | `UGGLA_DB_PATH` | your data folder | Local database file. Default `$XDG_DATA_HOME/uggla/uggla.db`, else `~/.local/share/uggla/uggla.db` (`~/Library/Application Support/Uggla` on macOS, `%LOCALAPPDATA%\Uggla` on Windows). An existing `./uggla-local.db` in the working directory is still used. |
 | `UGGLA_DB_PASSPHRASE` | none | Derives the local keys from a passphrase. Without it they live in the OS keychain. |
@@ -87,16 +89,17 @@ and calls to the connectors and websites your bots use, subject to the approvals
 | `UGGLA_LLM_EXTRA_API_KEYS` | none | More keys of yours for the same provider, separated by commas or new lines. See [When a model keeps failing](#when-a-model-keeps-failing). |
 | `UGGLA_LLM_QUOTA_MARGIN_PERCENT` | `10` | A key with less than this share of its limit left is rested until the limit resets, if another key can take over. |
 | `UGGLA_LLM_BACKUP_PROVIDER`, `UGGLA_LLM_BACKUP_MODEL`, `UGGLA_LLM_BACKUP_API_KEY`, `UGGLA_LLM_BACKUP_BASE_URL`, `UGGLA_LLM_BACKUP_REGION` | none | A second provider for runs when the first has nothing left. It passes the same residency rules. |
-| `UGGLA_HARNESS_CONFINE` | `auto` | Whether a coding agent (Antigravity, Claude Code, Codex) is shut in by the operating system: `auto`, `required` or `off`. See [harnesses.md](harnesses.md). |
+| `UGGLA_HARNESS_CONFINE` | `required` (`auto` on Windows) | Whether a coding agent (Antigravity, Claude Code, Codex) is shut in by the operating system: `auto`, `required` or `off`. See [harnesses.md](harnesses.md). |
 | `UGGLA_HARNESS_MAX_QUOTA_WAIT_SECS` | `600` | Longest a chat turn waits for a coding agent's quota to come back. `0` never waits. |
 | `UGGLA_ORG_RESIDENCY` | `eu` | `eu` or `other`. |
 | `UGGLA_SANDBOX` | off | `docker` or `podman` gives each bot its own computer (local edition only). `firecracker` gives each one a virtual machine of its own; see [Bot computers in microVMs](#bot-computers-in-microvms). If the host can't do that, no bot computers start: Uggla never falls back to containers. Podman is reached through its Docker-compatible socket: `DOCKER_HOST`, else `$XDG_RUNTIME_DIR/podman/podman.sock`, else `/run/podman/podman.sock`. |
 | `UGGLA_SANDBOX_IMAGE` | release builds: the published image, pinned by digest; development builds: `uggla/guest:013` (`s1` when browser mode is off) | Guest image. Only an image named by digest (`name@sha256:…`) is downloaded automatically; a missing tag must be built with `scripts/build-guest-image.sh`. |
 | `UGGLA_SANDBOX_BROWSER` | on | `0` runs terminal-only computers: the `s1` image and the plain container profile, with no browser. |
+| `UGGLA_SANDBOX_BROWSER_APART` | on | The browser runs in a second container, so commands can't read what you signed in to. It starts when a bot first uses its browser and may use as much memory as `UGGLA_SANDBOX_MEMORY_MB` again. `0` runs both in one container; a bot that read outside content then asks before it runs commands. Not available with the browser on the desktop or with Firecracker. |
 | `UGGLA_SANDBOX_BROWSER_ON_DESKTOP` | off | `1` shows each computer's browser on its desktop, so it appears in Live View with the other windows. Off, the browser runs headless as before. See "The desktop". |
 | `UGGLA_TAVILY_API_KEY`, `UGGLA_BRAVE_API_KEY`, `UGGLA_EXA_API_KEY`, `UGGLA_YOUCOM_API_KEY`, `UGGLA_FIRECRAWL_API_KEY` | unset | Enables that provider for the `web_search` tool and makes it the default. Without any key, search uses DuckDuckGo's free instant-answer endpoint, which returns nothing for general queries. |
 | `UGGLA_SEARCH_PROVIDER` | first keyed provider | Picks the default provider (`tavily`, `brave`, `exa`, `youcom`, `firecrawl`, `duckduckgo`). Ignored if not configured. |
-| `UGGLA_SANDBOX_CPUS`, `UGGLA_SANDBOX_MEMORY_MB`, `UGGLA_SANDBOX_PIDS`, `UGGLA_SANDBOX_DISK_MB` | `2`, `2048`, `512`, `4096` | What one computer may use. Installing and building software needs more than browsing. |
+| `UGGLA_SANDBOX_CPUS`, `UGGLA_SANDBOX_MEMORY_MB`, `UGGLA_SANDBOX_PIDS`, `UGGLA_SANDBOX_DISK_MB` | `2`, `2048`, `512`, `4096` | What one computer may use. The disk limit applies to microVMs only: a container's files are a folder on your disk, with no limit. Installing and building software needs more than browsing. |
 | `UGGLA_LOCAL_BROWSER_BIN` | first of `google-chrome`, `chromium`, `brave-browser`, `microsoft-edge` on `PATH` | The browser used for the local browser (spec 016). The bot can use it only after you turn it on in the chat for that bot. |
 | `UGGLA_LOCAL_BROWSER_HEADLESS` | off | `1` hides the window (tests, machines without a display). |
 | `UGGLA_SANDBOX_MAX` | `4` | Most computers running at once. |
@@ -133,15 +136,22 @@ rustup target add x86_64-unknown-linux-musl
 
 Then start the server with `UGGLA_SANDBOX=docker` (or `podman`). Bots get `shell_exec`, `read_file` and
 `write_file`, and the Computer panel gets a terminal. Commands and file reads or writes inside the bot's
-own computer run without asking, by design: they cannot touch your machine or your accounts, and the chat
-marks those steps "Auto-approved: runs only inside the bot's computer". Approval is asked for actions with
+own computer run without asking, by design: they cannot touch your machine, and the chat marks those
+steps "Auto-approved: runs only inside the bot's computer". The exception is a computer on which someone
+signed in to a site: see [When a bot asks first](#when-a-bot-asks-first). Approval is asked for actions with
 consequences outside it: creating or deleting bots, lending a bot's computer to another bot, uploading a
 file out of the computer, connector writes, and browser steps that submit, send, spend or delete.
 The container has no network interface of its own; the internet is reachable only through the filtered
 proxy (see below). Each computer also has a real browser and a graphical desktop. Files are in the
 `*.sandboxes` folder next to the database.
 
-Container isolation is meant for your own use, not for untrusted users.
+Container isolation is meant for your own use, not for untrusted users. Docker usually runs as root, so a
+program that broke out of a container would be root on your machine. Uggla says so in its log and next to
+the computer when that is the case; rootless Podman or rootless Docker avoids it.
+
+When the server stops, it stops the bots' computers. After a crash, the next start removes the ones left
+running. Containers made before this version have no label to find them by; `docker ps -a --filter
+name=uggla-sbx` lists them.
 
 ### Bot computers in microVMs
 
@@ -196,7 +206,8 @@ conversation. Cancelling a reply does not cancel tasks it already started.
 
 ## Web search
 
-Bots are offered `web_search`, which sends the query to DuckDuckGo.
+Bots are offered `web_search`. It sends the query to the search provider you set a key for (see
+`UGGLA_SEARCH_PROVIDER` under [Settings](#settings)), or to DuckDuckGo without one.
 
 ## Hosted edition
 
@@ -211,8 +222,8 @@ There is no browser sign-in for the hosted edition yet. It has not been run agai
 ## Routines, memory, skills and receipts
 
 Routines, Memory, Skills, Files and Approvals have screens in the app. This table is for using them
-through the API with `Authorization: Bearer <token>`; the full list is in
-`apps/web/openapi/uggla-api.openapi.json`.
+through the API with `Authorization: Bearer <token>`; the server lists every route at
+`/v1/openapi.json`.
 
 | Path | Purpose |
 | --- | --- |
@@ -245,8 +256,10 @@ sends no push notifications itself; the chat apps do that.
 `GET /v1/routines/{id}/webhook` returns the secret. Send `POST /v1/hooks/{id}` with:
 
 - `x-uggla-timestamp`: Unix time in seconds.
-- `x-uggla-delivery`: a unique id; repeats are ignored.
-- `x-uggla-signature`: `sha256=` followed by the hex HMAC-SHA256 of `v1:{timestamp}:{body}`.
+- `x-uggla-delivery`: a unique id, without a colon; repeats are ignored.
+- `x-uggla-signature`: `sha256=` followed by the hex HMAC-SHA256 of `v2:{timestamp}:{delivery}:{body}`.
+  Earlier versions signed `v1:{timestamp}:{body}`. That is refused now, because a captured request
+  could be sent again under a new delivery id.
 
 The body may be at most 256 KiB.
 
@@ -290,7 +303,7 @@ With `UGGLA_SANDBOX=docker`, each bot gets its own computer with a real Chromium
 
 **Network access.** The computer has no network interface. Everything goes through a tunnel to the host, which checks every connection: private, loopback, link-local and metadata addresses are always refused. With no egress rules a bot can reach any public site; with any `allow` rule it can reach only those domain suffixes (`block` rules always win). Rule changes apply to the next connection. A computer is never started before its bot's rules are loaded.
 
-**Limits.** One tab, 1280×800 viewport, 3 MiB browser profile (a larger profile is refused with an error rather than saved), HTTPS is tunnelled so policy is by host name.
+**Limits.** Up to 8 tabs, 1280×800 viewport, 3 MiB browser profile (a larger profile is refused with an error rather than saved), HTTPS is tunnelled so policy is by host name.
 
 **Checking your setup against a real browser** (needs Docker, the image above and internet):
 
@@ -583,6 +596,13 @@ little high when a cheaper fallback answered.
   step and stays paused through restarts until you press **Resume**. **Cancel** clears a pause.
 - **Temporary model errors.** A rate limit, overload or 5xx is retried up to three times (2, 4 and 8
   seconds, or the provider's `Retry-After`, at most 60 seconds) before the job fails.
+- **Silence.** A model that sends nothing for ten minutes, or a bot computer that does not answer a while
+  after a command's own time limit, counts as failed instead of holding the job for ever.
+- **Crashes.** A job whose server died continues from its last step. After three such restarts without
+  finishing another step it is stopped, with the reason.
+- **Interrupted steps.** If the server died in the middle of a step that must not simply be done twice,
+  such as a sent message, the job stops and shows that step. You choose: go on without it, do it again
+  (it is checked and approved like a new step), or stop the job.
 - **Stuck jobs.** A job with no step for `UGGLA_STALL_MINUTES` (default 10) shows "No progress for
   N min" and a **Restart from last step** button. Steps already done are not run again.
 - **Approvals that nobody answers.** When every approval a job is waiting on passes its deadline,
@@ -613,11 +633,24 @@ email, a form submit), spending money, deleting, using a stored secret, changing
 a bot, lending its computer to another bot, and anything it does in the visible browser on your own
 computer. Tools a connector declares as writes ask too. Your own rules for a bot still apply on top.
 
+- **What counts as sending** is judged by the element on the page as Uggla last saw it, not by what the
+  bot says it is clicking. An element Uggla has not seen asks. Labels are matched in English only.
+- **Always approve** covers that one tool, at that address, for that bot, for 30 days. It is not offered
+  for spending, secrets, credentials, anything that can't be undone, or after the bot has read untrusted
+  content. The Approvals page lists these rules and removes them.
+- **Untrusted content** (a web page, a file, a forwarded message) marks the conversation from then on, not
+  only the answer that read it.
+- **Sign-ins on a bot's computer.** The shell and the browser there are the same user, so a command could
+  read the browser's logins. Once someone used Take control, or a saved login was filled in, a bot that has
+  read untrusted content asks before it uses the shell or the desktop. **Approve for this run** covers the
+  rest of that answer. Clearing the bot's saved logins ends this. Computers that had a browser profile
+  before this version count as signed in. A password you paste into the chat for the bot to type is not
+  noticed.
+
 ## Upcoming
 
-- **Slack channel.** Talk to a bot from Slack DMs and `@mentions` through a Slack app in Socket Mode
-  (no public URL needed). It would only see messages sent to the bot, treat Slack text as untrusted,
-  and keep its tokens in the vault. Not started.
+- **Slack channels.** Talking to a bot in a Slack direct message works today, see
+  [Chat apps](chat-apps.md). `@mentions` in channels do not yet.
 - **Automatic OAuth token refresh** for connectors connected with one-click OAuth.
 - **`@mention` autocomplete** in the chat composer.
 

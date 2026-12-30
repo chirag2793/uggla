@@ -12,7 +12,7 @@ import {
   type PlatformCapabilities,
 } from "../../platform";
 import { UgglaAppProvider, useUgglaApp } from "../../state/sessionStore";
-import { ApprovalsView, buildSignedApprovalPayload, isOneAtATime } from "./ApprovalsView";
+import { ApprovalsView, buildSignedApprovalPayload } from "./ApprovalsView";
 
 const TEST_SESSION: UiSession = {
   authenticated: true,
@@ -37,12 +37,14 @@ function makeApproval(overrides: Partial<ApprovalView> = {}): ApprovalView {
     step_no: 3,
     request_hash_hex: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     summary: "Run `curl https://api.github.com/user` with read-only scope",
-    risk_class: "low",
+    risk_class: "external_write",
     origin: "https://API.GitHub.COM:443/repos",
     tainted: false,
     state: "pending",
     decision_scope: null,
     expires_at: FUTURE_EXPIRY,
+    allowed_scopes: ["once", "run", "always"],
+    changes_files: false,
     ...overrides,
   };
 }
@@ -57,6 +59,8 @@ function createMockApi(overrides: Partial<UgglaApiClient> = {}): UgglaApiClient 
         decision_scope: "once",
       }),
     ),
+    listPolicyRules: vi.fn().mockResolvedValue([]),
+    deletePolicyRule: vi.fn().mockResolvedValue(undefined),
     getPolicyLock: vi.fn().mockResolvedValue({
       lock: {
         disable_local_pc: false,
@@ -134,7 +138,7 @@ describe("ApprovalsView (T013)", () => {
     const lowPending = makeApproval({
       id: "apr-low",
       summary: "Fetch issue list <script>alert(1)</script> sk-secret12345678",
-      risk_class: "low",
+      risk_class: "external_write",
       origin: "https://API.GitHub.COM/repos/uggla",
       tainted: false,
       request_hash_hex: "1111222233334444",
@@ -144,7 +148,7 @@ describe("ApprovalsView (T013)", () => {
       run_id: "run-202",
       step_no: 7,
       summary: "Forward **external email** payload",
-      risk_class: "medium",
+      risk_class: "send",
       origin: "https://untrusted.example.org/hook",
       tainted: true,
       request_hash_hex: "9999888877776666",
@@ -210,6 +214,8 @@ describe("ApprovalsView (T013)", () => {
           id: "apr-file",
           summary: "Execute tool `local_files_write` (risk=irreversible)",
           risk_class: "irreversible",
+          allowed_scopes: ["once"],
+          changes_files: true,
         }),
       ]),
       getApprovalPreview,
@@ -301,7 +307,7 @@ describe("ApprovalsView (T013)", () => {
     const user = userEvent.setup();
     const lowUntainted = makeApproval({
       id: "apr-safe",
-      risk_class: "low",
+      risk_class: "external_write",
       tainted: false,
       origin: "https://api.github.com/issues",
       request_hash_hex: "safe-hash-001",
@@ -349,9 +355,52 @@ describe("ApprovalsView (T013)", () => {
         approve: true,
         scope: "always",
         request_hash_hex: "safe-hash-001",
-        origin_matcher: "https://api.github.com",
       });
     });
+  });
+
+  it("lists the standing rules and removes one", async () => {
+    const user = userEvent.setup();
+    const deletePolicyRule = vi.fn().mockResolvedValue(undefined);
+    const api = createMockApi({
+      listPolicyRules: vi.fn().mockResolvedValue([
+        {
+          id: "rule-1",
+          bot_id: "bot-1",
+          bot_name: "Ada",
+          tool_glob: "github__create_issue",
+          risk_class: "external_write",
+          origin_matcher: "https://api.github.com",
+          effect: "allow",
+          scope: "always",
+          taint_safe: false,
+          version: 1,
+          expires_at: FUTURE_EXPIRY,
+        },
+      ]),
+      deletePolicyRule,
+    });
+    renderApprovalsView(api);
+
+    expect(await screen.findByText("github__create_issue")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Ada · external_write · https:\/\/api\.github\.com/),
+    ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Remove the rule for github__create_issue" }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByText("github__create_issue")).not.toBeInTheDocument();
+    });
+    expect(deletePolicyRule).toHaveBeenCalledWith("rule-1");
+  });
+
+  it("disables Approve Always when the server refuses it", async () => {
+    const api = createMockApi({
+      listApprovals: vi.fn().mockResolvedValue([makeApproval({ allowed_scopes: ["once", "run"] })]),
+    });
+    renderApprovalsView(api);
+    expect(await screen.findByRole("button", { name: /Always approve/i })).toBeDisabled();
   });
 
   it("disables Approve Always and warns when request is tainted or high-risk", async () => {
@@ -359,13 +408,13 @@ describe("ApprovalsView (T013)", () => {
     const taintedReq = makeApproval({
       id: "apr-tainted-1",
       tainted: true,
-      risk_class: "low",
+      risk_class: "external_write",
       request_hash_hex: "taint-hash-1",
     });
     const highRiskReq = makeApproval({
       id: "apr-high-1",
       tainted: false,
-      risk_class: "high",
+      risk_class: "spend",
       request_hash_hex: "high-hash-1",
     });
 
@@ -383,7 +432,7 @@ describe("ApprovalsView (T013)", () => {
     await user.click(screen.getByRole("button", { name: /high-hash-1/i }));
     const alwaysBtnHigh = screen.getByRole("button", { name: /Always approve/i });
     expect(alwaysBtnHigh).toBeDisabled();
-    expect(screen.getByText(/blocked for tainted or high-risk/i)).toBeInTheDocument();
+    expect(screen.getByText(/be allowed for good/i)).toBeInTheDocument();
   });
 
   it("disables all decision buttons for non-pending and past-expiry approvals", async () => {
@@ -552,18 +601,5 @@ describe("ApprovalsView (T013)", () => {
     answer([]);
     expect(await screen.findByText("No pending approvals")).toBeInTheDocument();
     expect(screen.getByText("No pending approval requests.")).toBeInTheDocument();
-  });
-});
-
-describe("isOneAtATime (spec 011)", () => {
-  it("holds replacing or deleting shared files to one approval at a time", () => {
-    const of = (tool: string, risk: string) => ({
-      summary: `Execute tool \`${tool}\` (risk=${risk})`,
-      risk_class: risk,
-    });
-    expect(isOneAtATime(of("local_files_delete", "irreversible"))).toBe(true);
-    expect(isOneAtATime(of("local_files_write", "irreversible"))).toBe(true);
-    expect(isOneAtATime(of("local_files_write", "external_write"))).toBe(false);
-    expect(isOneAtATime(of("delete_bot", "irreversible"))).toBe(false);
   });
 });

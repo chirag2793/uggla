@@ -17,6 +17,8 @@ pub struct FillRelease {
     pub bound_origin: String,
     pub nonce: [u8; 16],
     pub secret: SecretBytes,
+    /// It may go into a field that shows what is typed. Otherwise only into a password field.
+    pub any_field: bool,
 }
 
 impl fmt::Debug for FillRelease {
@@ -117,6 +119,11 @@ impl VaultService {
             return Err(VaultError::WrongKey);
         }
         let aad = secret_aad(scope.org_id(), &meta.handle, &meta.origin_pattern);
+        let any_field = scope
+            .secret_grants()
+            .get_active(meta.id, bot_id)
+            .await?
+            .is_some_and(|g| g.any_field);
         let secret = open_with_dek(&plain_dek, &aad, &env)?;
 
         let phmac = vault_audit_hmac(scope, "vault.fill.release", meta.id, Some(bot_id)).await?;
@@ -132,6 +139,7 @@ impl VaultService {
             .await?;
 
         Ok(FillRelease {
+            any_field,
             handle: meta.handle,
             bound_origin: meta.origin_pattern,
             nonce,

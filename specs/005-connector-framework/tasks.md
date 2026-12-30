@@ -13,7 +13,7 @@ Tests first. Depends on 003 (vault, policy, approvals) and 001 egress proxy.
 ## Phase B — Auth & policy integration
 - [x] T006 Tests with mock IdP: PKCE, state, redirect mismatch, refresh failure ⇒ needs_reauth (verified 2026-12-10: `oauth_pkce_discovery_cimd_vault_storage_and_needs_reauth` against `mock_idp.rs`)
 - [x] T007 OAuth 2.1 flow, RFC 9728 discovery, CIMD; token storage in vault (003) (verified 2026-12-10: `uggla-mcp/src/oauth` (PKCE, discovery, CIMD); tokens in the vault)
-- [x] T008 Per-bot grants; policy hook (reads allow, writes ask); audit entries (verified 2026-12-10: `per_bot_grants_immediate_revocation_and_policy_audit`; dispatch in `uggla-agent/src/connector_dispatch.rs`)
+- [x] T008 Per-bot grants; policy hook (reads allow, writes ask); audit entries (verified 2026-12-10: `per_bot_grants_immediate_revocation_and_policy_audit`; dispatch in `uggla-runtime/src/connector_dispatch.rs`)
 - [x] T009 [P] Rate limiter + breaker; honour 429 (verified 2026-12-10: `ratelimit.rs`; `rate_limiter_429_and_circuit_breaker_work`)
 - [x] T010 Egress allow-lists per connector via proxy; stdio server sandbox runner (verified 2026-12-10: `egress.rs`, `stdio_sandbox.rs`; `egress_guard_blocks_undeclared_domains_and_ssrf_ips`, `stdio_sandbox_runner_enforces_isolation_and_blocks_secret_env`, `tests/security/egress_005.rs`)
 - [x] T011 Migration 005 (pg/sqlite) + contract/RLS tests (verified 2026-12-10: `tests/contract/migrations_005.rs`)

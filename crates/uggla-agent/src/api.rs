@@ -3,10 +3,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::Router;
-use axum::extract::Extension;
+use axum::extract::{Extension, MatchedPath, Request, State};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use rand::RngCore;
-use serde_json::json;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use uggla_approvals::decision::ApprovalSigner;
@@ -44,12 +45,14 @@ pub(crate) use approvals::decide;
 pub use approvals::{ApprovalView, DecideApprovalReq};
 use approvals::{decide_approval, get_approval, get_approval_preview, list_approvals};
 pub use auth::{AuthPrincipal, AuthVerifier, StaticTokenVerifier, verifier_from_env};
-use auth::{WithInternalToken, authenticate_ws};
+use auth::{WithInternalToken, authenticate_ws, extract_bearer};
 pub(crate) use auth::{append_audit, authenticate, owner_subject, token_org_id};
 pub(crate) use boot::FailClosedProvider;
 #[cfg(test)]
 pub(crate) use boot::NoopToolExecutor;
-pub use boot::{bind_addr, build_default_server_router, build_runtime_router, run_worker};
+pub use boot::{
+    bind_addr, build_default_server_router, build_runtime, build_runtime_router, run_worker,
+};
 use boot::{get_openapi, get_updates, healthz, recover_runs};
 pub(crate) use bots::create_bot_for;
 pub use bots::{CreateBotReq, UpdateBotReq};
@@ -71,7 +74,7 @@ use models::list_models_handler;
 pub use models::{ModelCache, ModelsView};
 use run_execution::mark_run_failed;
 pub(crate) use run_execution::{
-    RUN_LEASE_SECS, bot_system_prompt, keep_lease, role_note, run_model, spawn_run_boxed,
+    RUN_LEASE_SECS, RunHold, bot_system_prompt, keep_lease, role_note, run_model, spawn_run_boxed,
     spawn_run_execution,
 };
 pub use runs::{PostMessageReq, PostMessageResp};
@@ -105,6 +108,9 @@ pub struct ApiState {
     pub run_cancels: Arc<Mutex<HashMap<Uuid, CancellationToken>>>,
 }
 
+/// Runs this process is executing, with how many executions of each.
+pub(crate) type ExecutingRuns = Arc<std::sync::Mutex<HashMap<Uuid, usize>>>;
+
 pub struct GovernanceHandles {
     pub signer: Arc<ApprovalSigner>,
     pub vault: Arc<VaultService>,
@@ -112,6 +118,7 @@ pub struct GovernanceHandles {
     #[cfg(any(test, feature = "test-util"))]
     enforce_policy: bool,
     pub active_run_workers: Arc<AtomicUsize>,
+    executing_runs: ExecutingRuns,
     pub run_models: Arc<Mutex<HashMap<Uuid, String>>>,
     /// Per running execution: cancelling it abandons the execution without touching the run,
     /// so it can be restarted from its last checkpoint (spec 017, a stuck run).
@@ -145,6 +152,8 @@ pub struct GovernanceHandles {
     pub updates: Arc<crate::update_check::UpdateChecker>,
     /// Pluggable ACP harnesses (Antigravity, Claude Code, etc.) and session pool.
     pub harnesses: Arc<crate::harness::HarnessManager>,
+    /// The runs a harness is working on, which it may use Uggla's own tools for.
+    pub harness_runs: Arc<crate::harness::mcp_http::McpHub>,
 }
 
 impl GovernanceHandles {
@@ -173,6 +182,7 @@ impl GovernanceHandles {
             #[cfg(any(test, feature = "test-util"))]
             enforce_policy: true,
             active_run_workers: Arc::new(AtomicUsize::new(0)),
+            executing_runs: ExecutingRuns::default(),
             run_models: Arc::new(Mutex::new(HashMap::new())),
             run_abandons: Arc::new(Mutex::new(HashMap::new())),
             worker_id: format!("api-{}", Uuid::new_v4()),
@@ -193,6 +203,7 @@ impl GovernanceHandles {
             local_files: Arc::new(crate::local_files::LocalFiles::new()),
             updates: Arc::new(crate::update_check::UpdateChecker::disabled()),
             harnesses: crate::harness::HarnessManager::with_defaults(),
+            harness_runs: Arc::default(),
         }
     }
 
@@ -283,160 +294,13 @@ impl GovernanceHandles {
     }
 }
 
+/// The description of the API. `apps/web/scripts/check-openapi-drift.mjs` holds it to the routes
+/// in this crate.
 #[must_use]
 pub fn openapi_spec() -> serde_json::Value {
-    let mut spec = json!({
-        "openapi": "3.1.0",
-        "info": {
-            "title": "Uggla Control API",
-            "version": "0.2.0"
-        },
-        "components": {
-            "securitySchemes": {
-                "bearerAuth": {
-                    "type": "http",
-                    "scheme": "bearer"
-                }
-            }
-        },
-        "security": [{"bearerAuth": []}],
-        "paths": {
-            "/healthz": {"get": {"summary": "Liveness and store readiness"}},
-            "/v1/openapi.json": {"get": {"summary": "OpenAPI 3.1 document"}},
-            "/v1/bots": {
-                "get": {"summary": "List active bots"},
-                "post": {"summary": "Create bot (no default model assumed)"}
-            },
-            "/v1/bots/{id}": {
-                "get": {"summary": "Get bot"},
-                "patch": {"summary": "Update bot"},
-                "delete": {"summary": "Soft-delete bot (Deleting state)"}
-            },
-            "/v1/bots/{id}/sessions": {
-                "post": {"summary": "Create session for bot"}
-            },
-            "/v1/sessions/{id}": {
-                "delete": {"summary": "Delete a conversation; its receipts and audit entries stay"}
-            },
-            "/v1/sessions/{id}/messages": {
-                "get": {"summary": "Paginated session transcript"},
-                "post": {"summary": "Append user message and start agent run"}
-            },
-            "/v1/runs/{id}": {
-                "get": {"summary": "Get run state"}
-            },
-            "/v1/runs/{id}/cancel": {
-                "post": {"summary": "Cancel active run"}
-            },
-            "/v1/usage": {
-                "get": {"summary": "List org usage records with provenance figure_kind"}
-            },
-            "/v1/approvals": {
-                "get": {"summary": "List pending approvals for org"}
-            },
-            "/v1/approvals/{id}": {
-                "get": {"summary": "Get approval details"}
-            },
-            "/v1/approvals/{id}/decide": {
-                "post": {"summary": "Submit signed approval or denial decision"}
-            },
-            "/v1/secrets": {
-                "get": {"summary": "List secret handles/metadata only (never values)"},
-                "post": {"summary": "Store sealed secret; returns handle metadata only"}
-            },
-            "/v1/secrets/{id}/grants": {
-                "post": {"summary": "Grant a secret handle to a bot"}
-            },
-            "/v1/secrets/{id}/grants/{grant_id}": {
-                "delete": {"summary": "Revoke a bot secret grant"}
-            },
-            "/v1/budgets": {
-                "get": {"summary": "List configured budgets"},
-                "post": {"summary": "Create or update a budget cap"}
-            },
-            "/v1/usage/limits": {
-                "get": {"summary": "Get budget caps, spend, provenance labels, and fallback status"}
-            },
-            "/v1/usage/limits/fallback": {
-                "put": {"summary": "Configure user-approved provider fallback chain"}
-            },
-            "/v1/erasure": {
-                "post": {"summary": "Execute synchronous O(1) GDPR Art. 17 shredding + tombstone write"}
-            },
-            "/v1/sandboxes/{id}/lease": {
-                "post": {"summary": "Acquire exclusive ControlLease"},
-                "delete": {"summary": "Release held ControlLease"}
-            },
-            "/v1/sandboxes/{id}/stream": {
-                "get": {"summary": "Authenticated sandbox stream WS (view-only or lease control)"}
-            },
-            "/v1/sandboxes/{id}/terminal": {
-                "get": {"summary": "Authenticated sandbox terminal WS (typing requires ControlLease)"}
-            },
-            "/v1/connectors": {
-                "get": {"summary": "List connector catalog entries, install states, permissions, and grants"}
-            },
-            "/v1/connectors/{id}/install": {
-                "post": {"summary": "Install a connector listing with digest pinning and policy lock enforcement"}
-            },
-            "/v1/connectors/{id}/connect": {
-                "post": {"summary": "Store OAuth/API-key credentials in Vault and connect installed connector"}
-            },
-            "/v1/connectors/{id}/revoke": {
-                "post": {"summary": "Disable connector install and revoke active bot grants"}
-            },
-            "/v1/connectors/{id}/grants": {
-                "post": {"summary": "Grant a connector install to a bot"}
-            },
-            "/v1/connectors/{id}/grants/{grant_id}": {
-                "delete": {"summary": "Revoke a bot connector grant"}
-            },
-            "/v1/bots/{id}/grants": {
-                "post": {"summary": "Grant connector tools to a specific bot"}
-            },
-            "/v1/policy/lock": {
-                "get": {"summary": "Get EnterprisePolicyLock and LocalSurfaceSettings"}
-            },
-            "/v1/ws": {
-                "get": {"summary": "Authenticated WebSocket stream with monotonic replay"}
-            }
-        }
-    });
-    if let (Some(paths), serde_json::Value::Object(more)) = (
-        spec["paths"].as_object_mut(),
-        crate::automation::api::openapi_paths(),
-    ) {
-        paths.extend(more);
-    }
-    if let (Some(paths), serde_json::Value::Object(more)) =
-        (spec["paths"].as_object_mut(), tasks::openapi_paths())
-    {
-        paths.extend(more);
-    }
-    if let (Some(paths), serde_json::Value::Object(more)) = (
-        spec["paths"].as_object_mut(),
-        crate::computer_api::openapi_paths(),
-    ) {
-        paths.extend(more);
-    }
-    if let (Some(paths), serde_json::Value::Object(more)) = (
-        spec["paths"].as_object_mut(),
-        crate::loops::routes::openapi_paths(),
-    ) {
-        paths.extend(more);
-    }
-    if let (Some(paths), serde_json::Value::Object(more)) = (
-        spec["paths"].as_object_mut(),
-        crate::groups::openapi_paths(),
-    ) {
-        paths.extend(more);
-    }
-    if let (Some(paths), serde_json::Value::Object(more)) = (
-        spec["paths"].as_object_mut(),
-        crate::mcp_servers_api::openapi_paths(),
-    ) {
-        paths.extend(more);
-    }
+    let mut spec: serde_json::Value =
+        serde_json::from_str(include_str!("../assets/openapi.json")).unwrap_or_default();
+    spec["info"]["version"] = env!("CARGO_PKG_VERSION").into();
     spec
 }
 
@@ -448,6 +312,36 @@ pub fn build_api_router(state: ApiState) -> Router {
 
 pub fn build_governed_api_router(state: ApiState, gov: Arc<GovernanceHandles>) -> Router {
     build_api_router_with_gov(state, gov)
+}
+
+/// The routes that answer without a signed-in person. Everything else is refused before its
+/// handler runs, so a new route is closed until it is listed here.
+const OPEN_ROUTES: &[&str] = &[
+    "/healthz",
+    "/v1/openapi.json",
+    // The provider sends the person's browser back here. The `state` value proves the sign-in.
+    "/v1/oauth/callback",
+    // Checked by the signature on the delivery.
+    "/v1/hooks/{id}",
+    // Takes a coding agent's own token, which is only good for its run.
+    "/v1/harness/mcp",
+];
+
+async fn require_sign_in(
+    State(auth): State<Arc<dyn AuthVerifier>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let open = req
+        .extensions()
+        .get::<MatchedPath>()
+        .is_some_and(|r| OPEN_ROUTES.contains(&r.as_str()));
+    let allowed =
+        open || extract_bearer(req.headers()).is_some_and(|t| auth.verify_bearer(t).is_some());
+    if allowed {
+        return next.run(req).await;
+    }
+    ApiError::unauthorized().into_response()
 }
 
 fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Router {
@@ -477,6 +371,10 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
             get(crate::long_running::get_run_progress),
         )
         .route(
+            "/v1/runs/{id}/interrupted",
+            get(crate::interrupted::get_interrupted).post(crate::interrupted::decide_interrupted),
+        )
+        .route(
             "/v1/runs/{id}/restart",
             post(crate::long_running::restart_run),
         )
@@ -486,33 +384,33 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
         )
         .route(
             "/v1/sessions/{id}/memory",
-            get(crate::session_memory::get_memory),
+            get(crate::session_memory_api::get_memory),
         )
         .route(
             "/v1/sessions/{id}/summary",
-            axum::routing::put(crate::session_memory::put_summary),
+            axum::routing::put(crate::session_memory_api::put_summary),
         )
         .route(
             "/v1/sessions/{id}/notes",
-            axum::routing::put(crate::session_memory::put_notes),
+            axum::routing::put(crate::session_memory_api::put_notes),
         )
         .route(
             "/v1/sessions/{id}/branch",
-            post(crate::session_memory::branch_session),
+            post(crate::session_memory_api::branch_session),
         )
         .route(
             "/v1/sessions/{id}/handover",
-            post(crate::session_memory::handover_session),
+            post(crate::session_memory_api::handover_session),
         )
         .route(
             "/v1/sessions/{id}/export",
-            get(crate::session_memory::export_session),
+            get(crate::session_memory_api::export_session),
         )
         .route(
             "/v1/sessions/{id}/timeline",
-            get(crate::session_memory::timeline),
+            get(crate::session_memory_api::timeline),
         )
-        .route("/v1/search", get(crate::session_memory::search))
+        .route("/v1/search", get(crate::session_memory_api::search))
         .route("/v1/usage", get(list_usage))
         .route("/v1/budgets", get(list_budgets).post(upsert_budget))
         .route("/v1/usage/limits", get(get_usage_limits))
@@ -545,27 +443,27 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
         )
         .route(
             "/v1/settings/model",
-            get(crate::model_settings::get_model_settings)
-                .put(crate::model_settings::put_model_settings)
-                .delete(crate::model_settings::delete_model_settings),
+            get(crate::model_settings_api::get_model_settings)
+                .put(crate::model_settings_api::put_model_settings)
+                .delete(crate::model_settings_api::delete_model_settings),
         )
         .route(
             "/v1/settings/model/keys",
-            post(crate::model_settings::post_model_key),
+            post(crate::model_settings_api::post_model_key),
         )
         .route(
             "/v1/settings/model/keys/{id}",
-            axum::routing::delete(crate::model_settings::delete_model_key),
+            axum::routing::delete(crate::model_settings_api::delete_model_key),
         )
         .route(
             "/v1/settings/model/backup",
-            put(crate::model_settings::put_model_backup)
-                .delete(crate::model_settings::delete_model_backup),
+            put(crate::model_settings_api::put_model_backup)
+                .delete(crate::model_settings_api::delete_model_backup),
         )
         .route(
             "/v1/settings/model/residency-waiver",
-            put(crate::model_settings::put_residency_waiver)
-                .delete(crate::model_settings::delete_residency_waiver),
+            put(crate::model_settings_api::put_residency_waiver)
+                .delete(crate::model_settings_api::delete_residency_waiver),
         )
         .route(
             "/v1/settings/harnesses",
@@ -655,6 +553,10 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
         .merge(crate::mcp_servers_api::routes())
         .merge(crate::automation::coworker::routes())
         .merge(crate::automation::relay::routes())
+        .route_layer(middleware::from_fn_with_state(
+            Arc::clone(&state.auth),
+            require_sign_in,
+        ))
         .layer(Extension(gov))
         .with_state(state)
 }

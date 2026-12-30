@@ -97,8 +97,74 @@ struct Listening {
     exposed: bool,
 }
 
+/// What stands between the browser and this server.
+#[derive(Clone, Default)]
+struct Proxy {
+    /// Sessions only travel over TLS. The server itself speaks plain HTTP, so it cannot tell.
+    secure_cookie: bool,
+    /// Proxies whose `X-Forwarded-For` is believed. Anyone else could write what they like there
+    /// to get around the limit on wrong passwords.
+    trusted: Vec<IpAddr>,
+}
+
+impl Proxy {
+    fn from_env() -> Self {
+        let var = |name| std::env::var(name).unwrap_or_default();
+        Self::from_settings(&var("UGGLA_SECURE_COOKIE"), &var("UGGLA_TRUSTED_PROXY"))
+    }
+
+    fn from_settings(secure: &str, trusted: &str) -> Self {
+        let trusted = trusted
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .filter_map(|s| match s.parse::<IpAddr>() {
+                Ok(ip) => Some(ip.to_canonical()),
+                Err(_) => {
+                    tracing::warn!(value = %s, "UGGLA_TRUSTED_PROXY takes IP addresses; ignored");
+                    None
+                }
+            })
+            .collect();
+        Self {
+            secure_cookie: matches!(
+                secure.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            ),
+            trusted,
+        }
+    }
+
+    /// Who sent the request: the peer, or, when that is a trusted proxy, the last address in
+    /// `X-Forwarded-For` that is not one. Earlier ones are whatever the client wrote.
+    fn client(&self, peer: IpAddr, headers: &HeaderMap) -> IpAddr {
+        let peer = peer.to_canonical();
+        if !self.trusted.contains(&peer) {
+            return peer;
+        }
+        headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(','))
+            .map(|v| v.trim().parse::<IpAddr>().map(|ip| ip.to_canonical()))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .find(|ip| !ip.as_ref().is_ok_and(|ip| self.trusted.contains(ip)))
+            .and_then(Result::ok)
+            .unwrap_or(peer)
+    }
+
+    fn cookie(&self, value: &str, max_age: i64) -> String {
+        let secure = if self.secure_cookie { "; Secure" } else { "" };
+        format!("{COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}")
+    }
+}
+
 #[derive(Clone)]
 struct WebState {
+    proxy: Arc<Proxy>,
     auth: Arc<dyn AuthVerifier>,
     edition: Edition,
     sessions: Arc<Mutex<HashMap<[u8; 32], Session>>>,
@@ -170,15 +236,12 @@ async fn open_session(state: &WebState, token: String, via_password: bool) -> Re
         via_password,
     };
     let body = session_json(state, Some((&principal, &session))).await;
-    state
-        .sessions
-        .lock()
-        .await
-        .insert(Sha256::digest(cookie.as_bytes()).into(), session);
-    let set = format!(
-        "{COOKIE}={cookie}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}",
-        SESSION_HOURS * 3600
-    );
+    let mut sessions = state.sessions.lock().await;
+    let now = Utc::now();
+    sessions.retain(|_, s| s.expires > now);
+    sessions.insert(Sha256::digest(cookie.as_bytes()).into(), session);
+    drop(sessions);
+    let set = state.proxy.cookie(&cookie, SESSION_HOURS * 3600);
     ([(header::SET_COOKIE, set)], Json(body)).into_response()
 }
 
@@ -188,11 +251,15 @@ fn error_body(status: StatusCode, message: &str) -> Response {
 
 /// The client's address and its JSON body. Without a known address (in-process tests) every
 /// request counts as the same client.
-async fn client_and_body<T: DeserializeOwned>(req: Request) -> Result<(IpAddr, T), Response> {
-    let ip = req
+async fn client_and_body<T: DeserializeOwned>(
+    state: &WebState,
+    req: Request,
+) -> Result<(IpAddr, T), Response> {
+    let peer = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), |c| c.0.ip());
+    let ip = state.proxy.client(peer, req.headers());
     let bytes = axum::body::to_bytes(req.into_body(), 8 * 1024)
         .await
         .map_err(|_| StatusCode::BAD_REQUEST.into_response())?;
@@ -208,7 +275,7 @@ struct LoginReq {
 
 /// Sign in with the install token.
 async fn login(State(state): State<WebState>, req: Request) -> Response {
-    let (ip, body) = match client_and_body::<LoginReq>(req).await {
+    let (ip, body) = match client_and_body::<LoginReq>(&state, req).await {
         Ok(found) => found,
         Err(res) => return res,
     };
@@ -235,7 +302,7 @@ async fn password_login(State(state): State<WebState>, req: Request) -> Response
     let Some(pw) = state.password.clone() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let (ip, body) = match client_and_body::<PasswordLoginReq>(req).await {
+    let (ip, body) = match client_and_body::<PasswordLoginReq>(&state, req).await {
         Ok(found) => found,
         Err(res) => return res,
     };
@@ -269,7 +336,7 @@ async fn setup(State(state): State<WebState>, req: Request) -> Response {
     let Some(pw) = state.password.clone() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let (ip, body) = match client_and_body::<SetupReq>(req).await {
+    let (ip, body) = match client_and_body::<SetupReq>(&state, req).await {
         Ok(found) => found,
         Err(res) => return res,
     };
@@ -406,7 +473,7 @@ async fn logout(State(state): State<WebState>, headers: HeaderMap) -> Response {
         return StatusCode::FORBIDDEN.into_response();
     }
     sessions.remove(&key);
-    let clear = format!("{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+    let clear = state.proxy.cookie("", 0);
     (
         [(header::SET_COOKIE, clear)],
         Json(json!({ "revoked": true })),
@@ -471,10 +538,10 @@ async fn cache_policy(req: Request, next: Next) -> Response {
     res
 }
 
-/// The web profile and headers from `apps/web/csp.json`, so the server and tests agree.
+/// The web profile and headers from `assets/csp.json`, which the web app's tests read too.
 fn security_headers() -> Vec<(HeaderName, HeaderValue)> {
     let policy: serde_json::Value =
-        serde_json::from_str(include_str!("../../../apps/web/csp.json")).unwrap_or_default();
+        serde_json::from_str(include_str!("../assets/csp.json")).unwrap_or_default();
     let csp = policy["profiles"]["web"]
         .as_object()
         .map(|directives| {
@@ -524,7 +591,19 @@ pub fn with_web(
     web_dir: Option<PathBuf>,
     password: Option<PasswordSignIn>,
 ) -> Router {
+    with_web_behind(Proxy::from_env(), api, auth, edition, web_dir, password)
+}
+
+fn with_web_behind(
+    proxy: Proxy,
+    api: Router,
+    auth: Arc<dyn AuthVerifier>,
+    edition: Edition,
+    web_dir: Option<PathBuf>,
+    password: Option<PasswordSignIn>,
+) -> Router {
     let state = WebState {
+        proxy: Arc::new(proxy),
         auth,
         edition,
         sessions: Arc::new(Mutex::new(HashMap::new())),
@@ -605,6 +684,10 @@ mod tests {
     }
 
     async fn start(setup_token: Option<&str>) -> Server {
+        start_behind(Proxy::default(), setup_token).await
+    }
+
+    async fn start_behind(proxy: Proxy, setup_token: Option<&str>) -> Server {
         crate::runtime::install_crypto_provider();
         let principal = AuthPrincipal {
             org_id: uggla_core::LOCAL_ORG_ID,
@@ -619,7 +702,8 @@ mod tests {
             bearer: "internal-bearer".into(),
             setup_token: setup_token.map(str::to_string),
         };
-        let app = with_web(
+        let app = with_web_behind(
+            proxy,
             Router::new(),
             Arc::new(verifier),
             Edition::Local,
@@ -778,6 +862,86 @@ mod tests {
             .post("/auth/setup", setup_body(INSTALL, "chirag", GOOD))
             .await;
         assert_eq!(res.status(), 429);
+    }
+
+    #[tokio::test]
+    async fn the_cookie_is_secure_when_the_setting_says_tls_is_in_front() {
+        for (setting, secure) in [("1", true), ("", false)] {
+            let s = start_behind(Proxy::from_settings(setting, ""), None).await;
+            let res = s
+                .post("/auth/local/login", json!({ "token": INSTALL }))
+                .await;
+            let cookie = res.headers()["set-cookie"].to_str().unwrap().to_string();
+            assert_eq!(cookie.contains("; Secure"), secure, "{cookie}");
+            assert!(cookie.contains("; HttpOnly; SameSite=Strict"), "{cookie}");
+        }
+    }
+
+    #[tokio::test]
+    async fn clients_behind_a_trusted_proxy_are_counted_apart() {
+        let s = start_behind(Proxy::from_settings("", "127.0.0.1"), None).await;
+        let guess = |from: &'static str| {
+            s.http
+                .post(format!("{}/auth/local/login", s.base))
+                .header("x-forwarded-for", from)
+                .json(&json!({ "token": "guess" }))
+                .send()
+        };
+        for _ in 0..CLIENT_FAILURES {
+            // What the client wrote itself comes first and changes nothing.
+            assert_eq!(guess("1.1.1.1, 203.0.113.7").await.unwrap().status(), 401);
+        }
+        assert_eq!(guess("2.2.2.2, 203.0.113.7").await.unwrap().status(), 429);
+        assert_eq!(guess("203.0.113.8").await.unwrap().status(), 401);
+    }
+
+    #[test]
+    fn a_forwarded_address_from_anyone_else_is_ignored() {
+        let proxy = Proxy::from_settings("", "10.0.0.1, nonsense, 10.0.0.2");
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "203.0.113.7, 10.0.0.2".parse().unwrap());
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert_eq!(
+            proxy.client(ip("198.51.100.4"), &headers),
+            ip("198.51.100.4")
+        );
+        assert_eq!(proxy.client(ip("10.0.0.1"), &headers), ip("203.0.113.7"));
+        assert_eq!(
+            proxy.client(ip("::ffff:10.0.0.1"), &headers),
+            ip("203.0.113.7")
+        );
+        assert_eq!(
+            proxy.client(ip("10.0.0.1"), &HeaderMap::new()),
+            ip("10.0.0.1")
+        );
+    }
+
+    #[tokio::test]
+    async fn expired_sessions_are_dropped_when_someone_signs_in() {
+        let mut verifier = StaticTokenVerifier::new();
+        verifier.insert(
+            INSTALL,
+            AuthPrincipal {
+                org_id: uggla_core::LOCAL_ORG_ID,
+                subject_id: crate::api::owner_subject(uggla_core::LOCAL_ORG_ID),
+                residency: uggla_core::OrgResidency::Other,
+            },
+        );
+        let state = WebState {
+            proxy: Arc::default(),
+            auth: Arc::new(verifier),
+            edition: Edition::Local,
+            sessions: Arc::default(),
+            password: None,
+            attempts: Arc::default(),
+            listening: listening(Edition::Local),
+        };
+        open_session(&state, INSTALL.into(), false).await;
+        for s in state.sessions.lock().await.values_mut() {
+            s.expires = Utc::now() - Duration::seconds(1);
+        }
+        open_session(&state, INSTALL.into(), false).await;
+        assert_eq!(state.sessions.lock().await.len(), 1);
     }
 
     #[test]

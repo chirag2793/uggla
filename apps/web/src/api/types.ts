@@ -104,6 +104,7 @@ export type ConnectorGrantView = Schemas["ConnectorGrantView"];
 export type EnterprisePolicyLock = Schemas["EnterprisePolicyLock"];
 export type LocalSurfaceSettings = Schemas["LocalSurfaceSettings"];
 export type PolicyLockState = Schemas["PolicyLockState"];
+export type PolicyRuleView = Schemas["PolicyRuleView"];
 
 /** Mirrors `crates/uggla-agent/src/ws.rs::WsClientFrame`. */
 export type WsClientFrame =
@@ -158,7 +159,7 @@ export interface AgentEventErrorPayload {
 }
 
 /**
- * Mirrors `crates/uggla-agent/src/context.rs::AgentEvent`
+ * Mirrors `crates/uggla-runtime/src/context.rs::AgentEvent`
  * (externally tagged serde enum with `snake_case` variant keys).
  */
 export type AgentEvent =
@@ -206,6 +207,22 @@ export interface HelpRequestRecord {
   readonly state: string;
   readonly resolved_at?: string | null;
   readonly created_at: string;
+}
+
+/** The call a run was making when it was cut off. */
+export interface InterruptedStepView {
+  readonly step_no: number;
+  readonly tool: string;
+  /** JSON text with secrets and personal data masked. */
+  readonly arguments: string;
+  readonly started_at: string;
+}
+
+export type InterruptedChoice = "again" | "skip";
+
+export interface DecideInterruptedReq {
+  readonly step_no: number;
+  readonly choice: InterruptedChoice;
 }
 
 export interface ResolveHelpReq {

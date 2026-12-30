@@ -24,6 +24,8 @@ import {
   type ApprovalDecisionScope,
 } from "./decision";
 
+import { StandingRules } from "./StandingRules";
+
 export * from "./decision";
 import { useUgglaApp } from "../../state/sessionStore";
 
@@ -33,10 +35,7 @@ function ChangePreview({ approval }: { approval: ApprovalView }): React.ReactEle
   const { api } = useUgglaApp();
   const intl = useIntl();
   const [preview, setPreview] = React.useState<string | null>(null);
-  const forFiles =
-    approval.summary.includes("`local_files_write`") ||
-    approval.summary.includes("`local_files_delete`") ||
-    approval.summary.includes("`local_files_export`");
+  const forFiles = approval.changes_files;
 
   React.useEffect(() => {
     setPreview(null);
@@ -85,17 +84,10 @@ function getEffectiveState(approval: ApprovalView): string {
 }
 
 function getRiskBadgeVariant(riskClass: string): BadgeVariant {
-  const normalized = riskClass.trim().toLowerCase();
-  if (normalized === "high" || normalized === "critical") {
+  if (isHighRiskClass(riskClass)) {
     return "danger";
   }
-  if (normalized === "medium") {
-    return "warning";
-  }
-  if (normalized === "low") {
-    return "info";
-  }
-  return "neutral";
+  return riskClass.trim().toLowerCase() === "read" ? "info" : "warning";
 }
 
 function getStateBadgeVariant(effectiveState: string): BadgeVariant {
@@ -367,13 +359,18 @@ export function ApprovalsView(): React.ReactElement {
   const selectedHighRisk =
     selectedApproval !== null &&
     (isHighRiskClass(selectedApproval.risk_class) || selectedOneAtATime);
-  const alwaysBlockedReason =
-    selectedApproval !== null && (selectedApproval.tainted || selectedHighRisk)
-      ? intl.formatMessage({
-          id: "approvals.alwaysBlockedHint",
-          defaultMessage: "Persistent always-approve is blocked for tainted or high-risk requests.",
-        })
-      : null;
+  const alwaysBlocked =
+    selectedApproval !== null &&
+    (selectedApproval.tainted ||
+      selectedHighRisk ||
+      !selectedApproval.allowed_scopes.includes("always"));
+  const alwaysBlockedReason = alwaysBlocked
+    ? intl.formatMessage({
+        id: "approvals.alwaysBlockedHint",
+        defaultMessage:
+          "This can't be allowed for good. Uggla asks every time about spending, secrets, anything that can't be undone, and anything asked after reading untrusted content.",
+      })
+    : null;
 
   return (
     <section aria-labelledby="approvals-heading" className="stack">
@@ -531,7 +528,7 @@ export function ApprovalsView(): React.ReactElement {
                         </div>
                       </div>
                       <div className="mt-2 approval-item__summary">
-                        {redactSecrets(item.summary)}
+                        {redactSecrets(item.summary.split("\n", 1)[0] ?? "")}
                       </div>
                       <div className="mt-2 mono-break">{item.request_hash_hex}</div>
                       <div className="ui-field__hint mt-1">
@@ -718,12 +715,7 @@ export function ApprovalsView(): React.ReactElement {
                   )}
                   <Button
                     variant="secondary"
-                    disabled={
-                      !selectedIsPending ||
-                      selectedIsBusy ||
-                      selectedApproval.tainted ||
-                      selectedHighRisk
-                    }
+                    disabled={!selectedIsPending || selectedIsBusy || alwaysBlocked}
                     onClick={() => {
                       setAlwaysDialogOpen(true);
                     }}
@@ -758,7 +750,7 @@ export function ApprovalsView(): React.ReactElement {
                 description={intl.formatMessage({
                   id: "approvals.alwaysDialogDescription",
                   defaultMessage:
-                    "Approving always creates a persistent policy rule that automatically permits matching future requests without prompting.",
+                    "Approving always creates a persistent policy rule: for 30 days this bot may use this one tool, at this address, without asking. It still asks after reading untrusted content. You can remove the rule on this page.",
                 })}
                 confirmLabel={intl.formatMessage({
                   id: "approvals.confirmAlwaysApprove",
@@ -776,6 +768,8 @@ export function ApprovalsView(): React.ReactElement {
           ) : null}
         </div>
       ) : null}
+
+      <StandingRules refreshKey={statusBanner} />
     </section>
   );
 }

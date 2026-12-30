@@ -1,5 +1,7 @@
+mod approval_tool_019;
 mod audit_concurrency;
 mod differential_003;
+mod grant_any_field_021;
 mod long_running_017;
 mod loops_018;
 mod migrations;
@@ -15,8 +17,10 @@ mod pages_016;
 mod pg;
 mod routine_delete_006;
 mod run_leases;
+mod run_recoveries_020;
 mod scheduler_006;
 mod secret_handles;
 mod session_delete_002;
 mod sqlite;
+mod sqlite_slow_writer;
 mod tasks_004;

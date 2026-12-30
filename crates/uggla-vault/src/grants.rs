@@ -207,6 +207,21 @@ impl VaultService {
         granted_by: SubjectId,
         now: DateTime<Utc>,
     ) -> Result<SecretGrantRecord, VaultError> {
+        self.grant_secret_for(scope, secret_id, bot_id, granted_by, false, now)
+            .await
+    }
+
+    /// [`Self::grant_secret`], saying whether the bot may type the secret into fields that show
+    /// it.
+    pub async fn grant_secret_for(
+        &self,
+        scope: &dyn OrgScope,
+        secret_id: Uuid,
+        bot_id: Uuid,
+        granted_by: SubjectId,
+        any_field: bool,
+        now: DateTime<Utc>,
+    ) -> Result<SecretGrantRecord, VaultError> {
         let norm_now = audit::normalize_timestamp(now);
         let rec = SecretGrantRecord {
             id: Uuid::new_v4(),
@@ -216,6 +231,7 @@ impl VaultService {
             granted_by,
             revoked_at: None,
             created_at: norm_now,
+            any_field,
         };
         scope.secret_grants().grant(rec.clone()).await?;
         let phmac = vault_audit_hmac(scope, "vault.grant.create", rec.id, Some(bot_id)).await?;

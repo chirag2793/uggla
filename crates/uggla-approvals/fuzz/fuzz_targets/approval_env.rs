@@ -16,6 +16,7 @@ fuzz_target!(|data: &[u8]| {
         run_id,
         step_no: 1,
         request_hash: req_hash,
+        tool_name: Some("http_post".into()),
         summary: "fuzz".into(),
         risk_class: "send".into(),
         origin: Some("https://example.com".into()),

@@ -27,8 +27,6 @@ use super::mcp_tools::{LiveGate, LiveTools};
 use crate::api::{ApiState, AuthPrincipal, GovernanceHandles};
 use crate::context::AgentEvent;
 
-/// The name a harness shows for this server.
-pub(crate) const SERVER_NAME: &str = "uggla";
 /// The largest JSON-RPC message this endpoint reads.
 const MAX_MESSAGE_BYTES: usize = 256 * 1024;
 
@@ -92,17 +90,20 @@ impl RunLive {
     }
 }
 
-/// The runs a harness is working on, and the tokens that stand for them.
+/// The runs a harness is working on. Each function takes the [`RunTokens`] of the
+/// [`super::HarnessManager`] the run belongs to.
 #[derive(Default)]
 pub struct McpHub {
-    tokens: Arc<RunTokens>,
     live: Mutex<HashMap<Uuid, Arc<RunLive>>>,
 }
 
 impl McpHub {
-    /// A token for a harness session (see [`SessionToken`]).
-    pub(crate) fn session_token(&self) -> SessionToken {
-        SessionToken::new(Arc::clone(&self.tokens))
+    fn add(&self, run_id: Uuid, live: RunLive) -> Arc<RunLive> {
+        let live = Arc::new(live);
+        if let Ok(mut map) = self.live.lock() {
+            map.insert(run_id, Arc::clone(&live));
+        }
+        live
     }
 
     /// Start serving `grant`'s run on a session's token.
@@ -112,26 +113,25 @@ impl McpHub {
         grant: RunGrant,
         live: RunLive,
     ) -> Arc<RunLive> {
-        let live = Arc::new(live);
-        if let Ok(mut map) = self.live.lock() {
-            map.insert(grant.run_id, Arc::clone(&live));
-        }
+        let live = self.add(grant.run_id, live);
         session.bind(grant);
         live
     }
 
     /// Start serving `grant`'s run. Returns its token and its shared state.
-    pub(crate) fn begin(&self, grant: RunGrant, live: RunLive) -> (String, Arc<RunLive>) {
-        let live = Arc::new(live);
-        if let Ok(mut map) = self.live.lock() {
-            map.insert(grant.run_id, Arc::clone(&live));
-        }
-        (self.tokens.mint(grant, token_ttl()), live)
+    pub(crate) fn begin(
+        &self,
+        tokens: &RunTokens,
+        grant: RunGrant,
+        live: RunLive,
+    ) -> (String, Arc<RunLive>) {
+        let live = self.add(grant.run_id, live);
+        (tokens.mint(grant, token_ttl()), live)
     }
 
     /// The run is over: its token stops working at once.
-    pub(crate) fn end(&self, run_id: Uuid) {
-        self.tokens.revoke_run(run_id);
+    pub(crate) fn end(&self, tokens: &RunTokens, run_id: Uuid) {
+        tokens.revoke_run(run_id);
         if let Ok(mut map) = self.live.lock() {
             map.remove(&run_id);
         }
@@ -139,6 +139,37 @@ impl McpHub {
 
     pub(super) fn live(&self, run_id: Uuid) -> Option<Arc<RunLive>> {
         self.live.lock().ok()?.get(&run_id).cloned()
+    }
+}
+
+impl GovernanceHandles {
+    /// Start serving a run's tools the way a harness turn does, and return its token. Only for
+    /// tests that call the endpoint directly.
+    #[doc(hidden)]
+    pub fn serve_run_for_test(
+        &self,
+        grant: RunGrant,
+        principal: AuthPrincipal,
+        tx: mpsc::UnboundedSender<AgentEvent>,
+        cancel: CancellationToken,
+    ) -> String {
+        let live = RunLive {
+            principal,
+            tx,
+            cancel,
+            step: AtomicI32::new(0),
+            harness: "The harness".into(),
+            say: mpsc::unbounded_channel().0,
+        };
+        self.harness_runs
+            .begin(self.harnesses.tokens(), grant, live)
+            .0
+    }
+
+    /// Stop serving a run's tools; its token stops working. Only for tests.
+    #[doc(hidden)]
+    pub fn end_run_for_test(&self, run_id: Uuid) {
+        self.harness_runs.end(self.harnesses.tokens(), run_id);
     }
 }
 
@@ -150,16 +181,6 @@ pub(crate) fn endpoint_url(edition: Edition) -> String {
         _ => addr,
     };
     format!("http://{hostport}/v1/harness/mcp")
-}
-
-/// The `mcpServers` value that points Antigravity at this endpoint with a run's token.
-pub(crate) fn servers_json(url: &str, token: &str) -> Value {
-    json!([{
-        "type": "http",
-        "name": SERVER_NAME,
-        "url": url,
-        "headers": [{ "name": "Authorization", "value": format!("Bearer {token}") }],
-    }])
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
@@ -197,11 +218,11 @@ pub(crate) async fn handle(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let hub = gov.harnesses.mcp();
+    let tokens = gov.harnesses.tokens();
     let Some(token) = bearer(&headers).map(str::to_string) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    if !hub.tokens.known(&token) {
+    if !tokens.known(&token) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     // Only a holder of a live run token gets this far, and its message is read into a fixed
@@ -257,7 +278,7 @@ pub(crate) async fn handle(
                 store: Arc::clone(&state.store),
                 gov: Arc::clone(&gov),
             };
-            match dispatch(&hub.tokens, &token, &tools, &gate, name, args).await {
+            match dispatch(tokens, &token, &tools, &gate, name, args).await {
                 Dispatched::Text(text) => rpc_ok(
                     &id,
                     json!({ "content": [{ "type": "text", "text": text }], "isError": false }),

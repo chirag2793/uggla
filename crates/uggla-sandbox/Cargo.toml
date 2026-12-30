@@ -18,6 +18,7 @@ driver = [
     "dep:ed25519-dalek",
     "dep:futures-util",
     "dep:hickory-resolver",
+    "dep:if-addrs",
     "dep:regex",
     "dep:rustls",
     "dep:tokio-rustls",
@@ -41,6 +42,7 @@ futures-util = { workspace = true, optional = true }
 hex.workspace = true
 hickory-resolver = { workspace = true, optional = true }
 hmac.workspace = true
+if-addrs = { workspace = true, optional = true }
 nix = { workspace = true, optional = true, features = ["signal", "user"] }
 uggla-core.workspace = true
 portable-pty.workspace = true
@@ -58,6 +60,7 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 proptest.workspace = true
 rcgen.workspace = true
 tempfile.workspace = true

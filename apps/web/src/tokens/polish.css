@@ -823,6 +823,15 @@ body {
   opacity: 0;
 }
 
+.interrupted__call {
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
 .chat-approval[data-leaving="true"] {
   opacity: 0;
   pointer-events: none;
