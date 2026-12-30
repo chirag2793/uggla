@@ -292,10 +292,16 @@ test.describe("Glass themes", () => {
     await expect(html).toHaveAttribute("data-theme", "high-contrast");
     await page.reload();
     await expect(html).toHaveAttribute("data-theme", "high-contrast");
-    await waitForMotionToSettle(page);
-    await runAxeAudit(page, "settings in high contrast");
     await highContrast.click();
     await expect(html).toHaveAttribute("data-theme", "glass-light");
+    // Audited last and on a fresh load: Firefox's page crashes when axe reads a page whose theme
+    // has changed since it loaded, or the theme changes after axe read it. Without axe it doesn't.
+    await highContrast.click();
+    await expect(html).toHaveAttribute("data-theme", "high-contrast");
+    await page.reload();
+    await expect(html).toHaveAttribute("data-theme", "high-contrast");
+    await waitForMotionToSettle(page);
+    await runAxeAudit(page, "settings in high contrast");
   });
 
   test("what the removed looks left in the browser is deleted", async ({ page }) => {

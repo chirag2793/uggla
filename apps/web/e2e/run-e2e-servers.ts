@@ -830,7 +830,9 @@ function startSimulatedRun(
   const isSlow = lower.includes("slow") || lower.includes("stream") || lower.includes("long");
   const hasXss = lower.includes("xss");
   const hasTaint = hasXss || lower.includes("taint");
-  const stepMs = isSlow ? 120 : 25;
+  // A real bot takes seconds. At 25 ms a step, a slow browser gets the whole reply before it has
+  // drawn one frame, and never shows that the bot is working.
+  const stepMs = lower.includes("unhurried") ? 400 : isSlow ? 120 : 25;
 
   const callId = `call-${runId.slice(0, 8)}`;
   const rawArgs = lower.includes("secret")

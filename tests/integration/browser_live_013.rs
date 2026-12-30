@@ -87,6 +87,10 @@ async fn remove(driver: &ContainerDriver, sbx: SandboxId) {
     driver.forget_bot(bot_of(sbx)).await.unwrap();
 }
 
+fn guest_image() -> String {
+    std::env::var("UGGLA_GUEST_IMAGE").unwrap_or_else(|_| "uggla/guest:013".into())
+}
+
 /// Starts the computer `sbx` on what is in `dir`.
 async fn start_in(
     dir: tempfile::TempDir,
@@ -94,7 +98,16 @@ async fn start_in(
     allowed: &[&str],
     on_desktop: bool,
 ) -> Booted {
-    let image = std::env::var("UGGLA_GUEST_IMAGE").unwrap_or_else(|_| "uggla/guest:013".into());
+    start_image(guest_image(), dir, sbx, allowed, on_desktop).await
+}
+
+async fn start_image(
+    image: String,
+    dir: tempfile::TempDir,
+    sbx: SandboxId,
+    allowed: &[&str],
+    on_desktop: bool,
+) -> Booted {
     let (ws, ch) = (dir.path().join("ws"), dir.path().join("ch"));
     let log: Arc<Mutex<Vec<EgressLogEntry>>> = Arc::new(Mutex::new(Vec::new()));
     let spec = SandboxSpec {
@@ -510,24 +523,64 @@ async fn real_chromium_types_and_fills_secrets_only_on_the_bound_origin_013() {
     remove(&driver, sbx).await;
 }
 
-/// URL-safe base64 without padding, for httpbin's `/base64/` echo of a test page.
-fn b64url(bytes: &[u8]) -> String {
-    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |acc, (i, b)| acc | (u32::from(*b) << (16 - 8 * i)));
-        for i in 0..=chunk.len() {
-            out.push(ABC[((n >> (18 - 6 * i)) & 63) as usize] as char);
-        }
-    }
-    out
+/// The guest image with one change: its browser may open the page [`serve_page`] serves. The real
+/// one sends loopback through the egress filter too, which refuses it.
+fn image_that_opens_the_test_page() -> String {
+    let (from, tag) = (guest_image(), "uggla/guest:test-page".to_string());
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("chromium"),
+        "#!/bin/sh\nexec /usr/lib/chromium/chromium \"$@\" \
+         '--proxy-bypass-list=<-loopback>;127.0.0.1:8099'\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("Dockerfile"),
+        format!(
+            "FROM {from}\nCOPY --chmod=0755 chromium /usr/local/bin/test-chromium\n\
+             ENV UGGLA_BROWSER_BIN=/usr/local/bin/test-chromium\n"
+        ),
+    )
+    .unwrap();
+    let built = std::process::Command::new("docker")
+        .args(["build", "-q", "-t", &tag])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    tag
 }
 
-/// A test page served back by httpbin (`/base64/<page>` answers with the decoded HTML), so
-/// the delays and failures below run in a real browser on a real HTTPS origin.
+/// Starts a computer whose browser can open `html` at the returned address, so what a page does
+/// is tested in a real browser without a site that echoes pages.
+async fn boot_with_page(html: &str) -> (Booted, String) {
+    let image = image_that_opens_the_test_page();
+    let dir = tempfile::tempdir().unwrap();
+    workspace_in(&dir);
+    let b = start_image(image, dir, SandboxId::new(), &[], false).await;
+    let origin = serve_page(&b, html).await;
+    (b, origin)
+}
+
+/// Serves `html` from the browser's own container.
+async fn serve_page(b: &Booted, html: &str) -> String {
+    let site = b.ws.join("site");
+    std::fs::create_dir_all(&site).unwrap();
+    std::fs::write(site.join("index.html"), html).unwrap();
+    let served = beside_browser(
+        b,
+        "cd /workspace/site && \
+         (setsid python3 -m http.server --bind 127.0.0.1 8099 >/dev/null 2>&1 </dev/null &) && \
+         for _ in $(seq 100); do \
+           if curl -fsS --noproxy '*' -o /dev/null http://127.0.0.1:8099/ 2>/dev/null; \
+           then echo up; exit; fi; sleep 0.1; done",
+    )
+    .await;
+    assert_eq!(served, "up", "the test page is not being served");
+    "http://127.0.0.1:8099".into()
+}
+
+/// A test page with a covered button, a late change and problems for the log.
 const QA_PAGE: &str = r#"<!doctype html><title>QA</title>
 <input id="field" aria-label="Field" oninput="console.error('typed:' + this.value)">
 <button onclick="document.body.insertAdjacentHTML('beforeend', '<p>clicked-ok</p>')">Late</button>
@@ -544,11 +597,11 @@ setTimeout(function () { document.getElementById('cover').remove(); }, 2500);
 async fn real_chromium_waits_for_elements_and_lists_page_problems_013() {
     use uggla_sandbox::browser_logs::{BrowserLogKind, BrowserLogLevel};
 
+    let (b, origin) = boot_with_page(QA_PAGE).await;
     let Booted {
         driver, sbx, _dir, ..
-    } = boot(&["httpbin.org"]).await;
-    let url = format!("https://httpbin.org/base64/{}", b64url(QA_PAGE.as_bytes()));
-    let page = driver.browser_open(sbx, &url, 4).await.unwrap();
+    } = b;
+    let page = driver.browser_open(sbx, &origin, 4).await.unwrap();
     assert!(page.ok, "open failed: {}", page.message);
     let snap = driver.browser_snapshot(sbx, &page.page_id).await.unwrap();
     let find = |role: &str| {
@@ -583,7 +636,7 @@ async fn real_chromium_waits_for_elements_and_lists_page_problems_013() {
         .fill_secret(
             sbx,
             field,
-            "https://httpbin.org".into(),
+            origin,
             [5u8; 16],
             b"correct horse".to_vec(),
             true,
@@ -648,14 +701,11 @@ const QA_TOOLS_PAGE: &str = r#"<!doctype html><title>QA tools</title>
 async fn real_chromium_hovers_presses_waits_scrolls_shoots_uploads_and_uses_tabs_013() {
     use uggla_sandbox::browser_qa::{BrowserQaOp, TabAction, WaitFor};
 
+    let (b, origin) = boot_with_page(QA_TOOLS_PAGE).await;
     let Booted {
         driver, sbx, _dir, ..
-    } = boot(&["httpbin.org"]).await;
-    let url = format!(
-        "https://httpbin.org/base64/{}",
-        b64url(QA_TOOLS_PAGE.as_bytes())
-    );
-    let page = driver.browser_open(sbx, &url, 4).await.unwrap();
+    } = b;
+    let page = driver.browser_open(sbx, &origin, 4).await.unwrap();
     assert!(page.ok, "open failed: {}", page.message);
     let snap = driver.browser_snapshot(sbx, &page.page_id).await.unwrap();
     let find = |name: &str| {
@@ -788,7 +838,7 @@ async fn real_chromium_hovers_presses_waits_scrolls_shoots_uploads_and_uses_tabs
     // --- Tabs: open, switch, close; the last tab stays.
     let out = qa(BrowserQaOp::Tabs {
         action: TabAction::New {
-            url: Some(url.clone()),
+            url: Some(origin.clone()),
         },
     })
     .await;
@@ -1214,12 +1264,13 @@ async fn take_control_input_reaches_a_desktop_app_013() {
 #[tokio::test]
 #[ignore = "needs docker, the 013 guest image built from this tree and outbound internet; run with --ignored"]
 async fn playwright_drives_the_image_chromium_with_its_sandbox_on_013() {
-    let b = boot(&["httpbin.org"]).await;
+    let b = boot(&["example.com"]).await;
     // Playwright's defaults ask for --no-sandbox; the smoke test fails if any Chromium process
-    // runs without its sandbox, and loads a page through the egress proxy.
+    // runs without its sandbox, and loads a page through the egress proxy. Playwright shows what
+    // the browser writes, the wrapper's message included, only with DEBUG set.
     let (code, out) = sh(
         &b,
-        "cd /workspace && node /usr/local/share/uggla/playwright-smoke.mjs https://httpbin.org/html",
+        "cd /workspace && DEBUG=pw:browser node /usr/local/share/uggla/playwright-smoke.mjs https://example.com/ 2>&1",
     )
     .await;
     assert_eq!(code, 0, "{out}");
