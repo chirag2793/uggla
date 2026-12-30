@@ -56,6 +56,7 @@ pub(super) async fn replay(ctx: &RunCtx<'_>, st: &mut LoopState) -> Result<Flow,
                 // The model was asked again, so calls still open here were skipped.
                 if res.tool_output.is_none() {
                     st.skip_pending();
+                    st.stood_in = res.answered_by.is_some();
                 }
                 st.run_tainted |= res.tainted;
                 append_replay_result(&mut st.replay_msgs, &res);
@@ -150,13 +151,7 @@ async fn release_stranded_reservations(ctx: &RunCtx<'_>) -> Result<(), AgentErro
     Ok(())
 }
 
-/// Adds one recorded step to the transcript sent to the model.
-///
-/// An LLM step records the assistant message with *all* of its tool calls; each call is then run
-/// as its own step whose result is the matching `tool` message. OpenAI-style APIs require the
-/// `tool` messages to follow that assistant message directly, one per call, each naming its
-/// call. So a tool step adds only the `tool` message; adding another assistant message for it
-/// would leave the first one's calls unanswered.
+/// Stands in the transcript for an empty reply.
 const SAID_NOTHING: &str = "[Notice from the system, not the user] Your last reply was empty: no \
      text and no tool call. You may have used all of it for thinking. Think briefly, then use a \
      tool or answer the user.";
@@ -174,6 +169,13 @@ pub fn empty_replies(replay: &[ChatMessage]) -> usize {
         .count()
 }
 
+/// Adds one recorded step to the transcript sent to the model.
+///
+/// An LLM step records the assistant message with *all* of its tool calls; each call is then run
+/// as its own step whose result is the matching `tool` message. OpenAI-style APIs require the
+/// `tool` messages to follow that assistant message directly, one per call, each naming its
+/// call. So a tool step adds only the `tool` message; adding another assistant message for it
+/// would leave the first one's calls unanswered.
 pub fn append_replay_result(replay: &mut Vec<ChatMessage>, res: &StepResult) {
     if let Some(out) = &res.tool_output {
         replay.push(ChatMessage {

@@ -133,6 +133,18 @@ pub(super) async fn run(
         }
     };
     record_usage(ctx, reply.provider, &reply.model, reply.usage, &held).await?;
+    if st.stood_in && !reply.stands_in {
+        // The usual model is back, so the screen stops naming the other one.
+        emit(
+            ctx.events,
+            AgentEvent::RunState {
+                run_id,
+                state: RunState::Running,
+                reason: None,
+            },
+        );
+    }
+    st.stood_in = reply.stands_in;
 
     let mut calls: Vec<ToolCall> = reply
         .tool_calls

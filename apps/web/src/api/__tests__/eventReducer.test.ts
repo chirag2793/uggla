@@ -257,9 +257,18 @@ describe("reduceAgentEvent", () => {
     ]);
   });
 
-  it("remembers which model took over after the run has ended", () => {
+  it.each([
+    ["remembers which model took over after the run has ended", [], "other-model"],
+    ["forgets it once the usual model is back", [{ state: "running", reason: null }], null],
+    [
+      "keeps it while something else is explained",
+      [{ state: "running", reason: "model_retry: temporary model error" }],
+      "other-model",
+    ],
+  ] as const)("%s", (_, between, expected) => {
     const states = [
       { state: "running" as const, reason: "answered_by: other-model" },
+      ...between,
       { state: "completed" as const, reason: null },
     ];
     const state = states.reduce(
@@ -271,6 +280,6 @@ describe("reduceAgentEvent", () => {
         }),
       createInitialAgentEventState(),
     );
-    expect(selectRunStream(state, SESSION_A, RUN_1)?.answeredBy).toBe("other-model");
+    expect(selectRunStream(state, SESSION_A, RUN_1)?.answeredBy ?? null).toBe(expected);
   });
 });

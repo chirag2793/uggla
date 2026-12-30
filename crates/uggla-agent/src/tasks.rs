@@ -1576,7 +1576,8 @@ struct RunActivityView {
     reply: Option<String>,
     /// Why it stopped, when it failed and the reason was recorded.
     failure: Option<String>,
-    /// The model that answered, when the one asked could not.
+    /// The model that wrote the reply (the latest step, while there is none), when the one asked
+    /// could not.
     answered_by: Option<String>,
     /// Files it wrote and pages it published (spec 017 results).
     outputs: Vec<crate::long_running::JobOutput>,
@@ -1654,9 +1655,7 @@ async fn activity(scope: &dyn OrgScope, run: RunRecord) -> Result<RunActivityVie
             for call in &result.tool_calls {
                 requested.insert(call.id.clone(), redact_tool_args(&call.arguments_json));
             }
-            if result.answered_by.is_some() {
-                answered_by = result.answered_by;
-            }
+            answered_by = result.answered_by;
             if !result.assistant_text.is_empty() {
                 if result.tool_calls.is_empty() {
                     reply = Some(result.assistant_text);
