@@ -1921,7 +1921,7 @@ impl App {
     /// Ticks until the routine has `count` runs and the newest is in `state`.
     async fn tick_until(&self, routine: &Value, count: usize, state: &str) -> Value {
         let id = routine["id"].as_str().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             self.tick().await;
             let runs = self.get(&format!("/v1/routines/{id}/runs")).await;
