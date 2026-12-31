@@ -39,7 +39,11 @@ export function ModelKeyNudge(): React.ReactElement | null {
         id="chat.addModelKey"
         defaultMessage="Your bots need a model before they can answer. <link>Add your API key</link>"
         values={{
-          link: (chunks) => <AppLink to="/settings?section=models">{chunks}</AppLink>,
+          link: (chunks) => (
+            <AppLink key="link" to="/settings?section=models">
+              {chunks}
+            </AppLink>
+          ),
         }}
       />
     </Banner>

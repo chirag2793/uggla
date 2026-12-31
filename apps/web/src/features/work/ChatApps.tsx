@@ -61,7 +61,7 @@ function PairingSteps({
   const left = useTimeLeft(until);
   const [copied, setCopied] = React.useState(false);
   const clipboard = (navigator as { clipboard?: Clipboard }).clipboard;
-  const account = <strong>@{view.account}</strong>;
+  const account = <strong key="account">@{view.account}</strong>;
   return (
     <div className="chat-app__pairing stack">
       <div className="chat-app__waiting">

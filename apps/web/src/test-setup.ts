@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
-import { afterEach } from "vitest";
+import { afterEach, beforeEach } from "vitest";
 
 // jsdom has no ResizeObserver or matchMedia; every browser the app supports has both, and the
 // Glassy UI components use them. These stand-ins observe nothing and match no media query.
@@ -102,6 +102,27 @@ if (typeof HTMLCanvasElement !== "undefined") {
   HTMLCanvasElement.prototype.getContext = () => null;
 }
 
+// React only logs a list without keys, and only once per place, so the test that draws it would
+// still pass. Every test therefore fails on one.
+const KEY_WARNING = /unique "key" prop|two children with the same key/;
+let keyWarnings: string[] = [];
+const logError = console.error;
+console.error = (...args: unknown[]): void => {
+  if (typeof args[0] === "string" && KEY_WARNING.test(args[0])) {
+    keyWarnings.push(args.map(String).join(" "));
+  }
+  logError(...args);
+};
+
+beforeEach(() => {
+  keyWarnings = [];
+});
+
 afterEach(() => {
   cleanup();
+  const seen = keyWarnings;
+  keyWarnings = [];
+  if (seen.length > 0) {
+    throw new Error(`React warned about keys: ${seen.join("\n")}`);
+  }
 });
