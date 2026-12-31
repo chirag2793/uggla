@@ -2790,26 +2790,19 @@ pub async fn run_all_013(store: &dyn Store) {
         1
     );
 
-    // 4. Per-bot egress rules + tenant isolation
-    scope_a
-        .computer()
-        .upsert_egress_rule(BotEgressRuleRecord {
+    // 4. Per-bot egress rules + tenant isolation. The last of several writes of a site counts.
+    for limits_bot in [false, true, false] {
+        let rule = BotEgressRuleRecord {
             bot_id,
             org_id: org_a,
             suffix: "example.com".into(),
             effect: EgressRuleEffect::Allow,
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        scope_a
-            .computer()
-            .list_egress_rules(bot_id)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
+            limits_bot,
+        };
+        let computer = scope_a.computer();
+        computer.upsert_egress_rule(rule.clone()).await.unwrap();
+        assert_eq!(computer.list_egress_rules(bot_id).await.unwrap(), [rule]);
+    }
     assert!(
         scope_b
             .computer()

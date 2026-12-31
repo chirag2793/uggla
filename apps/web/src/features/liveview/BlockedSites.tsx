@@ -49,6 +49,8 @@ export function BlockedSites({ botId }: BlockedSitesProps): React.ReactElement {
 
   const blocked = (rules ?? []).filter((r) => r.effect.toLowerCase() === "block");
   const allowed = (rules ?? []).filter((r) => r.effect.toLowerCase() === "allow");
+  const limited = allowed.some((r) => r.limits_bot);
+  const allowedList = allowed.map((r) => r.suffix).join(", ");
 
   const run = async (action: () => Promise<unknown>): Promise<void> => {
     setBusy(true);
@@ -79,6 +81,21 @@ export function BlockedSites({ botId }: BlockedSitesProps): React.ReactElement {
     void run(() => api.upsertBotEgressRule(botId, { domain_suffix: host, effect: "block" }));
   };
 
+  const removeButtons = allowed.map((r) => (
+    <Button
+      key={r.suffix}
+      size="sm"
+      variant="ghost"
+      disabled={busy}
+      onClick={() => void run(() => api.deleteBotEgressRule(botId, r.suffix))}
+    >
+      {intl.formatMessage(
+        { id: "egress.removeAllow", defaultMessage: "Remove {site}" },
+        { site: r.suffix },
+      )}
+    </Button>
+  ));
+
   return (
     <section
       className="stack"
@@ -87,34 +104,33 @@ export function BlockedSites({ botId }: BlockedSitesProps): React.ReactElement {
       <h3 style={{ margin: 0, fontSize: "var(--text-md)" }}>
         <FormattedMessage id="egress.title" defaultMessage="Site access" />
       </h3>
-      {rules === null ? null : allowed.length === 0 ? (
-        <p style={{ margin: 0 }}>
-          <FormattedMessage
-            id="egress.open"
-            defaultMessage="All public sites are open to this bot, except the ones you block here."
-          />
-        </p>
+      {rules === null ? null : !limited ? (
+        <>
+          <p style={{ margin: 0 }}>
+            <FormattedMessage
+              id="egress.open"
+              defaultMessage="All public sites are open to this bot, except the ones you block here."
+            />
+          </p>
+          {allowed.length > 0 ? (
+            <div>
+              <FormattedMessage
+                id="egress.alsoAllowed"
+                defaultMessage="Sites you allowed: {sites}."
+                values={{ sites: allowedList }}
+              />
+              {removeButtons}
+            </div>
+          ) : null}
+        </>
       ) : (
         <Banner variant="warning" role="status">
           <FormattedMessage
             id="egress.allowListMode"
             defaultMessage="Only these sites are reachable: {sites}. Remove them to open the bot to every public site."
-            values={{ sites: allowed.map((r) => r.suffix).join(", ") }}
+            values={{ sites: allowedList }}
           />
-          {allowed.map((r) => (
-            <Button
-              key={r.suffix}
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => void run(() => api.deleteBotEgressRule(botId, r.suffix))}
-            >
-              {intl.formatMessage(
-                { id: "egress.removeAllow", defaultMessage: "Remove {site}" },
-                { site: r.suffix },
-              )}
-            </Button>
-          ))}
+          {removeButtons}
         </Banner>
       )}
       <form className="cluster" onSubmit={submit}>

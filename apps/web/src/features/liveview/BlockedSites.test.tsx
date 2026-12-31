@@ -20,11 +20,16 @@ const SESSION: UiSession = {
   expires_at: "2030-01-01T00:00:00Z",
 };
 
-const rule = (suffix: string, effect: "allow" | "block"): BotEgressRuleRecord => ({
+const rule = (
+  suffix: string,
+  effect: "allow" | "block",
+  limits_bot = effect === "allow",
+): BotEgressRuleRecord => ({
   bot_id: "bot-1",
   org_id: "org-1",
   suffix,
   effect,
+  limits_bot,
 });
 
 function setup(initial: BotEgressRuleRecord[]) {
@@ -89,6 +94,19 @@ describe("BlockedSites", () => {
     await waitFor(() => {
       expect(remove).toHaveBeenCalledWith("bot-1", "evil.com");
     });
+  });
+
+  it("lists an allowed site of an open bot, and takes it off the list", async () => {
+    const user = userEvent.setup();
+    const { remove } = setup([rule("example.com", "allow", false)]);
+    expect(await screen.findByText(/sites you allowed: example\.com/i)).toBeInTheDocument();
+    expect(screen.getByText(/all public sites are open/i)).toBeInTheDocument();
+    expect(screen.queryByText(/only these sites are reachable/i)).toBeNull();
+    await user.click(screen.getByRole("button", { name: /remove example\.com/i }));
+    await waitFor(() => {
+      expect(screen.queryByText(/sites you allowed/i)).toBeNull();
+    });
+    expect(remove).toHaveBeenCalledWith("bot-1", "example.com");
   });
 
   it("warns when an allow rule turns the bot into allow-list mode", async () => {

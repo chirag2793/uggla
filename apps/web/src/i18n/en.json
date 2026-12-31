@@ -53,6 +53,7 @@
   "chat.inputPlaceholder": "Send a message to {botName}...",
   "egress.title": "Site access",
   "egress.open": "All public sites are open to this bot, except the ones you block here.",
+  "egress.alsoAllowed": "Sites you allowed: {sites}.",
   "egress.allowListMode": "Only these sites are reachable: {sites}. Remove them to open the bot to every public site.",
   "egress.removeAllow": "Remove {site}",
   "egress.blockInput": "Site to block",

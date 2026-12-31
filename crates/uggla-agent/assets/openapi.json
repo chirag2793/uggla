@@ -1667,15 +1667,17 @@
       ],
       "get": {
         "operationId": "getV1BotsIdEgress",
-        "summary": "GET /v1/bots/{id}/egress",
+        "summary": "The sites allowed and blocked for a bot",
         "responses": {
           "200": {
-            "description": "Success",
+            "description": "Every rule, by site",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BotEgressRuleRecord"
+                  }
                 }
               }
             }
@@ -1688,12 +1690,24 @@
       "put": {
         "operationId": "putV1BotsIdEgress",
         "summary": "Add or update a per-bot egress domain suffix rule",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertEgressRuleReq"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": "Success",
+            "description": "The saved rule",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/BotEgressRuleRecord"
+                }
               }
             }
           },
@@ -1812,18 +1826,10 @@
       ],
       "delete": {
         "operationId": "deleteV1BotsIdEgressSuffix",
-        "summary": "DELETE /v1/bots/{id}/egress/{suffix}",
+        "summary": "Remove a site's rule",
         "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true
-                }
-              }
-            }
+          "204": {
+            "description": "Rule removed"
           },
           "default": {
             "$ref": "#/components/responses/ApiError"
@@ -4224,13 +4230,25 @@
       ],
       "post": {
         "operationId": "postV1BotsIdEgressAllow",
-        "summary": "Let a bot's computer reach a site it was refused",
+        "summary": "Let a bot's computer reach a site, without closing the others",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AllowSiteReq"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": "Success",
+            "description": "The site is saved",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AllowSiteResult"
+                }
               }
             }
           },
@@ -5791,6 +5809,92 @@
           },
           "scope": {
             "type": ["string", "null"]
+          }
+        }
+      },
+      "BotEgressRuleRecord": {
+        "type": "object",
+        "required": [
+          "bot_id",
+          "org_id",
+          "suffix",
+          "effect",
+          "limits_bot"
+        ],
+        "properties": {
+          "bot_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "suffix": {
+            "type": "string"
+          },
+          "effect": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "block"
+            ]
+          },
+          "limits_bot": {
+            "type": "boolean",
+            "description": "For an allowed site: the bot may reach only its allowed sites. Means nothing for a blocked site."
+          }
+        }
+      },
+      "UpsertEgressRuleReq": {
+        "type": "object",
+        "required": [
+          "domain_suffix",
+          "effect"
+        ],
+        "properties": {
+          "domain_suffix": {
+            "type": "string"
+          },
+          "effect": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "block"
+            ],
+            "description": "allow limits the bot to its allowed sites"
+          }
+        }
+      },
+      "AllowSiteReq": {
+        "type": "object",
+        "required": [
+          "host"
+        ],
+        "properties": {
+          "host": {
+            "type": "string"
+          }
+        }
+      },
+      "AllowSiteResult": {
+        "type": "object",
+        "required": [
+          "changed",
+          "suffix"
+        ],
+        "properties": {
+          "changed": {
+            "type": "boolean",
+            "description": "Whether a rule kept the bot from the site until now"
+          },
+          "suffix": {
+            "type": "string",
+            "description": "The site that was saved"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why nothing changed"
           }
         }
       },

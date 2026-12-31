@@ -70,14 +70,16 @@ pub const ASK_HUMAN_TOOL: &str = "ask_human";
 
 /// Turns a bot's stored allow/block rules into the policy the egress tunnel enforces.
 ///
-/// With any `allow` rule, only those domain suffixes are reachable; `block` rules always win.
-/// With no rules, public addresses are reachable (private, loopback and metadata ranges are
-/// refused regardless).
+/// Once an `allow` rule limits the bot, only the allowed domain suffixes are reachable, those of
+/// the other `allow` rules included; `block` rules always win. Otherwise public addresses are
+/// reachable (private, loopback and metadata ranges are refused regardless).
 #[must_use]
 pub fn egress_policy_from_rules(rules: &[uggla_store::BotEgressRuleRecord]) -> EgressPolicyConfig {
     let mut policy = EgressPolicyConfig::default();
+    let limited = limits_bot(rules);
     for rule in rules {
         match rule.effect {
+            uggla_store::EgressRuleEffect::Allow if !limited => {}
             uggla_store::EgressRuleEffect::Allow => {
                 policy.allowed_domain_suffixes.push(rule.suffix.clone());
             }
@@ -87,6 +89,14 @@ pub fn egress_policy_from_rules(rules: &[uggla_store::BotEgressRuleRecord]) -> E
         }
     }
     policy
+}
+
+/// Whether these rules let a bot reach its allowed sites only.
+#[must_use]
+pub fn limits_bot(rules: &[uggla_store::BotEgressRuleRecord]) -> bool {
+    rules
+        .iter()
+        .any(|r| r.effect == uggla_store::EgressRuleEffect::Allow && r.limits_bot)
 }
 
 #[must_use]
@@ -1995,7 +2005,28 @@ mod egress_policy_tests {
             org_id: OrgId::new(),
             suffix: suffix.into(),
             effect,
+            limits_bot: true,
         }
+    }
+
+    #[test]
+    fn an_allowed_site_that_does_not_limit_the_bot_closes_nothing() {
+        let listed = |suffix| BotEgressRuleRecord {
+            limits_bot: false,
+            ..rule(suffix, EgressRuleEffect::Allow)
+        };
+        // What a blocked site says about limits means nothing.
+        let blocked = rule("ads.net", EgressRuleEffect::Block);
+        let open = egress_policy_from_rules(&[listed("example.com"), blocked]);
+        assert!(open.allowed_domain_suffixes.is_empty());
+        assert_eq!(open.blocked_domain_suffixes, ["ads.net"]);
+
+        let limited = [
+            listed("example.com"),
+            rule("iana.org", EgressRuleEffect::Allow),
+        ];
+        let limited = egress_policy_from_rules(&limited);
+        assert_eq!(limited.allowed_domain_suffixes, ["example.com", "iana.org"]);
     }
 
     #[test]

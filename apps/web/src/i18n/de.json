@@ -53,6 +53,7 @@
   "chat.inputPlaceholder": "Nachricht an {botName} senden …",
   "egress.title": "Zugriff auf Websites",
   "egress.open": "Alle öffentlichen Websites sind für diesen Bot offen, außer den hier gesperrten.",
+  "egress.alsoAllowed": "Von Ihnen erlaubte Websites: {sites}.",
   "egress.allowListMode": "Nur diese Websites sind erreichbar: {sites}. Entfernen Sie sie, um den Bot für alle öffentlichen Websites zu öffnen.",
   "egress.removeAllow": "{site} entfernen",
   "egress.blockInput": "Zu sperrende Website",

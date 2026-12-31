@@ -62,7 +62,7 @@ export function AllowSiteCard({
                 setState(res.changed ? "done" : "idle");
                 setNote(
                   res.changed
-                    ? "Allowed " + (res.suffix ?? host) + " for this bot. Ask it to try again."
+                    ? "Allowed " + res.suffix + " for this bot. Ask it to try again."
                     : (res.reason ?? "Nothing changed."),
                 );
               })

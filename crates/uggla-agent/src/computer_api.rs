@@ -526,6 +526,7 @@ pub(crate) async fn upsert_bot_egress_rule(
         org_id: scope.org_id(),
         suffix,
         effect: req.effect,
+        limits_bot: req.effect == EgressRuleEffect::Allow,
     };
     scope.computer().upsert_egress_rule(rule.clone()).await?;
     apply_egress_rules(&gov, &*scope, bot_id).await?;

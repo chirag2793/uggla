@@ -249,17 +249,9 @@ export interface UploadBotFileReq {
   readonly run_id?: string;
 }
 
-export interface BotEgressRuleRecord {
-  readonly bot_id: string;
-  readonly org_id: string;
-  readonly suffix: string;
-  readonly effect: "allow" | "block";
-}
-
-export interface UpsertEgressRuleReq {
-  readonly domain_suffix: string;
-  readonly effect: "allow" | "block";
-}
+export type BotEgressRuleRecord = Schemas["BotEgressRuleRecord"];
+export type UpsertEgressRuleReq = Schemas["UpsertEgressRuleReq"];
+export type AllowSiteResult = Schemas["AllowSiteResult"];
 
 export type ModelSettingsView = Schemas["ModelSettingsView"];
 export type SaveModelReq = Schemas["SaveModelReq"];

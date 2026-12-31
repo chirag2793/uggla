@@ -287,14 +287,16 @@ impl ComputerRepo for PgOrgScope {
     async fn upsert_egress_rule(&self, rec: BotEgressRuleRecord) -> Result<(), StoreError> {
         let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
         sqlx::query(
-            "INSERT INTO bot_egress_rules (bot_id, org_id, suffix, effect)
-             VALUES ($1, $2, $3, $4)
-             ON CONFLICT (bot_id, suffix) DO UPDATE SET effect = EXCLUDED.effect",
+            "INSERT INTO bot_egress_rules (bot_id, org_id, suffix, effect, limits_bot)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (bot_id, suffix)
+             DO UPDATE SET effect = EXCLUDED.effect, limits_bot = EXCLUDED.limits_bot",
         )
         .bind(rec.bot_id)
         .bind(rec.org_id.as_uuid())
         .bind(&rec.suffix)
         .bind(rec.effect.as_db_str())
+        .bind(rec.limits_bot)
         .execute(&mut *tx)
         .await
         .map_err(map_sqlx_error)?;
@@ -308,7 +310,7 @@ impl ComputerRepo for PgOrgScope {
     ) -> Result<Vec<BotEgressRuleRecord>, StoreError> {
         let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
         let rows = sqlx::query(
-            "SELECT bot_id, org_id, suffix, effect
+            "SELECT bot_id, org_id, suffix, effect, limits_bot
              FROM bot_egress_rules WHERE org_id = $1 AND bot_id = $2 ORDER BY suffix ASC",
         )
         .bind(self.org_id.as_uuid())
@@ -326,6 +328,7 @@ impl ComputerRepo for PgOrgScope {
                     suffix: r.get("suffix"),
                     effect: EgressRuleEffect::from_db_str(&eff_s)
                         .ok_or_else(|| StoreError::Backend(format!("invalid effect {eff_s}")))?,
+                    limits_bot: r.get("limits_bot"),
                 })
             })
             .collect()

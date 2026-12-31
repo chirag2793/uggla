@@ -21,6 +21,7 @@ mod run_recoveries_020;
 mod scheduler_006;
 mod secret_handles;
 mod session_delete_002;
+mod site_rule_limits_022;
 mod sqlite;
 mod sqlite_slow_writer;
 mod tasks_004;
