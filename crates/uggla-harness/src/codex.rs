@@ -362,6 +362,7 @@ impl CodexLink {
                 Err(AcpError::Rpc {
                     code: if signed_out { -32000 } else { -32603 },
                     message,
+                    data: None,
                 })
             }
         }

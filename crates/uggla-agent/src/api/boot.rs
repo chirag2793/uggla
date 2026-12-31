@@ -151,12 +151,6 @@ fn runtime(
         provider
     };
     gov.env_backup = crate::runtime::backup_from_env()?;
-    if let Some(database) = &keys.database_file {
-        crate::harness::confine::hide_database(database);
-        gov.harnesses = crate::harness::HarnessManager::with_defaults_kept_in(Some(
-            database.with_extension("harness.json"),
-        ));
-    }
     gov.vault = Arc::clone(&keys.vault);
     gov.signer = keys.signer;
     gov.automation = Arc::new(Automation::derive(&keys.automation_seed));
@@ -302,6 +296,7 @@ async fn recovery_loop(state: ApiState, gov: Arc<GovernanceHandles>) {
         ticks.tick().await;
         recover_runs(&state, &gov).await;
         crate::long_running::stop_unanswered(&state, &gov).await;
+        tasks::follow_up_everywhere(&state, &gov).await;
         if n.is_multiple_of(30) {
             tasks::start_waiting_everywhere(&state, &gov).await;
         }
@@ -335,18 +330,29 @@ pub async fn build_runtime_router(
     edition: Edition,
     keys: crate::runtime::RuntimeKeys,
 ) -> Result<Router, String> {
-    Ok(build_runtime(store, edition, keys).await?.0)
+    Ok(build_runtime(store, edition, keys).await?.router)
+}
+
+/// What a shipped server runs.
+pub struct Served {
+    pub router: Router,
+    /// The bot computers, when there are any: call [`SandboxManager::tidy_up`] once this process
+    /// has its port, and [`SandboxManager::stop_all`] before it exits.
+    pub computers: Option<Arc<SandboxManager>>,
+    /// The coding agents: call [`HarnessManager::stop`] before the process exits.
+    ///
+    /// [`HarnessManager::stop`]: crate::harness::HarnessManager::stop
+    pub harnesses: Arc<crate::harness::HarnessManager>,
 }
 
 /// The router for the shipped servers: real keys, the configured model and connectors,
-/// browser sign-in (local edition), the web app, run recovery and retention. With it come the
-/// bot computers, when there are any: call [`SandboxManager::tidy_up`] once this process has its
-/// port, and [`SandboxManager::stop_all`] before it exits.
+/// browser sign-in (local edition), the web app, run recovery and retention. With it comes what
+/// has to be stopped before the process exits.
 pub async fn build_runtime(
     store: Arc<dyn Store>,
     edition: Edition,
     keys: crate::runtime::RuntimeKeys,
-) -> Result<(Router, Option<Arc<SandboxManager>>), String> {
+) -> Result<Served, String> {
     let credentials_file = keys.credentials_file.clone();
     let runtime = runtime(store, edition, keys)?;
     replay_erasures(&runtime).await?;
@@ -393,13 +399,23 @@ pub async fn build_runtime(
     crate::runtime::supervise("chat relay", move || {
         crate::automation::relay::run_loop(s.clone(), g.clone())
     });
+    let harnesses = Arc::clone(&gov.harnesses);
+    let h = Arc::clone(&harnesses);
+    crate::runtime::supervise("idle harnesses", move || {
+        let h = Arc::clone(&h);
+        async move { h.reap_forever().await }
+    });
     let auth = Arc::clone(&state.auth);
     let computers = gov.sandboxes.clone();
     let api = build_governed_api_router(state, gov);
     let web_dir = std::env::var_os("UGGLA_WEB_DIR").map(std::path::PathBuf::from);
     let router = crate::web::with_web(api, auth, edition, web_dir, password)
         .layer(TraceLayer::new_for_http());
-    Ok((router, computers))
+    Ok(Served {
+        router,
+        computers,
+        harnesses,
+    })
 }
 
 /// On a fresh install, says in the terminal how to create the owner's account. Without an
@@ -743,6 +759,105 @@ mod recovery_tests {
         let run = runs.get(f.run.id).await.unwrap().unwrap();
         assert_eq!(run.state, RunState::Failed);
         assert_eq!(f.model.recorded_calls().await.len(), 0);
+    }
+
+    /// The moment a finished task's follow-up would have started can be lost with the server.
+    #[tokio::test]
+    async fn a_follow_up_left_over_from_before_a_restart_is_started_once() {
+        const KIND: &str = "task_follow_up";
+        let f = queued_run().await;
+        let (scope, now) = (&f.scope, Utc::now());
+        scope
+            .runs()
+            .update_state(f.run.id, RunState::Completed, false, Some(now))
+            .await
+            .unwrap();
+        let asked = scope.sessions().get(f.run.session_id).await.unwrap();
+        let task_session = SessionRecord {
+            id: Uuid::new_v4(),
+            title: Some("Delegated: sum".into()),
+            ..asked.unwrap()
+        };
+        scope.sessions().create(task_session.clone()).await.unwrap();
+        scope
+            .messages()
+            .append(
+                task_session.id,
+                task_session.subject_id,
+                MessageRole::Assistant,
+                scope.seal_interim(b"399").unwrap(),
+                "interim",
+                false,
+            )
+            .await
+            .unwrap();
+        let task_run = RunRecord {
+            id: Uuid::new_v4(),
+            session_id: task_session.id,
+            state: RunState::Completed,
+            finished_at: Some(now),
+            ..f.run.clone()
+        };
+        scope.runs().create(task_run.clone()).await.unwrap();
+        scope
+            .background_tasks()
+            .insert(uggla_store::BackgroundTaskRecord {
+                run_id: task_run.id,
+                org_id: scope.org_id(),
+                parent_session_id: f.run.session_id,
+                parent_run_id: f.run.id,
+                task_session_id: task_session.id,
+                title_enc: scope.seal_interim(b"sum").unwrap(),
+                created_at: now,
+                reported_at: None,
+            })
+            .await
+            .unwrap();
+        // Reported, and then the server stopped.
+        tasks::report_quietly(&**scope, task_run.id).await;
+        assert!(
+            scope
+                .loop_docs()
+                .get(KIND, task_run.id)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        // One whose task no longer exists is dropped.
+        let orphan = Uuid::new_v4();
+        crate::loops::put_doc(&**scope, KIND, orphan, &f.run.session_id)
+            .await
+            .unwrap();
+
+        f.model
+            .push_response(FakeResponse::Stream {
+                deltas: vec![Delta::Text("798".into()), Delta::Done(FinishReason::Stop)],
+                per_delta_delay: Duration::ZERO,
+            })
+            .await;
+        tasks::follow_up_everywhere(&f.state, &f.gov).await;
+        tasks::follow_up_everywhere(&f.state, &f.gov).await;
+
+        assert!(scope.loop_docs().list(KIND, 10).await.unwrap().is_empty());
+        let runs = scope
+            .runs()
+            .list_by_session(f.run.session_id)
+            .await
+            .unwrap();
+        assert_eq!(runs.len(), 2, "the first turn and one follow-up");
+        for _ in 0..200 {
+            if !f.model.recorded_calls().await.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let calls = f.model.recorded_calls().await;
+        let last = calls[0].messages.last().unwrap();
+        assert!(
+            last.content.starts_with("[Automatic: reply from b]\n399"),
+            "{}",
+            last.content
+        );
     }
 
     /// Another process can only say so in the store. The model never answers here, so the run

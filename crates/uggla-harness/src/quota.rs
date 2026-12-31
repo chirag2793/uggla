@@ -9,76 +9,14 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::acp::AcpError;
 
 /// The longest wait a turn sits out by itself; a longer one is told to the person.
 const DEFAULT_MAX_WAIT: Duration = Duration::from_secs(600);
 /// Added to every wait: the reset is announced to the second and clocks differ.
 const MARGIN: Duration = Duration::from_secs(2);
-
-/// How long a harness is left alone after an error that trying again at once makes worse.
-pub const REST: Duration = Duration::from_secs(60);
-/// Two rate limits with no reset time count as repeated when they come this close together.
-pub(crate) const REPEATED_WITHIN: Duration = Duration::from_secs(600);
-
-/// Why a harness was stopped and is left alone for [`REST`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Trip {
-    /// The provider refuses the account (403).
-    Forbidden,
-    /// Rate limited again and again, with no word on when it ends.
-    RateLimited,
-    /// The program reported a failed model call and may go on trying.
-    ApiError,
-}
-
-impl Trip {
-    #[must_use]
-    pub fn why(self) -> &'static str {
-        match self {
-            Self::Forbidden => "its provider refused access (403)",
-            Self::RateLimited => "its provider limited it repeatedly (429)",
-            Self::ApiError => "a failed call to its provider",
-        }
-    }
-}
-
-static FORBIDDEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?i)permission_denied|\b(?:code|status|error|http(?:/\d(?:\.\d)?)?)\W{0,3}403\b|\(403\)|\b403\W{1,3}forbidden",
-    )
-    .expect("valid pattern")
-});
-static ATTEMPT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)api error \(attempt \d+\)").expect("valid pattern"));
-
-/// Whether a failed turn's message must stop the harness at the first sight of it.
-#[must_use]
-pub fn trips_at_once(message: &str) -> Option<Trip> {
-    if FORBIDDEN.is_match(message) {
-        Some(Trip::Forbidden)
-    } else if ATTEMPT.is_match(message) {
-        Some(Trip::ApiError)
-    } else {
-        None
-    }
-}
-
-/// Like [`trips_at_once`], for a piece of the reply. Antigravity writes a failed model call there
-/// as a piece of its own; only one that begins with it counts, not a reply that talks about it.
-#[must_use]
-pub fn reply_trips(piece: &str) -> Option<Trip> {
-    let at = ATTEMPT.find(piece)?;
-    piece[..at.start()].trim().is_empty().then_some(())?;
-    trips_at_once(piece)
-}
-
-/// A rate limit that does not say when it ends.
-#[must_use]
-pub fn limited_without_end(message: &str, now: DateTime<Utc>) -> bool {
-    is_quota_error(message) && reset_after(message, now).is_none()
-}
 
 static AFTER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -148,6 +86,81 @@ pub fn reset_after(message: &str, now: DateTime<Utc>) -> Option<Duration> {
     (any && secs.is_finite() && secs <= 31_536_000.0).then(|| Duration::from_secs_f64(secs))
 }
 
+static ATTEMPT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bAPI error \(attempt \d+\)").expect("valid pattern"));
+
+/// Whether a line a harness wrote beside its answers is about its provider refusing it. Only the
+/// provider's own words count: a plain "403" in a log can be about anything.
+#[must_use]
+pub fn is_provider_trouble(line: &str) -> bool {
+    line.contains("PERMISSION_DENIED")
+        || line.contains("RESOURCE_EXHAUSTED")
+        || ATTEMPT.is_match(line)
+}
+
+/// The same for a piece of an answer: only one that is that notice and nothing else, so an answer
+/// about such errors does not count.
+pub(crate) fn is_attempt_notice(text: &str) -> bool {
+    ATTEMPT
+        .find(text.trim_start())
+        .is_some_and(|m| m.start() == 0)
+}
+
+/// How long until the quota in `err` is back: from its fields if it has them, else from its words.
+#[must_use]
+pub fn reset_of(err: &AcpError, now: DateTime<Utc>) -> Option<Duration> {
+    let AcpError::Rpc { data, .. } = err else {
+        return None;
+    };
+    data.as_ref()
+        .and_then(|d| reset_in(d, now))
+        .or_else(|| reset_after(&err.to_string(), now))
+}
+
+fn reset_in(data: &Value, now: DateTime<Utc>) -> Option<Duration> {
+    let at = data
+        .get("resetsAt")
+        .or_else(|| data.pointer("/rateLimit/resetsAt"));
+    if let Some(at) = at {
+        let at = match at {
+            Value::String(s) => DateTime::parse_from_rfc3339(s).ok()?.with_timezone(&Utc),
+            n => DateTime::from_timestamp(n.as_i64()?, 0)?,
+        };
+        // Over by now, so there is nothing to wait for.
+        return Some((at - now).to_std().unwrap_or_default());
+    }
+    // Google's `RetryInfo`.
+    let details = data
+        .pointer("/error/details")
+        .or_else(|| data.get("details"))?;
+    details.as_array()?.iter().find_map(|d| {
+        let secs = d.get("retryDelay")?.as_str()?.strip_suffix('s')?;
+        Duration::try_from_secs_f64(secs.parse().ok()?).ok()
+    })
+}
+
+/// Whether a harness that fails like this must be stopped at once, before it goes on asking a
+/// provider that refuses it. `strikes` counts the limits in a row that named no end.
+pub(crate) fn must_stop(
+    message: &str,
+    reset: Option<Duration>,
+    max: Duration,
+    strikes: &mut u32,
+) -> bool {
+    if let Some(reset) = reset {
+        // Back soon: the turn waits for it. Otherwise it would go on asking all that time.
+        return reset + MARGIN > max;
+    }
+    if ATTEMPT.is_match(message) || crate::failure::says_refused(message) {
+        return true;
+    }
+    if is_quota_error(message) {
+        *strikes += 1;
+        return *strikes >= 2;
+    }
+    false
+}
+
 /// What to do about a failed turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Next {
@@ -159,11 +172,12 @@ pub enum Next {
     TellWhen(Duration),
 }
 
-pub fn next(message: &str, now: DateTime<Utc>, max: Duration) -> Next {
-    if !is_quota_error(message) {
+#[must_use]
+pub fn next(err: &AcpError, now: DateTime<Utc>, max: Duration) -> Next {
+    if err.failure() != crate::failure::Failure::RateLimit {
         return Next::Fail;
     }
-    match reset_after(message, now) {
+    match reset_of(err, now) {
         None => Next::Fail,
         Some(d) if d + MARGIN <= max => Next::Wait(d + MARGIN),
         Some(d) => Next::TellWhen(d),
@@ -223,40 +237,16 @@ mod tests {
     }
 
     #[test]
-    fn some_errors_stop_the_harness_at_once_and_talk_about_them_does_not() {
-        for m in [
-            "PERMISSION_DENIED: the caller does not have permission",
-            "ACP JSON-RPC error (403): no",
-            "request failed with status 403",
-            "HTTP 403",
-            "API error (attempt 1): 403 Forbidden",
-        ] {
-            assert_eq!(trips_at_once(m), Some(Trip::Forbidden), "{m}");
-        }
-        let retry = "API error (attempt 2): RESOURCE_EXHAUSTED";
-        assert_eq!(trips_at_once(retry), Some(Trip::ApiError));
-        assert_eq!(trips_at_once("line 403 of main.rs is wrong"), None);
-        assert_eq!(trips_at_once("RESOURCE_EXHAUSTED"), None);
-
-        assert_eq!(reply_trips(&format!("\n{retry}")), Some(Trip::ApiError));
-        assert_eq!(reply_trips(&format!("The log says: {retry}")), None);
-        assert_eq!(reply_trips("status 403 means forbidden"), None);
-    }
-
-    #[test]
-    fn a_limit_without_an_end_is_told_from_one_with_it() {
-        let now = Utc::now();
-        assert!(limited_without_end("429 RESOURCE_EXHAUSTED", now));
-        assert!(!limited_without_end(
-            "RESOURCE_EXHAUSTED, resets in 3h",
-            now
-        ));
-        assert!(!limited_without_end("file not found", now));
-    }
-
-    #[test]
     fn waits_only_for_a_quota_that_is_back_soon() {
         let now = Utc::now();
+        let next = |m: &str, now, max| {
+            let err = AcpError::Rpc {
+                code: -32603,
+                message: m.into(),
+                data: None,
+            };
+            next(&err, now, max)
+        };
         let max = Duration::from_secs(600);
         assert_eq!(
             next("quota: resets in 60s", now, max),

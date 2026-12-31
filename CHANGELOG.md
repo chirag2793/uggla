@@ -14,16 +14,20 @@ All notable changes to Uggla are listed here. The format follows
   does so on your computer too.
 - **Choose the model Antigravity answers with**, and its reasoning effort, under Settings → Models → Harness. The
   same chat goes on with the new model.
-- Pictures you attach go to Antigravity with your message, and what its turns use is on the Usage page.
-- `agy` is also found in `~/.local/bin` and through `AGY_BIN`, and `ANTIGRAVITY_ACP_AUTH_METHOD` sets how
-  it signs in.
+- Pictures you attach go to Antigravity with your message.
+- **What Claude Code and Antigravity use is on the usage page**: input, output and cached tokens of each
+  turn, and the cost Claude Code reports. That cost is in dollars, is not converted, and counts towards
+  no budget.
+- `AGY_BIN` names the `agy` to use, and `ANTIGRAVITY_ACP_AUTH_METHOD` picks how it signs in.
 
 ### Changed
 
-- **Stop ends a coding agent and every command it started.** The next message starts it again with the
-  conversation so far, and it does not start again on what you stopped.
-- **A coding agent whose provider refuses or keeps limiting it is left alone for a minute**, also when the
-  server restarts, instead of being tried again and again.
+- **Claude Code can't switch off asking.** Before its first message Uggla checks that it is in the mode
+  that asks before each edit and command, and doesn't use it otherwise. Its `auto` mode is turned off.
+- **Antigravity is ended at once when Google refuses it**, instead of being left to try again and again.
+  It then stays off for a minute, also after a restart. A quota that is back soon is still waited for.
+- A coding agent nobody has used for 5 minutes is ended, and all of them end with the server. Your next
+  message starts it again with the conversation so far.
 - **A coding agent that can't be shut in doesn't start** on Linux and macOS, and its card says why;
   `UGGLA_HARNESS_CONFINE` changes that. A shared server starts none.
 - **Antigravity runs beside Uggla by default, not shut in**, so it has your own sign-in. It does a bot's
@@ -40,8 +44,17 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Fixed
 
-- **A chat goes on after its coding agent crashed.** Every further message used to fail with "Broken pipe".
-- A database outside your home folder (`UGGLA_DB_PATH`) is hidden from coding agents too.
+- **Chat works again after Claude Code or Antigravity crashed.** Every later message in that chat used
+  to fail until the server was restarted. Now the turn says what happened and your next message starts
+  the agent again with the conversation so far. What you had asked, or stopped, is not simply done a
+  second time.
+- **Stop ends everything a coding agent started.** If it doesn't stop within a few seconds, or leaves a
+  command running, it is ended with all its processes, also while an approval waits.
+- **A refused API key says what to do**: check `ANTHROPIC_API_KEY` and restart the server. The key itself
+  is never shown.
+- `claude`, `claude-agent-acp` and `agy` are found where their installers put them, also when that is
+  not on the server's `PATH`. A path you set that does not work is an error instead of being passed over.
+- **The usage page shows the newest requests.** With more than 200, it was stuck on the oldest ones.
 - **A site you allow for a bot is on its list of sites**, and can be taken off it. Before, an allow was
   not saved when no rule blocked the site.
 - **"Allow" on a blocked site no longer blocks all the others.** On a bot that could open every public
@@ -55,6 +68,12 @@ All notable changes to Uggla are listed here. The format follows
   was stopped.
 - **A stopped reply is not saved**, however late you press Stop, also with a coding agent and after an
   approval. The text on screen stops moving at once.
+- **A bot carries on when work it handed to another bot is done.** It gets one turn with the result, or
+  with the reason when the work failed. Results that arrive while it is busy or waits for your approval
+  are kept, also over a restart, and handed over together. After three such turns in a row it waits
+  for you.
+- **A bot can list a folder you shared from your computer**, not only the folders inside it.
+- In a group, another bot's reply shows that bot's own picture.
 - **What another bot answers to an @mention shows up by itself**, without reloading the page.
 - A new routine accepts a cron line such as `0 9 * * 1`, as its form says.
 - **Reading no longer fails with "database is locked" on a slow disk.** Every request took the
@@ -81,6 +100,8 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Security
 
+- **A coding agent can't read Uggla's database wherever it is**, also when `UGGLA_DB_PATH` puts it
+  outside your home folder.
 - **A bot's browser runs in its own container**, apart from its commands, so no command can read what
   you signed in to. Saved sign-ins move over the first time a computer starts. A second container
   uses more memory; `UGGLA_SANDBOX_BROWSER_APART=0` goes back to one.

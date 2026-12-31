@@ -14,6 +14,7 @@ use chrono::{Duration as ChronoDuration, Utc};
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use uggla_approvals::decision::{compute_request_hash, verify_decision_signature};
 use uggla_approvals::queue::{ApprovalRequestInput, ApprovalService};
@@ -21,14 +22,13 @@ use uggla_core::SubjectId;
 use uggla_store::{MessageRole, NewReply, OrgScope, RunRecord, RunState, UsageRecord};
 use uuid::Uuid;
 
-use super::acp::{AcpClient, AcpError, AcpEvent, PermissionAsk, PromptImage, TurnUsage};
+use super::acp::{AcpClient, AcpError, AcpEvent, PermissionAsk, PromptImage};
 use super::flight;
 use super::mcp_http::RunLive;
 use super::mcp_server::RunGrant;
 use super::mcp_server::servers_json;
 use super::mcp_tools::is_own_tool;
-use super::quota::{self, Trip};
-use super::{HarnessManager, OpenSession};
+use super::{Failure, Proc};
 use crate::api::{ApiState, AuthPrincipal, GovernanceHandles};
 use crate::automation::receipts;
 use crate::context::AgentEvent;
@@ -43,14 +43,15 @@ const NEW_MESSAGE_POLL: Duration = Duration::from_secs(1);
 /// How long a tool request waits for a decision before it is refused.
 const APPROVAL_TTL_SECS: i64 = 900;
 const APPROVAL_POLL: Duration = Duration::from_millis(500);
+/// How long a harness may take to stop, with all it started, before it is ended from outside.
+const STOP_GRACE: Duration = Duration::from_millis(2_500);
 /// Earlier messages handed to a harness that has not seen the conversation yet.
 const HISTORY_CHARS: usize = 16_000;
-
 /// Follow a message in the handed over conversation that was not answered.
-const STOPPED_NOTE: &str = "(The person stopped this. Do not carry on with it unless they ask.)\n";
-const FAILED_NOTE: &str = "(An error ended this. Do not start it again unless they ask.)\n";
-/// How long a stopped turn gets to end by itself before the harness is killed.
-const STOP_GRACE: Duration = Duration::from_millis(2_500);
+const STOPPED_NOTE: &str = "(The person stopped this, so part of it may be done. Do not carry on \
+                            with it unless they ask.)\n";
+const FAILED_NOTE: &str = "(An error ended this, so part of it may be done. Do not start it again \
+                           unless they ask.)\n";
 /// Pictures sent along with one prompt; the newest are kept.
 const MAX_IMAGES: usize = 8;
 /// How much of a file the harness wants to write is shown in the approval.
@@ -144,6 +145,7 @@ pub(crate) async fn spawn_turn(
         {
             tracing::warn!(%run_id, %err, "could not answer a message sent at the end of a run");
         }
+        tasks::follow_up_after(&state, &gov, &principal, session_id, run_id).await;
     });
 }
 
@@ -250,7 +252,9 @@ pub(crate) async fn set_state(
     });
 }
 
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+/// Runs the turn in the conversation's harness session, and leaves the session as the next turn
+/// needs it: kept while it works, and ended when it does not.
+#[allow(clippy::too_many_arguments)]
 async fn run_turn(
     read_until: &mut Option<chrono::DateTime<Utc>>,
     scope: &dyn OrgScope,
@@ -264,6 +268,193 @@ async fn run_turn(
     cancel: &CancellationToken,
 ) -> Result<TurnEnd, String> {
     set_state(scope, run_id, RunState::Running, None, tx).await;
+    let harness = gov
+        .harnesses
+        .adapter(harness_id)
+        .ok_or("the harness is no longer there")?;
+    let conversation = session_id.to_string();
+    // A turn that was just stopped may still be putting its session away.
+    let _turn = tokio::select! {
+        turn = gov.harnesses.begin_turn(&conversation) => turn,
+        () = cancel.cancelled() => return Ok(TurnEnd::Cancelled),
+    };
+    // Who the bot is goes to the harness as its system prompt, not into the person's message.
+    let system_prompt = bot_system_text(scope, session_id, gov.sandboxes.is_some()).await;
+    if system_prompt.as_ref().is_some_and(|p| p.has_skills) {
+        // Skill text is untrusted, for a harness as for Uggla's own loop.
+        super::mcp_tools::mark_tainted(scope, run_id).await;
+    }
+    let mut again = false;
+    let (client, end, result) = loop {
+        let opened = tokio::select! {
+            opened = gov.harnesses.session_for(
+                &conversation,
+                harness_id,
+                None,
+                system_prompt.as_ref().map(|p| p.text.as_str()),
+                Some(mcp_url),
+            ) => opened,
+            () = cancel.cancelled() => return Ok(TurnEnd::Cancelled),
+        };
+        let session = match opened {
+            Ok(session) => session,
+            Err(err) => {
+                gov.harnesses.not_sent(&conversation, run_id).await;
+                if trouble(gov, harness_id, &err).await {
+                    return Err(paused_text(harness.name(), &err.to_string()));
+                }
+                return Err(match err.failure() {
+                    Failure::SignedOut | Failure::Refused | Failure::RateLimit => {
+                        failure_text(harness.as_ref(), &err)
+                    }
+                    _ => format!("Could not start {}: {err}", harness.name()),
+                });
+            }
+        };
+        let client = Arc::clone(&session.client);
+        let mut end = After::Keep;
+        let result = in_session(
+            read_until,
+            scope,
+            gov,
+            session_id,
+            run_id,
+            Arc::clone(&harness),
+            principal,
+            mcp_url,
+            tx,
+            cancel,
+            session,
+            &mut end,
+        )
+        .await;
+        if end == After::Reopen && !again {
+            again = true;
+            gov.harnesses.evict(&conversation, &client).await;
+            continue;
+        }
+        break (client, end, result);
+    };
+    // Also for a turn that failed or was stopped: it was paid for all the same.
+    if let Some(used) = client.take_usage() {
+        record_usage(scope, run_id, harness_id, used).await;
+    }
+    if end != After::Keep || client.is_closed() {
+        gov.harnesses.evict(&conversation, &client).await;
+    } else {
+        gov.harnesses.end_turn(&conversation).await;
+    }
+    result
+}
+
+/// What becomes of the session after a turn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum After {
+    Keep,
+    /// It no longer works or did not stop: its programs are ended, and the next turn gets new ones.
+    End,
+    /// It ended before it was asked anything, so the same turn can have a new one.
+    Reopen,
+}
+
+/// Tells the manager that a provider refused the harness. `true` when it is stopped for a while.
+async fn trouble(gov: &GovernanceHandles, harness_id: &str, err: &AcpError) -> bool {
+    matches!(err.failure(), Failure::RateLimit | Failure::Refused)
+        && gov
+            .harnesses
+            .provider_refused(
+                harness_id,
+                &err.to_string(),
+                super::quota::reset_of(err, Utc::now()),
+            )
+            .await
+}
+
+fn paused_text(who: &str, why: &str) -> String {
+    match super::quota::reset_after(why, Utc::now()) {
+        Some(after) => format!(
+            "{who} is out of quota. It resets in {}. ({why})",
+            super::quota::in_words(after)
+        ),
+        None => format!(
+            "Uggla stopped {who}, because its provider keeps refusing it: {why}. It stays off for \
+             a minute, so that the account is not blocked. If it happens again, check the account \
+             and its quota."
+        ),
+    }
+}
+
+/// What the person reads when a turn failed, and what they can do about it.
+fn failure_text(harness: &dyn super::HarnessAdapter, err: &AcpError) -> String {
+    let (who, advice) = (harness.name(), harness.sign_in_advice());
+    match err.failure() {
+        Failure::SignedOut => {
+            format!("{who} is signed out, or its key is not accepted. {advice} ({err})")
+        }
+        Failure::Refused => {
+            format!("{who}'s provider refuses this account or key. {advice} ({err})")
+        }
+        Failure::RateLimit => format!(
+            "{who} has reached a rate limit, so Uggla stopped trying. Send your message again \
+             later. ({err})"
+        ),
+        Failure::Gone => format!(
+            "{who} stopped unexpectedly, and may have done part of the work. Your next message \
+             starts it again with this conversation. ({err})"
+        ),
+        Failure::Paused | Failure::Other => format!("{who} stopped: {err}"),
+    }
+}
+
+/// Keeps what a turn used, as the harness reported it, for the usage page. A reported cost is not
+/// in euros, so it is kept in its own currency and counts towards no budget.
+async fn record_usage(
+    scope: &dyn OrgScope,
+    run_id: Uuid,
+    harness_id: &str,
+    used: super::TurnUsage,
+) {
+    let count = |n: u64| Some(i64::try_from(n).unwrap_or(i64::MAX));
+    let kept = scope
+        .usage()
+        .record(UsageRecord {
+            id: Uuid::new_v4(),
+            org_id: scope.org_id(),
+            run_id: Some(run_id),
+            provider: harness_id.to_string(),
+            model: used.model.unwrap_or_else(|| "default".into()),
+            input_tokens: count(used.input_tokens),
+            output_tokens: count(used.output_tokens),
+            cached_tokens: count(used.cached_tokens),
+            figure_kind: "provider_reported".into(),
+            cost_micro_eur: None,
+            reported_cost_micro: used.cost_micro,
+            reported_currency: used.currency,
+            price_table_version: None,
+            created_at: Utc::now(),
+        })
+        .await;
+    if let Err(err) = kept {
+        tracing::warn!(%run_id, %err, "could not keep what the harness used");
+    }
+}
+
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+async fn in_session(
+    read_until: &mut Option<chrono::DateTime<Utc>>,
+    scope: &dyn OrgScope,
+    gov: &GovernanceHandles,
+    session_id: Uuid,
+    run_id: Uuid,
+    harness: Arc<dyn super::HarnessAdapter>,
+    principal: &AuthPrincipal,
+    mcp_url: &str,
+    tx: &mpsc::UnboundedSender<AgentEvent>,
+    cancel: &CancellationToken,
+    session: super::OpenSession,
+    after: &mut After,
+) -> Result<TurnEnd, String> {
+    let (who, harness_id) = (harness.name(), harness.id());
     let bot_id = scope
         .runs()
         .get(run_id)
@@ -271,38 +462,7 @@ async fn run_turn(
         .map_err(|e| e.to_string())?
         .map(|r| r.bot_id)
         .ok_or("run not found")?;
-
-    let harness = gov
-        .harnesses
-        .adapter(harness_id)
-        .ok_or("the harness is no longer there")?;
-    let who = harness.name();
-    // Who the bot is goes to the harness as its system prompt, not into the person's message.
-    let system_prompt = bot_system_text(scope, session_id, gov.sandboxes.is_some()).await;
-    if system_prompt.as_ref().is_some_and(|p| p.has_skills) {
-        // Skill text is untrusted, for a harness as for Uggla's own loop.
-        super::mcp_tools::mark_tainted(scope, run_id).await;
-    }
-    let conversation = session_id.to_string();
-    let open = || async {
-        gov.harnesses
-            .session_for(
-                &conversation,
-                harness_id,
-                None,
-                system_prompt.as_ref().map(|p| p.text.as_str()),
-                Some(mcp_url),
-            )
-            .await
-            .map_err(|e| match e {
-                AcpError::Resting { left, why } => resting_message(who, left, why),
-                e if e.is_auth_required() => format!(
-                    "{who} is signed out. Sign in under Settings → Models → Harness, then try again."
-                ),
-                e => format!("Could not start {who}: {e}"),
-            })
-    };
-    let mut session = open().await?;
+    let client = session.client;
     let workspace = super::default_workspace().map_err(|e| e.to_string())?;
     // Uggla's own tools, for this run only: the token stops standing for it when the turn ends.
     // If the harness cannot take them the turn goes on without.
@@ -324,41 +484,37 @@ async fn run_turn(
         Some(token) => gov.harness_runs.begin_on(token, grant, serve),
         None => {
             let (token, live) = gov.harness_runs.begin(gov.harnesses.tokens(), grant, serve);
-            let offer = async |session: &OpenSession| {
-                session
-                    .client
-                    .resume_session(
-                        &session.session_id,
-                        &workspace,
-                        servers_json(mcp_url, &token),
-                        super::SESSION_TIMEOUT,
-                    )
-                    .await
+            let resumed = tokio::select! {
+                resumed = client.resume_session(
+                    &session.session_id,
+                    &workspace,
+                    servers_json(mcp_url, &token),
+                    super::SESSION_TIMEOUT,
+                ) => resumed,
+                () = cancel.cancelled() => {
+                    // Nobody knows how far it got.
+                    *after = After::End;
+                    return Ok(TurnEnd::Cancelled);
+                }
             };
-            let mut taken = offer(&session).await;
-            // It ended between two turns, and this was the first to notice.
-            if taken.as_ref().is_err_and(AcpError::is_gone) {
-                gov.harnesses.evict(&conversation, &session.client).await;
-                session = open().await?;
-                taken = offer(&session).await;
-            }
-            if let Err(err) = taken {
+            if let Err(err) = resumed {
+                if err.failure() == Failure::Gone && !session.fresh {
+                    *after = After::Reopen;
+                    return Err(failure_text(harness.as_ref(), &err));
+                }
                 tracing::warn!(%run_id, %err, "the harness did not take Uggla's tools");
             }
             live
         }
     };
-    let client = Arc::clone(&session.client);
-    let mut inbox = Inbox::open(scope, session_id, session.fresh)
+    let mut skip = gov.harnesses.take_unsent(&session_id.to_string()).await;
+    skip.push(run_id);
+    let mut inbox = Inbox::open(scope, session_id, &skip, session.fresh)
         .await
         .map_err(|e| e.to_string())?;
     *read_until = inbox.read_until;
     if inbox.first.trim().is_empty() {
         return Ok(TurnEnd::Replied(String::new()));
-    }
-    // Stopped while it was starting: nothing was asked of it yet.
-    if cancel.is_cancelled() {
-        return Ok(TurnEnd::Cancelled);
     }
 
     let mut events = client
@@ -391,9 +547,12 @@ async fn run_turn(
         refused: Vec::new(),
         open_calls: Vec::new(),
         acted: false,
-        tripped: None,
-        failure: String::new(),
+        stopped_at: None,
+        stuck: false,
+        blocked: None,
+        told: false,
     };
+    let running_before = processes(&client).await;
     let mut text = std::mem::take(&mut inbox.first);
     let mut images = attached_images(scope, gov, bot_id, &inbox.files).await;
     let mut waits = 0;
@@ -402,7 +561,6 @@ async fn run_turn(
             .prompt(
                 &client,
                 &session.session_id,
-                &conversation,
                 (&text, &images),
                 &mut events,
                 &mut asks,
@@ -410,21 +568,18 @@ async fn run_turn(
                 &mut inbox,
             )
             .await;
-        record_usage(scope, run_id, harness_id, &session, client.take_usage()).await;
         if cancel.is_cancelled() {
             break res;
         }
+        if turn.blocked.is_some() {
+            break res;
+        }
         if let Err(err) = &res {
-            let message = err.to_string();
-            if turn.tripped.is_none() {
-                turn.tripped = trip_for(&gov.harnesses, harness_id, &message).await;
-            }
-            if let Some(trip) = turn.tripped {
-                tracing::warn!(%run_id, harness_id, ?trip, "stopping the harness and letting it rest");
-                gov.harnesses.rest(harness_id, trip).await;
+            if !turn.told && trouble(gov, harness_id, err).await {
+                turn.blocked = Some(err.to_string());
                 break res;
             }
-            match super::quota::next(&message, Utc::now(), super::quota::max_wait()) {
+            match super::quota::next(err, Utc::now(), super::quota::max_wait()) {
                 super::quota::Next::Wait(wait) if waits < MAX_QUOTA_WAITS => {
                     waits += 1;
                     turn.say(&format!(
@@ -471,30 +626,41 @@ async fn run_turn(
     turn.close();
     client.put_events(events).await;
 
-    // Stopped by the person: what it started must not go on, and a program that answered the
-    // stop may still have left some of it running. Dead, silent or refused by its provider: it
-    // is of no more use. The next message starts a new one with the conversation so far.
-    let gone = matches!(&result, Err(e) if e.is_gone() || matches!(e, AcpError::Timeout(_)));
-    if cancel.is_cancelled() || gone || turn.tripped.is_some() {
-        gov.harnesses.evict(&conversation, &client).await;
+    if let Some(why) = &turn.blocked {
+        // It goes on asking by itself, so it is ended.
+        *after = After::End;
+        return Err(paused_text(who, why));
     }
     if cancel.is_cancelled() {
+        // Stopped means stopped: a command it started may not go on alone.
+        let since = turn.stopped_at.unwrap_or_else(Instant::now);
+        if turn.stuck || left_running(&client, &running_before, since + STOP_GRACE).await {
+            tracing::warn!(%run_id, "the harness did not stop everything; ending it");
+            *after = After::End;
+        }
         return Ok(TurnEnd::Cancelled);
     }
-    if let (Some(trip), Err(err)) = (turn.tripped, &result) {
-        return Err(format!(
-            "{} ({err})",
-            resting_message(who, quota::REST, trip.why())
-        ));
-    }
-    let res = result.map_err(|e| {
-        if e.is_gone() {
-            format!("{who} stopped unexpectedly. Send a message to start it again. ({e})")
-        } else {
-            format!("{who} stopped: {e}")
+    let res = match result {
+        Ok(res) => {
+            gov.harnesses.provider_answered(harness_id).await;
+            res
         }
-    })?;
-    gov.harnesses.went_well(harness_id).await;
+        Err(err) => {
+            match err.failure() {
+                Failure::Gone | Failure::Refused => *after = After::End,
+                Failure::SignedOut => {
+                    *after = After::End;
+                    gov.harnesses.signed_out(harness_id).await;
+                }
+                _ if matches!(err, AcpError::Setup(_) | AcpError::Timeout(_)) => {
+                    // It would go on, or is not safe to use.
+                    *after = After::End;
+                }
+                _ => {}
+            }
+            return Err(failure_text(harness.as_ref(), &err));
+        }
+    };
     if res.get("stopReason").and_then(Value::as_str) == Some("cancelled") {
         return Ok(TurnEnd::Cancelled);
     }
@@ -509,65 +675,23 @@ async fn run_turn(
     Ok(TurnEnd::Replied(turn.reply))
 }
 
-fn resting_message(who: &str, left: Duration, why: &str) -> String {
-    format!(
-        "{who} was stopped after {why}. It can be used again in {} s.",
-        left.as_secs().max(1)
-    )
+async fn processes(client: &Arc<AcpClient>) -> HashSet<Proc> {
+    let client = Arc::clone(client);
+    tokio::task::spawn_blocking(move || client.processes())
+        .await
+        .unwrap_or_default()
 }
 
-/// Whether a failed turn's message means the harness has to be stopped and left alone.
-async fn trip_for(harnesses: &HarnessManager, harness_id: &str, message: &str) -> Option<Trip> {
-    // An end that is known is waited for or told to the person, unless access is refused.
-    let limited = quota::limited_without_end(message, Utc::now());
-    match quota::trips_at_once(message) {
-        Some(Trip::Forbidden) => return Some(Trip::Forbidden),
-        Some(trip) if limited || !quota::is_quota_error(message) => return Some(trip),
-        _ => {}
-    }
-    (limited && harnesses.limited_again(harness_id).await).then_some(Trip::RateLimited)
-}
-
-/// Put what a prompt used on the Usage page. A harness's price is its own subscription, so there
-/// is no cost to show.
-async fn record_usage(
-    scope: &dyn OrgScope,
-    run_id: Uuid,
-    harness_id: &str,
-    session: &OpenSession,
-    used: TurnUsage,
-) {
-    let counted = used.input_tokens.is_some() || used.output_tokens.is_some();
-    // Without a count, the filled context is the least the model has read.
-    let input = if counted {
-        used.input_tokens
-    } else {
-        used.context_used
-    };
-    if input.is_none() && used.output_tokens.is_none() {
-        return;
-    }
-    let count = |n: Option<u64>| n.map(|n| i64::try_from(n).unwrap_or(i64::MAX));
-    let record = UsageRecord {
-        id: Uuid::new_v4(),
-        org_id: scope.org_id(),
-        run_id: Some(run_id),
-        provider: harness_id.to_string(),
-        model: session.model.clone().unwrap_or_else(|| "default".into()),
-        input_tokens: count(input),
-        output_tokens: count(used.output_tokens),
-        figure_kind: if counted {
-            "provider_reported"
-        } else {
-            "estimated"
+/// Whether something the harness started since `before` is still running at `until`.
+async fn left_running(client: &Arc<AcpClient>, before: &HashSet<Proc>, until: Instant) -> bool {
+    loop {
+        if processes(client).await.is_subset(before) {
+            return false;
         }
-        .into(),
-        cost_micro_eur: None,
-        price_table_version: None,
-        created_at: Utc::now(),
-    };
-    if let Err(err) = scope.usage().record(record).await {
-        tracing::warn!(%run_id, %err, "could not record what the harness used");
+        if Instant::now() >= until {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
 
@@ -699,9 +823,11 @@ struct Inbox<'a> {
 }
 
 impl<'a> Inbox<'a> {
+    /// `skip` are the present run and those that never began.
     async fn open(
         scope: &'a dyn OrgScope,
         session_id: Uuid,
+        skip: &[Uuid],
         fresh: bool,
     ) -> Result<Self, uggla_store::StoreError> {
         let mut inbox = Self {
@@ -719,6 +845,7 @@ impl<'a> Inbox<'a> {
             .list_by_session(session_id)
             .await?
             .iter()
+            .filter(|r| !skip.contains(&r.id))
             .filter_map(CutShort::of)
             .collect();
         let all = mark_cut_short(all, &ends);
@@ -806,10 +933,15 @@ struct Turn<'a> {
     open_calls: Vec<(String, String)>,
     /// Whether the harness said or did anything yet.
     acted: bool,
-    /// Why the harness has to be stopped and left alone, once something says so.
-    tripped: Option<Trip>,
-    /// The failed model call the harness wrote into its reply.
-    failure: String,
+    /// When the harness was told that the person stopped it.
+    stopped_at: Option<Instant>,
+    /// It did not stop when told to.
+    stuck: bool,
+    /// Its provider refuses it and it must not go on: what it said.
+    blocked: Option<String>,
+    /// It said during this prompt that its provider refused it, so the error at the end is no
+    /// second refusal.
+    told: bool,
 }
 
 impl Turn<'_> {
@@ -819,16 +951,6 @@ impl Turn<'_> {
     }
 
     fn forward(&mut self, ev: AcpEvent) {
-        if let AcpEvent::TextDelta { text } = &ev
-            && self.tripped.is_none()
-        {
-            self.tripped = quota::reply_trips(text);
-            if self.tripped.is_some() {
-                // Shown as the reason the run failed, not as something the bot said.
-                self.failure = text.trim().chars().take(300).collect();
-                return;
-            }
-        }
         self.acted |= matches!(
             ev,
             AcpEvent::TextDelta { .. } | AcpEvent::ToolCall { .. } | AcpEvent::ToolCallDone { .. }
@@ -841,13 +963,6 @@ impl Turn<'_> {
             &mut self.open_calls,
             self.tx,
         );
-    }
-
-    fn provider_error(&mut self) -> AcpError {
-        AcpError::Rpc {
-            code: 0,
-            message: std::mem::take(&mut self.failure),
-        }
     }
 
     /// Show what is held back, and close calls that will never report: a refused or stopped
@@ -873,7 +988,6 @@ impl Turn<'_> {
         &mut self,
         client: &Arc<AcpClient>,
         session: &str,
-        conversation: &str,
         (text, images): (&str, &[PromptImage]),
         events: &mut mpsc::Receiver<AcpEvent>,
         asks: &mut mpsc::Receiver<PermissionAsk>,
@@ -886,41 +1000,49 @@ impl Turn<'_> {
         look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         // Handing a message over waits for the harness, which must be read meanwhile.
         let mut steering: JoinSet<Option<String>> = JoinSet::new();
+        // The harness is told to stop: by the person, or to make room for their new message.
         let mut stopping = false;
-        let mut stop_by: Option<tokio::time::Instant> = None;
+        self.told = false;
         let result = loop {
+            let give_up = self.stopped_at.map(|at| at + STOP_GRACE);
             tokio::select! {
                 res = &mut prompt => break res,
                 Some(ev) = events.recv() => {
+                    if let AcpEvent::ProviderTrouble { message } = &ev {
+                        self.told = true;
+                        let reset = super::quota::reset_after(message, Utc::now());
+                        let stop = self
+                            .gov
+                            .harnesses
+                            .provider_refused(self.harness_id, message, reset)
+                            .await;
+                        if stop {
+                            self.blocked = Some(message.clone());
+                            break Err(AcpError::Closed);
+                        }
+                    }
                     self.forward(ev);
-                    if self.tripped.is_some() {
-                        break Err(self.provider_error());
-                    }
-                }
-                () = async {
-                    match stop_by {
-                        Some(at) => tokio::time::sleep_until(at).await,
-                        None => std::future::pending().await,
-                    }
-                } => {
-                    tracing::info!(run_id = %self.run_id, "the harness did not stop; killing it");
-                    break Err(AcpError::Closed);
                 }
                 Some(text) = said.recv() => self.say(&format!("\n\n{text}\n\n")),
                 Some(ask) = asks.recv() => {
-                    let allow = self.decide(&ask).await;
+                    // Nobody waits for the answer once the program is gone.
+                    let allow = tokio::select! {
+                        allow = self.decide(&ask) => allow,
+                        () = client.closed() => false,
+                    };
                     let _ = ask.reply.send(allow);
                 }
-                () = self.cancel.cancelled(), if stop_by.is_none() => {
+                () = self.cancel.cancelled(), if self.stopped_at.is_none() => {
                     stopping = true;
-                    stop_by = Some(tokio::time::Instant::now() + STOP_GRACE);
-                    // A message sent from now on starts a new one instead of joining this.
-                    self.gov.harnesses.retire(conversation, client).await;
-                    // It may not even read any more, and the grace runs meanwhile.
-                    let (client, session) = (Arc::clone(client), session.to_string());
-                    tokio::spawn(async move {
-                        let _ = tokio::time::timeout(STOP_GRACE, client.cancel(&session)).await;
-                    });
+                    self.stopped_at = Some(Instant::now());
+                    // A program that reads nothing must not hold this up.
+                    let _ = tokio::time::timeout(STOP_GRACE, client.cancel(session)).await;
+                }
+                () = tokio::time::sleep_until(give_up.unwrap_or_else(Instant::now)),
+                    if give_up.is_some() =>
+                {
+                    self.stuck = true;
+                    break Err(AcpError::Timeout(STOP_GRACE));
                 }
                 Some(done) = steering.join_next() => {
                     if let Ok(Some(refused)) = done {
@@ -949,11 +1071,9 @@ impl Turn<'_> {
         while let Ok(text) = said.try_recv() {
             self.say(&format!("\n\n{text}\n\n"));
         }
-        // A failure written as the last piece of the reply counts as much as one before it.
-        let result = match result {
-            Ok(_) if self.tripped.is_some() => Err(self.provider_error()),
-            other => other,
-        };
+        if self.cancel.is_cancelled() || self.blocked.is_some() {
+            steering.abort_all();
+        }
         while let Some(done) = steering.join_next().await {
             if let Ok(Some(refused)) = done {
                 inbox.waiting.push(refused);
@@ -1055,6 +1175,7 @@ fn forward(
         AcpEvent::PermissionDeclined { .. }
         | AcpEvent::Status { .. }
         | AcpEvent::Done { .. }
+        | AcpEvent::ProviderTrouble { .. }
         | AcpEvent::Error { .. } => {}
     }
 }

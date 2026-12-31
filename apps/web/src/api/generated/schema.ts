@@ -3053,8 +3053,13 @@ export interface components {
             model: string;
             input_tokens: number | null;
             output_tokens: number | null;
+            /** @description The part of `input_tokens` that came from the provider's cache. */
+            cached_tokens: number | null;
             figure_kind: components["schemas"]["FigureKind"];
             cost_micro_eur: number | null;
+            /** @description What a coding agent says it cost, in millionths of `reported_currency`. Not part of any total in euros. */
+            reported_cost_micro: number | null;
+            reported_currency: string | null;
             price_table_version: string | null;
             /** Format: date-time */
             created_at: string;

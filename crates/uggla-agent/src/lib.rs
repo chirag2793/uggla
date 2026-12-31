@@ -47,7 +47,7 @@ pub use agent_loop::{
 pub use api::build_api_router;
 pub use api::{
     ApiState, AuthPrincipal, AuthVerifier, ConnectorListingView, GovernanceHandles,
-    PolicyLockState, StaticTokenVerifier, bind_addr, build_default_server_router,
+    PolicyLockState, Served, StaticTokenVerifier, bind_addr, build_default_server_router,
     build_governed_api_router, build_runtime, build_runtime_router, openapi_spec, run_worker,
     verifier_from_env,
 };

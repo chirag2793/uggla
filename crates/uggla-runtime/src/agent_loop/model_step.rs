@@ -676,12 +676,15 @@ async fn record_usage(
             model: step_model.to_string(),
             input_tokens: Some(tokens.input_tokens as i64),
             output_tokens: Some(tokens.output_tokens as i64),
+            cached_tokens: tokens.cached_tokens.and_then(|n| i64::try_from(n).ok()),
             figure_kind: if summary.cost_micro_eur.is_some() {
                 "estimated".into()
             } else {
                 "computed".into()
             },
             cost_micro_eur: summary.cost_micro_eur,
+            reported_cost_micro: None,
+            reported_currency: None,
             price_table_version: summary.price_table_version.clone(),
             created_at: Utc::now(),
         })

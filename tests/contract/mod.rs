@@ -15,6 +15,7 @@ mod migrations_011;
 mod migrations_013;
 mod pages_016;
 mod pg;
+mod reported_usage_023;
 mod routine_delete_006;
 mod run_leases;
 mod run_recoveries_020;

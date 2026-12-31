@@ -620,8 +620,11 @@ where
         model: "gpt-4o".into(),
         input_tokens: Some(120),
         output_tokens: Some(45),
+        cached_tokens: Some(80),
         figure_kind: "computed".into(),
         cost_micro_eur: Some(690),
+        reported_cost_micro: Some(12_500),
+        reported_currency: Some("USD".into()),
         price_table_version: Some("2026-12-06.v1".into()),
         created_at: now,
     };
@@ -652,15 +655,21 @@ where
                 model: "gpt-4o".into(),
                 input_tokens: Some(1),
                 output_tokens: Some(1),
+                cached_tokens: None,
                 figure_kind: "computed".into(),
                 cost_micro_eur: cost,
+                reported_cost_micro: None,
+                reported_currency: None,
                 price_table_version: Some("2026-12-06.v1".into()),
                 created_at: now + ChronoDuration::seconds(offset),
             })
             .await
             .unwrap();
     }
-    assert_eq!(scope_a.usage().list_org(2).await.unwrap().len(), 2);
+    // The newest ones, in the order they were made.
+    let costs: Vec<_> = scope_a.usage().list_org(2).await.unwrap();
+    let costs: Vec<_> = costs.iter().map(|r| r.cost_micro_eur).collect();
+    assert_eq!(costs, [Some(100), None]);
     assert_eq!(
         scope_a.usage().totals().await.unwrap(),
         UsageTotals {

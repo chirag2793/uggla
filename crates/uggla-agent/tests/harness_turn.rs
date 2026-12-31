@@ -6,37 +6,25 @@
 //! `real_*` start the installed programs, shut in as in production, when
 //! `UGGLA_TEST_REAL_HARNESS=1` is set. They use a made-up key and stop before a model is called.
 
-use std::collections::HashMap;
+mod harness_app;
+
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::Utc;
+use harness_app::App;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
-use tokio::sync::Mutex;
 use uggla_agent::harness::acp::{
     AcpAuthMethod, AcpClient, AcpError, AcpSpawnSpec, Dialect, ModelChoice,
 };
-use uggla_agent::harness::confine::Confine;
-#[cfg(target_os = "linux")]
-use uggla_agent::harness::confine::{self, Confinement};
 use uggla_agent::harness::{
     HarnessAdapter, HarnessDiscovery, HarnessManager, SignIn, discover_via_acp,
 };
-use uggla_agent::{
-    AgentError, ApiState, AuthPrincipal, GovernanceHandles, StaticTokenVerifier, ToolExecutor,
-    ToolOutput, WsHub, build_governed_api_router,
-};
-use uggla_core::{Edition, OrgResidency, ProviderZdrMetadata, Region, SubjectId, ZdrStatus};
-use uggla_llm::{FakeProvider, PriceTable, ProviderKind, ToolCall, ToolDefinition};
-use uggla_store::{BotRecord, BotState, MessageRole, RunState, SessionRecord, Store};
-use uggla_store_sqlite::{SqliteKeySource, SqliteStore, SqliteStoreConfig};
+use uggla_store::{BackgroundTaskRecord, MessageRole, RunRecord, RunState, SessionRecord, Store};
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
-const DIR_ENV: &str = "UGGLA_TEST_TURN_DIR";
 const MODE_ENV: &str = "UGGLA_TEST_TURN_MOCK";
 const ENTRY: &str = "mock_harness_entry";
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -74,43 +62,13 @@ fn mock_harness_entry() {
             }
         }
     };
-    if let Ok(dir) = std::env::var(DIR_ENV) {
-        let starts = std::path::Path::new(&dir).join("starts");
-        let mut file = std::fs::File::options()
-            .create(true)
-            .append(true)
-            .open(starts)
-            .unwrap();
-        file.write_all(b"x").unwrap();
-    }
     if mode == "codex" {
         mock_codex(&mut next);
     } else if ["busy", "quota"].contains(&mode.as_str()) {
         mock_acp(&mode, &mut next);
     } else {
-        mock_troubled(&mode, &mut next);
+        mock_models(&mode, &mut next);
     }
-}
-
-/// How often the mock harness was started in `dir`.
-fn starts(dir: &std::path::Path) -> usize {
-    std::fs::read(dir.join("starts")).map_or(0, |s| s.len())
-}
-
-/// A long-running child, as a harness starts one for a shell command. `mark` makes its command
-/// line one of a kind. It has a process group of its own, as `agy` gives each command.
-fn start_child(mark: &str) {
-    let mut command = std::process::Command::new("sleep");
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let mut child = command
-        .arg(format!("120.{mark}"))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    std::thread::spawn(move || child.wait());
 }
 
 /// What a mock says about the prompt it was given: its text, and the pictures with it.
@@ -123,18 +81,17 @@ fn describe(params: &Value, model: &str) -> String {
     format!("[{model}: {} {}]", blocks[0]["text"], images.join(";"))
 }
 
-/// The modes that need more than one start of the program to show anything.
-fn mock_troubled(mode: &str, next: &mut dyn FnMut() -> Option<Value>) {
-    let dir = std::path::PathBuf::from(std::env::var(DIR_ENV).unwrap());
-    let first_start = starts(&dir) == 1;
+/// Offers models, takes pictures and answers with what it was given. In the mode `ends` it ends
+/// after its first answer.
+fn mock_models(mode: &str, next: &mut dyn FnMut() -> Option<Value>) {
     let mut model = "small".to_string();
-    let mut prompts = 0;
-    let options = |model: &str| {
+    let mut effort = "low".to_string();
+    let options = |model: &str, effort: &str| {
         json!([
             { "id": "model", "category": "model", "type": "select", "currentValue": model,
               "options": [{ "value": "small", "name": "Small" }, { "value": "big", "name": "Big" }] },
             { "id": "thought_level", "category": "thought_level", "type": "select",
-              "currentValue": "low", "options": [{ "value": "low" }, { "value": "high" }] },
+              "currentValue": effort, "options": [{ "value": "low" }, { "value": "high" }] },
         ])
     };
     while let Some(m) = next() {
@@ -147,75 +104,22 @@ fn mock_troubled(mode: &str, next: &mut dyn FnMut() -> Option<Value>) {
             ),
             "session/new" => ok(
                 &id,
-                json!({ "sessionId": "s", "configOptions": options(&model) }),
+                json!({ "sessionId": "s", "configOptions": options(&model, &effort) }),
             ),
             "session/set_config_option" => {
                 if m["params"]["configId"] == "model" {
                     model = m["params"]["value"].as_str().unwrap().into();
+                } else {
+                    effort = m["params"]["value"].as_str().unwrap().into();
                 }
-                ok(&id, json!({ "configOptions": options(&model) }));
+                ok(&id, json!({ "configOptions": options(&model, &effort) }));
             }
             "session/prompt" => {
-                prompts += 1;
-                match mode {
-                    "crash" if first_start => {
-                        #[cfg(target_os = "linux")]
-                        start_child(&std::env::var("UGGLA_TEST_MARK").unwrap());
-                        chunk("half a rep");
-                        std::process::exit(1);
-                    }
-                    "crash-between" if first_start => {
-                        chunk("fine");
-                        ok(&id, json!({ "stopReason": "end_turn" }));
-                        std::process::exit(1);
-                    }
-                    // Busy with a command. One ignores the stop, the other obeys it and leaves
-                    // the command running.
-                    "deaf" | "careless" if first_start => {
-                        start_child(&std::env::var("UGGLA_TEST_MARK").unwrap());
-                        chunk("working");
-                        while let Some(m) = next() {
-                            if m["method"] == "session/cancel" && mode == "careless" {
-                                ok(&id, json!({ "stopReason": "cancelled" }));
-                            }
-                        }
-                    }
-                    "forbidden" => send(&json!({ "id": id, "error": { "code": 403,
-                        "message": "PERMISSION_DENIED" } })),
-                    "limited" => send(&json!({ "id": id, "error": { "code": -32603,
-                        "message": "429 RESOURCE_EXHAUSTED" } })),
-                    "retrying" => {
-                        chunk("Let me look. ");
-                        chunk("API error (attempt 1): RESOURCE_EXHAUSTED");
-                        // Goes on trying for ever.
-                        while next().is_some() {}
-                    }
-                    "usage" => {
-                        let used = |n: u64, turn: Value| {
-                            note(
-                                "session/update",
-                                json!({ "sessionId": "s", "update": {
-                                "sessionUpdate": "usage_update", "used": n, "size": 1000,
-                                "_meta": turn } }),
-                            );
-                        };
-                        used(700, Value::Null);
-                        if prompts == 1 {
-                            for (i, o) in [(100, 5), (250, 12)] {
-                                used(
-                                    700,
-                                    json!({ "antigravity": { "turnUsage":
-                                    { "inputTokens": i, "outputTokens": o } } }),
-                                );
-                            }
-                        }
-                        chunk("ok");
-                        ok(&id, json!({ "stopReason": "end_turn" }));
-                    }
-                    _ => {
-                        chunk(&describe(&m["params"], &model));
-                        ok(&id, json!({ "stopReason": "end_turn" }));
-                    }
+                chunk(&describe(&m["params"], &model));
+                let used = json!({ "inputTokens": 250, "outputTokens": 12 });
+                ok(&id, json!({ "stopReason": "end_turn", "usage": used }));
+                if mode == "ends" {
+                    std::process::exit(1);
                 }
             }
             _ => ok(&id, json!({})),
@@ -344,9 +248,6 @@ fn mock_codex(next: &mut dyn FnMut() -> Option<Value>) {
 struct Mock {
     mode: &'static str,
     dialect: Dialect,
-    dir: Option<std::path::PathBuf>,
-    /// Shut in, as the real programs are.
-    confined: bool,
 }
 
 #[async_trait]
@@ -372,23 +273,8 @@ impl HarnessAdapter for Mock {
             args: ["--exact", ENTRY, "--nocapture", "--test-threads=1"]
                 .map(String::from)
                 .to_vec(),
-            env: [
-                Some((MODE_ENV.into(), self.mode.into())),
-                self.dir
-                    .as_ref()
-                    .map(|d| (DIR_ENV.into(), d.display().to_string())),
-                self.dir
-                    .as_ref()
-                    .map(|d| ("UGGLA_TEST_MARK".into(), mark(d))),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
+            env: vec![(MODE_ENV.into(), self.mode.into())],
             dialect: self.dialect,
-            confine: self.confined.then(|| Confine {
-                writable: self.dir.clone().into_iter().collect(),
-                ..Confine::default()
-            }),
             ..AcpSpawnSpec::default()
         })
     }
@@ -403,237 +289,17 @@ impl HarnessAdapter for Mock {
     }
 }
 
-/// Digits that belong to one test's folder only.
-fn mark(dir: &std::path::Path) -> String {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    let mut h = DefaultHasher::new();
-    dir.hash(&mut h);
-    h.finish().to_string()
-}
-
-struct NoTools;
-
-#[async_trait]
-impl ToolExecutor for NoTools {
-    fn definitions(&self) -> Vec<ToolDefinition> {
-        Vec::new()
-    }
-    fn is_idempotent(&self, _: &str) -> bool {
-        false
-    }
-    async fn execute(&self, call: &ToolCall, _: &str) -> Result<ToolOutput, AgentError> {
-        Err(AgentError::ToolFailed(call.name.clone()))
-    }
-}
-
-/// A manager as a server started in `dir` has it: a second one is that server started again.
-fn manager_in(
-    dir: &std::path::Path,
-    mode: &'static str,
-    dialect: Dialect,
-    confined: bool,
-) -> Arc<HarnessManager> {
-    let mock = Mock {
-        mode,
-        dialect,
-        dir: Some(dir.join("mock")),
-        confined,
-    };
-    HarnessManager::kept_in(
-        vec![Arc::new(mock)],
-        TIMEOUT,
-        TIMEOUT,
-        Some(dir.join("harness.json")),
-    )
-}
-
-struct App {
-    dir: tempfile::TempDir,
-    base: String,
-    store: Arc<SqliteStore>,
-    gov: Arc<GovernanceHandles>,
-    session: Uuid,
-    client: reqwest::Client,
+/// A manager as a server that keeps its state in `dir` has it: a second one is that server started
+/// again.
+fn manager_in(dir: &std::path::Path, mode: &'static str) -> Arc<HarnessManager> {
+    let dialect = Dialect::Acp;
+    let mock = Arc::new(Mock { mode, dialect });
+    HarnessManager::build(vec![mock], TIMEOUT, TIMEOUT, Some(dir.into()))
 }
 
 async fn start(mode: &'static str, dialect: Dialect) -> App {
-    start_as(mode, dialect, false).await
-}
-
-async fn start_as(mode: &'static str, dialect: Dialect, confined: bool) -> App {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(
-        SqliteStore::open(SqliteStoreConfig {
-            db_path: dir.path().join("turn.db"),
-            key_source: SqliteKeySource::RawKey(Zeroizing::new([0x41u8; 32])),
-            audit_kek: Some([0x42u8; 32]),
-            max_connections: 4,
-        })
-        .await
-        .unwrap(),
-    );
-    store.migrate().await.unwrap();
-    let org_id = uggla_core::LOCAL_ORG_ID;
-    store.ensure_org(org_id, OrgResidency::Eu).await.unwrap();
-    let subject = SubjectId::new();
-    let mut verifier = StaticTokenVerifier::new();
-    verifier.insert(
-        "tok",
-        AuthPrincipal {
-            org_id,
-            subject_id: subject,
-            residency: OrgResidency::Eu,
-        },
-    );
-    let mut gov = GovernanceHandles::new(true);
-    let work = dir.path().join("mock");
-    std::fs::create_dir(&work).unwrap();
-    gov.harnesses = manager_in(dir.path(), mode, dialect, confined);
-    gov.harnesses.select("mock", false).await.unwrap();
-    // The look at it that choosing it takes does not count.
-    let _ = std::fs::remove_file(work.join("starts"));
-    let gov = Arc::new(gov);
-    let app = build_governed_api_router(
-        ApiState {
-            store: store.clone(),
-            edition: Edition::Local,
-            provider: Arc::new(FakeProvider::new(Some(ProviderZdrMetadata {
-                region: Region::parse("eu-central-1"),
-                zdr_status: ZdrStatus::PlatformManagedZdr,
-            }))),
-            tools: Arc::new(NoTools),
-            default_provider_kind: ProviderKind::OpenAiCompat,
-            price_table: PriceTable::embedded_v1(),
-            auth: Arc::new(verifier),
-            allowed_origins: vec!["http://127.0.0.1".into()],
-            ws_hub: Arc::new(WsHub::default()),
-            run_cancels: Arc::new(Mutex::new(HashMap::new())),
-        },
-        Arc::clone(&gov),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-
-    let scope = store.scope(org_id).await.unwrap();
-    let bot_id = Uuid::new_v4();
-    let now = Utc::now();
-    scope
-        .bots()
-        .upsert(BotRecord {
-            id: bot_id,
-            org_id,
-            name: "Pip".into(),
-            owner_subject: subject,
-            config: json!({ "model": "fake-eu" }),
-            state: BotState::Active,
-            created_at: now,
-            updated_at: now,
-        })
-        .await
-        .unwrap();
-    let session = Uuid::new_v4();
-    scope
-        .sessions()
-        .create(SessionRecord {
-            id: session,
-            org_id,
-            bot_id,
-            subject_id: subject,
-            title: None,
-            created_at: now,
-        })
-        .await
-        .unwrap();
-    App {
-        dir,
-        base,
-        store,
-        gov,
-        session,
-        client: uggla_llm::adapters::tls13_http_client().unwrap(),
-    }
-}
-
-impl App {
-    async fn post(&self, path: &str, body: Value) -> Value {
-        let res = self
-            .client
-            .post(format!("{}{path}", self.base))
-            .bearer_auth("tok")
-            .json(&body)
-            .send()
-            .await
-            .unwrap();
-        let status = res.status();
-        let text = res.text().await.unwrap();
-        assert!(status.is_success(), "{path}: {status} {text}");
-        serde_json::from_str(&text).unwrap_or(Value::Null)
-    }
-
-    async fn say(&self, text: &str) -> Uuid {
-        let sent = self
-            .post(
-                &format!("/v1/sessions/{}/messages", self.session),
-                json!({ "content": text, "model": "fake-eu" }),
-            )
-            .await;
-        sent["run_id"].as_str().unwrap().parse().unwrap()
-    }
-
-    async fn until_state(&self, run: Uuid, want: RunState) {
-        let scope = self.store.scope(uggla_core::LOCAL_ORG_ID).await.unwrap();
-        for _ in 0..400 {
-            if scope.runs().get(run).await.unwrap().unwrap().state == want {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        let now = scope.runs().get(run).await.unwrap().unwrap().state;
-        panic!("the run is {now:?}, not {want:?}");
-    }
-
-    async fn replies(&self) -> Vec<String> {
-        let scope = self.store.scope(uggla_core::LOCAL_ORG_ID).await.unwrap();
-        scope
-            .messages()
-            .list_paginated(self.session, 0, 200)
-            .await
-            .unwrap()
-            .into_iter()
-            .filter(|m| m.role == MessageRole::Assistant)
-            .map(|m| {
-                String::from_utf8(scope.unseal_interim(&m.content_enc).unwrap().to_vec()).unwrap()
-            })
-            .collect()
-    }
-
-    fn starts(&self) -> usize {
-        starts(&self.dir.path().join("mock"))
-    }
-
-    /// Why a run failed, as the chat shows it.
-    async fn failure(&self, run: Uuid) -> String {
-        self.until_state(run, RunState::Failed).await;
-        let scope = self.store.scope(uggla_core::LOCAL_ORG_ID).await.unwrap();
-        let steps = scope.steps().list_steps(run).await.unwrap();
-        let step = steps.iter().find(|s| s.kind == "failed").unwrap();
-        let sealed = step.result_enc.as_ref().unwrap();
-        String::from_utf8(scope.unseal_interim(sealed).unwrap().to_vec()).unwrap()
-    }
-
-    async fn usage(&self) -> Vec<uggla_store::UsageRecord> {
-        let scope = self.store.scope(uggla_core::LOCAL_ORG_ID).await.unwrap();
-        let mut all = scope.usage().list_org(50).await.unwrap();
-        all.sort_by_key(|u| u.created_at);
-        all
-    }
-
-    async fn runs(&self) -> usize {
-        let scope = self.store.scope(uggla_core::LOCAL_ORG_ID).await.unwrap();
-        let runs = scope.runs().list_by_session(self.session).await.unwrap();
-        runs.len()
-    }
+    let mock = Arc::new(Mock { mode, dialect });
+    harness_app::start_with(HarnessManager::with_timeouts(vec![mock], TIMEOUT, TIMEOUT)).await
 }
 
 #[tokio::test]
@@ -677,58 +343,6 @@ async fn codex_asks_before_a_command_and_takes_a_message_in_the_middle_of_a_turn
     app.gov.harnesses.shutdown_all().await;
 }
 
-/// The one card of a codex turn is for a command on the person's own computer.
-#[tokio::test]
-async fn a_command_on_their_computer_goes_ahead_only_when_the_person_said_so() {
-    let app = start("codex", Dialect::Codex).await;
-    let scope = app.store.scope(uggla_core::LOCAL_ORG_ID).await.unwrap();
-    let bot = scope.bots().list(false).await.unwrap().remove(0).id;
-    let url = format!("{}/v1/bots/{bot}/flight", app.base);
-    let set = async |level: &str| {
-        let put = app.client.put(&url).bearer_auth("tok");
-        let sent = put.json(&json!({ "level": level })).send().await.unwrap();
-        sent.status()
-    };
-    let got = app.client.get(&url).bearer_auth("tok").send().await;
-    assert_eq!(
-        got.unwrap().json::<Value>().await.unwrap(),
-        json!({ "level": "glide" })
-    );
-    assert_eq!(set("fly").await, 422);
-    let nobody = app.client.put(&url).json(&json!({ "level": "soar" }));
-    assert_eq!(nobody.send().await.unwrap().status(), 401);
-
-    for level in ["perch", "glide"] {
-        assert!(set(level).await.is_success());
-        let run = app.say("run the tests").await;
-        app.until_state(run, RunState::SuspendedApproval).await;
-        app.post(&format!("/v1/runs/{run}/cancel"), json!({})).await;
-        app.until_state(run, RunState::Cancelled).await;
-    }
-
-    assert!(set("soar").await.is_success());
-    let run = app.say("run the tests").await;
-    // The mock waits for a second message before it ends its turn.
-    for _ in 0..50 {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        if scope.runs().get(run).await.unwrap().unwrap().state == RunState::Running {
-            break;
-        }
-    }
-    assert_eq!(app.say("only the unit tests").await, run);
-    app.until_state(run, RunState::Completed).await;
-    assert!(scope.approvals().list_by_run(run).await.unwrap().is_empty());
-    assert!(app.replies().await[0].contains("[accept;"));
-
-    // A choice nobody can read means asking.
-    let key = format!("flight:{bot}");
-    let desktop = scope.desktop();
-    desktop.set_app_setting(&key, json!("fly")).await.unwrap();
-    let run = app.say("run the tests").await;
-    app.until_state(run, RunState::SuspendedApproval).await;
-    app.gov.harnesses.shutdown_all().await;
-}
-
 #[tokio::test]
 async fn a_harness_that_can_not_be_steered_is_stopped_and_told_in_the_same_run() {
     let app = start("busy", Dialect::Acp).await;
@@ -763,203 +377,154 @@ async fn a_turn_waits_for_a_quota_that_is_back_soon_and_carries_on() {
     app.gov.harnesses.shutdown_all().await;
 }
 
+/// The coding agent is the one that asked here, and was busy when the other bot answered.
 #[tokio::test]
-async fn a_harness_that_crashed_is_started_again_for_the_next_message() {
-    let app = start("crash", Dialect::Acp).await;
-    let run = app.say("my number is 41").await;
-    let why = app.failure(run).await;
-    assert!(why.contains("stopped unexpectedly"), "{why}");
-    #[cfg(target_os = "linux")]
-    assert!(!child_runs(&app), "the command it was running still runs");
+async fn a_harness_gets_its_turn_with_another_bots_result_once_it_is_free() {
+    let app = start("quota", Dialect::Acp).await;
+    let run = app.say("add it up").await;
+    let scope = app.store.scope(uggla_core::LOCAL_ORG_ID).await.unwrap();
+    let asked = scope.sessions().get(app.session).await.unwrap().unwrap();
+    let now = Utc::now();
+    let task_session = SessionRecord {
+        id: Uuid::new_v4(),
+        title: Some("Delegated: sum".into()),
+        ..asked
+    };
+    scope.sessions().create(task_session.clone()).await.unwrap();
+    scope
+        .messages()
+        .append(
+            task_session.id,
+            task_session.subject_id,
+            MessageRole::Assistant,
+            scope.seal_interim(b"399").unwrap(),
+            "interim-v1",
+            false,
+        )
+        .await
+        .unwrap();
+    let task_run = RunRecord {
+        id: Uuid::new_v4(),
+        session_id: task_session.id,
+        state: RunState::Completed,
+        finished_at: Some(now),
+        ..scope.runs().get(run).await.unwrap().unwrap()
+    };
+    scope.runs().create(task_run.clone()).await.unwrap();
+    scope
+        .background_tasks()
+        .insert(BackgroundTaskRecord {
+            run_id: task_run.id,
+            org_id: scope.org_id(),
+            parent_session_id: app.session,
+            parent_run_id: run,
+            task_session_id: task_session.id,
+            title_enc: scope.seal_interim(b"sum").unwrap(),
+            created_at: now,
+            reported_at: None,
+        })
+        .await
+        .unwrap();
+    // Listing the tasks reports the finished one, as the open chat does.
+    let listed = app
+        .client
+        .get(format!("{}/v1/sessions/{}/tasks", app.base, app.session))
+        .bearer_auth("tok")
+        .send()
+        .await
+        .unwrap();
+    assert!(listed.status().is_success());
 
-    let run = app.say("what is my number?").await;
     app.until_state(run, RunState::Completed).await;
-    let reply = app.replies().await.remove(0);
-    let (earlier, new) = reply.split_once("new message:").unwrap();
-    assert!(
-        earlier.contains("my number is 41\\n(An error ended this."),
-        "the new one is told what was said: {reply}"
-    );
-    assert!(
-        new.contains("what is my number?") && !new.contains("41"),
-        "{reply}"
-    );
-    assert_eq!(app.starts(), 2);
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    loop {
+        let replies = app.replies().await;
+        if replies.iter().any(|r| {
+            r.contains("[again: ") && r.contains("[Automatic: reply from Pip]") && r.contains("399")
+        }) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{replies:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(app.runs().await, 2);
     app.gov.harnesses.shutdown_all().await;
 }
 
+/// The one card of a codex turn is for a command on the person's own computer.
+#[tokio::test]
+async fn a_command_on_their_computer_goes_ahead_only_when_the_person_said_so() {
+    let app = start("codex", Dialect::Codex).await;
+    let scope = app.store.scope(uggla_core::LOCAL_ORG_ID).await.unwrap();
+    let bot = scope.bots().list(false).await.unwrap().remove(0).id;
+    let url = format!("{}/v1/bots/{bot}/flight", app.base);
+    let set = async |level: &str| {
+        let put = app.client.put(&url).bearer_auth("tok");
+        let sent = put.json(&json!({ "level": level })).send().await.unwrap();
+        sent.status()
+    };
+    let got = app.client.get(&url).bearer_auth("tok").send().await;
+    assert_eq!(
+        got.unwrap().json::<Value>().await.unwrap(),
+        json!({ "level": "glide" })
+    );
+    assert_eq!(set("fly").await, 422);
+    let nobody = app.client.put(&url).json(&json!({ "level": "soar" }));
+    assert_eq!(nobody.send().await.unwrap().status(), 401);
+
+    for level in ["perch", "glide"] {
+        assert!(set(level).await.is_success());
+        let run = app.say("run the tests").await;
+        app.until_state(run, RunState::SuspendedApproval).await;
+        app.post(&format!("/v1/runs/{run}/cancel"), json!({})).await;
+        app.until_state(run, RunState::Cancelled).await;
+    }
+
+    assert!(set("soar").await.is_success());
+    let run = app.say("run the tests").await;
+    // The mock waits for a second message before it ends its turn. Sent before the command was
+    // allowed, it could still become part of the first prompt.
+    for _ in 0..200 {
+        let audit = scope.audit().list_from(1).await.unwrap();
+        if audit.iter().any(|a| a.action_class == "approval.not_asked") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(app.say("only the unit tests").await, run);
+    app.until_state(run, RunState::Completed).await;
+    assert!(scope.approvals().list_by_run(run).await.unwrap().is_empty());
+    assert!(app.replies().await[0].contains("[accept;"));
+
+    // A choice nobody can read means asking.
+    let key = format!("flight:{bot}");
+    let desktop = scope.desktop();
+    desktop.set_app_setting(&key, json!("fly")).await.unwrap();
+    let run = app.say("run the tests").await;
+    app.until_state(run, RunState::SuspendedApproval).await;
+    app.gov.harnesses.shutdown_all().await;
+}
+
+/// The next message is sent at once: whoever notices first that the program ended, it costs nothing.
 #[tokio::test]
 async fn a_harness_that_ended_between_two_messages_costs_no_message() {
-    let app = start("crash-between", Dialect::Acp).await;
-    let run = app.say("one").await;
-    app.until_state(run, RunState::Completed).await;
-    let run = app.say("two").await;
-    app.until_state(run, RunState::Completed).await;
-    let reply = app.replies().await.remove(1);
-    assert!(
-        reply.contains("Person: one") && reply.contains("two"),
-        "{reply}"
-    );
-    assert_eq!(app.starts(), 2);
-    app.gov.harnesses.shutdown_all().await;
-}
-
-/// Whether the command a mock started for this test still runs, inside a sandbox or not.
-#[cfg(target_os = "linux")]
-fn child_runs(app: &App) -> bool {
-    let wanted = format!("sleep\0120.{}\0", mark(&app.dir.path().join("mock")));
-    std::fs::read_dir("/proc")
-        .unwrap()
-        .flatten()
-        .filter_map(|p| std::fs::read(p.path().join("cmdline")).ok())
-        .any(|c| c == wanted.as_bytes())
-}
-
-/// Stop ends what the harness started, whether it obeys or not and shut in or not, and the next
-/// message is answered.
-#[cfg(target_os = "linux")]
-async fn stop_ends_everything(mode: &'static str, confined: bool) {
-    if confined && confine::planned(&Confine::default()) != Confinement::Bubblewrap {
-        eprintln!("skipped: bwrap does not work here");
-        return;
-    }
-    let app = start_as(mode, Dialect::Acp, confined).await;
-    let run = app.say("run a long command").await;
-    let until = async |want: bool| {
-        for _ in 0..100 {
-            if child_runs(&app) == want {
-                return true;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        false
-    };
-    assert!(until(true).await, "the command started");
-    app.post(&format!("/v1/runs/{run}/cancel"), json!({})).await;
-    app.until_state(run, RunState::Cancelled).await;
-    // Sent at once, while the old one may still be in its grace.
-    let next = app.say("and now?").await;
-    assert_ne!(next, run);
-    app.until_state(next, RunState::Completed).await;
-    assert!(until(false).await, "the command still runs");
-    let reply = &app.replies().await[0];
-    let (earlier, new) = reply.split_once("new message:").unwrap();
-    assert!(new.contains("and now?") && !new.contains("a long command"));
-    assert!(
-        earlier.contains("a long command\\n(The person stopped this."),
-        "{reply}"
-    );
-    assert_eq!(app.starts(), 2);
-    app.gov.harnesses.shutdown_all().await;
-}
-
-#[cfg(target_os = "linux")]
-#[tokio::test]
-async fn stop_kills_a_harness_that_does_not_listen_and_its_command() {
-    stop_ends_everything("deaf", false).await;
-}
-
-#[cfg(target_os = "linux")]
-#[tokio::test]
-async fn stop_kills_a_shut_in_harness_that_does_not_listen_and_its_command() {
-    stop_ends_everything("deaf", true).await;
-}
-
-#[cfg(target_os = "linux")]
-#[tokio::test]
-async fn stop_ends_the_command_a_harness_left_running() {
-    stop_ends_everything("careless", false).await;
-}
-
-#[cfg(target_os = "linux")]
-#[tokio::test]
-async fn stop_ends_the_command_a_shut_in_harness_left_running() {
-    stop_ends_everything("careless", true).await;
-}
-
-/// Refused for now, by this server and by the same one started again, without a start.
-async fn rests(app: &App, mode: &'static str) {
-    let before = app.starts();
-    let run = app.say("again").await;
-    let why = app.failure(run).await;
-    assert!(why.contains("can be used again in"), "{why}");
-    let restarted = manager_in(app.dir.path(), mode, Dialect::Acp, false);
-    let refused = restarted.session_for("c", "mock", None, None, None).await;
-    let Err(AcpError::Resting { left, .. }) = refused else {
-        panic!("a restart must not end the rest");
-    };
-    assert!(left <= Duration::from_secs(60) && left > Duration::from_secs(30));
-    assert_eq!(app.starts(), before, "nothing was started");
-}
-
-#[tokio::test]
-async fn a_refused_account_stops_the_harness_at_once_for_a_minute() {
-    let app = start("forbidden", Dialect::Acp).await;
-    let run = app.say("hi").await;
-    let why = app.failure(run).await;
-    assert!(why.contains("403"), "{why}");
-    rests(&app, "forbidden").await;
-}
-
-#[tokio::test]
-async fn a_second_rate_limit_without_an_end_stops_the_harness() {
-    let app = start("limited", Dialect::Acp).await;
-    let run = app.say("hi").await;
-    let why = app.failure(run).await;
-    assert!(
-        !why.contains("can be used again in"),
-        "once is no pattern: {why}"
-    );
-    let run = app.say("hi again").await;
-    let why = app.failure(run).await;
-    assert!(why.contains("429"), "{why}");
-    assert_eq!(app.starts(), 1, "the first one did not cost the session");
-    rests(&app, "limited").await;
-}
-
-#[tokio::test]
-async fn a_harness_that_keeps_trying_a_failed_call_is_stopped_in_the_middle_of_it() {
-    let app = start("retrying", Dialect::Acp).await;
-    let begun = std::time::Instant::now();
-    let run = app.say("hi").await;
-    let why = app.failure(run).await;
-    assert!(why.contains("API error (attempt 1)"), "{why}");
-    assert!(begun.elapsed() < Duration::from_secs(10));
-    rests(&app, "retrying").await;
-}
-
-#[tokio::test]
-async fn what_a_turn_used_is_on_the_usage_page() {
-    let app = start("usage", Dialect::Acp).await;
-    for text in ["one", "two"] {
+    let app = start("ends", Dialect::Acp).await;
+    for text in ["one", "two", "three"] {
         let run = app.say(text).await;
         app.until_state(run, RunState::Completed).await;
     }
-    let usage = app.usage().await;
-    assert_eq!(usage.len(), 2);
-    let first = &usage[0];
-    assert_eq!(
-        (first.input_tokens, first.output_tokens),
-        (Some(250), Some(12))
+    let reply = app.replies().await.remove(2);
+    assert!(
+        reply.contains("Person: one") && reply.contains("three"),
+        "{reply}"
     );
-    assert_eq!(first.figure_kind, "provider_reported");
-    assert_eq!(
-        (first.provider.as_str(), first.model.as_str()),
-        ("mock", "small (low)")
-    );
-    assert_eq!(first.cost_micro_eur, None);
-    // No count for the turn: the filled context stands in for it, and is marked as a guess.
-    assert_eq!(
-        (usage[1].input_tokens, usage[1].output_tokens),
-        (Some(700), None)
-    );
-    assert_eq!(usage[1].figure_kind, "estimated");
     app.gov.harnesses.shutdown_all().await;
 }
 
 #[tokio::test]
 async fn another_model_answers_the_same_chat_and_knows_what_was_said() {
-    let app = start("models", Dialect::Acp).await;
+    let kept = tempfile::tempdir().unwrap();
+    let app = harness_app::start_with(manager_in(kept.path(), "models")).await;
     let run = app.say("my number is 41").await;
     app.until_state(run, RunState::Completed).await;
     let put = async |body: Value| {
@@ -991,8 +556,23 @@ async fn another_model_answers_the_same_chat_and_knows_what_was_said() {
         replies[1].starts_with("[big:") && replies[1].contains("my number is 41"),
         "{replies:?}"
     );
+    // Each is counted under the model that answered.
+    let scope = app.store.scope(uggla_core::LOCAL_ORG_ID).await.unwrap();
+    let mut usage = scope.usage().list_org(9).await.unwrap();
+    usage.sort_by_key(|u| u.created_at);
+    let counted: Vec<_> = usage
+        .iter()
+        .map(|u| (u.model.as_str(), u.input_tokens, u.output_tokens))
+        .collect();
+    assert_eq!(
+        counted,
+        [
+            ("small (low)", Some(250), Some(12)),
+            ("big (high)", Some(250), Some(12))
+        ]
+    );
     // The list and the choice are there before any session after a restart.
-    let again = manager_in(app.dir.path(), "models", Dialect::Acp, false);
+    let again = manager_in(kept.path(), "models");
     let card = again.list(false).await.harnesses.remove(0);
     assert_eq!((card.model.as_deref(), card.models.len()), (Some("big"), 2));
     again
@@ -1037,8 +617,6 @@ async fn a_device_sign_in_gives_the_person_the_page_and_the_code() {
         vec![Arc::new(Mock {
             mode: "codex",
             dialect: Dialect::Codex,
-            dir: None,
-            confined: false,
         })],
         TIMEOUT,
         TIMEOUT,

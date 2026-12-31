@@ -230,7 +230,7 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
             content={intl.formatMessage({
               id: "settings.harness.tooltip",
               defaultMessage:
-                "Each harness runs locally using your own authenticated CLI session (or an API key in shared server mode). Uggla never reads or stores OAuth tokens.",
+                "Antigravity uses your own sign-in in agy on this computer. Claude Code runs with an Anthropic API key. Uggla never reads or stores sign-in tokens.",
             })}
           >
             <button

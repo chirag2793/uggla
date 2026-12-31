@@ -10,10 +10,13 @@ pub mod antigravity;
 pub mod claude_code;
 pub mod codex;
 pub mod confine;
+mod failure;
+mod locate;
 mod manager;
 pub mod mcp_server;
-mod process;
 pub mod quota;
+mod tree;
+mod usage;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -23,7 +26,10 @@ use serde::{Deserialize, Serialize};
 
 use acp::{AcpAuthMethod, AcpClient, AcpError, AcpSpawnSpec, HarnessModel};
 use confine::Confinement;
-pub use manager::{HarnessManager, OpenSession, SESSION_TIMEOUT, SignIn};
+pub use failure::Failure;
+pub use manager::{HarnessManager, OpenSession, SESSION_TIMEOUT, SignIn, TurnLock};
+pub use tree::Proc;
+pub use usage::TurnUsage;
 
 /// Live status of a harness runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,6 +133,18 @@ pub trait HarnessAdapter: Send + Sync {
     fn can_choose_model(&self) -> bool {
         false
     }
+    /// What the person does when this harness is signed out or its key is refused.
+    fn sign_in_advice(&self) -> String {
+        format!(
+            "Sign in to {} under Settings → Models → Harness, then try again.",
+            self.name()
+        )
+    }
+    /// Whether this harness goes on asking a provider that refuses it, so that Uggla has to stop
+    /// it and leave it off for a while (see [`HarnessManager::provider_refused`]).
+    fn keeps_retrying(&self) -> bool {
+        false
+    }
     /// Which advertised ACP sign-in method to use, or why Uggla will not start a sign-in.
     fn sign_in_method(&self, shared: bool, offered: &[AcpAuthMethod]) -> Result<String, String>;
 }
@@ -137,12 +155,23 @@ pub async fn discover_via_acp(
     timeout: Duration,
     install_hint: &str,
 ) -> HarnessDiscovery {
-    let Ok(spec) = spec else {
-        return HarnessDiscovery {
-            status: HarnessStatus::NotInstalled,
-            error: None,
-            auth_hint: Some(install_hint.to_string()),
-        };
+    let spec = match spec {
+        Ok(spec) => spec,
+        // It may well be installed, only not where the person said.
+        Err(err @ AcpError::Setup(_)) => {
+            return HarnessDiscovery {
+                status: HarnessStatus::Error,
+                error: Some(err.to_string()),
+                auth_hint: None,
+            };
+        }
+        Err(_) => {
+            return HarnessDiscovery {
+                status: HarnessStatus::NotInstalled,
+                error: None,
+                auth_hint: Some(install_hint.to_string()),
+            };
+        }
     };
     let client = match AcpClient::spawn(&spec).await {
         Ok(c) => c,
