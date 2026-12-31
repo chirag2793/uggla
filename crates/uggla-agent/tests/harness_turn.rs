@@ -159,6 +159,7 @@ fn mock_troubled(mode: &str, next: &mut dyn FnMut() -> Option<Value>) {
                 prompts += 1;
                 match mode {
                     "crash" if first_start => {
+                        #[cfg(target_os = "linux")]
                         start_child(&std::env::var("UGGLA_TEST_MARK").unwrap());
                         chunk("half a rep");
                         std::process::exit(1);

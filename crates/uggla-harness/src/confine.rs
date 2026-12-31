@@ -774,6 +774,8 @@ mod tests {
         }
     }
 
+    /// Only `bwrap` and Seatbelt hide the database, and these are paths of theirs.
+    #[cfg(unix)]
     #[test]
     fn a_folder_the_system_needs_is_never_emptied() {
         let sh = Path::new("/bin/sh");
