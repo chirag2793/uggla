@@ -41,3 +41,10 @@ Linux and macOS one that cannot be shut in is not started, unless the person set
 sign-in and works on the bot's computer through Uggla's tools. A command the owner approves, or a tool
 `agy` runs without asking, can reach what the owner can, Uggla's database included.
 `UGGLA_HARNESS_CONFINE=required` shuts it in.
+
+**Accepted, by the owner's choice per bot (Soar):** its coding agent runs commands and changes files on
+the owner's computer without asking, also after it read untrusted content. Something it reads can then
+make it do harm with the owner's rights. This departs from principle II of the constitution. It is off
+by default, needs a confirmation that says so, and each such step is in the audit log. Sends, spending,
+connector writes and other MCP servers' tools still ask, but a command can reach the network by itself.
+Evidence: `crates/uggla-agent/src/harness/flight.rs`, `crates/uggla-agent/tests/harness_turn.rs`.

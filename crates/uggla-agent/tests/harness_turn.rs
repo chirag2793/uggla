@@ -676,6 +676,58 @@ async fn codex_asks_before_a_command_and_takes_a_message_in_the_middle_of_a_turn
     app.gov.harnesses.shutdown_all().await;
 }
 
+/// The one card of a codex turn is for a command on the person's own computer.
+#[tokio::test]
+async fn a_command_on_their_computer_goes_ahead_only_when_the_person_said_so() {
+    let app = start("codex", Dialect::Codex).await;
+    let scope = app.store.scope(uggla_core::LOCAL_ORG_ID).await.unwrap();
+    let bot = scope.bots().list(false).await.unwrap().remove(0).id;
+    let url = format!("{}/v1/bots/{bot}/flight", app.base);
+    let set = async |level: &str| {
+        let put = app.client.put(&url).bearer_auth("tok");
+        let sent = put.json(&json!({ "level": level })).send().await.unwrap();
+        sent.status()
+    };
+    let got = app.client.get(&url).bearer_auth("tok").send().await;
+    assert_eq!(
+        got.unwrap().json::<Value>().await.unwrap(),
+        json!({ "level": "glide" })
+    );
+    assert_eq!(set("fly").await, 422);
+    let nobody = app.client.put(&url).json(&json!({ "level": "soar" }));
+    assert_eq!(nobody.send().await.unwrap().status(), 401);
+
+    for level in ["perch", "glide"] {
+        assert!(set(level).await.is_success());
+        let run = app.say("run the tests").await;
+        app.until_state(run, RunState::SuspendedApproval).await;
+        app.post(&format!("/v1/runs/{run}/cancel"), json!({})).await;
+        app.until_state(run, RunState::Cancelled).await;
+    }
+
+    assert!(set("soar").await.is_success());
+    let run = app.say("run the tests").await;
+    // The mock waits for a second message before it ends its turn.
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if scope.runs().get(run).await.unwrap().unwrap().state == RunState::Running {
+            break;
+        }
+    }
+    assert_eq!(app.say("only the unit tests").await, run);
+    app.until_state(run, RunState::Completed).await;
+    assert!(scope.approvals().list_by_run(run).await.unwrap().is_empty());
+    assert!(app.replies().await[0].contains("[accept;"));
+
+    // A choice nobody can read means asking.
+    let key = format!("flight:{bot}");
+    let desktop = scope.desktop();
+    desktop.set_app_setting(&key, json!("fly")).await.unwrap();
+    let run = app.say("run the tests").await;
+    app.until_state(run, RunState::SuspendedApproval).await;
+    app.gov.harnesses.shutdown_all().await;
+}
+
 #[tokio::test]
 async fn a_harness_that_can_not_be_steered_is_stopped_and_told_in_the_same_run() {
     let app = start("busy", Dialect::Acp).await;

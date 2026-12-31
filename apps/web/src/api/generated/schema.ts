@@ -128,6 +128,26 @@ export interface paths {
         patch: operations["updateBot"];
         trace?: never;
     };
+    "/v1/bots/{id}/flight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        /** How much the bot's coding agent does without asking */
+        get: operations["getBotFlight"];
+        /** Choose how much the bot's coding agent does without asking */
+        put: operations["setBotFlight"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/bots/{id}/sessions": {
         parameters: {
             query?: never;
@@ -3691,6 +3711,13 @@ export interface components {
         SelectHarnessReq: {
             id: string;
         };
+        FlightLevel: {
+            /**
+             * @description perch asks before every command and change, glide works in the bot's own computer without asking, soar also on the person's computer
+             * @enum {string}
+             */
+            level: "perch" | "glide" | "soar";
+        };
         HarnessModelReq: {
             model?: string;
             effort?: string;
@@ -4000,6 +4027,56 @@ export interface operations {
             };
             400: components["responses"]["ApiError"];
             404: components["responses"]["ApiError"];
+        };
+    };
+    getBotFlight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The level now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlightLevel"];
+                };
+            };
+            default: components["responses"]["ApiError"];
+        };
+    };
+    setBotFlight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlightLevel"];
+            };
+        };
+        responses: {
+            /** @description The level now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlightLevel"];
+                };
+            };
+            default: components["responses"]["ApiError"];
         };
     };
     listBotSessions: {

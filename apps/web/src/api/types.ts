@@ -299,6 +299,9 @@ export interface HarnessesView {
 
 export type HarnessModelReq = Schemas["HarnessModelReq"];
 
+/** How much a bot's coding agent does without asking. */
+export type FlightLevel = Schemas["FlightLevel"];
+
 /** Which harness answers chat in place of Uggla's own model, if any. */
 export interface ActiveHarness {
   readonly active_id?: string;

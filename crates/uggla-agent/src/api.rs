@@ -354,6 +354,10 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
             get(get_bot).patch(patch_bot).delete(delete_bot),
         )
         .route(
+            "/v1/bots/{id}/flight",
+            get(crate::harness::flight::get_flight).put(crate::harness::flight::set_flight),
+        )
+        .route(
             "/v1/bots/{id}/sessions",
             get(list_sessions).post(create_session),
         )

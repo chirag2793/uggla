@@ -9,6 +9,9 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Added
 
+- **You choose how freely a bot's coding agent works**, in the message box: **Perch** asks before every
+  command and change, **Glide** (the default) works in the bot's computer without asking, and **Soar**
+  does so on your computer too.
 - **Choose the model Antigravity answers with**, and its reasoning effort, under Settings → Models → Harness. The
   same chat goes on with the new model.
 - Pictures you attach go to Antigravity with your message, and what its turns use is on the Usage page.

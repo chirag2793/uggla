@@ -3,6 +3,7 @@
 
 mod catalogue;
 pub(crate) mod chat;
+pub(crate) mod flight;
 pub(crate) mod mcp_http;
 pub(crate) mod mcp_tools;
 

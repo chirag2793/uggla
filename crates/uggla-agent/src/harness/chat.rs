@@ -22,6 +22,7 @@ use uggla_store::{MessageRole, NewReply, OrgScope, RunRecord, RunState, UsageRec
 use uuid::Uuid;
 
 use super::acp::{AcpClient, AcpError, AcpEvent, PermissionAsk, PromptImage, TurnUsage};
+use super::flight;
 use super::mcp_http::RunLive;
 use super::mcp_server::RunGrant;
 use super::mcp_server::servers_json;
@@ -966,6 +967,14 @@ impl Turn<'_> {
         if self.read_roots.iter().any(|r| reads_inside(ask, Some(r)))
             || self.run_allowed.contains(&kind)
             || is_own_tool(&ask.tool_call)
+        {
+            return true;
+        }
+        // Without a trace of it, it is not done without asking.
+        if flight::level(self.scope, self.bot_id)
+            .await
+            .covers_theirs(&kind, &ask.tool_call)
+            && flight::record(self.scope, self.bot_id, self.run_id, &kind).await
         {
             return true;
         }

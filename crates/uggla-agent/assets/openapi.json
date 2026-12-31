@@ -263,6 +263,61 @@
         }
       }
     },
+    "/v1/bots/{id}/flight": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getBotFlight",
+        "summary": "How much the bot's coding agent does without asking",
+        "responses": {
+          "200": {
+            "description": "The level now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlightLevel"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setBotFlight",
+        "summary": "Choose how much the bot's coding agent does without asking",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlightLevel"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The level now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlightLevel"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
     "/v1/bots/{id}/sessions": {
       "parameters": [
         {
@@ -7565,6 +7620,23 @@
         "properties": {
           "id": {
             "type": "string"
+          }
+        }
+      },
+      "FlightLevel": {
+        "type": "object",
+        "required": [
+          "level"
+        ],
+        "properties": {
+          "level": {
+            "type": "string",
+            "enum": [
+              "perch",
+              "glide",
+              "soar"
+            ],
+            "description": "perch asks before every command and change, glide works in the bot's own computer without asking, soar also on the person's computer"
           }
         }
       },
