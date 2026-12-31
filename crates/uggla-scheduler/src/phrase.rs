@@ -3,6 +3,9 @@
 //! not understood is refused with a hint rather than guessed, because a routine that runs at the
 //! wrong time is worse than one that is not created.
 
+use chrono::{DateTime, Duration, Utc};
+
+use crate::CronSchedule;
 use crate::error::SchedulerError;
 
 /// Shortest interval a routine may be given in words.
@@ -103,8 +106,48 @@ fn clock(h: u32, m: u32) -> String {
     format!("{h:02}:{m:02}")
 }
 
+/// A five-field cron line, such as `0 9 * * 1`, or `None` when `input` is not one.
+fn cron_line(input: &str) -> Option<Result<ParsedSchedule, SchedulerError>> {
+    let fields: Vec<&str> = input.split_whitespace().collect();
+    let numeric = |f: &&str| f.starts_with(|c: char| c.is_ascii_digit() || c == '*');
+    // The first two are minutes and hours, which no phrase here starts with.
+    if fields.len() != 5 || !fields[..2].iter().all(numeric) {
+        return None;
+    }
+    let cron = fields.join(" ");
+    Some(
+        CronSchedule::parse(&cron, "UTC")
+            .and_then(|_| check_minutes(fields[0]))
+            .map(|()| ParsedSchedule {
+                description: format!("on the cron schedule {cron}"),
+                cron,
+            }),
+    )
+}
+
+/// Holds the minutes of a cron line to the shortest interval that words may ask for.
+fn check_minutes(field: &str) -> Result<(), SchedulerError> {
+    let probe = CronSchedule::parse(&format!("{field} * * * *"), "UTC")?;
+    let mut at = DateTime::<Utc>::UNIX_EPOCH;
+    let end = at + Duration::hours(2);
+    let mut last: Option<DateTime<Utc>> = None;
+    while let Some(due) = probe.next_due(at)?.filter(|due| *due <= end) {
+        if last.is_some_and(|l| due - l < Duration::minutes(i64::from(MIN_MINUTES))) {
+            return Err(err(format!(
+                "a routine can run at most every {MIN_MINUTES} minutes"
+            )));
+        }
+        last = Some(due);
+        at = due;
+    }
+    Ok(())
+}
+
 /// Parses `input` into a schedule.
 pub fn parse_schedule(input: &str) -> Result<ParsedSchedule, SchedulerError> {
+    if let Some(line) = cron_line(input) {
+        return line;
+    }
     let lowered = input.to_ascii_lowercase().replace(',', " ");
     let words: Vec<&str> = lowered
         .split_whitespace()
@@ -319,6 +362,37 @@ mod tests {
         assert_eq!(cron("monthly on the 15th at 6pm"), "0 18 15 * *");
         assert_eq!(cron("last day of every month at noon"), "0 12 L * *");
         assert!(parse_schedule("on the 31st of every month at 9am").is_err());
+    }
+
+    #[test]
+    fn a_cron_line_is_taken_as_it_is() {
+        for line in [
+            "0 9 * * 1",
+            "*/15 * * * *",
+            "0,30 8-18 * * 1-5",
+            "5 4 L * *",
+        ] {
+            let p = parse_schedule(line).unwrap_or_else(|e| panic!("{line}: {e}"));
+            assert_eq!(p.cron, line);
+            assert!(p.description.contains(line), "{}", p.description);
+        }
+        assert_eq!(cron("  0   9 * *  MON "), "0 9 * * MON");
+    }
+
+    #[test]
+    fn a_cron_line_that_is_wrong_or_too_frequent_is_refused() {
+        for line in [
+            "99 9 * * 1",
+            "0 25 * * *",
+            "* * * * *",
+            "*/4 9 * * 1",
+            "0,2 9 * * 1",
+        ] {
+            assert!(parse_schedule(line).is_err(), "{line} should be refused");
+        }
+        assert!(parse_schedule("*/5 * * * *").is_ok());
+        // The gap over the full hour counts too.
+        assert!(parse_schedule("1,58 * * * *").is_err());
     }
 
     #[test]
