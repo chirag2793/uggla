@@ -182,6 +182,8 @@ struct App {
     store: Arc<SqliteStore>,
     model: Arc<TwoScripts>,
     subject: SubjectId,
+    /// Holds the approval key, which a real server keeps across a restart.
+    gov: Arc<GovernanceHandles>,
     _dir: tempfile::TempDir,
 }
 
@@ -199,7 +201,6 @@ impl App {
             .unwrap(),
         );
         store.migrate().await.unwrap();
-        let org_id = store.local_scope().await.unwrap().org_id();
         let subject = SubjectId::new();
         let metadata = ProviderZdrMetadata {
             region: Region::parse("eu-central-1"),
@@ -209,6 +210,27 @@ impl App {
             chat: FakeProvider::new(Some(metadata.clone())),
             task: FakeProvider::new(Some(metadata)),
         });
+        let gov = Arc::new(GovernanceHandles::new(true));
+        let base = Self::serve(store.clone(), model.clone(), subject, gov.clone()).await;
+        Self {
+            base,
+            http: uggla_llm::adapters::tls13_http_client().unwrap(),
+            store,
+            model,
+            subject,
+            gov,
+            _dir: dir,
+        }
+    }
+
+    /// Starts a server over `store`, and says where it listens.
+    async fn serve(
+        store: Arc<SqliteStore>,
+        model: Arc<TwoScripts>,
+        subject: SubjectId,
+        gov: Arc<GovernanceHandles>,
+    ) -> String {
+        let org_id = store.local_scope().await.unwrap().org_id();
         let mut verifier = StaticTokenVerifier::new();
         verifier.insert(
             TOKEN,
@@ -219,9 +241,9 @@ impl App {
             },
         );
         let state = ApiState {
-            store: store.clone(),
+            store,
             edition: Edition::Local,
-            provider: model.clone(),
+            provider: model,
             tools: Arc::new(Echo),
             default_provider_kind: ProviderKind::OpenAiCompat,
             price_table: PriceTable::embedded_v1(),
@@ -230,20 +252,13 @@ impl App {
             ws_hub: Arc::new(WsHub::default()),
             run_cancels: Arc::new(Mutex::new(HashMap::new())),
         };
-        let router = build_governed_api_router(state, Arc::new(GovernanceHandles::new(true)));
+        let router = build_governed_api_router(state, gov);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
             axum::serve(listener, router).await.unwrap();
         });
-        Self {
-            base: format!("http://{addr}"),
-            http: uggla_llm::adapters::tls13_http_client().unwrap(),
-            store,
-            model,
-            subject,
-            _dir: dir,
-        }
+        format!("http://{addr}")
     }
 
     async fn scope(&self) -> Box<dyn OrgScope> {
@@ -1628,4 +1643,297 @@ async fn delegated_tasks_stop_after_three_automatic_turns_without_a_person() {
         automatic, 3,
         "the fourth delegated reply waits for a person"
     );
+}
+
+/// One reply that hands work to `Helper 0`, `Helper 1` and so on.
+fn hand_out(count: usize) -> FakeResponse {
+    let mut deltas = Vec::new();
+    for index in 0..count {
+        deltas.push(Delta::ToolCallStart {
+            index,
+            id: Uuid::new_v4().to_string(),
+            name: "delegate_to_bot".into(),
+        });
+        deltas.push(Delta::ToolCallArgsDelta {
+            index,
+            json_fragment: json!({
+                "bot": format!("Helper {index}"),
+                "title": format!("part {index}"),
+                "instructions": format!("TASK: part {index}")
+            })
+            .to_string(),
+        });
+    }
+    deltas.extend([usage(), Delta::Done(FinishReason::ToolUse)]);
+    FakeResponse::Stream {
+        deltas,
+        per_delta_delay: Duration::ZERO,
+    }
+}
+
+/// The messages that opened a follow-up turn, oldest first.
+fn follow_ups(messages: &Value) -> Vec<String> {
+    messages
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["content"].as_str())
+        .filter(|c| c.starts_with("[Automatic: reply from "))
+        .map(str::to_string)
+        .collect()
+}
+
+impl App {
+    /// Hands one part to a helper, then asks for a new bot, which waits for an approval. Returns
+    /// the conversation and the approval, once the helper's answer is posted.
+    async fn answered_while_the_lead_waits(&self) -> (String, String) {
+        let (_lead, session) = self.conversation().await;
+        self.add_bot("Helper 0", "You help.").await;
+        self.model.chat.push_response(hand_out(1)).await;
+        self.model
+            .chat
+            .push_response(call(
+                "Also adding a bot. ",
+                "create_bot",
+                &json!({"name": "Scribe", "system_prompt": "You write summaries."}),
+            ))
+            .await;
+        self.model.task.push_response(say("answer 0")).await;
+        let sent = self.say(&session, "hand it over and add a scribe").await;
+        let run_id = sent["run_id"].as_str().unwrap().to_string();
+        self.until(&format!("/v1/runs/{run_id}/activity"), |a| {
+            a["state"] == "suspended_approval"
+        })
+        .await;
+        self.until(&format!("/v1/sessions/{session}/messages"), |m| {
+            mentions(m, "answer 0")
+        })
+        .await;
+        let approvals = self.get("/v1/approvals").await;
+        (session, approvals[0]["id"].as_str().unwrap().to_string())
+    }
+
+    async fn decide(&self, approval: &str, approve: bool) {
+        self.post(
+            &format!("/v1/approvals/{approval}/decide"),
+            json!({"approve": approve}),
+        )
+        .await;
+    }
+}
+
+/// However long the approval takes, and even if the server restarts meanwhile, the answer that
+/// arrived during the wait still gets its turn.
+#[test]
+fn a_result_that_arrives_while_the_lead_waits_for_approval_survives_a_restart() {
+    let before = tokio::runtime::Runtime::new().unwrap();
+    let (mut app, session, approval) = before.block_on(async {
+        let app = App::start().await;
+        let (session, approval) = app.answered_while_the_lead_waits().await;
+        // Time for the finished task to do everything it does at its end.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let messages = app.get(&format!("/v1/sessions/{session}/messages")).await;
+        assert!(follow_ups(&messages).is_empty(), "the lead is still busy");
+        (app, session, approval)
+    });
+    // Everything the old server was still doing is gone.
+    before.shutdown_timeout(Duration::from_secs(5));
+
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        app.http = uggla_llm::adapters::tls13_http_client().unwrap();
+        app.base = App::serve(
+            app.store.clone(),
+            app.model.clone(),
+            app.subject,
+            app.gov.clone(),
+        )
+        .await;
+        app.model.chat.push_response(say("Scribe is there.")).await;
+        app.model.chat.push_response(say("All put together.")).await;
+        app.decide(&approval, true).await;
+        let messages = app
+            .until(&format!("/v1/sessions/{session}/messages"), |m| {
+                mentions(m, "All put together.")
+            })
+            .await;
+        let turns = follow_ups(&messages);
+        assert_eq!(turns.len(), 1, "{turns:?}");
+        assert!(turns[0].contains("answer 0"), "{turns:?}");
+    });
+}
+
+#[tokio::test]
+async fn a_result_still_reaches_the_lead_after_its_own_request_was_denied() {
+    let app = App::start().await;
+    let (session, approval) = app.answered_while_the_lead_waits().await;
+    app.model.chat.push_response(say("Done without it.")).await;
+    app.decide(&approval, false).await;
+    let messages = app
+        .until(&format!("/v1/sessions/{session}/messages"), |m| {
+            mentions(m, "Done without it.")
+        })
+        .await;
+    assert_eq!(follow_ups(&messages).len(), 1);
+}
+
+#[tokio::test]
+async fn every_result_of_many_reaches_the_lead_in_at_most_three_turns_one_at_a_time() {
+    const HELPERS: usize = 5;
+    let app = App::start().await;
+    let (_lead, session) = app.conversation().await;
+    for i in 0..HELPERS {
+        app.add_bot(&format!("Helper {i}"), "You help.").await;
+    }
+    app.model.chat.push_response(hand_out(HELPERS)).await;
+    app.model.chat.push_response(say("Handed out.")).await;
+    for i in 0..HELPERS {
+        app.model
+            .task
+            .push_response(say(&format!("answer <{i}>")))
+            .await;
+    }
+    for _ in 0..HELPERS {
+        app.model
+            .chat
+            .push_response(slow_then(vec![usage(), Delta::Done(FinishReason::Stop)]))
+            .await;
+    }
+    app.say(&session, "split this up").await;
+
+    let all_heard = |m: &Value| {
+        let heard = follow_ups(m).concat();
+        (0..HELPERS).all(|i| heard.contains(&format!("answer <{i}>")))
+    };
+    app.until(&format!("/v1/sessions/{session}/messages"), all_heard)
+        .await;
+    let runs = app
+        .until(&format!("/v1/sessions/{session}/runs"), |runs| {
+            runs.as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["state"] == "completed")
+        })
+        .await;
+    let messages = app.get(&format!("/v1/sessions/{session}/messages")).await;
+    let turns = follow_ups(&messages);
+    assert!((1..=3).contains(&turns.len()), "{turns:?}");
+    assert_eq!(runs.as_array().unwrap().len(), turns.len() + 1);
+    for i in 0..HELPERS {
+        let answer = format!("answer <{i}>");
+        let times = turns.iter().filter(|t| t.contains(&answer)).count();
+        assert_eq!(times, 1, "{answer} is handed over once: {turns:?}");
+    }
+
+    let scope = app.scope().await;
+    let mut runs = scope
+        .runs()
+        .list_by_session(Uuid::parse_str(&session).unwrap())
+        .await
+        .unwrap();
+    runs.sort_by_key(|r| r.created_at);
+    for pair in runs.windows(2) {
+        assert!(
+            pair[0].finished_at.unwrap() <= pair[1].created_at,
+            "the lead has one turn at a time: {runs:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_lead_hears_that_delegated_work_failed_but_not_that_a_person_stopped_it() {
+    let app = App::start().await;
+    let (_lead, session) = app.conversation().await;
+    app.add_bot("Helper 0", "You help.").await;
+    app.model.chat.push_response(hand_out(1)).await;
+    app.model.chat.push_response(say("Handed out.")).await;
+    // The helper's model has nothing to say, so its run fails.
+    app.model
+        .chat
+        .push_response(say("I will do it myself."))
+        .await;
+    app.say(&session, "go").await;
+    let messages = app
+        .until(&format!("/v1/sessions/{session}/messages"), |m| {
+            mentions(m, "I will do it myself.")
+        })
+        .await;
+    let turns = follow_ups(&messages);
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    assert!(
+        turns[0].starts_with("[Automatic: reply from Helper 0]\nThis work failed"),
+        "{turns:?}"
+    );
+
+    app.model.chat.push_response(hand_out(1)).await;
+    app.model.chat.push_response(say("Handed out again.")).await;
+    app.model.task.push_response(slow("working ")).await;
+    app.say(&session, "try once more").await;
+    let tasks = app
+        .until(&format!("/v1/sessions/{session}/tasks"), |t| {
+            t.as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["state"] == "running")
+        })
+        .await;
+    let running = tasks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["state"] == "running")
+        .unwrap()["run_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    app.post(&format!("/v1/runs/{running}/cancel"), json!({}))
+        .await;
+    app.until(&format!("/v1/sessions/{session}/messages"), |m| {
+        mentions(m, "It was stopped before it finished.")
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let messages = app.get(&format!("/v1/sessions/{session}/messages")).await;
+    assert_eq!(follow_ups(&messages).len(), 1, "a person stopped that work");
+}
+
+#[tokio::test]
+async fn what_the_lead_does_in_a_follow_up_turn_still_waits_for_approval() {
+    let app = App::start().await;
+    let (_lead, session) = app.conversation().await;
+    app.add_bot("Helper 0", "You help.").await;
+    app.model.chat.push_response(hand_out(1)).await;
+    app.model.chat.push_response(say("Handed out.")).await;
+    app.model.task.push_response(say("answer 0")).await;
+    app.model
+        .chat
+        .push_response(call(
+            "Now a new bot. ",
+            "create_bot",
+            &json!({"name": "Scribe", "system_prompt": "You write summaries."}),
+        ))
+        .await;
+    app.model.chat.push_response(say("Scribe is ready.")).await;
+    app.say(&session, "go").await;
+    app.until(&format!("/v1/sessions/{session}/runs"), |runs| {
+        runs.as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["state"] == "suspended_approval")
+    })
+    .await;
+    let messages = app.get(&format!("/v1/sessions/{session}/messages")).await;
+    assert_eq!(follow_ups(&messages).len(), 1, "it is the follow-up turn");
+    let exists = async || {
+        let bots = app.scope().await.bots().list(false).await.unwrap();
+        bots.iter().any(|b| b.name == "Scribe")
+    };
+    assert!(!exists().await, "nothing happens before the person agrees");
+
+    let approvals = app.get("/v1/approvals").await;
+    app.decide(approvals[0]["id"].as_str().unwrap(), true).await;
+    app.until(&format!("/v1/sessions/{session}/messages"), |m| {
+        mentions(m, "Scribe is ready.")
+    })
+    .await;
+    assert!(exists().await);
 }

@@ -296,6 +296,7 @@ async fn recovery_loop(state: ApiState, gov: Arc<GovernanceHandles>) {
         ticks.tick().await;
         recover_runs(&state, &gov).await;
         crate::long_running::stop_unanswered(&state, &gov).await;
+        tasks::follow_up_everywhere(&state, &gov).await;
         if n.is_multiple_of(30) {
             tasks::start_waiting_everywhere(&state, &gov).await;
         }
@@ -737,6 +738,105 @@ mod recovery_tests {
         let run = runs.get(f.run.id).await.unwrap().unwrap();
         assert_eq!(run.state, RunState::Failed);
         assert_eq!(f.model.recorded_calls().await.len(), 0);
+    }
+
+    /// The moment a finished task's follow-up would have started can be lost with the server.
+    #[tokio::test]
+    async fn a_follow_up_left_over_from_before_a_restart_is_started_once() {
+        const KIND: &str = "task_follow_up";
+        let f = queued_run().await;
+        let (scope, now) = (&f.scope, Utc::now());
+        scope
+            .runs()
+            .update_state(f.run.id, RunState::Completed, false, Some(now))
+            .await
+            .unwrap();
+        let asked = scope.sessions().get(f.run.session_id).await.unwrap();
+        let task_session = SessionRecord {
+            id: Uuid::new_v4(),
+            title: Some("Delegated: sum".into()),
+            ..asked.unwrap()
+        };
+        scope.sessions().create(task_session.clone()).await.unwrap();
+        scope
+            .messages()
+            .append(
+                task_session.id,
+                task_session.subject_id,
+                MessageRole::Assistant,
+                scope.seal_interim(b"399").unwrap(),
+                "interim",
+                false,
+            )
+            .await
+            .unwrap();
+        let task_run = RunRecord {
+            id: Uuid::new_v4(),
+            session_id: task_session.id,
+            state: RunState::Completed,
+            finished_at: Some(now),
+            ..f.run.clone()
+        };
+        scope.runs().create(task_run.clone()).await.unwrap();
+        scope
+            .background_tasks()
+            .insert(uggla_store::BackgroundTaskRecord {
+                run_id: task_run.id,
+                org_id: scope.org_id(),
+                parent_session_id: f.run.session_id,
+                parent_run_id: f.run.id,
+                task_session_id: task_session.id,
+                title_enc: scope.seal_interim(b"sum").unwrap(),
+                created_at: now,
+                reported_at: None,
+            })
+            .await
+            .unwrap();
+        // Reported, and then the server stopped.
+        tasks::report_quietly(&**scope, task_run.id).await;
+        assert!(
+            scope
+                .loop_docs()
+                .get(KIND, task_run.id)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        // One whose task no longer exists is dropped.
+        let orphan = Uuid::new_v4();
+        crate::loops::put_doc(&**scope, KIND, orphan, &f.run.session_id)
+            .await
+            .unwrap();
+
+        f.model
+            .push_response(FakeResponse::Stream {
+                deltas: vec![Delta::Text("798".into()), Delta::Done(FinishReason::Stop)],
+                per_delta_delay: Duration::ZERO,
+            })
+            .await;
+        tasks::follow_up_everywhere(&f.state, &f.gov).await;
+        tasks::follow_up_everywhere(&f.state, &f.gov).await;
+
+        assert!(scope.loop_docs().list(KIND, 10).await.unwrap().is_empty());
+        let runs = scope
+            .runs()
+            .list_by_session(f.run.session_id)
+            .await
+            .unwrap();
+        assert_eq!(runs.len(), 2, "the first turn and one follow-up");
+        for _ in 0..200 {
+            if !f.model.recorded_calls().await.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let calls = f.model.recorded_calls().await;
+        let last = calls[0].messages.last().unwrap();
+        assert!(
+            last.content.starts_with("[Automatic: reply from b]\n399"),
+            "{}",
+            last.content
+        );
     }
 
     /// Another process can only say so in the store. The model never answers here, so the run

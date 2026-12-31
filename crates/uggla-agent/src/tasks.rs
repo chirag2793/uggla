@@ -48,6 +48,19 @@ pub(crate) const BAD_REQUEST: &str = "Not started: give a short `title` and `ins
 const MAX_AUTO_TURNS: usize = 3;
 /// Opens a message that was not typed by a person but is a bot's reply arriving.
 pub(crate) const AUTO_TURN_MARKER: &str = "[Automatic: reply from ";
+/// Loop document kind: a finished task whose asking bot has not had its turn yet, by run id. It
+/// is stored so that a long approval or a restart in between does not lose the turn.
+const FOLLOW_UP_KIND: &str = "task_follow_up";
+/// Most waiting follow-ups looked at in one pass.
+const MAX_FOLLOW_UPS: u32 = 1_000;
+/// Longest results handed to the asking bot in one turn, shared between the bots that answered.
+/// Each full reply is in the conversation as well.
+const MAX_FOLLOW_UP_CHARS: usize = 18_000;
+const MAX_REPLY_CHARS: usize = 6_000;
+/// Held while a task is reported, so nobody sees it reported before its follow-up is stored.
+static REPORTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Held while a follow-up turn is started, so results arriving together start one turn, not two.
+static FOLLOWING_UP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// Most bots one organisation may hold before a bot is refused more.
 const MAX_BOTS: usize = 200;
 /// Most bots one `create_bots` call may make, so one approval cannot flood the workspace.
@@ -1342,6 +1355,11 @@ async fn start_queued_inner(
 
 /// Posts a finished task's outcome into the conversation that asked for it, once.
 pub(crate) async fn report_finished(scope: &dyn OrgScope, run_id: Uuid) -> Result<(), AgentError> {
+    // Most runs are not tasks and need not wait for each other.
+    if scope.background_tasks().get(run_id).await?.is_none() {
+        return Ok(());
+    }
+    let _one_at_a_time = REPORTING.lock().await;
     let Some(task) = scope.background_tasks().get(run_id).await? else {
         return Ok(());
     };
@@ -1363,6 +1381,9 @@ pub(crate) async fn report_finished(scope: &dyn OrgScope, run_id: Uuid) -> Resul
         .await?
     {
         return Ok(());
+    }
+    if wants_follow_up(scope, &task, run.state).await? {
+        crate::loops::put_doc(scope, FOLLOW_UP_KIND, run_id, &parent.id).await?;
     }
     let title = unseal_text(scope, &task.title_enc)?;
     let (heading, body) = match run.state {
@@ -1411,113 +1432,211 @@ async fn thread_partner(
     Ok(scope.bots().get(bot_id).await?.map(|b| b.name))
 }
 
-/// The bot a piece of work was handed to, if this task came from `delegate_to_bot`.
-async fn delegated_partner(
+/// Whether this task is work that one bot handed to another with `delegate_to_bot`.
+async fn is_delegated(
     scope: &dyn OrgScope,
     task: &BackgroundTaskRecord,
-) -> Result<Option<String>, AgentError> {
-    let Some(session) = scope.sessions().get(task.task_session_id).await? else {
-        return Ok(None);
-    };
-    if !session
-        .title
-        .as_deref()
-        .is_some_and(|t| t.starts_with(DELEGATED_TITLE_PREFIX))
-    {
-        return Ok(None);
-    }
-    Ok(scope.bots().get(session.bot_id).await?.map(|b| b.name))
+) -> Result<bool, AgentError> {
+    Ok(scope
+        .sessions()
+        .get(task.task_session_id)
+        .await?
+        .and_then(|s| s.title)
+        .is_some_and(|t| t.starts_with(DELEGATED_TITLE_PREFIX)))
 }
 
-/// After a bot answers in a standing conversation or finishes delegated work, gives the bot
-/// that asked a turn to react, unless it is already busy or has been answering other bots for
-/// a while without a person.
-pub(crate) async fn wake_after_reply(
-    state: &ApiState,
-    gov: &Arc<GovernanceHandles>,
-    principal: &AuthPrincipal,
-    fallback_model: &str,
-    run_id: Uuid,
-) -> Result<(), AgentError> {
-    let scope = state.store.scope(principal.org_id).await?;
-    let Some(task) = scope.background_tasks().get(run_id).await? else {
-        return Ok(());
-    };
-    let (partner, is_delegated) = match thread_partner(scope.as_ref(), &task).await? {
-        Some(name) => (name, false),
-        None => match delegated_partner(scope.as_ref(), &task).await? {
-            Some(name) => (name, true),
-            None => return Ok(()),
-        },
-    };
-    let Some(run) = scope.runs().get(run_id).await? else {
-        return Ok(());
-    };
-    if run.state != RunState::Completed {
-        return Ok(());
-    }
-    // A person asked this bot directly (an `@mention`): there is no asking bot to give a turn to.
-    if scope.runs().get(task.parent_run_id).await?.is_none() {
-        return Ok(());
-    }
-    let Some(parent) = scope.sessions().get(task.parent_session_id).await? else {
-        return Ok(());
-    };
-    // The asking bot may still be finishing the turn that sent the message. Wait for it.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
-    loop {
-        let mut busy = false;
-        for r in scope.runs().list_by_session(parent.id).await? {
-            if !receipts::is_finished(r.state) {
-                busy = true;
-            }
+/// Whether a bot is owed a turn to react once this task has ended as `state`: it messaged the
+/// other bot and got an answer, or it handed over work that is done or has failed. Not when a
+/// person asked the other bot directly (an `@mention`), nor when a person stopped the work.
+async fn wants_follow_up(
+    scope: &dyn OrgScope,
+    task: &BackgroundTaskRecord,
+    state: RunState,
+) -> Result<bool, AgentError> {
+    let wanted = match state {
+        RunState::Completed => {
+            thread_partner_id(scope, task).await?.is_some() || is_delegated(scope, task).await?
         }
-        if !busy {
-            break;
+        RunState::Failed => is_delegated(scope, task).await?,
+        _ => false,
+    };
+    Ok(wanted && scope.runs().get(task.parent_run_id).await?.is_some())
+}
+
+/// Whether other bots are still working for a bot in this conversation, so that more results are
+/// on their way. Work that a person paused does not count.
+async fn more_results_coming(
+    scope: &dyn OrgScope,
+    parent_session: Uuid,
+) -> Result<bool, AgentError> {
+    for task in scope
+        .background_tasks()
+        .list_by_parent(parent_session)
+        .await?
+    {
+        if let Some(run) = scope.runs().get(task.run_id).await?
+            && !receipts::is_finished(run.state)
+            && !scope.run_pauses().is_paused(run.id).await?
+            && wants_follow_up(scope, &task, RunState::Completed).await?
+        {
+            return Ok(true);
         }
-        if std::time::Instant::now() >= deadline {
-            return Ok(());
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
-    // Count the automatic turns since a person last wrote.
+    Ok(false)
+}
+
+/// How many turns in a row other bots' replies started since a person last wrote.
+async fn automatic_turns(scope: &dyn OrgScope, session_id: Uuid) -> Result<usize, AgentError> {
     let mut after = 0u64;
-    let mut user_texts = Vec::new();
+    let mut automatic = 0;
     loop {
         let page = scope
             .messages()
-            .list_paginated(parent.id, after, 200)
+            .list_paginated(session_id, after, 200)
             .await?;
-        let Some(last) = page.last() else { break };
+        let Some(last) = page.last() else {
+            return Ok(automatic);
+        };
         after = last.seq;
-        for m in &page {
-            if m.role == MessageRole::User {
-                user_texts.push(unseal_text(scope.as_ref(), &m.content_enc)?);
+        for m in page.iter().filter(|m| m.role == MessageRole::User) {
+            automatic = if unseal_text(scope, &m.content_enc)?.starts_with(AUTO_TURN_MARKER) {
+                automatic + 1
+            } else {
+                0
+            };
+        }
+    }
+}
+
+/// After any run ends: gives the bot that asked for it a turn to react, and gives this
+/// conversation's own bot the turn that had to wait while it was busy.
+pub(crate) async fn follow_up_after(
+    state: &ApiState,
+    gov: &Arc<GovernanceHandles>,
+    principal: &AuthPrincipal,
+    session_id: Uuid,
+    run_id: Uuid,
+) {
+    let result = async {
+        let scope = state.store.scope(principal.org_id).await?;
+        if let Some(task) = scope.background_tasks().get(run_id).await? {
+            follow_up(
+                state,
+                gov,
+                principal,
+                scope.as_ref(),
+                task.parent_session_id,
+            )
+            .await?;
+        }
+        follow_up(state, gov, principal, scope.as_ref(), session_id).await
+    }
+    .await;
+    if let Err(err) = result {
+        tracing::warn!(%run_id, %err, "could not give the asking bot a turn");
+    }
+}
+
+/// Starts the follow-up turns nobody else started, such as after a restart or when the asking
+/// bot's run ended without an executor.
+pub(crate) async fn follow_up_everywhere(state: &ApiState, gov: &Arc<GovernanceHandles>) {
+    let Ok(orgs) = state.store.list_org_ids().await else {
+        return;
+    };
+    for org_id in orgs {
+        let Ok(scope) = state.store.scope(org_id).await else {
+            continue;
+        };
+        let Ok(waiting) =
+            crate::loops::list_docs::<Uuid>(scope.as_ref(), FOLLOW_UP_KIND, MAX_FOLLOW_UPS).await
+        else {
+            continue;
+        };
+        let principal = AuthPrincipal {
+            org_id,
+            subject_id: crate::api::owner_subject(org_id),
+            residency: crate::runtime::residency_from_env(),
+        };
+        let parents: std::collections::BTreeSet<Uuid> =
+            waiting.into_iter().map(|(_, parent)| parent).collect();
+        for parent in parents {
+            if let Err(err) = follow_up(state, gov, &principal, scope.as_ref(), parent).await {
+                tracing::warn!(session_id = %parent, %err, "could not give the asking bot a turn");
             }
         }
     }
-    let automatic = user_texts
-        .iter()
-        .rev()
-        .take_while(|t| t.starts_with(AUTO_TURN_MARKER))
-        .count();
-    if automatic >= MAX_AUTO_TURNS {
+}
+
+/// Hands everything other bots have answered in `parent_session` to its bot, in one new turn.
+///
+/// While that bot is still working, or waits for an approval, the results stay stored; the end
+/// of that run calls this again. At most `MAX_AUTO_TURNS` such turns run without a person. The
+/// last of them waits for the results still to come, so none is left out.
+async fn follow_up(
+    state: &ApiState,
+    gov: &Arc<GovernanceHandles>,
+    principal: &AuthPrincipal,
+    scope: &dyn OrgScope,
+    parent_session: Uuid,
+) -> Result<(), AgentError> {
+    let _one_at_a_time = FOLLOWING_UP.lock().await;
+    let mut tasks = Vec::new();
+    for (run_id, parent) in
+        crate::loops::list_docs::<Uuid>(scope, FOLLOW_UP_KIND, MAX_FOLLOW_UPS).await?
+    {
+        if parent != parent_session {
+            continue;
+        }
+        let task = scope.background_tasks().get(run_id).await?;
+        let run = scope.runs().get(run_id).await?;
+        match (task, run) {
+            (Some(task), Some(run)) => tasks.push((task, run)),
+            _ => {
+                scope.loop_docs().delete(FOLLOW_UP_KIND, run_id).await?;
+            }
+        }
+    }
+    if tasks.is_empty() {
         return Ok(());
     }
-    let mut reply = final_reply(scope.as_ref(), task.task_session_id).await?;
-    reply = reply.chars().take(6_000).collect();
-    let text = if is_delegated {
-        format!(
-            "{AUTO_TURN_MARKER}{partner}]\n{reply}\n\nContinue: use this result to finish \
-             what the person asked, or delegate again if more work is needed."
-        )
-    } else {
-        format!(
-            "{AUTO_TURN_MARKER}{partner}]\n{reply}\n\nContinue: answer them with message_bot if \
-             you need more from them, or give the person the result."
-        )
+    tasks.sort_by_key(|(task, run)| (run.finished_at, task.created_at));
+
+    let parent = scope.sessions().get(parent_session).await?;
+    let automatic = automatic_turns(scope, parent_session).await?;
+    let Some(parent) = parent.filter(|_| automatic < MAX_AUTO_TURNS) else {
+        // The conversation is gone, or a person has to step in first. The results are posted in
+        // the conversation, where the bot reads them when the person writes.
+        for (task, _) in &tasks {
+            scope
+                .loop_docs()
+                .delete(FOLLOW_UP_KIND, task.run_id)
+                .await?;
+        }
+        return Ok(());
     };
-    let msg = scope
+    let busy = scope
+        .runs()
+        .list_by_session(parent.id)
+        .await?
+        .iter()
+        .any(|r| !receipts::is_finished(r.state));
+    if busy || (automatic + 1 == MAX_AUTO_TURNS && more_results_coming(scope, parent.id).await?) {
+        return Ok(());
+    }
+
+    let tainted = tasks.iter().any(|(_, run)| run.tainted);
+    let text = follow_up_text(scope, &tasks).await?;
+    let mut model = None;
+    for run_id in [tasks[0].0.parent_run_id, tasks[0].0.run_id] {
+        if model.is_none()
+            && let Some(run) = scope.runs().get(run_id).await?
+        {
+            model = crate::api::run_model(gov, scope, &run).await;
+        }
+    }
+    let model =
+        model.ok_or_else(|| AgentError::ToolFailed("the bot's model is not known".into()))?;
+    scope
         .messages()
         .append(
             parent.id,
@@ -1525,15 +1644,9 @@ pub(crate) async fn wake_after_reply(
             MessageRole::User,
             scope.seal_interim(text.as_bytes())?,
             "interim-v1",
-            run.tainted,
+            tainted,
         )
         .await?;
-    let _ = msg;
-    let model = match scope.runs().get(task.parent_run_id).await? {
-        Some(asked_by) => crate::api::run_model(gov, scope.as_ref(), &asked_by).await,
-        None => None,
-    }
-    .unwrap_or_else(|| fallback_model.to_string());
     let new_run = Uuid::new_v4();
     let now = Utc::now();
     scope
@@ -1546,19 +1659,20 @@ pub(crate) async fn wake_after_reply(
             state: RunState::Queued,
             claimed_by: Some(gov.worker_id.clone()),
             claim_expires_at: Some(now + chrono::Duration::seconds(RUN_LEASE_SECS)),
-            tainted: run.tainted,
+            tainted,
             created_at: now,
             finished_at: None,
         })
         .await?;
-    append_audit(
-        scope.as_ref(),
-        principal,
-        "run.queued",
-        &new_run.to_string(),
-    )
-    .await
-    .map_err(|_| AgentError::ToolFailed("could not record the follow-up turn".into()))?;
+    for (task, _) in &tasks {
+        scope
+            .loop_docs()
+            .delete(FOLLOW_UP_KIND, task.run_id)
+            .await?;
+    }
+    append_audit(scope, principal, "run.queued", &new_run.to_string())
+        .await
+        .map_err(|_| AgentError::ToolFailed("could not record the follow-up turn".into()))?;
     spawn_run_boxed(
         state.clone(),
         Arc::clone(gov),
@@ -1569,6 +1683,57 @@ pub(crate) async fn wake_after_reply(
     )
     .await;
     Ok(())
+}
+
+/// The message that opens a follow-up turn: who answered, what each said, and what to do next.
+async fn follow_up_text(
+    scope: &dyn OrgScope,
+    tasks: &[(BackgroundTaskRecord, RunRecord)],
+) -> Result<String, AgentError> {
+    let limit = MAX_REPLY_CHARS.min(MAX_FOLLOW_UP_CHARS / tasks.len().max(1));
+    let mut names: Vec<String> = Vec::new();
+    let mut parts = Vec::new();
+    let mut delegated = false;
+    for (task, run) in tasks {
+        delegated |= is_delegated(scope, task).await?;
+        let name = match scope.sessions().get(task.task_session_id).await? {
+            Some(session) => scope.bots().get(session.bot_id).await?.map(|b| b.name),
+            None => None,
+        }
+        .unwrap_or_else(|| "a deleted bot".to_string());
+        let body = if run.state == RunState::Failed {
+            let reason = failure_reason(scope, task.task_session_id)
+                .await?
+                .unwrap_or_else(|| "no reason was recorded".to_string());
+            format!("This work failed and has no result: {reason}")
+        } else {
+            final_reply(scope, task.task_session_id).await?
+        };
+        let body: String = body.chars().take(limit).collect();
+        parts.push(if tasks.len() == 1 {
+            body
+        } else {
+            format!(
+                "## {name}: {}\n{body}",
+                unseal_text(scope, &task.title_enc)?
+            )
+        });
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let next = if delegated {
+        "Continue: use this result to finish what the person asked, or delegate again if more work \
+         is needed."
+    } else {
+        "Continue: answer them with message_bot if you need more from them, or give the person \
+         the result."
+    };
+    Ok(format!(
+        "{AUTO_TURN_MARKER}{}]\n{}\n\n{next}",
+        names.join(", "),
+        parts.join("\n\n")
+    ))
 }
 
 pub(crate) async fn report_quietly(scope: &dyn OrgScope, run_id: Uuid) {

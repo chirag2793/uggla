@@ -30,6 +30,12 @@ All notable changes to Uggla are listed here. The format follows
   was stopped.
 - **A stopped reply is not saved**, however late you press Stop, also with a coding agent and after an
   approval. The text on screen stops moving at once.
+- **A bot carries on when work it handed to another bot is done.** It gets one turn with the result, or
+  with the reason when the work failed. Results that arrive while it is busy or waits for your approval
+  are kept, also over a restart, and handed over together. After three such turns in a row it waits
+  for you.
+- **A bot can list a folder you shared from your computer**, not only the folders inside it.
+- In a group, another bot's reply shows that bot's own picture.
 - **What another bot answers to an @mention shows up by itself**, without reloading the page.
 - A new routine accepts a cron line such as `0 9 * * 1`, as its form says.
 - **Reading no longer fails with "database is locked" on a slow disk.** Every request took the
