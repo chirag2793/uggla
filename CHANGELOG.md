@@ -9,7 +9,7 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Added
 
-- **Choose the model Antigravity answers with**, and its reasoning effort, under Settings → Harness. The
+- **Choose the model Antigravity answers with**, and its reasoning effort, under Settings → Models → Harness. The
   same chat goes on with the new model.
 - Pictures you attach go to Antigravity with your message, and what its turns use is on the Usage page.
 - `agy` is also found in `~/.local/bin` and through `AGY_BIN`, and `ANTIGRAVITY_ACP_AUTH_METHOD` sets how
@@ -181,7 +181,7 @@ glass look as the default.
 ### Added
 
 - **Chat can be answered by Antigravity (`agy`).** Choose **Antigravity** under **Settings → Models**
-  (or **Settings → Harness**); it signs in with your own Google account through `agy`, which Uggla
+  (or **Settings → Models → Harness**); it signs in with your own Google account through `agy`, which Uggla
   never reads. Each file write or command it wants to run shows up as an approval card, and **Stop**
   cancels the turn. The bot's name and instructions go to it as its system prompt. Background tasks
   and routines still use Uggla's own model. The choice is kept in memory, so after a restart chat

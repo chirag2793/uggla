@@ -86,10 +86,10 @@ What it does not do:
 - **When the program ends by itself** (a crash, or killed from outside), the turn fails and says so. The next message starts a new one with the earlier messages.
 - **A request that was stopped or failed is not started again.** The next message goes to `agy` as the only new one. The request before it is handed over as part of the conversation, marked as stopped or failed, so "try again" still works.
 - **Errors that trying again makes worse.** Uggla stops the program and starts it for nobody for 60 seconds when its provider refuses access (403), limits it twice within ten minutes without saying until when (429), or when it writes "API error (attempt N)". The minute is kept beside the database (`*.harness.json`), so restarting the server does not cut it short.
-- **Model.** Settings → Harness offers the models and reasoning efforts `agy` listed in its last session. Choosing one applies to every conversation from its next message, in a new session given the earlier messages. The list and the choice are kept in the same file.
+- **Model.** Settings → Models → Harness offers the models and reasoning efforts `agy` listed in its last session. Choosing one applies to every conversation from its next message, in a new session given the earlier messages. The list and the choice are kept in the same file.
 - **Pictures** attached to a message (PNG, JPEG, GIF, WebP; the newest eight) are sent with it. Other files are only named.
 - Background tasks and routines still run on Uggla's own model: they rely on Uggla's tools.
-- The composer shows the harness's name in place of the model. **Settings → Harness → Stop using** puts chat back on Uggla's own model and stops `agy`.
+- The composer shows the harness's name in place of the model. **Settings → Models → Harness → Stop using** puts chat back on Uggla's own model and stops `agy`.
 - **A message sent while it is still answering** goes into the running turn when the harness can take it. If it refuses, the message gets a turn of its own afterwards, so none is lost.
 - **Out of quota.** When the harness says its quota is used up and when it comes back ("Resets in 12m"), the turn waits and tries again, at most three times and at most `UGGLA_HARNESS_MAX_QUOTA_WAIT_SECS` each. A longer wait ends the turn and says when to come back.
 - **Usage.** What a turn used is on the Usage page, without a price. Where the harness reports only how full its context is, that figure is shown and marked as an estimate.

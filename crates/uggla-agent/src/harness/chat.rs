@@ -296,7 +296,7 @@ async fn run_turn(
             .map_err(|e| match e {
                 AcpError::Resting { left, why } => resting_message(who, left, why),
                 e if e.is_auth_required() => format!(
-                    "{who} is signed out. Sign in under Settings → Harness, then try again."
+                    "{who} is signed out. Sign in under Settings → Models → Harness, then try again."
                 ),
                 e => format!("Could not start {who}: {e}"),
             })

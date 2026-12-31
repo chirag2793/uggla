@@ -426,7 +426,7 @@ own Google sign-in, and Uggla never reads it.
 
 1. Install `agy`. Uggla finds it on your `PATH` and in `~/.local/bin`; set `AGY_BIN` if it is elsewhere.
 2. Open **Settings → Models**, choose **Antigravity (agy, your Google sign-in)** and click **Use
-   Antigravity**. It signs in through `agy` if needed. **Settings → Harness** shows the same choice.
+   Antigravity**. It signs in through `agy` if needed. **Settings → Models → Harness** shows the same choice.
 3. Chat now answers with Antigravity, and the message box shows its name. Choose another provider
    or click **Stop using** to go back.
 
