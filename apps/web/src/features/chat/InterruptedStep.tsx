@@ -76,7 +76,7 @@ export function InterruptedStep({ runId }: { readonly runId: string }): React.Re
         <FormattedMessage
           id="interrupted.explain"
           defaultMessage="Uggla stopped while the bot was using {tool}, so it may or may not have taken effect. Check before you repeat it."
-          values={{ tool: <code>{step.tool}</code> }}
+          values={{ tool: <code key="tool">{step.tool}</code> }}
         />
       </p>
       <pre className="interrupted__call">{step.arguments}</pre>
