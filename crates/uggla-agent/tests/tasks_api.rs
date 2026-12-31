@@ -1804,20 +1804,17 @@ async fn every_result_of_many_reaches_the_lead_in_at_most_three_turns_one_at_a_t
         let heard = follow_ups(m).concat();
         (0..HELPERS).all(|i| heard.contains(&format!("answer <{i}>")))
     };
-    app.until(&format!("/v1/sessions/{session}/messages"), all_heard)
+    let messages = app
+        .until(&format!("/v1/sessions/{session}/messages"), all_heard)
         .await;
-    let runs = app
-        .until(&format!("/v1/sessions/{session}/runs"), |runs| {
-            runs.as_array()
-                .unwrap()
-                .iter()
-                .all(|r| r["state"] == "completed")
-        })
-        .await;
-    let messages = app.get(&format!("/v1/sessions/{session}/messages")).await;
     let turns = follow_ups(&messages);
     assert!((1..=3).contains(&turns.len()), "{turns:?}");
-    assert_eq!(runs.as_array().unwrap().len(), turns.len() + 1);
+    // The message of a turn is stored a moment before its run, so wait for that run too.
+    app.until(&format!("/v1/sessions/{session}/runs"), |runs| {
+        let runs = runs.as_array().unwrap();
+        runs.len() > turns.len() && runs.iter().all(|r| r["state"] == "completed")
+    })
+    .await;
     for i in 0..HELPERS {
         let answer = format!("answer <{i}>");
         let times = turns.iter().filter(|t| t.contains(&answer)).count();
@@ -1830,6 +1827,7 @@ async fn every_result_of_many_reaches_the_lead_in_at_most_three_turns_one_at_a_t
         .list_by_session(Uuid::parse_str(&session).unwrap())
         .await
         .unwrap();
+    assert_eq!(runs.len(), turns.len() + 1, "one run for each turn");
     runs.sort_by_key(|r| r.created_at);
     for pair in runs.windows(2) {
         assert!(
