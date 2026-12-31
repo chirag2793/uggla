@@ -156,9 +156,18 @@ pub(crate) async fn spawn_run_execution(
                 let sandbox = gov.sandboxes.clone().zip(computer_owner);
                 let mut tools: Arc<dyn ToolExecutor> = match &sandbox {
                     Some((manager, bot_id)) => {
-                        let _ = manager
-                            .restore_profile_from_store(&*bg_scope, &gov.vault, *bot_id)
-                            .await;
+                        // Restoring closes the browser too, so not when the run goes on with
+                        // the page it left open.
+                        let goes_on = bg_scope
+                            .steps()
+                            .list_steps(run_id)
+                            .await
+                            .is_ok_and(|steps| !steps.is_empty());
+                        if !(goes_on && manager.is_awake(*bot_id).await) {
+                            let _ = manager
+                                .restore_profile_from_store(&*bg_scope, &gov.vault, *bot_id)
+                                .await;
+                        }
                         Arc::new(
                             SandboxTools::new(Arc::clone(manager), *bot_id).with_vault_context(
                                 VaultFillContext {
@@ -395,7 +404,10 @@ pub(crate) async fn spawn_run_execution(
                         () = abandon.cancelled() => Ok(RunState::Running),
                         done = execution => {
                             drop(hold.take());
-                            if let Some((ref manager, bot_id)) = sandbox
+                            // Sealing closes the browser. A run that only waits, for an approval
+                            // say, still needs its page: what it was allowed to do is on it.
+                            if !matches!(&done, Ok(state) if !receipts::is_finished(*state))
+                                && let Some((ref manager, bot_id)) = sandbox
                                 && manager
                                     .driver()
                                     .browser_is_up(SandboxId::from_uuid(bot_id))

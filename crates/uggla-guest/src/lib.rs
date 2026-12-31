@@ -591,9 +591,11 @@ async fn handle_browser(
                         ),
                     }
                 }
-                Err(e) => Message::Error {
-                    code: ProtocolErrorCode::ProtocolMismatch,
-                    message: e.to_string(),
+                // Refused, for example because it is not a password field. The channel is fine, so
+                // this is an answer and not a protocol error.
+                Err(e) => Message::FillSecretResult {
+                    ok: false,
+                    status: e.to_string(),
                 },
             }
         }
@@ -1411,6 +1413,58 @@ mod desktop_channel_tests {
             .await
             .unwrap();
         assert_eq!(read_frame(&mut host).await.unwrap().id, 4);
+    }
+
+    #[tokio::test]
+    async fn a_refused_secret_is_an_answer_and_the_page_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = GuestConfig {
+            sandbox_id: SandboxId::new(),
+            start_token: [3; 32],
+            channel_socket: dir.path().join("unused.sock"),
+            workspace_root: dir.path().to_path_buf(),
+        };
+        let (mut host, guest) = tokio::io::duplex(1 << 20);
+        tokio::spawn(serve_channel_with_desktop(
+            guest,
+            cfg,
+            browser::BrowserEngine::TestDouble,
+            desktop::Desktop::none(),
+        ));
+        handshake(&mut host).await;
+        let origin = Message::CdpSetOrigin {
+            page_id: "page-1".into(),
+            origin: "https://login.test".into(),
+        };
+        send(&mut host, 1, origin).await;
+        // No such field was ever shown.
+        let fill = Message::FillSecret {
+            element_ref: uggla_sandbox::cdp::ElementRef {
+                page_id: "page-1".into(),
+                frame_id: "main-frame".into(),
+                backend_node_id: 7,
+                snapshot_version: 1,
+                role: "textbox".into(),
+                name: "Username".into(),
+            },
+            bound_origin: "https://login.test".into(),
+            nonce: [1; 16],
+            secret_utf8: uggla_sandbox::protocol::RedactedFillBytes::from_vec(b"hunter2".to_vec()),
+            any_field: false,
+        };
+        match send(&mut host, 2, fill).await {
+            Message::FillSecretResult { ok: false, status } => {
+                assert!(
+                    !status.is_empty() && !status.contains("hunter2"),
+                    "{status}"
+                );
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        assert!(matches!(
+            send(&mut host, 3, Message::Health).await,
+            Message::HealthResult(_)
+        ));
     }
 
     #[tokio::test]

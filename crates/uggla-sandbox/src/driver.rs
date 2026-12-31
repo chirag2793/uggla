@@ -111,6 +111,10 @@ pub enum DriverError {
         code: ProtocolErrorCode,
         message: String,
     },
+    /// The computer understood the request and would not or could not do it, for example because
+    /// a page changed. The text says why; nothing is wrong with the channel.
+    #[error("{0}")]
+    Refused(String),
     #[error("secret environment variable `{0}` is forbidden in sandbox spec")]
     SecretEnvRejected(String),
     #[error("channel disconnected")]

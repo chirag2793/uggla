@@ -3,12 +3,14 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use tokio::net::UnixStream;
 use tokio::sync::{Mutex, Semaphore};
 use uggla_core::SandboxId;
-use uggla_guest::{GuestConfig, serve_channel};
+use uggla_guest::browser::{BrowserEngine, ChromiumSettings};
+use uggla_guest::{GuestConfig, desktop, serve_channel_with_desktop};
 use uggla_sandbox::computer::ComputerDriver;
 use uggla_sandbox::driver::{DriverError, IsolationKind, SandboxDriver, SandboxSpec};
 use uggla_sandbox::egress::EgressPolicyConfig;
@@ -26,6 +28,10 @@ pub struct OwnDisk {
     pub forgotten: Arc<Mutex<Vec<Uuid>>>,
     /// Bots whose computer starts only when the test lets it.
     pub held: HashMap<Uuid, Arc<Semaphore>>,
+    /// How often the browser's profile was sealed, which closes the browser.
+    pub sealed: Arc<AtomicUsize>,
+    /// A real browser for the guest, instead of the stand-in.
+    pub chromium: Option<ChromiumSettings>,
 }
 
 impl OwnDisk {
@@ -60,6 +66,10 @@ impl SandboxDriver for OwnDisk {
         let listener = HostChannelListener::bind(&socket, id, spec.start_token).await?;
         let workspace_root = self.root.join(spec.bot_id.to_string());
         std::fs::create_dir_all(&workspace_root).unwrap();
+        let engine = self
+            .chromium
+            .clone()
+            .map_or(BrowserEngine::TestDouble, BrowserEngine::Chromium);
         tokio::spawn(async move {
             let stream = UnixStream::connect(&socket).await.unwrap();
             let guest = GuestConfig {
@@ -68,7 +78,8 @@ impl SandboxDriver for OwnDisk {
                 channel_socket: socket,
                 workspace_root,
             };
-            let _ = serve_channel(stream, guest).await;
+            let no_screen = desktop::Desktop::none();
+            let _ = serve_channel_with_desktop(stream, guest, engine, no_screen).await;
         });
         let session = listener.accept_authenticated().await?;
         self.live.lock().await.insert(id, Arc::new(session));
@@ -118,6 +129,10 @@ impl ComputerDriver for OwnDisk {
     }
     async fn set_egress_policy(&self, _id: SandboxId, _policy: EgressPolicyConfig) -> bool {
         true
+    }
+    async fn profile_seal(&self, id: SandboxId) -> Result<Vec<u8>, DriverError> {
+        self.sealed.fetch_add(1, Ordering::SeqCst);
+        self.session(id).await?.profile_seal().await
     }
     fn bot_can_be_root(&self) -> bool {
         true
