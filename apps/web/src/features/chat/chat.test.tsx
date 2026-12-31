@@ -545,6 +545,39 @@ describe("BotsAndChatView", () => {
     expect((await within(log).findAllByText("Helper says hi.")).length).toBeGreaterThan(0);
   });
 
+  it("shows a bot's answer in a group under its own avatar, and the lead's words under the lead's", async () => {
+    const helper = { ...BOT_1, id: "bot-2", name: "Math Bot" };
+    const say = (seq: number, role: "user" | "assistant", content: string): MessageView => ({
+      id: `m-${String(seq)}`,
+      seq,
+      role,
+      content,
+      tainted: false,
+    });
+    const harness = createTestHarness({ bots: [BOT_1, helper], sessions: [SESSION_1] });
+    vi.spyOn(harness.api, "listMessages").mockResolvedValue([
+      say(1, "user", "@Math Bot what is 19 * 21?"),
+      say(2, "assistant", "**Reply from Math Bot**\n\n399"),
+      say(3, "assistant", "Doubled, that is 798."),
+      say(4, "assistant", "Anything else?"),
+      say(5, "assistant", "**Reply from Deleted Bot**\n\nAn old answer."),
+      say(6, "assistant", "I noted **Reply from Math Bot** in the log."),
+    ]);
+    renderChatView(harness, { initialBotId: BOT_1.id, initialSessionId: SESSION_1.id });
+    await screen.findByText("Doubled, that is 798.");
+
+    const authors = [...document.querySelectorAll(".turn--assistant .turn__avatar")].map(
+      (el) => el.querySelector(".sr-only")?.textContent ?? null,
+    );
+    expect(authors).toEqual([
+      "Math Bot",
+      BOT_1.name, // Its own words again, so its own avatar.
+      null, // The rest of a run of replies lines up under the first one.
+      null,
+      null,
+    ]);
+  });
+
   it("opens a bot panel whose Threads tab lists conversations other bots started", async () => {
     const user = userEvent.setup();
     const harness = createTestHarness({

@@ -13,13 +13,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use chrono::Utc;
 use harness_app::App;
 use serde_json::{Value, json};
 use uggla_agent::harness::acp::{AcpAuthMethod, AcpClient, AcpError, AcpSpawnSpec, Dialect};
 use uggla_agent::harness::{
     HarnessAdapter, HarnessDiscovery, HarnessManager, SignIn, discover_via_acp,
 };
-use uggla_store::{RunState, Store};
+use uggla_store::{BackgroundTaskRecord, MessageRole, RunRecord, RunState, SessionRecord, Store};
+use uuid::Uuid;
 
 const MODE_ENV: &str = "UGGLA_TEST_TURN_MOCK";
 const ENTRY: &str = "mock_harness_entry";
@@ -301,6 +303,80 @@ async fn a_turn_waits_for_a_quota_that_is_back_soon_and_carries_on() {
         reply.contains("[again: Your quota is back.") && !reply.contains("count the files"),
         "{reply}"
     );
+    app.gov.harnesses.shutdown_all().await;
+}
+
+/// The coding agent is the one that asked here, and was busy when the other bot answered.
+#[tokio::test]
+async fn a_harness_gets_its_turn_with_another_bots_result_once_it_is_free() {
+    let app = start("quota", Dialect::Acp).await;
+    let run = app.say("add it up").await;
+    let scope = app.store.scope(uggla_core::LOCAL_ORG_ID).await.unwrap();
+    let asked = scope.sessions().get(app.session).await.unwrap().unwrap();
+    let now = Utc::now();
+    let task_session = SessionRecord {
+        id: Uuid::new_v4(),
+        title: Some("Delegated: sum".into()),
+        ..asked
+    };
+    scope.sessions().create(task_session.clone()).await.unwrap();
+    scope
+        .messages()
+        .append(
+            task_session.id,
+            task_session.subject_id,
+            MessageRole::Assistant,
+            scope.seal_interim(b"399").unwrap(),
+            "interim-v1",
+            false,
+        )
+        .await
+        .unwrap();
+    let task_run = RunRecord {
+        id: Uuid::new_v4(),
+        session_id: task_session.id,
+        state: RunState::Completed,
+        finished_at: Some(now),
+        ..scope.runs().get(run).await.unwrap().unwrap()
+    };
+    scope.runs().create(task_run.clone()).await.unwrap();
+    scope
+        .background_tasks()
+        .insert(BackgroundTaskRecord {
+            run_id: task_run.id,
+            org_id: scope.org_id(),
+            parent_session_id: app.session,
+            parent_run_id: run,
+            task_session_id: task_session.id,
+            title_enc: scope.seal_interim(b"sum").unwrap(),
+            created_at: now,
+            reported_at: None,
+        })
+        .await
+        .unwrap();
+    // Listing the tasks reports the finished one, as the open chat does.
+    let listed = app
+        .client
+        .get(format!("{}/v1/sessions/{}/tasks", app.base, app.session))
+        .bearer_auth("tok")
+        .send()
+        .await
+        .unwrap();
+    assert!(listed.status().is_success());
+
+    app.until_state(run, RunState::Completed).await;
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    loop {
+        let replies = app.replies().await;
+        if replies.iter().any(|r| {
+            r.contains("[again: ") && r.contains("[Automatic: reply from Pip]") && r.contains("399")
+        }) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{replies:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(app.runs().await, 2);
     app.gov.harnesses.shutdown_all().await;
 }
 
