@@ -1,6 +1,14 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cutPoint, drawRate, MAX_RATE, MIN_RATE, STEP_MS, useSmoothedReply } from "./smoothReply";
+import {
+  cutPoint,
+  drawRate,
+  finishRate,
+  MAX_RATE,
+  MIN_RATE,
+  STEP_MS,
+  useSmoothedReply,
+} from "./smoothReply";
 
 describe("drawRate", () => {
   it("never crawls and never jumps, and speeds up with the backlog", () => {
@@ -95,6 +103,41 @@ describe("useSmoothedReply", () => {
     }
     play(3000);
     expect(result.current).toBe(reply);
+  });
+
+  it("catches up within about two seconds once the reply is complete, however long it is", () => {
+    const reply = "x".repeat(12_000);
+    const { result, rerender } = renderHook(
+      ({ text, complete }) => useSmoothedReply(text, true, complete),
+      { initialProps: { text: "", complete: false } },
+    );
+    rerender({ text: reply, complete: false });
+    play(200);
+    rerender({ text: reply, complete: true });
+    play(STEP_MS * 3);
+    expect(result.current.length).toBeLessThan(reply.length);
+    play(2000);
+    expect(result.current).toBe(reply);
+  });
+
+  it("ends a short reply at the pace it was written at", () => {
+    for (const backlog of [0, 5, 90, 200]) {
+      expect(finishRate(backlog)).toBe(drawRate(backlog));
+    }
+  });
+
+  it("does not go on writing after a stop", () => {
+    const { result, rerender } = renderHook(
+      ({ text, smooth }) => useSmoothedReply(text, smooth, !smooth),
+      { initialProps: { text: "", smooth: true } },
+    );
+    const reply = "word ".repeat(400);
+    rerender({ text: reply, smooth: true });
+    play(100);
+    rerender({ text: reply, smooth: false });
+    const atStop = result.current;
+    play(3000);
+    expect(result.current).toBe(atStop);
   });
 
   it("shows a reply that was there when the row appeared, in full", () => {

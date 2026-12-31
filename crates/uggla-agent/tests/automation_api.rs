@@ -916,6 +916,19 @@ async fn a_routine_can_be_scheduled_in_plain_words() {
     )
     .await;
 
+    // The form also promises that a cron line works.
+    let line = app
+        .post(
+            "/v1/routines/schedule-preview",
+            json!({"when": "0 9 * * 1", "tz": "Europe/Berlin"}),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(line["cron"], "0 9 * * 1");
+    assert_eq!(line["next_runs"].as_array().unwrap().len(), 3);
+    app.routine(bot, json!({"kind": "cron", "when": "0 9 * * 1"}))
+        .await;
+
     // Saving with the same sentence stores the cron it was turned into.
     let id = app
         .routine(bot, json!({"kind": "cron", "when": "every weekday at 9am"}))

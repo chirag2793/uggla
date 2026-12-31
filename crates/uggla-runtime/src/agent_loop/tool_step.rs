@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::authorize::{Authorization, CallTarget, ProposedCall, authorize};
 use super::replay::append_replay_result;
 use super::state::{Flow, LoopState, RunCtx};
-use super::{ToolOutput, emit, redact_tool_args, run_audit_hmac, take_tool_image};
+use super::{ToolOutput, emit, redact_tool_args, run_audit_hmac, stop_cancelled, take_tool_image};
 use crate::checkpoint::{StepIntent, StepKind, StepResult};
 use crate::context::AgentEvent;
 use uggla_agent_types::error::AgentError;
@@ -26,6 +26,10 @@ pub fn after_outside_content() -> bool {
     AFTER_OUTSIDE_CONTENT.try_with(|t| *t).unwrap_or(true)
 }
 
+/// What the transcript says of a call that a person stopped.
+const STOPPED: &str =
+    "error: stopped by the person before it finished. Part of it may have happened.";
+
 /// Authorizes `tc`, the first pending call, then runs it: intent stored before, result after.
 pub(super) async fn run(
     ctx: &RunCtx<'_>,
@@ -37,6 +41,7 @@ pub(super) async fn run(
         run,
         cfg,
         events,
+        cancel,
         gov,
         ..
     } = *ctx;
@@ -112,9 +117,22 @@ pub(super) async fn run(
         );
     }
 
-    let mut out = AFTER_OUTSIDE_CONTENT
-        .scope(st.run_tainted, execute(ctx, target, &tc, &idem_key))
-        .await?;
+    // Stopping does not wait for the call: dropping it ends the command in the bot's computer. A
+    // call that is done by then keeps its result.
+    let done = tokio::select! {
+        biased;
+        done = AFTER_OUTSIDE_CONTENT.scope(st.run_tainted, execute(ctx, target, &tc, &idem_key)) => {
+            Some(done?)
+        }
+        () = cancel.cancelled() => None,
+    };
+    let stopped = done.is_none();
+    let mut out = done.unwrap_or_else(|| ToolOutput {
+        summary: STOPPED.into(),
+        raw_json: serde_json::json!({ "ok": false, "stopped": true }),
+        idempotent,
+        tainted: false,
+    });
     // A run that keeps getting the same answer to the same call is going in circles.
     if let Some(note) = repeat_nudge(&st.replay_msgs, &tc, &out.summary) {
         out.summary.push_str(&note);
@@ -146,6 +164,9 @@ pub(super) async fn run(
         .await?;
 
     store_result(ctx, st, step_no, tc, out).await?;
+    if stopped {
+        return Ok(Flow::Finish(stop_cancelled(ctx, st.run_tainted).await?));
+    }
     Ok(Flow::Continue)
 }
 

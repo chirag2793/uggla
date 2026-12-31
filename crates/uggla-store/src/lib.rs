@@ -187,6 +187,15 @@ pub trait MessageRepo: Send + Sync {
     ) -> Result<Vec<MessageRecord>, StoreError>;
 }
 
+/// The closing reply of a run, sealed, for [`RunRepo::complete`].
+#[derive(Debug, Clone)]
+pub struct NewReply {
+    pub session_id: Uuid,
+    pub subject_id: SubjectId,
+    pub content_enc: Vec<u8>,
+    pub content_key_ref: String,
+}
+
 #[async_trait]
 pub trait RunRepo: Send + Sync {
     async fn create(&self, record: RunRecord) -> Result<(), StoreError>;
@@ -216,6 +225,17 @@ pub trait RunRepo: Send + Sync {
         tainted: bool,
         finished_at: Option<DateTime<Utc>>,
     ) -> Result<bool, StoreError>;
+    /// Ends a run as completed and adds `reply` to its conversation, both or neither. `false`,
+    /// with nothing stored, when a person stopped the run first.
+    async fn complete(
+        &self,
+        run_id: Uuid,
+        reply: Option<NewReply>,
+        tainted: bool,
+        finished_at: DateTime<Utc>,
+    ) -> Result<bool, StoreError>;
+    /// Marks a run cancelled. `false`, with nothing changed, when it had already ended.
+    async fn cancel(&self, run_id: Uuid, finished_at: DateTime<Utc>) -> Result<bool, StoreError>;
     async fn list_by_session(&self, session_id: Uuid) -> Result<Vec<RunRecord>, StoreError>;
 }
 

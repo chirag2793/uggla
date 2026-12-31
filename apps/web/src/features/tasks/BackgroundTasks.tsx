@@ -27,6 +27,8 @@ import { ActivityTimeline } from "./ActivityTimeline";
 import { notifyJob } from "./notify";
 
 export const TASK_POLL_MS = 2_000;
+/** A task that ended this short a time ago may be newer than the messages on screen. */
+const JUST_ENDED_MS = 60_000;
 
 export function isTaskActive(state: RunState): boolean {
   return state !== "completed" && state !== "failed" && state !== "cancelled";
@@ -377,8 +379,9 @@ export function BackgroundTasks({
   const [error, setError] = React.useState<string | null>(null);
   const [tick, setTick] = React.useState(0);
   const [pulsing, setPulsing] = React.useState(false);
-  // Which tasks were still running at the last look, per conversation.
-  const runningRef = React.useRef<{ session: string; ids: Set<string> }>({
+  // Which tasks were still running at the last look, per conversation, and which had ended. No
+  // `ended` yet means nobody has looked.
+  const lastLookRef = React.useRef<{ session: string; ids: Set<string>; ended?: Set<string> }>({
     session: sessionId,
     ids: new Set(),
   });
@@ -404,9 +407,17 @@ export function BackgroundTasks({
         if (stopped || !Array.isArray(next)) {
           return;
         }
-        const before =
-          runningRef.current.session === sessionId ? runningRef.current.ids : new Set<string>();
-        const ended = next.some((t) => !isTaskActive(t.state) && before.has(t.run_id));
+        const last = lastLookRef.current.session === sessionId ? lastLookRef.current : null;
+        const before = last?.ids ?? new Set<string>();
+        const endedNow = next.filter((t) => !isTaskActive(t.state));
+        // A quick task starts and ends between two looks and is never seen running. On the first
+        // look only one that has just ended counts: its outcome may have been added after the
+        // messages were read.
+        const ended = endedNow.some((t) =>
+          last?.ended
+            ? !last.ended.has(t.run_id)
+            : Date.now() - Date.parse(t.finished_at ?? "") < JUST_ENDED_MS,
+        );
         for (const t of next) {
           if (before.has(t.run_id) && !isTaskActive(t.state)) {
             notifyJob(t.state === "completed" ? "finished" : "failed", t.title, t.run_id);
@@ -418,8 +429,9 @@ export function BackgroundTasks({
             askingRef.current.delete(t.run_id);
           }
         }
-        runningRef.current = {
+        lastLookRef.current = {
           session: sessionId,
+          ended: new Set(endedNow.map((t) => t.run_id)),
           ids: new Set(next.filter((t) => isTaskActive(t.state)).map((t) => t.run_id)),
         };
         setTasks((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));

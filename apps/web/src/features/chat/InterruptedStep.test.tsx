@@ -34,6 +34,14 @@ describe("a run cut off in the middle of a call", () => {
     return api;
   }
 
+  // First in this file: React warns only once per component.
+  it("draws the tool name without a warning about keys", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mount(waiting());
+    await screen.findByText("send_mail");
+    expect(errors.mock.calls.filter((c) => String(c[0]).includes("key"))).toEqual([]);
+  });
+
   it.each([
     ["Go on without repeating it", "skip"],
     ["Do it again", "again"],

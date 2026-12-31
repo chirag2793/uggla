@@ -274,7 +274,7 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
                   <FormattedMessage
                     id="settings.harness.loginCode"
                     defaultMessage="Code: {code}"
-                    values={{ code: <strong>{loginInfo.code}</strong> }}
+                    values={{ code: <strong key="code">{loginInfo.code}</strong> }}
                   />
                 </span>
               ) : null}

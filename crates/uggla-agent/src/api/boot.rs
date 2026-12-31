@@ -553,6 +553,7 @@ mod origin_tests {
 
 #[cfg(test)]
 mod recovery_tests {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
     use uggla_core::{OrgResidency, Region, SubjectId, ZdrStatus};
@@ -782,5 +783,287 @@ mod recovery_tests {
         let run = runs.get(f.run.id).await.unwrap().unwrap();
         assert_eq!(run.state, RunState::Cancelled);
         assert!(f.gov.run_models.lock().await.is_empty(), "forgotten");
+    }
+
+    async fn start(f: &Fixture, gov: &Arc<GovernanceHandles>) {
+        let runs = f.scope.runs();
+        runs.claim(f.run.id, &gov.worker_id, Utc::now(), RUN_LEASE_SECS)
+            .await
+            .unwrap();
+        let principal = AuthPrincipal {
+            org_id: f.scope.org_id(),
+            subject_id: SubjectId::new(),
+            residency: OrgResidency::Eu,
+        };
+        let (session, run) = (f.run.session_id, f.run.id);
+        let (state, gov) = (f.state.clone(), Arc::clone(gov));
+        spawn_run_execution(state, gov, principal, session, run, "fake-eu".into()).await;
+    }
+
+    async fn idle(gov: &GovernanceHandles) {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while gov.active_workers() > 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the execution ended");
+    }
+
+    /// Never stops writing and does not look at the token it is given, like a provider that
+    /// goes on until the connection is closed.
+    struct Endless {
+        like: FakeProvider,
+        written: Arc<AtomicUsize>,
+        closed: Arc<AtomicBool>,
+    }
+
+    struct SetOnDrop(Arc<AtomicBool>);
+    impl Drop for SetOnDrop {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[async_trait]
+    impl LlmProvider for Endless {
+        fn kind(&self) -> ProviderKind {
+            self.like.kind()
+        }
+        fn capabilities(&self) -> ProviderCapabilities {
+            self.like.capabilities()
+        }
+        fn metadata(&self) -> Option<&ProviderZdrMetadata> {
+            self.like.metadata()
+        }
+        async fn stream(
+            &self,
+            _: CompletionRequest,
+            _: CancellationToken,
+        ) -> Result<DeltaStream, LlmError> {
+            let open = (
+                SetOnDrop(Arc::clone(&self.closed)),
+                Arc::clone(&self.written),
+            );
+            Ok(Box::pin(futures_util::stream::unfold(
+                open,
+                |open| async move {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    open.1.fetch_add(1, Ordering::SeqCst);
+                    Some((Ok(Delta::Text("and on ".into())), open))
+                },
+            )))
+        }
+        fn usage_of(&self, r: &serde_json::Value, model: &str, t: &PriceTable) -> UsageSummary {
+            self.like.usage_of(r, model, t)
+        }
+        fn limits_of(&self, headers: &HeaderMap) -> Vec<LabelledFigure> {
+            self.like.limits_of(headers)
+        }
+    }
+
+    #[tokio::test]
+    async fn stopping_a_long_reply_closes_the_model_stream_and_keeps_none_of_it() {
+        let mut f = queued_run().await;
+        let (written, closed) = (
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        f.state.provider = Arc::new(Endless {
+            like: FakeProvider::new(f.model.metadata().cloned()),
+            written: Arc::clone(&written),
+            closed: Arc::clone(&closed),
+        });
+        start(&f, &f.gov).await;
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while written.load(Ordering::SeqCst) < 20 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("it writes");
+        assert!(!closed.load(Ordering::SeqCst));
+
+        let stopped = super::super::runs::stop_run(&f.state, &f.gov, &*f.scope, f.run.id)
+            .await
+            .unwrap_or_else(|_| panic!("could not stop"));
+        assert_eq!(stopped.state, RunState::Cancelled);
+        idle(&f.gov).await;
+        assert!(closed.load(Ordering::SeqCst), "the model went on writing");
+        let run = f.scope.runs().get(f.run.id).await.unwrap().unwrap();
+        assert_eq!(run.state, RunState::Cancelled);
+        let messages = f.scope.messages().list_paginated(f.run.session_id, 0, 9);
+        let messages = messages.await.unwrap();
+        assert_eq!(messages.len(), 1, "only what the person wrote");
+        assert!(f.state.run_cancels.lock().await.is_empty(), "forgotten");
+    }
+
+    /// A run that goes on after an approval starts while the execution before it still tidies up.
+    #[tokio::test]
+    async fn an_execution_that_ends_leaves_the_next_ones_stop_alone() {
+        let f = queued_run().await;
+        let token = CancellationToken::new();
+        f.state
+            .run_cancels
+            .lock()
+            .await
+            .insert(f.run.id, token.clone());
+        f.gov.executing_runs.lock().unwrap().insert(f.run.id, 1);
+        super::super::forget_tokens(&f.state, &f.gov, f.run.id).await;
+        super::super::runs::stop_run(&f.state, &f.gov, &*f.scope, f.run.id)
+            .await
+            .unwrap_or_else(|_| panic!("could not stop"));
+        assert!(token.is_cancelled(), "the stop reached the new execution");
+
+        f.gov.executing_runs.lock().unwrap().clear();
+        super::super::forget_tokens(&f.state, &f.gov, f.run.id).await;
+        assert!(f.state.run_cancels.lock().await.is_empty());
+    }
+
+    /// A tool that must not be used twice by itself, and does not come back the first time.
+    struct Once(Arc<AtomicUsize>);
+
+    #[async_trait]
+    impl ToolExecutor for Once {
+        fn definitions(&self) -> Vec<ToolDefinition> {
+            Vec::new()
+        }
+        fn is_idempotent(&self, _: &str) -> bool {
+            false
+        }
+        async fn execute(&self, _: &ToolCall, _: &str) -> Result<ToolOutput, AgentError> {
+            if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                std::future::pending::<()>().await;
+            }
+            Ok(ToolOutput {
+                summary: "rung".into(),
+                raw_json: json!({}),
+                idempotent: false,
+                tainted: false,
+            })
+        }
+    }
+
+    /// The server goes away in the middle of the call; the next one asks before it goes on.
+    async fn restarted_in_the_middle(choice: &str, used: usize, told: &str) {
+        let mut f = queued_run().await;
+        let uses = Arc::new(AtomicUsize::new(0));
+        f.state.tools = Arc::new(Once(Arc::clone(&uses)));
+        let mut verifier = StaticTokenVerifier::new();
+        verifier.insert(
+            "tok",
+            AuthPrincipal {
+                org_id: f.scope.org_id(),
+                subject_id: SubjectId::new(),
+                residency: OrgResidency::Eu,
+            },
+        );
+        f.state.auth = Arc::new(verifier);
+        let reply = |deltas| FakeResponse::Stream {
+            deltas,
+            per_delta_delay: Duration::ZERO,
+        };
+        let call = reply(vec![
+            Delta::ToolCallStart {
+                index: 0,
+                id: "c1".into(),
+                name: "read_page".into(),
+            },
+            Delta::ToolCallArgsDelta {
+                index: 0,
+                json_fragment: json!({ "door": 4 }).to_string(),
+            },
+            Delta::Done(FinishReason::ToolUse),
+        ]);
+        f.model.push_response(call).await;
+        start(&f, &f.gov).await;
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while uses.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the call began");
+        // Gone without a word, as after a power cut: nothing about the run is written.
+        f.gov.run_abandons.lock().await[&f.run.id].cancel();
+        idle(&f.gov).await;
+        let runs = f.scope.runs();
+        let long_ago = Utc::now() - chrono::Duration::hours(1);
+        runs.claim(f.run.id, &f.gov.worker_id, long_ago, RUN_LEASE_SECS)
+            .await
+            .unwrap();
+        assert_eq!(
+            runs.get(f.run.id).await.unwrap().unwrap().state,
+            RunState::Running
+        );
+
+        // A new process on the same database, with the same key for what is sealed in it.
+        let mut gov = GovernanceHandles::new(true);
+        gov.vault = Arc::clone(&f.gov.vault);
+        let gov = Arc::new(gov);
+        let router = build_governed_api_router(f.state.clone(), Arc::clone(&gov));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        recover_runs(&f.state, &gov).await;
+        idle(&gov).await;
+        let run = runs.get(f.run.id).await.unwrap().unwrap();
+        assert_eq!(run.state, RunState::NeedsAttention);
+        assert_eq!(uses.load(Ordering::SeqCst), 1, "not repeated by itself");
+
+        let http = uggla_llm::adapters::tls13_http_client().unwrap();
+        let path = format!("{base}/v1/runs/{}", f.run.id);
+        let asked = http.get(format!("{path}/interrupted")).bearer_auth("tok");
+        let asked: serde_json::Value = asked.send().await.unwrap().json().await.unwrap();
+        assert_eq!(asked["tool"], "read_page", "{asked}");
+        assert!(asked["arguments"].as_str().unwrap().contains("door"));
+
+        if choice == "stop" {
+            let stop = http.post(format!("{path}/cancel")).bearer_auth("tok");
+            assert_eq!(stop.send().await.unwrap().status(), 200);
+            idle(&gov).await;
+            let run = runs.get(f.run.id).await.unwrap().unwrap();
+            assert_eq!(run.state, RunState::Cancelled);
+            assert_eq!(f.model.recorded_calls().await.len(), 1);
+        } else {
+            f.model
+                .push_response(reply(vec![
+                    Delta::Text("Done.".into()),
+                    Delta::Done(FinishReason::Stop),
+                ]))
+                .await;
+            let decided = http
+                .post(format!("{path}/interrupted"))
+                .bearer_auth("tok")
+                .json(&json!({ "step_no": asked["step_no"], "choice": choice }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(decided.status(), 204);
+            idle(&gov).await;
+            let run = runs.get(f.run.id).await.unwrap().unwrap();
+            let seen = http.get(format!("{path}/activity")).bearer_auth("tok");
+            let seen = seen.send().await.unwrap().text().await.unwrap();
+            assert_eq!(run.state, RunState::Completed, "{seen}");
+            let calls = f.model.recorded_calls().await;
+            let heard = &calls.last().unwrap().messages.last().unwrap().content;
+            assert!(heard.contains(told), "{heard}");
+        }
+        assert_eq!(uses.load(Ordering::SeqCst), used);
+    }
+
+    #[tokio::test]
+    async fn a_call_cut_off_by_a_restart_is_left_alone_when_the_person_goes_on() {
+        restarted_in_the_middle("skip", 1, "decided not to").await;
+    }
+
+    #[tokio::test]
+    async fn a_call_cut_off_by_a_restart_is_repeated_when_the_person_says_so() {
+        restarted_in_the_middle("again", 2, "rung").await;
+    }
+
+    #[tokio::test]
+    async fn a_run_cut_off_by_a_restart_can_be_stopped() {
+        restarted_in_the_middle("stop", 1, "").await;
     }
 }

@@ -494,6 +494,57 @@ describe("BotsAndChatView", () => {
     expect(options.map((o) => o.textContent)).toEqual(["Scribe"]);
   });
 
+  it("shows what a mentioned bot answered without a reload", async () => {
+    const user = userEvent.setup();
+    const helper = { ...BOT_1, id: "bot-2", name: "Helper Bot" };
+    const messages: MessageView[] = [];
+    const harness = createTestHarness({ bots: [BOT_1, helper], sessions: [SESSION_1] });
+    vi.spyOn(harness.api, "listMessages").mockImplementation(() => Promise.resolve([...messages]));
+    const tasks = vi.spyOn(harness.api, "listSessionTasks").mockResolvedValue([]);
+    // The other bot is done before anybody looks, and no event says so.
+    harness.spies.postMessage.mockImplementation((_session, req) => {
+      messages.push(
+        { id: "m-1", seq: 1, role: "user", content: req.content, tainted: false },
+        { id: "m-2", seq: 2, role: "assistant", content: "Helper says hi.", tainted: false },
+      );
+      const now = new Date().toISOString();
+      tasks.mockResolvedValue([
+        {
+          run_id: "run-helper",
+          bot_id: helper.id,
+          bot_name: helper.name,
+          kind: "thread",
+          title: "hi",
+          instructions: "hi",
+          state: "completed",
+          reply: "Helper says hi.",
+          failure: null,
+          tainted: false,
+          created_at: now,
+          finished_at: now,
+          task_session_id: "session-helper",
+          waiting: false,
+          paused: false,
+          stalled: false,
+          last_progress_at: now,
+          cost_micro_eur: 0,
+        },
+      ]);
+      return Promise.resolve({ message_id: "m-1", run_id: "run-1", seq: 1 });
+    });
+    renderChatView(harness, { initialBotId: BOT_1.id, initialSessionId: SESSION_1.id });
+    await waitFor(() => {
+      expect(tasks).toHaveBeenCalled();
+    });
+
+    await user.type(await screen.findByRole("textbox"), "@Helper Bot say hi{Escape}{Enter}");
+    await waitFor(() => {
+      expect(harness.spies.postMessage).toHaveBeenCalled();
+    });
+    const log = document.querySelector("main") as HTMLElement;
+    expect((await within(log).findAllByText("Helper says hi.")).length).toBeGreaterThan(0);
+  });
+
   it("opens a bot panel whose Threads tab lists conversations other bots started", async () => {
     const user = userEvent.setup();
     const harness = createTestHarness({

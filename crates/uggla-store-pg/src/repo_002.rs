@@ -6,9 +6,9 @@ use uggla_core::{OrgId, SandboxId, SubjectId};
 use uggla_store::audit;
 use uggla_store::{
     BotRecord, BotRepo, BotState, ControlLeaseRecord, LeaseRepo, MessageRecord, MessageRepo,
-    MessageRole, ProviderConnectionRecord, ProviderConnectionRepo, RunRecord, RunRepo, RunState,
-    RunStepRecord, SandboxRecord, SandboxRepo, SessionRecord, SessionRepo, StepRepo, StoreError,
-    UsageRecord, UsageRepo, UsageTotals,
+    MessageRole, NewReply, ProviderConnectionRecord, ProviderConnectionRepo, RunRecord, RunRepo,
+    RunState, RunStepRecord, SandboxRecord, SandboxRepo, SessionRecord, SessionRepo, StepRepo,
+    StoreError, UsageRecord, UsageRepo, UsageTotals,
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -306,10 +306,12 @@ impl SessionRepo for PgOrgScope {
     }
 }
 
-#[async_trait]
-impl MessageRepo for PgOrgScope {
-    async fn append(
+impl PgOrgScope {
+    /// Adds a message at the end of its conversation.
+    #[allow(clippy::too_many_arguments)]
+    async fn insert_message(
         &self,
+        tx: &mut sqlx::PgConnection,
         session_id: Uuid,
         subject_id: SubjectId,
         role: MessageRole,
@@ -317,7 +319,6 @@ impl MessageRepo for PgOrgScope {
         content_key_ref: &str,
         tainted: bool,
     ) -> Result<MessageRecord, StoreError> {
-        let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
         sqlx::query("SELECT id FROM sessions WHERE id = $1 FOR UPDATE")
             .bind(session_id)
             .fetch_optional(&mut *tx)
@@ -351,8 +352,6 @@ impl MessageRepo for PgOrgScope {
         .execute(&mut *tx)
         .await
         .map_err(map_sqlx_error)?;
-        tx.commit().await.map_err(map_sqlx_error)?;
-
         Ok(MessageRecord {
             id,
             org_id: self.org_id,
@@ -365,6 +364,34 @@ impl MessageRepo for PgOrgScope {
             tainted,
             created_at,
         })
+    }
+}
+
+#[async_trait]
+impl MessageRepo for PgOrgScope {
+    async fn append(
+        &self,
+        session_id: Uuid,
+        subject_id: SubjectId,
+        role: MessageRole,
+        content_enc: Vec<u8>,
+        content_key_ref: &str,
+        tainted: bool,
+    ) -> Result<MessageRecord, StoreError> {
+        let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
+        let record = self
+            .insert_message(
+                &mut tx,
+                session_id,
+                subject_id,
+                role,
+                content_enc,
+                content_key_ref,
+                tainted,
+            )
+            .await?;
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(record)
     }
 
     async fn list_paginated(
@@ -559,6 +586,58 @@ impl RunRepo for PgOrgScope {
                 .execute(&mut *tx)
                 .await
                 .map_err(map_sqlx_error)?;
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn complete(
+        &self,
+        run_id: Uuid,
+        reply: Option<NewReply>,
+        tainted: bool,
+        finished_at: DateTime<Utc>,
+    ) -> Result<bool, StoreError> {
+        let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
+        let ended = sqlx::query(
+            "UPDATE runs SET state = 'completed', tainted = $1, finished_at = $2
+             WHERE id = $3 AND state <> 'cancelled'",
+        )
+        .bind(tainted)
+        .bind(audit::normalize_timestamp(finished_at))
+        .bind(run_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        if ended.rows_affected() == 0 {
+            return Ok(false);
+        }
+        if let Some(reply) = reply {
+            self.insert_message(
+                &mut tx,
+                reply.session_id,
+                reply.subject_id,
+                MessageRole::Assistant,
+                reply.content_enc,
+                &reply.content_key_ref,
+                tainted,
+            )
+            .await?;
+        }
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(true)
+    }
+
+    async fn cancel(&self, run_id: Uuid, finished_at: DateTime<Utc>) -> Result<bool, StoreError> {
+        let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
+        let res = sqlx::query(
+            "UPDATE runs SET state = 'cancelled', finished_at = $1
+             WHERE id = $2 AND state NOT IN ('completed', 'failed', 'cancelled')",
+        )
+        .bind(audit::normalize_timestamp(finished_at))
+        .bind(run_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
         tx.commit().await.map_err(map_sqlx_error)?;
         Ok(res.rows_affected() > 0)
     }

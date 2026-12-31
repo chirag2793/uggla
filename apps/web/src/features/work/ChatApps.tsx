@@ -371,7 +371,7 @@ function ChatApp({
               <FormattedMessage
                 id="chatApps.done"
                 defaultMessage="Connected. Write to {account} in {service} to talk to your bot."
-                values={{ account: <strong>@{on.account}</strong>, service }}
+                values={{ account: <strong key="account">@{on.account}</strong>, service }}
               />
             </span>
           </p>

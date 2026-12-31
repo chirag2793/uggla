@@ -24,7 +24,16 @@ export const STEP_MS = 16;
  * there is nothing to set: a quick model is followed quickly, a slow one slowly.
  */
 export function drawRate(backlog: number): number {
-  return Math.max(MIN_RATE, Math.min(MAX_RATE, 55 + backlog * 4));
+  return Math.min(MAX_RATE, finishRate(backlog));
+}
+
+/**
+ * The pace once nothing more will arrive: the same without a fastest, so the rest is drawn within
+ * about two seconds however long it is. Text that goes on for ten looks as if the bot were still
+ * writing, with no way to stop it.
+ */
+export function finishRate(backlog: number): number {
+  return Math.max(MIN_RATE, 55 + backlog * 4);
 }
 
 /**
@@ -51,14 +60,16 @@ export function cutPoint(text: string, from: number, count: number): number {
 /**
  * The part of `reply` to draw now. A reply that is already complete when its row first appears
  * (history), a run that was not seen being written, and a person who asked for less motion all
- * get the whole text at once.
+ * get the whole text at once. So does a reply that was stopped: nothing may move after that.
  */
-export function useSmoothedReply(reply: string, smooth: boolean): string {
+export function useSmoothedReply(reply: string, smooth: boolean, complete = false): string {
   const [shown, setShown] = React.useState(reply.length);
   const latest = React.useRef(reply);
   const drawn = React.useRef(reply.length);
+  const rate = React.useRef(drawRate);
   React.useLayoutEffect(() => {
     latest.current = reply;
+    rate.current = complete ? finishRate : drawRate;
   });
   const wanted = smooth && !prefersReducedMotion();
   const total = reply.length;
@@ -78,7 +89,7 @@ export function useSmoothedReply(reply: string, smooth: boolean): string {
       if (elapsed >= STEP_MS) {
         last = now;
         const from = Math.min(drawn.current, text.length);
-        owed += (drawRate(text.length - from) * Math.min(elapsed, 100)) / 1000;
+        owed += (rate.current(text.length - from) * Math.min(elapsed, 100)) / 1000;
         const count = Math.floor(owed);
         if (count >= 1) {
           owed -= count;

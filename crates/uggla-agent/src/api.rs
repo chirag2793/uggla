@@ -74,8 +74,8 @@ use models::list_models_handler;
 pub use models::{ModelCache, ModelsView};
 use run_execution::mark_run_failed;
 pub(crate) use run_execution::{
-    RUN_LEASE_SECS, RunHold, bot_system_prompt, keep_lease, role_note, run_model, spawn_run_boxed,
-    spawn_run_execution,
+    RUN_LEASE_SECS, RunHold, bot_system_prompt, forget_tokens, keep_lease, role_note, run_model,
+    spawn_run_boxed, spawn_run_execution,
 };
 pub use runs::{PostMessageReq, PostMessageResp};
 use runs::{cancel_run, get_run, pause_run, post_message, resume_run};

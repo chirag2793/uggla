@@ -770,10 +770,7 @@ impl HostChannelSession {
                 if ok {
                     Ok(message)
                 } else {
-                    Err(DriverError::Protocol {
-                        code: ProtocolErrorCode::ProtocolMismatch,
-                        message,
-                    })
+                    Err(DriverError::Refused(message))
                 }
             }
             other => Err(unexpected(&other)),

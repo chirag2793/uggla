@@ -1580,7 +1580,7 @@ impl SandboxTools {
                 let snap = driver
                     .browser_snapshot(id, page_id)
                     .await
-                    .map_err(|e| e.to_string())?;
+                    .map_err(act_error)?;
                 self.manager.seen.remember(self.bot_id, &snap);
                 Ok(render_snapshot(&snap))
             }
@@ -1648,7 +1648,7 @@ impl SandboxTools {
                             release.any_field,
                         )
                         .await
-                        .map_err(|e| e.to_string())?;
+                        .map_err(act_error)?;
                     let phmac = uggla_store::audit::scoped_payload_hmac(
                         scope.audit(),
                         &json!({ "action": "browser.fill", "bot_id": self.bot_id, "ok": ok }),

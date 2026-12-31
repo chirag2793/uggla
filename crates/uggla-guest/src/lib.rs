@@ -591,9 +591,11 @@ async fn handle_browser(
                         ),
                     }
                 }
-                Err(e) => Message::Error {
-                    code: ProtocolErrorCode::ProtocolMismatch,
-                    message: e.to_string(),
+                // Refused, for example because it is not a password field. The channel is fine, so
+                // this is an answer and not a protocol error.
+                Err(e) => Message::FillSecretResult {
+                    ok: false,
+                    status: e.to_string(),
                 },
             }
         }
@@ -762,9 +764,25 @@ fn pty_err_msg(err: PtyError) -> Message {
     }
 }
 
-/// Kills a command and everything it started, unless it ended by itself.
+/// How long a stopped command and what it started get to end by themselves.
+#[cfg(unix)]
+const STOP_GRACE: Duration = Duration::from_secs(2);
+
+/// Stops a command and everything it started, unless it ended by itself: asks the whole process
+/// group to end, and kills what is left of it after [`STOP_GRACE`].
 #[cfg(unix)]
 struct StopWithChildren(Option<u32>);
+
+/// Kills a process group when dropped, so also when the guest itself ends during the grace.
+#[cfg(unix)]
+struct KillGroup(nix::unistd::Pid);
+
+#[cfg(unix)]
+impl Drop for KillGroup {
+    fn drop(&mut self) {
+        let _ = nix::sys::signal::killpg(self.0, nix::sys::signal::Signal::SIGKILL);
+    }
+}
 
 #[cfg(unix)]
 impl StopWithChildren {
@@ -777,8 +795,23 @@ impl StopWithChildren {
 impl Drop for StopWithChildren {
     fn drop(&mut self) {
         if let Some(group) = self.0.and_then(|pid| i32::try_from(pid).ok()) {
-            let group = nix::unistd::Pid::from_raw(group);
-            let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
+            use nix::sys::signal::{Signal, killpg};
+            let rest = KillGroup(nix::unistd::Pid::from_raw(group));
+            let _ = killpg(rest.0, Signal::SIGTERM);
+            let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+                return;
+            };
+            runtime.spawn(async move {
+                let started = std::time::Instant::now();
+                while started.elapsed() < STOP_GRACE {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    if killpg(rest.0, None).is_err() {
+                        // Nobody is left, and the number may be given to somebody else.
+                        std::mem::forget(rest);
+                        return;
+                    }
+                }
+            });
         }
     }
 }
@@ -812,7 +845,8 @@ async fn run_exec(
         } else {
             Stdio::null()
         })
-        .kill_on_drop(true);
+        // On Unix `StopWithChildren` ends the whole group, politely first.
+        .kill_on_drop(cfg!(not(unix)));
     #[cfg(unix)]
     command.process_group(0);
 
@@ -1411,6 +1445,121 @@ mod desktop_channel_tests {
             .await
             .unwrap();
         assert_eq!(read_frame(&mut host).await.unwrap().id, 4);
+    }
+
+    /// A program that does not stop when asked is stopped anyway.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_cancelled_command_is_asked_to_end_and_then_made_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = GuestConfig {
+            sandbox_id: SandboxId::new(),
+            start_token: [3; 32],
+            channel_socket: dir.path().join("unused.sock"),
+            workspace_root: dir.path().to_path_buf(),
+        };
+        let (mut host, guest) = tokio::io::duplex(1 << 20);
+        tokio::spawn(serve_channel_with_desktop(
+            guest,
+            cfg,
+            browser::BrowserEngine::TestDouble,
+            desktop::Desktop::none(),
+        ));
+        handshake(&mut host).await;
+        // One child cleans up when it is asked to end (away from the output, which nobody reads
+        // any more). The other ignores that and ticks on.
+        let script = "sh -c 'trap \"echo bye > bye; exit\" TERM; echo > a; while :; do sleep 0.05; done' > /dev/null 2>&1 &\n\
+                      sh -c 'trap \"\" TERM; echo > b; while :; do echo x >> ticks; sleep 0.05; done' &\n\
+                      wait";
+        let exec = Message::Exec {
+            cmd: "sh".into(),
+            args: vec!["-c".into(), script.into()],
+            env: BTreeMap::new(),
+            cwd: None,
+            timeout_ms: 60_000,
+            stdin: None,
+        };
+        let at = |name: &str| dir.path().join(name);
+        write_frame(
+            &mut host,
+            &Frame {
+                id: 1,
+                message: exec,
+            },
+        )
+        .await
+        .unwrap();
+        while !(at("a").exists() && at("ticks").exists()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let cancel = Message::Cancel { call: 1 };
+        write_frame(
+            &mut host,
+            &Frame {
+                id: 2,
+                message: cancel,
+            },
+        )
+        .await
+        .unwrap();
+        tokio::time::sleep(STOP_GRACE + Duration::from_secs(1)).await;
+        assert!(at("bye").exists(), "it was not asked first");
+        let ticks = || std::fs::metadata(at("ticks")).unwrap().len();
+        let before = ticks();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(ticks(), before, "the stubborn one went on");
+    }
+
+    #[tokio::test]
+    async fn a_refused_secret_is_an_answer_and_the_page_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = GuestConfig {
+            sandbox_id: SandboxId::new(),
+            start_token: [3; 32],
+            channel_socket: dir.path().join("unused.sock"),
+            workspace_root: dir.path().to_path_buf(),
+        };
+        let (mut host, guest) = tokio::io::duplex(1 << 20);
+        tokio::spawn(serve_channel_with_desktop(
+            guest,
+            cfg,
+            browser::BrowserEngine::TestDouble,
+            desktop::Desktop::none(),
+        ));
+        handshake(&mut host).await;
+        let origin = Message::CdpSetOrigin {
+            page_id: "page-1".into(),
+            origin: "https://login.test".into(),
+        };
+        send(&mut host, 1, origin).await;
+        // No such field was ever shown.
+        let fill = Message::FillSecret {
+            element_ref: uggla_sandbox::cdp::ElementRef {
+                page_id: "page-1".into(),
+                frame_id: "main-frame".into(),
+                backend_node_id: 7,
+                snapshot_version: 1,
+                role: "textbox".into(),
+                name: "Username".into(),
+            },
+            bound_origin: "https://login.test".into(),
+            nonce: [1; 16],
+            secret_utf8: uggla_sandbox::protocol::RedactedFillBytes::from_vec(b"hunter2".to_vec()),
+            any_field: false,
+        };
+        match send(&mut host, 2, fill).await {
+            Message::FillSecretResult { ok: false, status } => {
+                assert!(
+                    !status.is_empty() && !status.contains("hunter2"),
+                    "{status}"
+                );
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        assert!(matches!(
+            send(&mut host, 3, Message::Health).await,
+            Message::HealthResult(_)
+        ));
     }
 
     #[tokio::test]
