@@ -90,6 +90,8 @@ and calls to the connectors and websites your bots use, subject to the approvals
 | `UGGLA_LLM_QUOTA_MARGIN_PERCENT` | `10` | A key with less than this share of its limit left is rested until the limit resets, if another key can take over. |
 | `UGGLA_LLM_BACKUP_PROVIDER`, `UGGLA_LLM_BACKUP_MODEL`, `UGGLA_LLM_BACKUP_API_KEY`, `UGGLA_LLM_BACKUP_BASE_URL`, `UGGLA_LLM_BACKUP_REGION` | none | A second provider for runs when the first has nothing left. It passes the same residency rules. |
 | `UGGLA_HARNESS_CONFINE` | `required` (`auto` on Windows) | Whether a coding agent (Antigravity, Claude Code, Codex) is shut in by the operating system: `auto`, `required` or `off`. See [harnesses.md](harnesses.md). |
+| `UGGLA_AGY_BIN`, `AGY_BIN` | unset | Where the Antigravity CLI is, if not on `PATH` or in `~/.local/bin`. |
+| `ANTIGRAVITY_ACP_AUTH_METHOD` | unset | How `agy` signs in: `oauth-personal`, `oauth-business`, `gemini-api-key` or `agent-platform`. See [harnesses.md](harnesses.md). |
 | `UGGLA_HARNESS_MAX_QUOTA_WAIT_SECS` | `600` | Longest a chat turn waits for a coding agent's quota to come back. `0` never waits. |
 | `UGGLA_ORG_RESIDENCY` | `eu` | `eu` or `other`. |
 | `UGGLA_SANDBOX` | off | `docker` or `podman` gives each bot its own computer (local edition only). `firecracker` gives each one a virtual machine of its own; see [Bot computers in microVMs](#bot-computers-in-microvms). If the host can't do that, no bot computers start: Uggla never falls back to containers. Podman is reached through its Docker-compatible socket: `DOCKER_HOST`, else `$XDG_RUNTIME_DIR/podman/podman.sock`, else `/run/podman/podman.sock`. |
@@ -422,7 +424,7 @@ A bot's shell reaches the internet through the same filtered proxy as its browse
 Chat can be answered by Google's Antigravity CLI (`agy`) instead of your model provider. It uses your
 own Google sign-in, and Uggla never reads it.
 
-1. Install `agy` and put it on your `PATH` (or set `UGGLA_AGY_BIN`).
+1. Install `agy`. Uggla finds it on your `PATH` and in `~/.local/bin`; set `AGY_BIN` if it is elsewhere.
 2. Open **Settings → Models**, choose **Antigravity (agy, your Google sign-in)** and click **Use
    Antigravity**. It signs in through `agy` if needed. **Settings → Harness** shows the same choice.
 3. Chat now answers with Antigravity, and the message box shows its name. Choose another provider

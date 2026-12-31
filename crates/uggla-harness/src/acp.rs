@@ -9,17 +9,18 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin};
+use tokio::process::ChildStdin;
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
 use crate::codex::{self, CodexLink};
 use crate::confine::{self, Confine};
+use crate::process::Process;
 
 /// Specification for spawning an ACP subprocess.
 #[derive(Debug, Clone, Default)]
@@ -63,6 +64,78 @@ pub struct HarnessModel {
     pub name: Option<String>,
 }
 
+/// What a session offers to choose from, and what it is set to.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelMenu {
+    pub models: Vec<HarnessModel>,
+    /// Reasoning efforts, such as "low" and "high".
+    #[serde(default)]
+    pub efforts: Vec<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    /// The models came as a session option, so one is chosen that way too.
+    #[serde(default)]
+    pub by_option: bool,
+}
+
+/// The model a person chose. `None` leaves it to the harness.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ModelChoice {
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+}
+
+/// A picture that goes with a prompt.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PromptImage {
+    pub mime_type: String,
+    pub data_base64: String,
+}
+
+impl std::fmt::Debug for PromptImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "PromptImage({}, {} bytes)",
+            self.mime_type,
+            self.data_base64.len()
+        )
+    }
+}
+
+/// The tokens one turn used, as far as the harness says.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TurnUsage {
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    /// How full the context window is. Not what the turn used, but the least it read.
+    pub context_used: Option<u64>,
+}
+
+impl TurnUsage {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Take over the counts in `v`, the harness's own usage object. Each report is the whole
+    /// turn so far, so a later one replaces an earlier one.
+    fn read_counts(&mut self, v: &Value) {
+        let n = |names: [&str; 2]| names.iter().find_map(|k| v.get(k).and_then(Value::as_u64));
+        let output = n(["outputTokens", "output_tokens"]);
+        let input = n(["inputTokens", "input_tokens"]).or_else(|| {
+            let total = n(["totalTokens", "total_tokens"])?;
+            Some(total.saturating_sub(output?))
+        });
+        self.input_tokens = input.or(self.input_tokens);
+        self.output_tokens = output.or(self.output_tokens);
+    }
+}
+
 /// The ACP protocol version this client speaks. Agents reply with the version they accept.
 pub const ACP_PROTOCOL_VERSION: u64 = 1;
 
@@ -94,6 +167,27 @@ pub struct AcpNewSession {
     pub session_id: String,
     pub models: Vec<HarnessModel>,
     pub current_model_id: Option<String>,
+    /// Reasoning efforts the session offers.
+    #[serde(default)]
+    pub efforts: Vec<String>,
+    #[serde(default)]
+    pub current_effort: Option<String>,
+    /// The models came from `configOptions`.
+    #[serde(default)]
+    pub by_option: bool,
+}
+
+impl AcpNewSession {
+    #[must_use]
+    pub fn menu(&self) -> ModelMenu {
+        ModelMenu {
+            models: self.models.clone(),
+            efforts: self.efforts.clone(),
+            model: self.current_model_id.clone(),
+            effort: self.current_effort.clone(),
+            by_option: self.by_option,
+        }
+    }
 }
 
 /// Streaming event emitted by an ACP session turn.
@@ -150,9 +244,18 @@ pub enum AcpError {
     Json(#[from] serde_json::Error),
     #[error("ACP agent reply was missing `{0}`")]
     BadReply(&'static str),
+    /// Not started: the last try failed in a way that trying again at once makes worse.
+    #[error("resting for {} s after {why}", .left.as_secs().max(1))]
+    Resting { left: Duration, why: &'static str },
 }
 
 impl AcpError {
+    /// The program is gone or its pipes are: nothing more will come from it.
+    #[must_use]
+    pub fn is_gone(&self) -> bool {
+        matches!(self, Self::Closed | Self::Io(_))
+    }
+
     /// True when the agent refused because nobody is signed in. ACP reserves code -32000 for
     /// "authentication required"; the message check covers agents that use a generic code.
     #[must_use]
@@ -188,11 +291,16 @@ pub struct PermissionAsk {
     pub reply: oneshot::Sender<bool>,
 }
 
+/// How long the output of a program that has ended is still read.
+const LAST_WORDS: Duration = Duration::from_millis(500);
+
 type PermissionHandler = Arc<std::sync::Mutex<Option<mpsc::Sender<PermissionAsk>>>>;
 
 /// Live ACP subprocess connection reusable across turns in a session.
 pub struct AcpClient {
-    child: Mutex<Child>,
+    process: Process,
+    /// Set when the program's output ended or a write to it failed.
+    closed: Arc<AtomicBool>,
     stdin: Arc<Mutex<ChildStdin>>,
     next_id: AtomicU64,
     pending: Arc<Mutex<PendingMap>>,
@@ -203,6 +311,8 @@ pub struct AcpClient {
     codex: Arc<CodexLink>,
     /// The last sign-in link the program gave, on its error stream or in an answer.
     link: Arc<watch::Sender<Option<SignInLink>>>,
+    usage: Arc<std::sync::Mutex<TurnUsage>>,
+    takes_images: AtomicBool,
 }
 
 impl AcpClient {
@@ -216,10 +326,13 @@ impl AcpClient {
         if let Some(cwd) = &spec.cwd {
             cmd.current_dir(cwd);
         }
+        crate::process::own_group(&mut cmd);
         let mut child = cmd.spawn().map_err(AcpError::Spawn)?;
         let stdin = child.stdin.take().ok_or(AcpError::MissingPipe)?;
         let stdout = child.stdout.take().ok_or(AcpError::MissingPipe)?;
         let stderr = child.stderr.take();
+        let process = Process::watch(child);
+        let mut exited = process.exited();
 
         let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(HashMap::new()));
         // A long reply streams many small chunks; a full channel drops them.
@@ -228,7 +341,8 @@ impl AcpClient {
 
         let stdin = Arc::new(Mutex::new(stdin));
         let client = Arc::new(Self {
-            child: Mutex::new(child),
+            process,
+            closed: Arc::default(),
             stdin: Arc::clone(&stdin),
             next_id: AtomicU64::new(1),
             pending: Arc::clone(&pending),
@@ -238,6 +352,8 @@ impl AcpClient {
             dialect: spec.dialect,
             codex: Arc::new(CodexLink::default()),
             link: Arc::new(watch::Sender::new(None)),
+            usage: Arc::default(),
+            takes_images: AtomicBool::new(false),
         });
 
         // Drain stdout strictly as JSON-RPC 2.0 frames.
@@ -247,9 +363,29 @@ impl AcpClient {
         let permissions_reader = Arc::clone(&permissions);
         let codex_reader = Arc::clone(&client.codex);
         let is_codex = spec.dialect == Dialect::Codex;
+        let closed = Arc::clone(&client.closed);
+        let usage = Arc::clone(&client.usage);
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
+            let mut over = false;
+            loop {
+                let line = if over {
+                    // What it wrote last is still in the pipe. Something it started may hold the
+                    // pipe open for good, so this does not wait for the end of it.
+                    match tokio::time::timeout(LAST_WORDS, lines.next_line()).await {
+                        Ok(line) => line,
+                        Err(_) => break,
+                    }
+                } else {
+                    tokio::select! {
+                        line = lines.next_line() => line,
+                        _ = exited.wait_for(|e| *e) => {
+                            over = true;
+                            continue;
+                        }
+                    }
+                };
+                let Ok(Some(line)) = line else { break };
                 let trimmed = line.trim();
                 if trimmed.is_empty() {
                     continue;
@@ -334,6 +470,9 @@ impl AcpClient {
                 // Notification frame (no id).
                 if let Some(method) = frame.get("method").and_then(Value::as_str) {
                     let params = frame.get("params").unwrap_or(&Value::Null);
+                    if !is_codex && let Ok(mut usage) = usage.lock() {
+                        note_usage(&mut usage, params);
+                    }
                     let event = if is_codex {
                         codex_reader.notification(method, params)
                     } else {
@@ -344,7 +483,9 @@ impl AcpClient {
                     }
                 }
             }
-            // Process stdout closed: fail all pending requests cleanly.
+            // Process stdout closed: fail all pending requests cleanly. Set before the list is
+            // emptied: a request that comes later sees it and does not wait for an answer.
+            closed.store(true, Ordering::SeqCst);
             codex_reader.closed();
             let mut map = pending_reader.lock().await;
             for (_, sender) in map.drain() {
@@ -370,6 +511,20 @@ impl AcpClient {
         }
 
         Ok(client)
+    }
+
+    /// Whether the program still runs and can be written to.
+    #[must_use]
+    pub fn is_alive(&self) -> bool {
+        !self.closed.load(Ordering::SeqCst) && !*self.process.exited().borrow()
+    }
+
+    /// What the turn that just ended used, and start counting anew.
+    pub fn take_usage(&self) -> TurnUsage {
+        self.usage
+            .lock()
+            .map(|mut u| std::mem::take(&mut *u))
+            .unwrap_or_default()
     }
 
     /// Take the streaming event receiver (available once per client).
@@ -485,6 +640,10 @@ impl AcpClient {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().await.insert(id, tx);
+        if !self.is_alive() {
+            self.pending.lock().await.remove(&id);
+            return Err(AcpError::Closed);
+        }
 
         let payload = json!({
             "jsonrpc": "2.0",
@@ -497,11 +656,12 @@ impl AcpClient {
 
         {
             let mut stdin = self.stdin.lock().await;
-            if let Err(err) = stdin.write_all(&line).await {
-                self.pending.lock().await.remove(&id);
-                return Err(AcpError::Io(err));
-            }
-            if let Err(err) = stdin.flush().await {
+            let sent = match stdin.write_all(&line).await {
+                Ok(()) => stdin.flush().await,
+                Err(err) => Err(err),
+            };
+            if let Err(err) = sent {
+                self.closed.store(true, Ordering::SeqCst);
                 self.pending.lock().await.remove(&id);
                 return Err(AcpError::Io(err));
             }
@@ -542,6 +702,9 @@ impl AcpClient {
             )
             .await?;
 
+        let images = result.pointer("/agentCapabilities/promptCapabilities/image");
+        self.takes_images
+            .store(images == Some(&Value::Bool(true)), Ordering::Relaxed);
         let agent_info = result.get("agentInfo");
         let text = |v: Option<&Value>, key: &str| {
             v.and_then(|o| o.get(key))
@@ -593,8 +756,53 @@ impl AcpClient {
         if self.dialect == Dialect::Codex {
             return self.sign_in_codex(method_id, timeout).await;
         }
-        self.request("authenticate", json!({ "methodId": method_id }), timeout)
+        match self
+            .request("authenticate", json!({ "methodId": method_id }), timeout)
             .await
+        {
+            // Nothing is wrong when it only says there is nothing to do.
+            Err(AcpError::Rpc { message, .. }) if already_signed_in(&message) => Ok(Value::Null),
+            other => other,
+        }
+    }
+
+    /// Set the model, the reasoning effort or both for `session_id`. Returns the menu as it is
+    /// afterwards.
+    pub async fn choose_model(
+        &self,
+        session_id: &str,
+        choice: &ModelChoice,
+        mut menu: ModelMenu,
+        timeout: Duration,
+    ) -> Result<ModelMenu, AcpError> {
+        // The model first: which efforts there are can depend on it.
+        for (option, wanted) in [("model", &choice.model), ("thought_level", &choice.effort)] {
+            let Some(wanted) = wanted else { continue };
+            if option == "model" && !menu.by_option {
+                self.request(
+                    "session/set_model",
+                    json!({ "sessionId": session_id, "modelId": wanted }),
+                    timeout,
+                )
+                .await?;
+                menu.model = Some(wanted.clone());
+                continue;
+            }
+            let reply = self
+                .request(
+                    "session/set_config_option",
+                    json!({ "sessionId": session_id, "configId": option, "value": wanted }),
+                    timeout,
+                )
+                .await?;
+            if option == "model" {
+                menu.model = Some(wanted.clone());
+            } else {
+                menu.effort = Some(wanted.clone());
+            }
+            read_options(&reply, &mut menu);
+        }
+        Ok(menu)
     }
 
     /// Re-open `session_id` with a fresh list of MCP servers. Antigravity uses the new servers'
@@ -680,14 +888,22 @@ impl AcpClient {
                     .collect()
             })
             .unwrap_or_default();
-        let current_model_id = models_obj
-            .and_then(|m| m.get("currentModelId"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
+        let mut menu = ModelMenu {
+            models,
+            model: models_obj
+                .and_then(|m| m.get("currentModelId"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            ..ModelMenu::default()
+        };
+        read_options(&res, &mut menu);
         Ok(AcpNewSession {
             session_id,
-            models,
-            current_model_id,
+            models: menu.models,
+            current_model_id: menu.model,
+            efforts: menu.efforts,
+            current_effort: menu.effort,
+            by_option: menu.by_option,
         })
     }
 
@@ -698,19 +914,38 @@ impl AcpClient {
         text: &str,
         timeout: Duration,
     ) -> Result<Value, AcpError> {
+        self.prompt_with(session_id, text, &[], timeout).await
+    }
+
+    /// Like [`Self::prompt`], with pictures. They are left out for a program that takes none; the
+    /// text still names the files.
+    pub async fn prompt_with(
+        &self,
+        session_id: &str,
+        text: &str,
+        images: &[PromptImage],
+        timeout: Duration,
+    ) -> Result<Value, AcpError> {
+        self.take_usage();
         if self.dialect == Dialect::Codex {
             return self.codex_turn(session_id, text, timeout).await;
+        }
+        let mut blocks = vec![json!({ "type": "text", "text": text })];
+        if self.takes_images.load(Ordering::Relaxed) {
+            blocks.extend(images.iter().map(
+                |i| json!({ "type": "image", "mimeType": i.mime_type, "data": i.data_base64 }),
+            ));
         }
         let res = self
             .request(
                 "session/prompt",
-                json!({
-                    "sessionId": session_id,
-                    "prompt": [{ "type": "text", "text": text }],
-                }),
+                json!({ "sessionId": session_id, "prompt": blocks }),
                 timeout,
             )
             .await?;
+        if let Ok(mut usage) = self.usage.lock() {
+            note_usage(&mut usage, &res);
+        }
         let _ = self.events_tx.try_send(AcpEvent::Done {
             stop_reason: res
                 .get("stopReason")
@@ -865,6 +1100,7 @@ impl AcpClient {
                 .get("model")
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            ..AcpNewSession::default()
         })
     }
 
@@ -888,13 +1124,10 @@ impl AcpClient {
         }
     }
 
-    /// Gracefully terminate the ACP child process so no orphans remain.
+    /// Stop the program and everything it started, so no orphans remain.
     pub async fn shutdown(&self) {
-        let mut child = self.child.lock().await;
-        if let Ok(None) = child.try_wait() {
-            let _ = child.start_kill();
-            let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
-        }
+        self.closed.store(true, Ordering::SeqCst);
+        self.process.kill().await;
     }
 }
 
@@ -1022,6 +1255,77 @@ fn answer_agent_request(method: &str, id: &Value, params: &Value) -> (Value, Opt
     }
 }
 
+fn already_signed_in(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    ["authenticated", "logged in", "signed in"]
+        .iter()
+        .any(|w| m.contains(&format!("already {w}")))
+}
+
+/// Read the models and reasoning efforts out of `configOptions`, where there are any.
+fn read_options(reply: &Value, menu: &mut ModelMenu) {
+    let Some(all) = reply.get("configOptions").and_then(Value::as_array) else {
+        return;
+    };
+    for option in all {
+        let is = |name: &str| {
+            [option.get("id"), option.get("category")]
+                .iter()
+                .any(|v| v.and_then(Value::as_str) == Some(name))
+        };
+        let current = option
+            .get("currentValue")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        // The choices may be in groups.
+        let choices: Vec<HarnessModel> = option
+            .get("options")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .flat_map(|o| match o.get("options").and_then(Value::as_array) {
+                Some(group) => group.iter().collect(),
+                None => vec![o],
+            })
+            .filter_map(|o| {
+                Some(HarnessModel {
+                    id: o.get("value")?.as_str()?.to_string(),
+                    name: o.get("name").and_then(Value::as_str).map(str::to_string),
+                })
+            })
+            .collect();
+        if is("model") && !choices.is_empty() {
+            menu.models = choices;
+            menu.model = current.or(menu.model.take());
+            menu.by_option = true;
+        } else if is("thought_level") {
+            menu.efforts = choices.into_iter().map(|c| c.id).collect();
+            menu.effort = current;
+        }
+    }
+}
+
+/// Read token counts from a `session/update` or from the answer to a prompt.
+fn note_usage(usage: &mut TurnUsage, v: &Value) {
+    let update = v.get("update").unwrap_or(v);
+    if update.get("sessionUpdate").and_then(Value::as_str) == Some("usage_update") {
+        usage.context_used = update
+            .get("used")
+            .and_then(Value::as_u64)
+            .or(usage.context_used);
+    }
+    for at in [v, update] {
+        if let Some(turn) = at.pointer("/_meta/antigravity/turnUsage") {
+            usage.read_counts(turn);
+        }
+    }
+    if v.get("stopReason").is_some()
+        && let Some(turn) = v.get("usage")
+    {
+        usage.read_counts(turn);
+    }
+}
+
 fn parse_notification(method: &str, params: &Value) -> Option<AcpEvent> {
     if method != "session/update" {
         return None;
@@ -1090,5 +1394,67 @@ mod link_tests {
             "not https"
         );
         assert!(sign_in_link("https://auth.a@evil.example/login").is_none());
+    }
+}
+
+#[cfg(test)]
+mod reply_tests {
+    use super::*;
+
+    #[test]
+    fn models_and_efforts_are_read_from_session_options_in_groups_or_not() {
+        let mut menu = ModelMenu::default();
+        read_options(&json!({ "models": {} }), &mut menu);
+        assert_eq!(menu, ModelMenu::default());
+        read_options(
+            &json!({ "configOptions": [
+                { "id": "mode", "currentValue": "default", "options": [{ "value": "plan" }] },
+                { "id": "model", "currentValue": "b", "options": [
+                    { "value": "a", "name": "A" },
+                    { "group": "more", "options": [{ "value": "b", "name": "B" }] },
+                ] },
+                { "id": "x", "category": "thought_level", "currentValue": "low",
+                  "options": [{ "value": "low" }, { "value": "high" }] },
+            ] }),
+            &mut menu,
+        );
+        let ids: Vec<_> = menu.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert_eq!(menu.efforts, ["low", "high"]);
+        assert_eq!(menu.model.as_deref(), Some("b"));
+        assert_eq!(menu.effort.as_deref(), Some("low"));
+        assert!(menu.by_option);
+    }
+
+    #[test]
+    fn the_last_count_of_a_turn_replaces_the_ones_before() {
+        let mut u = TurnUsage::default();
+        let report = |input: u64, output: u64| {
+            json!({ "update": { "sessionUpdate": "usage_update", "used": 50, "size": 100,
+                    "_meta": { "antigravity": { "turnUsage":
+                        { "inputTokens": input, "outputTokens": output } } } } })
+        };
+        note_usage(&mut u, &report(10, 1));
+        note_usage(&mut u, &report(30, 4));
+        assert_eq!((u.input_tokens, u.output_tokens), (Some(30), Some(4)));
+        assert_eq!(u.context_used, Some(50));
+        note_usage(
+            &mut u,
+            &json!({ "stopReason": "end_turn", "usage": { "totalTokens": 45, "outputTokens": 5 } }),
+        );
+        assert_eq!((u.input_tokens, u.output_tokens), (Some(40), Some(5)));
+        let before = u;
+        note_usage(
+            &mut u,
+            &json!({ "update": { "sessionUpdate": "tool_call", "used": 9 } }),
+        );
+        assert_eq!(u, before);
+    }
+
+    #[test]
+    fn being_signed_in_already_is_not_a_failure() {
+        assert!(already_signed_in("Client is Already Authenticated"));
+        assert!(already_signed_in("already logged in"));
+        assert!(!already_signed_in("not authenticated"));
     }
 }

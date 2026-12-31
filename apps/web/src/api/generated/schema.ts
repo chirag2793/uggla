@@ -1409,6 +1409,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/settings/harnesses/{id}/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Choose the model and reasoning effort a harness answers with; an absent one goes back to its own */
+        put: operations["chooseHarnessModel"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/settings/harnesses/{id}/prewarm": {
         parameters: {
             query?: never;
@@ -3653,6 +3670,14 @@ export interface components {
             can_sign_in: boolean;
             /** @description The plan the harness reported at the last sign-in. */
             account?: string;
+            /** @description The model the person chose; without one the harness uses its own. */
+            model?: string;
+            /** @description The reasoning effort the person chose. */
+            effort?: string;
+            /** @description The reasoning efforts it offers. */
+            efforts: string[];
+            /** @description Whether its model can be chosen here. */
+            can_choose_model: boolean;
         };
         ActiveHarness: {
             active_id?: string;
@@ -3665,6 +3690,10 @@ export interface components {
         };
         SelectHarnessReq: {
             id: string;
+        };
+        HarnessModelReq: {
+            model?: string;
+            effort?: string;
         };
         PrewarmHarnessReq: {
             conversation_id?: string;
@@ -6016,6 +6045,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HarnessLoginResp"];
+                };
+            };
+            default: components["responses"]["ApiError"];
+        };
+    };
+    chooseHarnessModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HarnessModelReq"];
+            };
+        };
+        responses: {
+            /** @description Harnesses after the choice */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HarnessesView"];
                 };
             };
             default: components["responses"]["ApiError"];

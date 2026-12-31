@@ -151,6 +151,12 @@ fn runtime(
         provider
     };
     gov.env_backup = crate::runtime::backup_from_env()?;
+    if let Some(database) = &keys.database_file {
+        crate::harness::confine::hide_database(database);
+        gov.harnesses = crate::harness::HarnessManager::with_defaults_kept_in(Some(
+            database.with_extension("harness.json"),
+        ));
+    }
     gov.vault = Arc::clone(&keys.vault);
     gov.signer = keys.signer;
     gov.automation = Arc::new(Automation::derive(&keys.automation_seed));

@@ -484,6 +484,10 @@ fn build_api_router_with_gov(state: ApiState, gov: Arc<GovernanceHandles>) -> Ro
             post(crate::harness::login_harness),
         )
         .route(
+            "/v1/settings/harnesses/{id}/model",
+            put(crate::harness::choose_harness_model),
+        )
+        .route(
             "/v1/settings/harnesses/{id}/prewarm",
             post(crate::harness::prewarm_harness),
         )

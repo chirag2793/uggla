@@ -1,17 +1,20 @@
 //! Keeps the coding agents: which one answers chat, their open sessions and their sign-ins.
 
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-use crate::acp::{AcpClient, AcpError, HarnessModel, SignInLink};
+use crate::acp::{AcpClient, AcpError, ModelChoice, ModelMenu, SignInLink};
 use crate::antigravity::AntigravityAdapter;
 use crate::claude_code::ClaudeCodeAdapter;
 use crate::codex::CodexAdapter;
 use crate::mcp_server::{RunTokens, SessionToken};
+use crate::quota::{REPEATED_WITHIN, REST, Trip};
 use crate::{
     ActiveHarness, HarnessAdapter, HarnessDiscovery, HarnessInfo, HarnessStatus, HarnessesView,
     check_confined, confine, default_workspace,
@@ -31,7 +34,60 @@ const LINK_SIGN_IN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 struct KnownState {
     signed_in: Option<bool>,
     account: Option<String>,
-    models: Vec<HarnessModel>,
+    /// The last rate limit that did not say when it ends.
+    limited_at: Option<Instant>,
+    saved: Saved,
+}
+
+/// What is kept about a harness when the server restarts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Saved {
+    /// It is not started before this.
+    resting_until: Option<DateTime<Utc>>,
+    tripped: Option<Trip>,
+    /// The models its last session offered, to choose from before the next one opens.
+    menu: ModelMenu,
+    choice: ModelChoice,
+}
+
+impl Saved {
+    /// What is left of a rest. Never more than a whole one, whatever the clock did.
+    fn resting(&self, now: DateTime<Utc>) -> Option<AcpError> {
+        let left = (self.resting_until? - now).to_std().ok()?;
+        (!left.is_zero()).then(|| AcpError::Resting {
+            left: left.min(REST),
+            why: self.tripped.unwrap_or(Trip::ApiError).why(),
+        })
+    }
+}
+
+/// Read what was kept. A file that cannot be read only costs what was in it.
+fn load(file: Option<&Path>) -> HashMap<String, KnownState> {
+    let Some(text) = file.and_then(|f| std::fs::read_to_string(f).ok()) else {
+        return HashMap::new();
+    };
+    let kept: HashMap<String, Saved> = serde_json::from_str(&text).unwrap_or_else(|err| {
+        tracing::warn!(%err, "what was kept about the harnesses is not readable; starting anew");
+        HashMap::new()
+    });
+    kept.into_iter()
+        .map(|(id, saved)| {
+            let known = KnownState {
+                saved,
+                ..KnownState::default()
+            };
+            (id, known)
+        })
+        .collect()
+}
+
+/// Written beside the file and moved into its place, so a crash leaves the old one whole.
+fn save(file: &Path, known: &HashMap<String, KnownState>) -> std::io::Result<()> {
+    let kept: BTreeMap<&str, &Saved> = known.iter().map(|(k, v)| (k.as_str(), &v.saved)).collect();
+    let next = file.with_extension("json.new");
+    std::fs::write(&next, serde_json::to_vec_pretty(&kept)?)?;
+    std::fs::rename(&next, file)
 }
 
 /// The plan name Antigravity puts in `_meta.antigravity.tier.name`, if any.
@@ -46,6 +102,10 @@ struct PooledSession {
     harness_id: String,
     /// Hash of the system prompt this session was opened with (see [`prompt_hash`]).
     prompt_hash: u64,
+    /// The model it was opened with.
+    choice: ModelChoice,
+    /// The model it answers with, as far as it says.
+    model: Option<String>,
     client: Arc<AcpClient>,
     session_id: String,
     /// Uggla's tools, for a program that takes them only when the session opens.
@@ -59,6 +119,8 @@ pub struct OpenSession {
     pub session_id: String,
     /// Just opened: it has not seen the conversation.
     pub fresh: bool,
+    /// The model it answers with, as far as it says.
+    pub model: Option<String>,
     pub token: Option<Arc<SessionToken>>,
 }
 
@@ -99,30 +161,44 @@ pub struct HarnessManager {
     tokens: Arc<RunTokens>,
     handshake_timeout: Duration,
     idle_timeout: Duration,
+    /// Where [`Saved`] is kept, if anywhere.
+    file: Option<PathBuf>,
+}
+
+/// The name a session's model is shown and counted under.
+fn model_name(menu: &ModelMenu) -> Option<String> {
+    let model = menu.model.clone()?;
+    Some(match &menu.effort {
+        Some(effort) if !model.ends_with(effort.as_str()) => format!("{model} ({effort})"),
+        _ => model,
+    })
 }
 
 impl HarnessManager {
     #[must_use]
     pub fn with_defaults() -> Arc<Self> {
-        Self::new(vec![
-            Arc::new(AntigravityAdapter::new(None)),
-            Arc::new(ClaudeCodeAdapter::new(None, None)),
-            Arc::new(CodexAdapter::new(None)),
-        ])
+        Self::with_defaults_kept_in(None)
+    }
+
+    /// Like [`Self::with_defaults`], and keeps in `file` what must outlive a restart: a rest
+    /// after an error, the models offered and the one chosen.
+    #[must_use]
+    pub fn with_defaults_kept_in(file: Option<PathBuf>) -> Arc<Self> {
+        Self::kept_in(
+            vec![
+                Arc::new(AntigravityAdapter::new(None)),
+                Arc::new(ClaudeCodeAdapter::new(None, None)),
+                Arc::new(CodexAdapter::new(None)),
+            ],
+            DEFAULT_HANDSHAKE_TIMEOUT,
+            DEFAULT_IDLE_TIMEOUT,
+            file,
+        )
     }
 
     #[must_use]
     pub fn new(adapters: Vec<Arc<dyn HarnessAdapter>>) -> Arc<Self> {
-        Arc::new(Self {
-            adapters,
-            active_id: Mutex::new(None),
-            sessions: Mutex::new(HashMap::new()),
-            known: Mutex::new(HashMap::new()),
-            runs: std::sync::Mutex::new(HashSet::new()),
-            tokens: Arc::default(),
-            handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
-            idle_timeout: DEFAULT_IDLE_TIMEOUT,
-        })
+        Self::with_timeouts(adapters, DEFAULT_HANDSHAKE_TIMEOUT, DEFAULT_IDLE_TIMEOUT)
     }
 
     #[must_use]
@@ -131,15 +207,26 @@ impl HarnessManager {
         handshake_timeout: Duration,
         idle_timeout: Duration,
     ) -> Arc<Self> {
+        Self::kept_in(adapters, handshake_timeout, idle_timeout, None)
+    }
+
+    #[must_use]
+    pub fn kept_in(
+        adapters: Vec<Arc<dyn HarnessAdapter>>,
+        handshake_timeout: Duration,
+        idle_timeout: Duration,
+        file: Option<PathBuf>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             adapters,
             active_id: Mutex::new(None),
             sessions: Mutex::new(HashMap::new()),
-            known: Mutex::new(HashMap::new()),
+            known: Mutex::new(load(file.as_deref())),
             runs: std::sync::Mutex::new(HashSet::new()),
             tokens: Arc::default(),
             handshake_timeout,
             idle_timeout,
+            file,
         })
     }
 
@@ -183,7 +270,11 @@ impl HarnessManager {
                 id: adapter.id().to_string(),
                 name: adapter.name().to_string(),
                 status,
-                models: state.models,
+                models: state.saved.menu.models,
+                model: state.saved.choice.model,
+                effort: state.saved.choice.effort,
+                efforts: state.saved.menu.efforts,
+                can_choose_model: adapter.can_choose_model(),
                 error: disc.error,
                 auth_hint,
                 install_command: adapter.install_command().to_string(),
@@ -329,19 +420,39 @@ impl HarnessManager {
         mcp_url: Option<&str>,
     ) -> Result<OpenSession, AcpError> {
         let wanted = prompt_hash(system_prompt);
-        {
+        let saved = self.saved(harness_id).await;
+        if let Some(resting) = saved.resting(Utc::now()) {
+            return Err(resting);
+        }
+        let choice = saved.choice;
+        let dead = {
             let mut map = self.sessions.lock().await;
-            if let Some(entry) = map.get_mut(conversation_id)
-                && reuse_session(&entry.harness_id, entry.prompt_hash, harness_id, wanted)
-            {
-                entry.last_used = Instant::now();
-                return Ok(OpenSession {
-                    client: Arc::clone(&entry.client),
-                    session_id: entry.session_id.clone(),
-                    fresh: false,
-                    token: entry.token.clone(),
-                });
+            match map.get_mut(conversation_id) {
+                Some(entry) if !entry.client.is_alive() => map.remove(conversation_id),
+                Some(entry)
+                    if entry.choice == choice
+                        && reuse_session(
+                            &entry.harness_id,
+                            entry.prompt_hash,
+                            harness_id,
+                            wanted,
+                        ) =>
+                {
+                    entry.last_used = Instant::now();
+                    return Ok(OpenSession {
+                        client: Arc::clone(&entry.client),
+                        session_id: entry.session_id.clone(),
+                        fresh: false,
+                        model: entry.model.clone(),
+                        token: entry.token.clone(),
+                    });
+                }
+                _ => None,
             }
+        };
+        if let Some(dead) = dead {
+            tracing::info!(harness_id, "the harness had ended; starting it again");
+            dead.client.shutdown().await;
         }
 
         let adapter = self.adapter(harness_id).ok_or_else(|| {
@@ -360,14 +471,31 @@ impl HarnessManager {
             client.shutdown().await;
             return Err(err);
         }
+        if let Some(method) = adapter.sign_in_each_start()
+            && let Err(err) = client.authenticate(&method, SESSION_TIMEOUT).await
+        {
+            client.shutdown().await;
+            return Err(err);
+        }
         let token = client
             .token_per_session()
             .then(|| Arc::new(SessionToken::new(Arc::clone(&self.tokens))));
         let mcp = mcp_url.zip(token.as_ref().map(|t| t.token()));
-        let session = match client
-            .new_session_with(&workspace, system_prompt, mcp, SESSION_TIMEOUT)
-            .await
-        {
+        let opened = async {
+            let session = client
+                .new_session_with(&workspace, system_prompt, mcp, SESSION_TIMEOUT)
+                .await?;
+            let menu = client
+                .choose_model(
+                    &session.session_id,
+                    &choice,
+                    session.menu(),
+                    SESSION_TIMEOUT,
+                )
+                .await?;
+            Ok::<_, AcpError>((session.session_id, menu))
+        };
+        let (session_id, menu) = match opened.await {
             Ok(s) => s,
             Err(err) => {
                 if err.is_auth_required() {
@@ -378,13 +506,12 @@ impl HarnessManager {
                 return Err(err);
             }
         };
-        let models = session.models.clone();
+        let model = model_name(&menu);
         self.remember(harness_id, |k| {
             k.signed_in = Some(true);
-            k.models = models;
+            k.saved.menu = menu;
         })
         .await;
-        let session_id = session.session_id;
 
         let old = {
             let mut map = self.sessions.lock().await;
@@ -393,6 +520,8 @@ impl HarnessManager {
                 PooledSession {
                     harness_id: harness_id.to_string(),
                     prompt_hash: wanted,
+                    choice,
+                    model: model.clone(),
                     client: Arc::clone(&client),
                     session_id: session_id.clone(),
                     token: token.clone(),
@@ -407,6 +536,7 @@ impl HarnessManager {
             client,
             session_id,
             fresh: true,
+            model,
             token,
         })
     }
@@ -435,6 +565,82 @@ impl HarnessManager {
         count
     }
 
+    /// Take `client` out of the pool, so the conversation's next turn starts a new one. It is not
+    /// stopped. Another client that has taken its place meanwhile stays.
+    pub async fn retire(&self, conversation_id: &str, client: &Arc<AcpClient>) {
+        let mut map = self.sessions.lock().await;
+        if map
+            .get(conversation_id)
+            .is_some_and(|s| Arc::ptr_eq(&s.client, client))
+        {
+            map.remove(conversation_id);
+        }
+    }
+
+    /// Like [`Self::retire`], and stops the program with everything it started.
+    pub async fn evict(&self, conversation_id: &str, client: &Arc<AcpClient>) {
+        self.retire(conversation_id, client).await;
+        client.shutdown().await;
+    }
+
+    /// Start `harness_id` for nobody until [`REST`] is over, also after a restart of the server.
+    pub async fn rest(&self, harness_id: &str, trip: Trip) {
+        self.remember(harness_id, |k| {
+            k.saved.resting_until = Some(Utc::now() + REST);
+            k.saved.tripped = Some(trip);
+            k.limited_at = None;
+        })
+        .await;
+    }
+
+    /// Note a rate limit that did not say when it ends. `true` when it is not the first lately.
+    pub async fn limited_again(&self, harness_id: &str) -> bool {
+        let mut again = false;
+        self.remember(harness_id, |k| {
+            again = k
+                .limited_at
+                .is_some_and(|at| at.elapsed() < REPEATED_WITHIN);
+            k.limited_at = Some(Instant::now());
+        })
+        .await;
+        again
+    }
+
+    /// Note that a turn went well: an earlier rate limit is over.
+    pub async fn went_well(&self, harness_id: &str) {
+        self.remember(harness_id, |k| k.limited_at = None).await;
+    }
+
+    /// Choose the model `id` answers with. Open conversations move to it at their next turn, in a
+    /// new session that is handed the earlier messages.
+    pub async fn choose_model(&self, id: &str, choice: ModelChoice) -> Result<(), String> {
+        let adapter = self
+            .adapter(id)
+            .ok_or_else(|| format!("unknown harness: {id}"))?;
+        if !adapter.can_choose_model() {
+            return Err(format!("{} chooses its own model.", adapter.name()));
+        }
+        let menu = self.saved(id).await.menu;
+        let offered =
+            |wanted: &Option<String>, has: &dyn Fn(&str) -> bool| wanted.as_deref().is_none_or(has);
+        if !offered(&choice.model, &|m| menu.models.iter().any(|o| o.id == m)) {
+            return Err(format!("{} does not offer that model.", adapter.name()));
+        }
+        if !offered(&choice.effort, &|e| menu.efforts.iter().any(|o| o == e)) {
+            return Err(format!("{} does not offer that effort.", adapter.name()));
+        }
+        self.remember(id, |k| k.saved.choice = choice).await;
+        Ok(())
+    }
+
+    async fn saved(&self, harness_id: &str) -> Saved {
+        let known = self.known.lock().await;
+        known
+            .get(harness_id)
+            .map(|k| k.saved.clone())
+            .unwrap_or_default()
+    }
+
     /// Close a specific conversation's ACP subprocess.
     pub async fn close_session(&self, conversation_id: &str) {
         let removed = self.sessions.lock().await.remove(conversation_id);
@@ -456,7 +662,15 @@ impl HarnessManager {
 
     async fn remember(&self, harness_id: &str, f: impl FnOnce(&mut KnownState)) {
         let mut known = self.known.lock().await;
-        f(known.entry(harness_id.to_string()).or_default());
+        let state = known.entry(harness_id.to_string()).or_default();
+        let before = state.saved.clone();
+        f(state);
+        if state.saved != before
+            && let Some(file) = &self.file
+            && let Err(err) = save(file, &known)
+        {
+            tracing::warn!(%err, "could not keep what is known about the harness");
+        }
     }
 
     /// Sign in with the harness's own ACP sign-in. The harness handles the account itself and
@@ -575,5 +789,39 @@ mod session_reuse_tests {
             "changed instructions must open a new session"
         );
         assert_ne!(prompt_hash(None), prompt_hash(Some("")));
+    }
+}
+
+#[cfg(test)]
+mod saved_tests {
+    use super::*;
+
+    #[test]
+    fn a_rest_ends_and_is_never_longer_than_a_whole_one() {
+        let now = Utc::now();
+        let saved = |secs: i64| Saved {
+            resting_until: Some(now + chrono::Duration::seconds(secs)),
+            tripped: Some(Trip::Forbidden),
+            ..Saved::default()
+        };
+        assert!(Saved::default().resting(now).is_none());
+        assert!(saved(0).resting(now).is_none());
+        assert!(saved(-5).resting(now).is_none());
+        for (secs, want) in [(20, 20), (86_400, REST.as_secs())] {
+            let Some(AcpError::Resting { left, why }) = saved(secs).resting(now) else {
+                panic!("it rests");
+            };
+            assert_eq!(left.as_secs(), want);
+            assert!(why.contains("403"));
+        }
+    }
+
+    #[test]
+    fn a_broken_file_costs_only_what_was_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("h.json");
+        assert!(load(Some(&file)).is_empty());
+        std::fs::write(&file, "not json").unwrap();
+        assert!(load(Some(&file)).is_empty());
     }
 }

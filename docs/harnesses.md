@@ -27,6 +27,10 @@ in is not started, and its card says why), `auto` (the default on Windows, which
 confine where the host can) or `off`. A shared server starts no harness at all. In every mode the server's own
 keys and tokens are removed from the program's environment.
 
+Uggla's database, wherever `UGGLA_DB_PATH` puts it, is hidden with its whole folder. Where that
+folder cannot be emptied (it holds the system or the program itself), the database and the files
+kept beside it are covered one by one.
+
 What it does not do:
 
 - **The network stays open.** The program must reach its model provider. A harness that was talked
@@ -40,13 +44,15 @@ What it does not do:
 
 ## Antigravity (`agy`)
 
-- **Install:** install the Antigravity CLI and put `agy` on `PATH`, or set `UGGLA_AGY_BIN`.
+- **Install:** install the Antigravity CLI. Uggla uses the first of these it finds: `UGGLA_AGY_BIN` (if set, nothing else is tried), `AGY_BIN`, `agy` on `PATH`, `~/.local/bin/agy` (where the official installer puts it).
 - **How Uggla starts it:** `agy acp --app-data-dir uggla-agy`.
   - ACP is a subcommand; `agy --acp` exits with "flags provided but not defined".
   - `--app-data-dir` takes a name under `~/.gemini` (an absolute path is refused). Uggla's conversations and settings are kept in `~/.gemini/uggla-agy`, apart from your own `agy` history. Your sign-in carries over.
 - **Checking the card:** the card runs only the ACP `initialize` handshake. It never opens a session, because `agy` saves every session (about 400 KB) to the person's history, and it never starts a sign-in on its own. So **Ready** means "installed and speaks ACP", not "signed in".
 - **Sign in:** this calls ACP `authenticate`, using a method `agy` advertises:
   - Locally it uses `oauth-personal`, your own Google account. When you are already signed in, `agy` answers at once with your plan (for example "Google AI Pro · Trial"), and the card shows it.
+  - `ANTIGRAVITY_ACP_AUTH_METHOD` picks another method: `oauth-personal`, `oauth-business`, `gemini-api-key` or `agent-platform`. One this version of `agy` does not advertise is refused with a message (1.6.7 has no `oauth-business`). With `gemini-api-key` or `agent-platform`, Uggla signs in each time it starts `agy`, since nobody is needed for it. `agent-platform` needs `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` and `GOOGLE_APPLICATION_CREDENTIALS`; not tried with a real project.
+  - An error that only says you are signed in already counts as signed in.
   - The flow for someone who is signed out has not been tested yet.
 - **Sessions:** `session/new` needs an absolute `cwd`. Without one, Uggla uses its own folder, `~/.uggla/harness-workspace` (readable only by you), never the shared temp folder or the server's working directory. A session that fails with "authentication required" turns the card to **Signed out**.
 
@@ -65,15 +71,19 @@ What it does not do:
 
 - A new harness session is told which bot it answers as: the bot's name and its instructions (and role or group note). Instructions changed later reach it in its next new session.
 - A chat message goes to the active harness whole: `agy` answers with its own models and tools. Uggla never uses a harness as a bare model inside Uggla's own agent loop.
-- Each conversation keeps one `agy` session. A new session (after a restart, for example) is given the earlier messages so it can follow on.
+- Each conversation keeps one `agy` session. A new session (after a restart, for example) is given the earlier messages (about 16,000 characters) so it can follow on.
 - **Who the bot is.** The conversation's bot reaches the harness as a real system prompt, not as text in the person's message. `session/new` carries it in `_meta.antigravity.systemPrompt.append` (agy 1.6.1 accepts this; the person's message reaches agy unchanged). The text is built in `chat.rs` (`bot_system_text`): "You are answering as "{name}", a bot in Uggla", that its working folder is Uggla's harness workspace, that Uggla asks the person to approve risky tools, then the bot's own instructions (its system prompt, role and group note, from `bot_system_prompt`). It names no tool agy lacks, and it carries none of Uggla's model-loop prompt or tool schemas: agy keeps running its own loop and tools. With no prompt (`None`) no `_meta` is sent.
 - **When the bot changes.** Each pooled session remembers a hash of the prompt it was opened with. If the bot is renamed or its instructions edited, the next turn opens a **new** `agy` session and stops the old one, and the earlier messages are sent again as for any new session (up to a size cap). agy's own memory of the old session (for example files it read) is **lost**. Tested against agy 1.6.1: it does accept `session/resume` and `session/load` with the same `_meta`, but a resume **adds** the new text to the old one instead of replacing it (after changing "say MOO" to "say OINK" a reply carried both), so a changed prompt would pile up. Uggla therefore opens a new session. Prewarming a real conversation uses the same prompt, so the first turn reuses that session.
-- **Stop** sends `session/cancel`.
+- **Stop** sends `session/cancel`, gives the harness 2.5 seconds to end the turn, and then ends the program with everything it started, also when it answered in time: a command it left running would go on otherwise. The next message starts a new session, which is given the earlier messages. Without the confinement the program has a process group of its own, which is killed as one; a command that moved itself to another group is not reached there.
+- **When the program ends by itself** (a crash, or killed from outside), the turn fails and says so. The next message starts a new one with the earlier messages.
+- **Errors that trying again makes worse.** Uggla stops the program and starts it for nobody for 60 seconds when its provider refuses access (403), limits it twice within ten minutes without saying until when (429), or when it writes "API error (attempt N)". The minute is kept beside the database (`*.harness.json`), so restarting the server does not cut it short.
+- **Model.** Settings → Harness offers the models and reasoning efforts `agy` listed in its last session. Choosing one applies to every conversation from its next message, in a new session given the earlier messages. The list and the choice are kept in the same file.
+- **Pictures** attached to a message (PNG, JPEG, GIF, WebP; the newest eight) are sent with it. Other files are only named.
 - Background tasks and routines still run on Uggla's own model: they rely on Uggla's tools.
 - The composer shows the harness's name in place of the model. **Settings → Harness → Stop using** puts chat back on Uggla's own model and stops `agy`.
 - **A message sent while it is still answering** goes into the running turn when the harness can take it. If it refuses, the message gets a turn of its own afterwards, so none is lost.
 - **Out of quota.** When the harness says its quota is used up and when it comes back ("Resets in 12m"), the turn waits and tries again, at most three times and at most `UGGLA_HARNESS_MAX_QUOTA_WAIT_SECS` each. A longer wait ends the turn and says when to come back.
-- Token usage is not recorded.
+- **Usage.** What a turn used is on the Usage page, without a price. Where the harness reports only how full its context is, that figure is shown and marked as an estimate.
 
 ## Claude Code
 
@@ -105,6 +115,7 @@ On a hosted server (`Edition::Hosted`) harnesses are turned off, with or without
 - **`GET /v1/settings/harnesses/active`:** which harness answers chat, if any. Starts nothing.
 - **`DELETE /v1/settings/harnesses/active`:** stops using the harness; chat goes back to Uggla's own model.
 - **`POST /v1/settings/harnesses/{id}/login`:** signs in through ACP `authenticate`. Claude Code refuses.
+- **`PUT /v1/settings/harnesses/{id}/model`:** `{"model","effort"}`, each optional; one left out goes back to the harness's own. Only for Antigravity.
 - **`POST /v1/settings/harnesses/{id}/prewarm`:** starts a session for a conversation, or reuses its existing one.
 
 The active harness is kept in memory for the whole server, like the model settings. It resets when the server restarts, and chat then goes back to Uggla's own model.

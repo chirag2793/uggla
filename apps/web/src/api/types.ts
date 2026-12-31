@@ -272,6 +272,12 @@ export interface HarnessInfo {
   readonly name: string;
   readonly status: HarnessStatus;
   readonly models: readonly HarnessModel[];
+  /** The model and reasoning effort chosen here; without one, the harness's own. */
+  readonly model?: string;
+  readonly effort?: string;
+  /** The reasoning efforts it offers. Absent, like the next one, on an older server. */
+  readonly efforts?: readonly string[];
+  readonly can_choose_model?: boolean;
   readonly error?: string;
   readonly auth_hint?: string;
   readonly install_command: string;
@@ -290,6 +296,8 @@ export interface HarnessesView {
   readonly active_id?: string;
   readonly harnesses: readonly HarnessInfo[];
 }
+
+export type HarnessModelReq = Schemas["HarnessModelReq"];
 
 /** Which harness answers chat in place of Uggla's own model, if any. */
 export interface ActiveHarness {

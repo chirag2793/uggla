@@ -260,6 +260,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     keys.sandbox_dir = Some(sandbox_dir);
     keys.credentials_file = Some(credentials_file);
     keys.model_file = Some(model_file);
+    keys.database_file = Some(db_path.clone());
     let (app, computers) = uggla_agent::build_runtime(store, Edition::Local, keys).await?;
     let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| {
         if e.kind() == std::io::ErrorKind::AddrInUse {

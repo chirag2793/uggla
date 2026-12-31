@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createApiClient } from "../../api/client";
 import type { HarnessInfo, HarnessesView } from "../../api/types";
 import { AppIntlProvider } from "../../i18n";
@@ -60,6 +60,18 @@ function mount(api: ReturnType<typeof createApiClient>) {
   );
 }
 
+beforeAll(() => {
+  if (typeof HTMLElement.prototype.scrollIntoView !== "function") {
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+  }
+  if (typeof HTMLElement.prototype.hasPointerCapture !== "function") {
+    HTMLElement.prototype.hasPointerCapture = () => false;
+  }
+  if (typeof HTMLElement.prototype.releasePointerCapture !== "function") {
+    HTMLElement.prototype.releasePointerCapture = vi.fn();
+  }
+});
+
 describe("HarnessSelector", () => {
   it("shows the signed-in plan, and offers no Claude sign-in, only an API key", async () => {
     const api = createApiClient();
@@ -102,6 +114,47 @@ describe("HarnessSelector", () => {
     await waitFor(() => {
       expect(selectSpy).toHaveBeenCalledWith("claude-code");
     });
+  });
+
+  it("chooses the model and keeps the effort, and can go back to the agent's own", async () => {
+    const user = userEvent.setup();
+    const api = createApiClient();
+    const agy: HarnessInfo = {
+      ...AGY_HARNESS,
+      models: [{ id: "small", name: "Small" }, { id: "big" }],
+      model: "small",
+      effort: "low",
+      efforts: ["low", "high"],
+      can_choose_model: true,
+    };
+    vi.spyOn(api, "listHarnesses").mockResolvedValue({ ...BASE_VIEW, harnesses: [agy] });
+    const choose = vi
+      .spyOn(api, "chooseHarnessModel")
+      .mockResolvedValueOnce({ ...BASE_VIEW, harnesses: [{ ...agy, model: "big" }] })
+      .mockRejectedValueOnce(new Error("not offered"));
+    mount(api);
+
+    const model = await screen.findByRole("combobox", { name: "Model" });
+    expect(model).toHaveTextContent("Small");
+    await user.click(model);
+    await user.click(await screen.findByRole("option", { name: "big" }));
+    expect(choose).toHaveBeenLastCalledWith("antigravity", { model: "big", effort: "low" });
+    await waitFor(() => {
+      expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("big");
+    });
+
+    await user.click(screen.getByRole("combobox", { name: "Reasoning effort" }));
+    await user.click(await screen.findByRole("option", { name: "Chosen by the agent" }));
+    expect(choose).toHaveBeenLastCalledWith("antigravity", { model: "big" });
+    expect(await screen.findByText("not offered")).toBeInTheDocument();
+  });
+
+  it("offers no model where the harness has none to choose", async () => {
+    const api = createApiClient();
+    vi.spyOn(api, "listHarnesses").mockResolvedValue(BASE_VIEW);
+    mount(api);
+    expect(await screen.findByText("In use")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).toBeNull();
   });
 
   it("opens install dialog for not_installed harness and displays shared server warning", async () => {

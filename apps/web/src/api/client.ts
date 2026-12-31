@@ -15,6 +15,7 @@ import type {
   ActiveHarness,
   HarnessesView,
   HarnessLoginResp,
+  HarnessModelReq,
   BotSkill,
   PublishedSkill,
   MemoryItem,
@@ -1306,6 +1307,13 @@ export class UgglaApiClient {
       `/v1/settings/harnesses/${encodeSegment(id)}/login`,
       { body: {} },
     );
+  }
+
+  /** The model and effort it answers with; one left out goes back to the harness's own. */
+  chooseHarnessModel(id: string, choice: HarnessModelReq): Promise<HarnessesView> {
+    return this.request<HarnessesView>("PUT", `/v1/settings/harnesses/${encodeSegment(id)}/model`, {
+      body: choice,
+    });
   }
 
   prewarmHarness(

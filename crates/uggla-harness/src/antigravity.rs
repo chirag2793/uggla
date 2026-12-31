@@ -3,6 +3,7 @@
 //! Zero token handling: never reads Google OAuth tokens, cookies, or OS keyrings.
 //! `agy` owns all authentication and routing.
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -13,6 +14,82 @@ use crate::confine::{Confine, Confinement};
 use crate::{HarnessAdapter, HarnessDiscovery, discover_via_acp, find_on_path};
 
 pub const AGY_BINARY_ENV: &str = "UGGLA_AGY_BIN";
+/// Where other tools look for `agy`; used when it names a file that is there.
+pub const AGY_SHARED_BINARY_ENV: &str = "AGY_BIN";
+/// Which of `agy`'s sign-in methods to use, in place of the one Uggla would pick.
+pub const AUTH_METHOD_ENV: &str = "ANTIGRAVITY_ACP_AUTH_METHOD";
+
+const OAUTH_PERSONAL: &str = "oauth-personal";
+const API_KEY: &str = "gemini-api-key";
+const AGENT_PLATFORM: &str = "agent-platform";
+const AUTH_METHODS: [&str; 4] = [OAUTH_PERSONAL, "oauth-business", API_KEY, AGENT_PLATFORM];
+
+/// The sign-in method the person set, if any.
+fn chosen_method(value: Option<&str>) -> Result<Option<&'static str>, String> {
+    let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    match AUTH_METHODS.iter().find(|m| **m == value) {
+        Some(method) => Ok(Some(method)),
+        None => Err(format!(
+            "{AUTH_METHOD_ENV} is `{value}`; it can be {}.",
+            AUTH_METHODS.join(", ")
+        )),
+    }
+}
+
+fn method_from_env() -> Result<Option<&'static str>, String> {
+    chosen_method(std::env::var(AUTH_METHOD_ENV).ok().as_deref())
+}
+
+/// The sign-in to ask `agy` for.
+fn pick_method(
+    chosen: Option<&'static str>,
+    shared: bool,
+    has_key: bool,
+    offered: &[AcpAuthMethod],
+) -> Result<String, String> {
+    // On a shared server everyone must use the server's own key, never one person's Google
+    // account. Locally, each person signs in with their own Google account inside `agy`.
+    let wanted = match chosen {
+        Some(method) if !shared || matches!(method, API_KEY | AGENT_PLATFORM) => method,
+        _ if shared || has_key => API_KEY,
+        _ => OAUTH_PERSONAL,
+    };
+    if offered.iter().any(|m| m.id == wanted) {
+        Ok(wanted.to_string())
+    } else {
+        Err(format!(
+            "This version of agy does not offer the `{wanted}` sign-in."
+        ))
+    }
+}
+
+/// Where `agy` is: what Uggla's own setting names and nothing else if it is set, then `AGY_BIN`,
+/// `PATH`, and the folder the official installer uses, which a server started from a desktop or
+/// a service often does not have on its `PATH`.
+fn find_agy(
+    var: impl Fn(&str) -> Option<OsString>,
+    on_path: impl FnOnce() -> Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    let named = |name: &str| {
+        var(name)
+            .map(|v| v.to_string_lossy().trim().to_string())
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    if let Some(p) = named(AGY_BINARY_ENV) {
+        return p.is_file().then_some(p);
+    }
+    named(AGY_SHARED_BINARY_ENV)
+        .filter(|p| p.is_file())
+        .or_else(on_path)
+        .or_else(|| {
+            let name = format!("agy{}", std::env::consts::EXE_SUFFIX);
+            Some(home?.join(".local/bin").join(name)).filter(|p| p.is_file())
+        })
+}
 
 /// Uggla's own `agy` data folder, under `~/.gemini`, so Uggla's conversations and settings stay
 /// apart from the person's. Their sign-in carries over, unless it is in a desktop keyring that
@@ -100,14 +177,11 @@ impl AntigravityAdapter {
         if let Some(p) = &self.binary_override {
             return p.exists().then(|| p.clone());
         }
-        if let Ok(env_path) = std::env::var(AGY_BINARY_ENV) {
-            let trimmed = env_path.trim();
-            if !trimmed.is_empty() {
-                let p = PathBuf::from(trimmed);
-                return p.exists().then_some(p);
-            }
-        }
-        find_on_path("agy")
+        find_agy(
+            |name| std::env::var_os(name),
+            || find_on_path("agy"),
+            crate::home_dir(),
+        )
     }
 
     fn api_key_present() -> bool {
@@ -146,7 +220,7 @@ impl HarnessAdapter for AntigravityAdapter {
         let Some(program) = self.resolve_binary() else {
             return Err(AcpError::Spawn(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
-                "agy binary not found on PATH",
+                "agy was not found on PATH or in ~/.local/bin",
             )));
         };
         let gemini = gemini_dir().ok_or_else(|| {
@@ -166,7 +240,13 @@ impl HarnessAdapter for AntigravityAdapter {
                 AGY_APP_DATA_DIR.into(),
             ],
             // Only its own key: nothing else of the server's reaches it.
-            env: crate::own_env(&["GEMINI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"]),
+            env: crate::own_env(&[
+                "GEMINI_API_KEY",
+                "GOOGLE_APPLICATION_CREDENTIALS",
+                // Not secret: the `agent-platform` sign-in needs them.
+                "GOOGLE_CLOUD_PROJECT",
+                "GOOGLE_CLOUD_LOCATION",
+            ]),
             cwd: None,
             dialect: Dialect::Acp,
             confine: Some(Confine {
@@ -184,7 +264,8 @@ impl HarnessAdapter for AntigravityAdapter {
         discover_via_acp(
             self.spawn_spec(),
             timeout,
-            "Install the Antigravity CLI (`agy`) and make sure it is on PATH.",
+            "Install the Antigravity CLI (`agy`). Uggla looks on PATH and in ~/.local/bin; set \
+             AGY_BIN if it is elsewhere.",
         )
         .await
     }
@@ -205,19 +286,105 @@ impl HarnessAdapter for AntigravityAdapter {
     }
 
     fn sign_in_method(&self, shared: bool, offered: &[AcpAuthMethod]) -> Result<String, String> {
-        // On a shared server everyone must use the server's own key, never one person's Google
-        // account. Locally, each person signs in with their own Google account inside `agy`.
-        let wanted = if shared || Self::api_key_present() {
-            "gemini-api-key"
-        } else {
-            "oauth-personal"
+        pick_method(method_from_env()?, shared, Self::api_key_present(), offered)
+    }
+
+    fn sign_in_each_start(&self) -> Option<String> {
+        // Only the ones that need nobody: a Google sign-in opens a page.
+        method_from_env()
+            .ok()
+            .flatten()
+            .filter(|m| matches!(*m, API_KEY | AGENT_PLATFORM))
+            .map(str::to_string)
+    }
+
+    fn can_choose_model(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn offered() -> Vec<AcpAuthMethod> {
+        [OAUTH_PERSONAL, API_KEY, AGENT_PLATFORM]
+            .map(|id| AcpAuthMethod {
+                id: id.into(),
+                name: id.into(),
+                description: None,
+            })
+            .to_vec()
+    }
+
+    #[test]
+    fn agy_is_found_where_it_is_named_on_path_or_where_its_installer_puts_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| {
+            let p = dir.path().join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "").unwrap();
+            p
         };
-        if offered.iter().any(|m| m.id == wanted) {
-            Ok(wanted.to_string())
-        } else {
-            Err(format!(
-                "This version of agy does not offer the `{wanted}` sign-in."
-            ))
-        }
+        let (own, shared, on_path) = (file("own"), file("shared"), file("path/agy"));
+        let home = dir.path().join("home");
+        let installed = home.join(format!(".local/bin/agy{}", std::env::consts::EXE_SUFFIX));
+        let find = |uggla: Option<&PathBuf>, agy: Option<&PathBuf>, path: Option<&PathBuf>| {
+            find_agy(
+                |name| match name {
+                    AGY_BINARY_ENV => uggla.map(|p| p.clone().into()),
+                    AGY_SHARED_BINARY_ENV => agy.map(|p| p.clone().into()),
+                    other => panic!("asked for {other}"),
+                },
+                || path.cloned(),
+                Some(home.clone()),
+            )
+        };
+        assert_eq!(find(None, None, None), None, "not installed yet");
+        file(
+            installed
+                .strip_prefix(dir.path())
+                .unwrap()
+                .to_str()
+                .unwrap(),
+        );
+
+        assert_eq!(find(Some(&own), Some(&shared), Some(&on_path)), Some(own));
+        assert_eq!(find(None, Some(&shared), Some(&on_path)), Some(shared));
+        assert_eq!(find(None, None, Some(&on_path)), Some(on_path.clone()));
+        assert_eq!(find(None, None, None), Some(installed));
+        let gone = dir.path().join("gone");
+        assert_eq!(find(None, Some(&gone), Some(&on_path)), Some(on_path));
+        assert_eq!(
+            find(Some(&gone), None, None),
+            None,
+            "Uggla's own setting is never passed over in silence"
+        );
+    }
+
+    #[test]
+    fn the_sign_in_method_can_be_set_and_a_shared_server_never_uses_a_person() {
+        let pick = |set: Option<&str>, shared, key| {
+            pick_method(chosen_method(set)?, shared, key, &offered())
+        };
+        assert_eq!(pick(None, false, false).unwrap(), OAUTH_PERSONAL);
+        assert_eq!(pick(None, false, true).unwrap(), API_KEY);
+        assert_eq!(pick(Some(" "), false, false).unwrap(), OAUTH_PERSONAL);
+        assert_eq!(
+            pick(Some(OAUTH_PERSONAL), false, true).unwrap(),
+            OAUTH_PERSONAL
+        );
+        assert_eq!(
+            pick(Some(AGENT_PLATFORM), false, false).unwrap(),
+            AGENT_PLATFORM
+        );
+        assert_eq!(pick(Some(OAUTH_PERSONAL), true, false).unwrap(), API_KEY);
+        // agy 1.6.7 does not offer it.
+        assert!(pick(Some("oauth-business"), false, false).is_err());
+        assert!(
+            pick(Some("password"), false, false)
+                .unwrap_err()
+                .contains("agent-platform")
+        );
     }
 }

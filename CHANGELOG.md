@@ -7,8 +7,20 @@ All notable changes to Uggla are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Choose the model Antigravity answers with**, and its reasoning effort, under Settings → Harness. The
+  same chat goes on with the new model.
+- Pictures you attach go to Antigravity with your message, and what its turns use is on the Usage page.
+- `agy` is also found in `~/.local/bin` and through `AGY_BIN`, and `ANTIGRAVITY_ACP_AUTH_METHOD` sets how
+  it signs in.
+
 ### Changed
 
+- **Stop ends a coding agent and every command it started.** The next message starts it again with the
+  conversation so far.
+- **A coding agent whose provider refuses or keeps limiting it is left alone for a minute**, also when the
+  server restarts, instead of being tried again and again.
 - **A coding agent that can't be shut in doesn't start** on Linux and macOS, and its card says why;
   `UGGLA_HARNESS_CONFINE` changes that. A shared server starts none.
 - **A tool is judged by what it is, not by its name.** Every tool has an entry that says how risky it
@@ -23,6 +35,8 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Fixed
 
+- **A chat goes on after its coding agent crashed.** Every further message used to fail with "Broken pipe".
+- A database outside your home folder (`UGGLA_DB_PATH`) is hidden from coding agents too.
 - **A site you allow for a bot is on its list of sites**, and can be taken off it. Before, an allow was
   not saved when no rule blocked the site.
 - **"Allow" on a blocked site no longer blocks all the others.** On a bot that could open every public

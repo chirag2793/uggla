@@ -12,6 +12,7 @@ pub mod codex;
 pub mod confine;
 mod manager;
 pub mod mcp_server;
+mod process;
 pub mod quota;
 
 use std::path::PathBuf;
@@ -56,6 +57,14 @@ pub struct HarnessInfo {
     pub name: String,
     pub status: HarnessStatus,
     pub models: Vec<HarnessModel>,
+    /// The model and reasoning effort the person chose; without one, the harness's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// The reasoning efforts it offers.
+    pub efforts: Vec<String>,
+    pub can_choose_model: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -109,6 +118,14 @@ pub trait HarnessAdapter: Send + Sync {
     /// What to do when a sign-in fails because the program is shut in, if there is a way.
     fn confined_sign_in_help(&self) -> Option<String> {
         None
+    }
+    /// A sign-in to do each time the program starts: one the person set that needs nobody there.
+    fn sign_in_each_start(&self) -> Option<String> {
+        None
+    }
+    /// Whether the person can choose the model it answers with in Uggla.
+    fn can_choose_model(&self) -> bool {
+        false
     }
     /// Which advertised ACP sign-in method to use, or why Uggla will not start a sign-in.
     fn sign_in_method(&self, shared: bool, offered: &[AcpAuthMethod]) -> Result<String, String>;

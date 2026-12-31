@@ -2633,6 +2633,47 @@
         }
       }
     },
+    "/v1/settings/harnesses/{id}/model": {
+      "put": {
+        "operationId": "chooseHarnessModel",
+        "summary": "Choose the model and reasoning effort a harness answers with; an absent one goes back to its own",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HarnessModelReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Harnesses after the choice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessesView"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
     "/v1/settings/harnesses/{id}/prewarm": {
       "post": {
         "operationId": "prewarmHarness",
@@ -7423,7 +7464,9 @@
           "install_command",
           "api_key_env",
           "api_key_configured",
-          "can_sign_in"
+          "can_sign_in",
+          "efforts",
+          "can_choose_model"
         ],
         "properties": {
           "id": {
@@ -7463,6 +7506,25 @@
           "account": {
             "type": "string",
             "description": "The plan the harness reported at the last sign-in."
+          },
+          "model": {
+            "type": "string",
+            "description": "The model the person chose; without one the harness uses its own."
+          },
+          "effort": {
+            "type": "string",
+            "description": "The reasoning effort the person chose."
+          },
+          "efforts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The reasoning efforts it offers."
+          },
+          "can_choose_model": {
+            "type": "boolean",
+            "description": "Whether its model can be chosen here."
           }
         }
       },
@@ -7502,6 +7564,18 @@
         "required": ["id"],
         "properties": {
           "id": {
+            "type": "string"
+          }
+        }
+      },
+      "HarnessModelReq": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "effort": {
             "type": "string"
           }
         }

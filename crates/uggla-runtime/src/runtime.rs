@@ -46,6 +46,9 @@ pub struct RuntimeKeys {
     pub credentials_file: Option<PathBuf>,
     /// Where the model provider and sealed key chosen in the web app are kept.
     pub model_file: Option<PathBuf>,
+    /// The local edition's database, which coding agents on this computer must not see. What is
+    /// kept about them goes beside it.
+    pub database_file: Option<PathBuf>,
 }
 
 fn env(name: &str) -> Option<String> {
@@ -113,6 +116,7 @@ pub fn local_keys(kek: Zeroizing<[u8; 32]>) -> Result<RuntimeKeys, String> {
         sandbox_dir: None,
         credentials_file: None,
         model_file: None,
+        database_file: None,
     })
 }
 
@@ -145,6 +149,7 @@ pub fn hosted_keys_from_env() -> Result<RuntimeKeys, String> {
         sandbox_dir: None,
         credentials_file: None,
         model_file: None,
+        database_file: None,
     })
 }
 

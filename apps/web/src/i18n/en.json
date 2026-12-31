@@ -1153,5 +1153,8 @@
   "interrupted.explain": "Uggla stopped while the bot was using {tool}, so it may or may not have taken effect. Check before you repeat it.",
   "interrupted.skip": "Go on without repeating it",
   "interrupted.again": "Do it again",
-  "interrupted.stop": "Stop the run"
+  "interrupted.stop": "Stop the run",
+  "settings.harness.ownChoice": "Chosen by the agent",
+  "settings.harness.model": "Model",
+  "settings.harness.effort": "Reasoning effort"
 }
