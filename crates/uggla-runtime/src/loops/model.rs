@@ -139,12 +139,15 @@ impl OneShot<'_> {
                 model: model.to_string(),
                 input_tokens: Some(usage.input_tokens as i64),
                 output_tokens: Some(usage.output_tokens as i64),
+                cached_tokens: usage.cached_tokens.and_then(|n| i64::try_from(n).ok()),
                 figure_kind: if cost.cost_micro_eur.is_some() {
                     "estimated".into()
                 } else {
                     "computed".into()
                 },
                 cost_micro_eur: cost.cost_micro_eur,
+                reported_cost_micro: None,
+                reported_currency: None,
                 price_table_version: cost.price_table_version.clone(),
                 created_at: chrono::Utc::now(),
             })

@@ -9,6 +9,9 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use regex::Regex;
+use serde_json::Value;
+
+use crate::acp::AcpError;
 
 /// The longest wait a turn sits out by itself; a longer one is told to the person.
 const DEFAULT_MAX_WAIT: Duration = Duration::from_secs(600);
@@ -83,6 +86,81 @@ pub fn reset_after(message: &str, now: DateTime<Utc>) -> Option<Duration> {
     (any && secs.is_finite() && secs <= 31_536_000.0).then(|| Duration::from_secs_f64(secs))
 }
 
+static ATTEMPT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bAPI error \(attempt \d+\)").expect("valid pattern"));
+
+/// Whether a line a harness wrote beside its answers is about its provider refusing it. Only the
+/// provider's own words count: a plain "403" in a log can be about anything.
+#[must_use]
+pub fn is_provider_trouble(line: &str) -> bool {
+    line.contains("PERMISSION_DENIED")
+        || line.contains("RESOURCE_EXHAUSTED")
+        || ATTEMPT.is_match(line)
+}
+
+/// The same for a piece of an answer: only one that is that notice and nothing else, so an answer
+/// about such errors does not count.
+pub(crate) fn is_attempt_notice(text: &str) -> bool {
+    ATTEMPT
+        .find(text.trim_start())
+        .is_some_and(|m| m.start() == 0)
+}
+
+/// How long until the quota in `err` is back: from its fields if it has them, else from its words.
+#[must_use]
+pub fn reset_of(err: &AcpError, now: DateTime<Utc>) -> Option<Duration> {
+    let AcpError::Rpc { data, .. } = err else {
+        return None;
+    };
+    data.as_ref()
+        .and_then(|d| reset_in(d, now))
+        .or_else(|| reset_after(&err.to_string(), now))
+}
+
+fn reset_in(data: &Value, now: DateTime<Utc>) -> Option<Duration> {
+    let at = data
+        .get("resetsAt")
+        .or_else(|| data.pointer("/rateLimit/resetsAt"));
+    if let Some(at) = at {
+        let at = match at {
+            Value::String(s) => DateTime::parse_from_rfc3339(s).ok()?.with_timezone(&Utc),
+            n => DateTime::from_timestamp(n.as_i64()?, 0)?,
+        };
+        // Over by now, so there is nothing to wait for.
+        return Some((at - now).to_std().unwrap_or_default());
+    }
+    // Google's `RetryInfo`.
+    let details = data
+        .pointer("/error/details")
+        .or_else(|| data.get("details"))?;
+    details.as_array()?.iter().find_map(|d| {
+        let secs = d.get("retryDelay")?.as_str()?.strip_suffix('s')?;
+        Duration::try_from_secs_f64(secs.parse().ok()?).ok()
+    })
+}
+
+/// Whether a harness that fails like this must be stopped at once, before it goes on asking a
+/// provider that refuses it. `strikes` counts the limits in a row that named no end.
+pub(crate) fn must_stop(
+    message: &str,
+    reset: Option<Duration>,
+    max: Duration,
+    strikes: &mut u32,
+) -> bool {
+    if let Some(reset) = reset {
+        // Back soon: the turn waits for it. Otherwise it would go on asking all that time.
+        return reset + MARGIN > max;
+    }
+    if ATTEMPT.is_match(message) || crate::failure::says_refused(message) {
+        return true;
+    }
+    if is_quota_error(message) {
+        *strikes += 1;
+        return *strikes >= 2;
+    }
+    false
+}
+
 /// What to do about a failed turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Next {
@@ -94,11 +172,12 @@ pub enum Next {
     TellWhen(Duration),
 }
 
-pub fn next(message: &str, now: DateTime<Utc>, max: Duration) -> Next {
-    if !is_quota_error(message) {
+#[must_use]
+pub fn next(err: &AcpError, now: DateTime<Utc>, max: Duration) -> Next {
+    if err.failure() != crate::failure::Failure::RateLimit {
         return Next::Fail;
     }
-    match reset_after(message, now) {
+    match reset_of(err, now) {
         None => Next::Fail,
         Some(d) if d + MARGIN <= max => Next::Wait(d + MARGIN),
         Some(d) => Next::TellWhen(d),
@@ -160,6 +239,14 @@ mod tests {
     #[test]
     fn waits_only_for_a_quota_that_is_back_soon() {
         let now = Utc::now();
+        let next = |m: &str, now, max| {
+            let err = AcpError::Rpc {
+                code: -32603,
+                message: m.into(),
+                data: None,
+            };
+            next(&err, now, max)
+        };
         let max = Duration::from_secs(600);
         assert_eq!(
             next("quota: resets in 60s", now, max),

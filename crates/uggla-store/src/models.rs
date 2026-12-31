@@ -347,8 +347,14 @@ pub struct UsageRecord {
     pub model: String,
     pub input_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
+    /// The part of `input_tokens` that came from the provider's cache.
+    pub cached_tokens: Option<i64>,
     pub figure_kind: String,
     pub cost_micro_eur: Option<i64>,
+    /// What a coding agent says it cost, in millionths of `reported_currency`. Kept apart from
+    /// the euros: nothing here knows an exchange rate.
+    pub reported_cost_micro: Option<i64>,
+    pub reported_currency: Option<String>,
     pub price_table_version: Option<String>,
     pub created_at: DateTime<Utc>,
 }

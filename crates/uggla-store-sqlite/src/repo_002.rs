@@ -995,8 +995,8 @@ impl UsageRepo for SqliteOrgScope {
         let _guard = self.append_lock.lock().await;
         sqlx::query(
             "INSERT INTO usage_records
-             (id, org_id, run_id, provider, model, input_tokens, output_tokens, figure_kind, cost_micro_eur, price_table_version, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             (id, org_id, run_id, provider, model, input_tokens, output_tokens, cached_tokens, figure_kind, cost_micro_eur, reported_cost_micro, reported_currency, price_table_version, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         )
         .bind(record.id.as_bytes().as_slice())
         .bind(record.org_id.as_uuid().as_bytes().as_slice())
@@ -1005,8 +1005,11 @@ impl UsageRepo for SqliteOrgScope {
         .bind(&record.model)
         .bind(record.input_tokens)
         .bind(record.output_tokens)
+        .bind(record.cached_tokens)
         .bind(&record.figure_kind)
         .bind(record.cost_micro_eur)
+        .bind(record.reported_cost_micro)
+        .bind(&record.reported_currency)
         .bind(&record.price_table_version)
         .bind(audit::format_timestamp_rfc3339(record.created_at))
         .execute(&self.pool)
@@ -1017,7 +1020,7 @@ impl UsageRepo for SqliteOrgScope {
 
     async fn list_by_run(&self, run_id: Uuid) -> Result<Vec<UsageRecord>, StoreError> {
         let rows = sqlx::query(
-            "SELECT id, org_id, run_id, provider, model, input_tokens, output_tokens, figure_kind, cost_micro_eur, price_table_version, created_at
+            "SELECT id, org_id, run_id, provider, model, input_tokens, output_tokens, cached_tokens, figure_kind, cost_micro_eur, reported_cost_micro, reported_currency, price_table_version, created_at
              FROM usage_records WHERE org_id = ?1 AND run_id = ?2 ORDER BY created_at ASC",
         )
         .bind(self.org_id.as_uuid().as_bytes().as_slice())
@@ -1039,8 +1042,11 @@ impl UsageRepo for SqliteOrgScope {
                     model: r.get("model"),
                     input_tokens: r.get("input_tokens"),
                     output_tokens: r.get("output_tokens"),
+                    cached_tokens: r.get("cached_tokens"),
                     figure_kind: r.get("figure_kind"),
                     cost_micro_eur: r.get("cost_micro_eur"),
+                    reported_cost_micro: r.get("reported_cost_micro"),
+                    reported_currency: r.get("reported_currency"),
                     price_table_version: r.get("price_table_version"),
                     created_at: parse_rfc3339_utc(&created_s)?,
                 })
@@ -1050,8 +1056,9 @@ impl UsageRepo for SqliteOrgScope {
 
     async fn list_org(&self, limit: u32) -> Result<Vec<UsageRecord>, StoreError> {
         let rows = sqlx::query(
-            "SELECT id, org_id, run_id, provider, model, input_tokens, output_tokens, figure_kind, cost_micro_eur, price_table_version, created_at
-             FROM usage_records WHERE org_id = ?1 ORDER BY created_at ASC LIMIT ?2",
+            "SELECT id, org_id, run_id, provider, model, input_tokens, output_tokens, cached_tokens, figure_kind, cost_micro_eur, reported_cost_micro, reported_currency, price_table_version, created_at
+             FROM (SELECT * FROM usage_records WHERE org_id = ?1 ORDER BY created_at DESC LIMIT ?2)
+             ORDER BY created_at ASC",
         )
         .bind(self.org_id.as_uuid().as_bytes().as_slice())
         .bind(limit as i64)
@@ -1072,8 +1079,11 @@ impl UsageRepo for SqliteOrgScope {
                     model: r.get("model"),
                     input_tokens: r.get("input_tokens"),
                     output_tokens: r.get("output_tokens"),
+                    cached_tokens: r.get("cached_tokens"),
                     figure_kind: r.get("figure_kind"),
                     cost_micro_eur: r.get("cost_micro_eur"),
+                    reported_cost_micro: r.get("reported_cost_micro"),
+                    reported_currency: r.get("reported_currency"),
                     price_table_version: r.get("price_table_version"),
                     created_at: parse_rfc3339_utc(&created_s)?,
                 })

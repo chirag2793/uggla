@@ -89,6 +89,42 @@ function formatMicroEur(microEur: number, locale: string): string {
   }).format(microEur / 1_000_000);
 }
 
+/** What an agent reported, in its own currency, which need not be money ("credits"). */
+export function formatReported(micro: number, currency: string, locale: string): string {
+  const amount = micro / 1_000_000;
+  if (!/^[A-Z]{3}$/.test(currency)) {
+    return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 6 }).format(amount)} ${currency}`;
+  }
+  return new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+  }).format(amount);
+}
+
+function addReported(
+  sums: ReadonlyMap<string, number>,
+  more: Iterable<readonly [string, number]>,
+): ReadonlyMap<string, number> {
+  const out = new Map(sums);
+  for (const [currency, micro] of more) {
+    out.set(currency, (out.get(currency) ?? 0) + micro);
+  }
+  return out;
+}
+
+/** Euros and reported costs side by side: nothing here knows an exchange rate. */
+function costText(row: ModelUsage, locale: string): string | null {
+  const parts = [...row.reportedCosts].map(([currency, micro]) =>
+    formatReported(micro, currency, locale),
+  );
+  if (row.pricedRequests > 0) {
+    parts.unshift(formatMicroEur(row.costMicroEur, locale));
+  }
+  return parts.length > 0 ? parts.join(" + ") : null;
+}
+
 function badgeVariantForFigureKind(kind: FigureKind): BadgeVariant {
   switch (kind) {
     case "provider_reported":
@@ -121,10 +157,15 @@ export interface ModelUsage {
   readonly model: string;
   readonly requests: number;
   readonly pricedRequests: number;
+  /** Priced by the server's table, but not listed there. An agent's own figures need no price. */
   readonly unpricedRequests: number;
   readonly inputTokens: number;
   readonly outputTokens: number;
+  /** The part of the input that came from the provider's cache. */
+  readonly cachedTokens: number;
   readonly costMicroEur: number;
+  /** What coding agents reported, by currency, in millionths. */
+  readonly reportedCosts: ReadonlyMap<string, number>;
   /** The weakest provenance among the rows added together. */
   readonly kind: FigureKind;
 }
@@ -152,14 +193,22 @@ export function aggregateUsage(records: readonly UsageRecord[]): ModelUsage[] {
     const kind =
       prev && KIND_STRENGTH[prev.kind] > KIND_STRENGTH[r.figure_kind] ? prev.kind : r.figure_kind;
     const hasPrice = r.cost_micro_eur !== null;
+    const needsPrice = !hasPrice && r.figure_kind !== "provider_reported";
     byModel.set(key, {
       provider: r.provider,
       model: r.model,
       requests: (prev?.requests ?? 0) + 1,
       pricedRequests: (prev?.pricedRequests ?? 0) + (hasPrice ? 1 : 0),
-      unpricedRequests: (prev?.unpricedRequests ?? 0) + (hasPrice ? 0 : 1),
+      unpricedRequests: (prev?.unpricedRequests ?? 0) + (needsPrice ? 1 : 0),
       inputTokens: (prev?.inputTokens ?? 0) + (r.input_tokens ?? 0),
       outputTokens: (prev?.outputTokens ?? 0) + (r.output_tokens ?? 0),
+      cachedTokens: (prev?.cachedTokens ?? 0) + (r.cached_tokens ?? 0),
+      reportedCosts: addReported(
+        prev?.reportedCosts ?? new Map(),
+        r.reported_cost_micro === null
+          ? []
+          : [[r.reported_currency ?? "USD", r.reported_cost_micro]],
+      ),
       costMicroEur: (prev?.costMicroEur ?? 0) + (r.cost_micro_eur ?? 0),
       kind,
     });
@@ -382,6 +431,11 @@ export function UsageView(): React.ReactElement {
   const totalInputTokens = modelRows.reduce((sum, r) => sum + r.inputTokens, 0);
   const totalOutputTokens = modelRows.reduce((sum, r) => sum + r.outputTokens, 0);
   const totalTokens = totalInputTokens + totalOutputTokens;
+  const totalCachedTokens = modelRows.reduce((sum, r) => sum + r.cachedTokens, 0);
+  const reportedCosts = modelRows.reduce<ReadonlyMap<string, number>>(
+    (sums, r) => addReported(sums, r.reportedCosts),
+    new Map(),
+  );
   const unpricedCount = modelRows.reduce((sum, r) => sum + r.unpricedRequests, 0);
   const maxModelTokens = Math.max(1, ...modelRows.map((r) => r.inputTokens + r.outputTokens));
   const inputSharePct = totalTokens > 0 ? Math.round((totalInputTokens / totalTokens) * 100) : 0;
@@ -453,6 +507,19 @@ export function UsageView(): React.ReactElement {
                   valueText={formatMicroEur(limits.usage_summary.total_cost_micro_eur, intl.locale)}
                   kind={limits.usage_summary.cost_figure_kind}
                 />
+                {reportedCosts.size > 0 ? (
+                  <small className="usage-kpi__sub">
+                    <FormattedMessage
+                      id="usage.reportedCostHint"
+                      defaultMessage="Coding agents reported another {amount} for recent requests. It is not converted and counts towards no budget."
+                      values={{
+                        amount: [...reportedCosts]
+                          .map(([currency, micro]) => formatReported(micro, currency, intl.locale))
+                          .join(" + "),
+                      }}
+                    />
+                  </small>
+                ) : null}
                 {unpricedCount > 0 ? (
                   <small className="usage-kpi__sub">
                     <FormattedMessage
@@ -519,6 +586,17 @@ export function UsageView(): React.ReactElement {
                         }}
                       />
                     </small>
+                    {totalCachedTokens > 0 ? (
+                      <small className="usage-kpi__sub">
+                        <FormattedMessage
+                          id="usage.cachedTokens"
+                          defaultMessage="{count} of the input from the cache"
+                          values={{
+                            count: intl.formatNumber(totalCachedTokens, { notation: "compact" }),
+                          }}
+                        />
+                      </small>
+                    ) : null}
                   </>
                 ) : null}
               </div>
@@ -1030,7 +1108,7 @@ export function UsageView(): React.ReactElement {
                 const widthPct =
                   totalTokens > 0 ? Math.max(2, Math.round((rowTokens / maxModelTokens) * 100)) : 0;
                 const inRatio = rowTokens > 0 ? Math.round((row.inputTokens / rowTokens) * 100) : 0;
-                const allUnpriced = row.pricedRequests === 0 && row.unpricedRequests > 0;
+                const cost = costText(row, intl.locale);
                 return (
                   <div key={`bar-${row.provider}/${row.model}`} className="usage-chart__row">
                     <div className="usage-chart__meta">
@@ -1039,11 +1117,18 @@ export function UsageView(): React.ReactElement {
                       </span>
                       <span className="usage-chart__stats">
                         {intl.formatNumber(rowTokens, { notation: "compact" })} ·{" "}
-                        {allUnpriced ? (
-                          <FormattedMessage id="usage.unpricedTag" defaultMessage="No price rate" />
-                        ) : (
-                          formatMicroEur(row.costMicroEur, intl.locale)
-                        )}
+                        {cost ??
+                          (row.unpricedRequests > 0 ? (
+                            <FormattedMessage
+                              id="usage.unpricedTag"
+                              defaultMessage="No price rate"
+                            />
+                          ) : (
+                            <FormattedMessage
+                              id="usage.noCostReported"
+                              defaultMessage="No cost reported"
+                            />
+                          ))}
                       </span>
                     </div>
                     <div className="usage-meter__track">
@@ -1101,7 +1186,6 @@ export function UsageView(): React.ReactElement {
                 </thead>
                 <tbody>
                   {modelRows.map((row) => {
-                    const allUnpriced = row.pricedRequests === 0 && row.unpricedRequests > 0;
                     return (
                       <tr key={`${row.provider}/${row.model}`}>
                         <td>
@@ -1120,12 +1204,26 @@ export function UsageView(): React.ReactElement {
                           {intl.formatNumber(row.inputTokens + row.outputTokens, {
                             notation: "compact",
                           })}
+                          {row.cachedTokens > 0 ? (
+                            <>
+                              {" "}
+                              <small>
+                                <FormattedMessage
+                                  id="usage.cachedTokensShort"
+                                  defaultMessage="({count} cached)"
+                                  values={{
+                                    count: intl.formatNumber(row.cachedTokens, {
+                                      notation: "compact",
+                                    }),
+                                  }}
+                                />
+                              </small>
+                            </>
+                          ) : null}
                         </td>
                         <td>
-                          {allUnpriced ? (
+                          {costText(row, intl.locale) ?? (
                             <FormattedMessage id="usage.unavailable" defaultMessage="N/A" />
-                          ) : (
-                            formatMicroEur(row.costMicroEur, intl.locale)
                           )}
                         </td>
                         <td>
@@ -1155,7 +1253,13 @@ export function UsageView(): React.ReactElement {
                     <span>
                       {record.cost_micro_eur !== null
                         ? formatMicroEur(record.cost_micro_eur, intl.locale)
-                        : intl.formatMessage({ id: "usage.unavailable", defaultMessage: "N/A" })}
+                        : record.reported_cost_micro !== null
+                          ? formatReported(
+                              record.reported_cost_micro,
+                              record.reported_currency ?? "USD",
+                              intl.locale,
+                            )
+                          : intl.formatMessage({ id: "usage.unavailable", defaultMessage: "N/A" })}
                     </span>
                   </li>
                 ))}

@@ -285,6 +285,7 @@ pub trait ProviderConnectionRepo: Send + Sync {
 pub trait UsageRepo: Send + Sync {
     async fn record(&self, record: UsageRecord) -> Result<(), StoreError>;
     async fn list_by_run(&self, run_id: Uuid) -> Result<Vec<UsageRecord>, StoreError>;
+    /// The org's newest `limit` records, oldest first.
     async fn list_org(&self, limit: u32) -> Result<Vec<UsageRecord>, StoreError>;
     /// Count and cost of all the org's records, summed by the database rather than from a capped
     /// `list_org`.

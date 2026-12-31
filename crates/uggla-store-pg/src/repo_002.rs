@@ -914,8 +914,8 @@ impl UsageRepo for PgOrgScope {
         let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
         sqlx::query(
             "INSERT INTO usage_records
-             (id, org_id, run_id, provider, model, input_tokens, output_tokens, figure_kind, cost_micro_eur, price_table_version, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+             (id, org_id, run_id, provider, model, input_tokens, output_tokens, cached_tokens, figure_kind, cost_micro_eur, reported_cost_micro, reported_currency, price_table_version, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
         )
         .bind(record.id)
         .bind(record.org_id.as_uuid())
@@ -924,8 +924,11 @@ impl UsageRepo for PgOrgScope {
         .bind(&record.model)
         .bind(record.input_tokens)
         .bind(record.output_tokens)
+        .bind(record.cached_tokens)
         .bind(&record.figure_kind)
         .bind(record.cost_micro_eur)
+        .bind(record.reported_cost_micro)
+        .bind(&record.reported_currency)
         .bind(&record.price_table_version)
         .bind(audit::normalize_timestamp(record.created_at))
         .execute(&mut *tx)
@@ -938,7 +941,7 @@ impl UsageRepo for PgOrgScope {
     async fn list_by_run(&self, run_id: Uuid) -> Result<Vec<UsageRecord>, StoreError> {
         let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
         let rows = sqlx::query(
-            "SELECT id, org_id, run_id, provider, model, input_tokens, output_tokens, figure_kind, cost_micro_eur, price_table_version, created_at
+            "SELECT id, org_id, run_id, provider, model, input_tokens, output_tokens, cached_tokens, figure_kind, cost_micro_eur, reported_cost_micro, reported_currency, price_table_version, created_at
              FROM usage_records WHERE run_id = $1 ORDER BY created_at ASC",
         )
         .bind(run_id)
@@ -956,8 +959,11 @@ impl UsageRepo for PgOrgScope {
                 model: r.get("model"),
                 input_tokens: r.get("input_tokens"),
                 output_tokens: r.get("output_tokens"),
+                cached_tokens: r.get("cached_tokens"),
                 figure_kind: r.get("figure_kind"),
                 cost_micro_eur: r.get("cost_micro_eur"),
+                reported_cost_micro: r.get("reported_cost_micro"),
+                reported_currency: r.get("reported_currency"),
                 price_table_version: r.get("price_table_version"),
                 created_at: audit::normalize_timestamp(r.get("created_at")),
             })
@@ -967,8 +973,9 @@ impl UsageRepo for PgOrgScope {
     async fn list_org(&self, limit: u32) -> Result<Vec<UsageRecord>, StoreError> {
         let mut tx = begin_scoped_tx(&self.app_pool, self.org_id).await?;
         let rows = sqlx::query(
-            "SELECT id, org_id, run_id, provider, model, input_tokens, output_tokens, figure_kind, cost_micro_eur, price_table_version, created_at
-             FROM usage_records ORDER BY created_at ASC LIMIT $1",
+            "SELECT id, org_id, run_id, provider, model, input_tokens, output_tokens, cached_tokens, figure_kind, cost_micro_eur, reported_cost_micro, reported_currency, price_table_version, created_at
+             FROM (SELECT * FROM usage_records ORDER BY created_at DESC LIMIT $1) newest
+             ORDER BY created_at ASC",
         )
         .bind(limit as i64)
         .fetch_all(&mut *tx)
@@ -985,8 +992,11 @@ impl UsageRepo for PgOrgScope {
                 model: r.get("model"),
                 input_tokens: r.get("input_tokens"),
                 output_tokens: r.get("output_tokens"),
+                cached_tokens: r.get("cached_tokens"),
                 figure_kind: r.get("figure_kind"),
                 cost_micro_eur: r.get("cost_micro_eur"),
+                reported_cost_micro: r.get("reported_cost_micro"),
+                reported_currency: r.get("reported_currency"),
                 price_table_version: r.get("price_table_version"),
                 created_at: audit::normalize_timestamp(r.get("created_at")),
             })

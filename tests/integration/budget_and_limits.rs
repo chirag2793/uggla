@@ -365,6 +365,9 @@ async fn usage_limits_totals_cover_every_record_past_the_list_cap() {
                 output_tokens: Some(5),
                 figure_kind: "computed".into(),
                 cost_micro_eur: Some(COST_EACH),
+                cached_tokens: None,
+                reported_cost_micro: None,
+                reported_currency: None,
                 price_table_version: Some("2026-12-06.v1".into()),
                 created_at: now + chrono::Duration::milliseconds(n),
             })

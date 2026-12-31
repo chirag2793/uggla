@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tokio::sync::Mutex;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::acp::{AcpClient, AcpError, HarnessModel, SignInLink};
 use crate::antigravity::AntigravityAdapter;
@@ -25,6 +27,24 @@ pub const SESSION_TIMEOUT: Duration = Duration::from_secs(30);
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(180);
 /// Longer when the person has to open a link on another device and type a code there.
 const LINK_SIGN_IN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// How long a harness stays off after its provider refused it.
+const PAUSE: Duration = Duration::from_secs(60);
+
+/// Refusals this close together are one refusal, reported in several ways.
+const SAME_REFUSAL: Duration = Duration::from_millis(500);
+
+/// Why a harness is off, and until when. Kept in a file, so restarting the server does not start
+/// the harness again before its time.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Pause {
+    until: DateTime<Utc>,
+    why: String,
+}
+
+/// Held for a whole turn: a conversation has one turn at a time, and the next one begins only when
+/// a stopped one has put its session away.
+pub struct TurnLock(#[allow(dead_code)] OwnedMutexGuard<()>);
 
 /// What Uggla last learned about a harness from a sign-in or a session.
 #[derive(Debug, Clone, Default)]
@@ -51,6 +71,18 @@ struct PooledSession {
     /// Uggla's tools, for a program that takes them only when the session opens.
     token: Option<Arc<SessionToken>>,
     last_used: Instant,
+}
+
+/// The longest time between two looks for idle programs.
+const REAP_EVERY: Duration = Duration::from_secs(30);
+
+/// Ends several programs at once.
+async fn shutdown_each(clients: Vec<Arc<AcpClient>>) {
+    let mut all = tokio::task::JoinSet::new();
+    for client in clients {
+        all.spawn(async move { client.shutdown().await });
+    }
+    while all.join_next().await.is_some() {}
 }
 
 /// A harness session ready for a turn.
@@ -99,6 +131,17 @@ pub struct HarnessManager {
     tokens: Arc<RunTokens>,
     handshake_timeout: Duration,
     idle_timeout: Duration,
+    turns: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Per conversation, the runs since its last turn whose harness did not start, so that it never
+    /// got their message.
+    unsent: Mutex<HashMap<String, Vec<uuid::Uuid>>>,
+    /// Limits in a row for which a harness named no end.
+    strikes: Mutex<HashMap<String, (u32, Option<Instant>)>>,
+    pauses: Mutex<HashMap<String, Pause>>,
+    /// Where pauses are kept; `None` keeps them in memory only.
+    state_dir: Option<PathBuf>,
+    /// The server is stopping, so nothing new is started.
+    stopping: std::sync::atomic::AtomicBool,
 }
 
 impl HarnessManager {
@@ -113,23 +156,33 @@ impl HarnessManager {
 
     #[must_use]
     pub fn new(adapters: Vec<Arc<dyn HarnessAdapter>>) -> Arc<Self> {
-        Arc::new(Self {
+        let state_dir = crate::private_dir("harness-state")
+            .inspect_err(|err| tracing::warn!(%err, "harness pauses are not kept on disk"))
+            .ok();
+        Self::build(
             adapters,
-            active_id: Mutex::new(None),
-            sessions: Mutex::new(HashMap::new()),
-            known: Mutex::new(HashMap::new()),
-            runs: std::sync::Mutex::new(HashSet::new()),
-            tokens: Arc::default(),
-            handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
-            idle_timeout: DEFAULT_IDLE_TIMEOUT,
-        })
+            DEFAULT_HANDSHAKE_TIMEOUT,
+            DEFAULT_IDLE_TIMEOUT,
+            state_dir,
+        )
     }
 
+    /// Keeps nothing on disk.
     #[must_use]
     pub fn with_timeouts(
         adapters: Vec<Arc<dyn HarnessAdapter>>,
         handshake_timeout: Duration,
         idle_timeout: Duration,
+    ) -> Arc<Self> {
+        Self::build(adapters, handshake_timeout, idle_timeout, None)
+    }
+
+    #[must_use]
+    pub fn build(
+        adapters: Vec<Arc<dyn HarnessAdapter>>,
+        handshake_timeout: Duration,
+        idle_timeout: Duration,
+        state_dir: Option<PathBuf>,
     ) -> Arc<Self> {
         Arc::new(Self {
             adapters,
@@ -140,6 +193,12 @@ impl HarnessManager {
             tokens: Arc::default(),
             handshake_timeout,
             idle_timeout,
+            turns: Mutex::new(HashMap::new()),
+            unsent: Mutex::new(HashMap::new()),
+            strikes: Mutex::new(HashMap::new()),
+            pauses: Mutex::new(HashMap::new()),
+            state_dir,
+            stopping: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -173,8 +232,13 @@ impl HarnessManager {
             let mut auth_hint = disc.auth_hint;
             if status == HarnessStatus::Ready && state.signed_in == Some(false) {
                 status = HarnessStatus::Unauthenticated;
-                auth_hint
-                    .get_or_insert_with(|| format!("Sign in to {} to use it.", adapter.name()));
+                auth_hint.get_or_insert_with(|| {
+                    if adapter.can_sign_in() {
+                        format!("Sign in to {} to use it.", adapter.name())
+                    } else {
+                        adapter.sign_in_advice()
+                    }
+                });
             }
             if status == HarnessStatus::Ready && active.as_deref() == Some(adapter.id()) {
                 status = HarnessStatus::InUse;
@@ -328,7 +392,29 @@ impl HarnessManager {
         system_prompt: Option<&str>,
         mcp_url: Option<&str>,
     ) -> Result<OpenSession, AcpError> {
+        if self.stopping.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(AcpError::Setup("the server is stopping".into()));
+        }
         let wanted = prompt_hash(system_prompt);
+        // A program that ended meanwhile cannot answer: its place is taken by a new one, which is
+        // told the conversation so far.
+        let gone = {
+            let mut map = self.sessions.lock().await;
+            let gone = map
+                .get(conversation_id)
+                .is_some_and(|s| s.client.is_closed());
+            gone.then(|| map.remove(conversation_id)).flatten()
+        };
+        if let Some(gone) = gone {
+            tracing::info!(
+                harness = harness_id,
+                "the harness had ended; starting it again"
+            );
+            gone.client.shutdown().await;
+        }
+        if let Some((left, why)) = self.paused(harness_id).await {
+            return Err(AcpError::Paused { left, why });
+        }
         {
             let mut map = self.sessions.lock().await;
             if let Some(entry) = map.get_mut(conversation_id)
@@ -388,6 +474,11 @@ impl HarnessManager {
 
         let old = {
             let mut map = self.sessions.lock().await;
+            if self.stopping.load(std::sync::atomic::Ordering::Acquire) {
+                drop(map);
+                client.shutdown().await;
+                return Err(AcpError::Setup("the server is stopping".into()));
+            }
             map.insert(
                 conversation_id.to_string(),
                 PooledSession {
@@ -411,7 +502,139 @@ impl HarnessManager {
         })
     }
 
-    /// Reap pooled ACP subprocesses that have been idle longer than `idle_timeout`.
+    /// Waits for the turn that `conversation_id` may still have, and takes the next one.
+    pub async fn begin_turn(&self, conversation_id: &str) -> TurnLock {
+        let turn = {
+            let mut turns = self.turns.lock().await;
+            // The ones nobody holds or waits for.
+            turns.retain(|_, t| Arc::strong_count(t) > 1);
+            Arc::clone(turns.entry(conversation_id.to_string()).or_default())
+        };
+        TurnLock(turn.lock_owned().await)
+    }
+
+    /// The harness did not start for `run_id`, so it never got the message.
+    pub async fn not_sent(&self, conversation_id: &str, run_id: uuid::Uuid) {
+        let mut unsent = self.unsent.lock().await;
+        unsent
+            .entry(conversation_id.to_string())
+            .or_default()
+            .push(run_id);
+    }
+
+    /// The runs of [`Self::not_sent`] since the conversation's last turn. They are forgotten here:
+    /// the turn that asks hands their messages over.
+    pub async fn take_unsent(&self, conversation_id: &str) -> Vec<uuid::Uuid> {
+        let mut unsent = self.unsent.lock().await;
+        unsent.remove(conversation_id).unwrap_or_default()
+    }
+
+    /// A turn is over and its session stays: it is idle from now on, not since the turn began.
+    pub async fn end_turn(&self, conversation_id: &str) {
+        if let Some(s) = self.sessions.lock().await.get_mut(conversation_id) {
+            s.last_used = Instant::now();
+        }
+    }
+
+    /// Ends `client` and all it started, and takes it out of the pool so that no turn gets it.
+    pub async fn evict(&self, conversation_id: &str, client: &Arc<AcpClient>) {
+        {
+            let mut map = self.sessions.lock().await;
+            // Another session may have taken its place.
+            if map
+                .get(conversation_id)
+                .is_some_and(|s| Arc::ptr_eq(&s.client, client))
+            {
+                map.remove(conversation_id);
+            }
+        }
+        client.shutdown().await;
+    }
+
+    /// A turn of `harness_id` went well, so limits before it no longer count.
+    pub async fn provider_answered(&self, harness_id: &str) {
+        self.strikes.lock().await.remove(harness_id);
+    }
+
+    /// Takes note that a provider refused `harness_id`. `true` when the harness must be stopped at
+    /// once: it would only go on asking, which can get the account blocked. It is then not started
+    /// again for a minute, also not by a restarted server.
+    pub async fn provider_refused(
+        &self,
+        harness_id: &str,
+        message: &str,
+        reset: Option<Duration>,
+    ) -> bool {
+        if !self.adapter(harness_id).is_some_and(|a| a.keeps_retrying()) {
+            return false;
+        }
+        {
+            let mut strikes = self.strikes.lock().await;
+            let (count, last) = strikes.entry(harness_id.to_string()).or_default();
+            // Told twice, in its log and in an answer: still one refusal.
+            let same = last.is_some_and(|at| at.elapsed() < SAME_REFUSAL);
+            let before = if same { 0 } else { *count };
+            let mut now = before;
+            if !crate::quota::must_stop(message, reset, crate::quota::max_wait(), &mut now) {
+                if now > before && !same {
+                    (*count, *last) = (now, Some(Instant::now()));
+                }
+                return false;
+            }
+            strikes.remove(harness_id);
+        }
+        let pause = Pause {
+            until: Utc::now() + PAUSE,
+            why: message.chars().take(200).collect(),
+        };
+        if let Some(file) = self.pause_file(harness_id) {
+            let kept = serde_json::to_vec(&pause)
+                .map_err(std::io::Error::other)
+                .and_then(|bytes| std::fs::write(&file, bytes));
+            if let Err(err) = kept {
+                tracing::warn!(%err, "could not keep the pause of a harness");
+            }
+        }
+        self.pauses
+            .lock()
+            .await
+            .insert(harness_id.to_string(), pause);
+        true
+    }
+
+    fn pause_file(&self, harness_id: &str) -> Option<PathBuf> {
+        Some(
+            self.state_dir
+                .as_ref()?
+                .join(format!("{harness_id}-pause.json")),
+        )
+    }
+
+    /// How long `harness_id` still stays off, and why.
+    async fn paused(&self, harness_id: &str) -> Option<(Duration, String)> {
+        let mut pauses = self.pauses.lock().await;
+        let pause = match pauses.get(harness_id) {
+            Some(p) => p.clone(),
+            None => {
+                let bytes = std::fs::read(self.pause_file(harness_id)?).ok()?;
+                serde_json::from_slice(&bytes).ok()?
+            }
+        };
+        match (pause.until - Utc::now()).to_std() {
+            // A clock that was set back must not keep it off for longer.
+            Ok(left) if !left.is_zero() => Some((left.min(PAUSE), pause.why)),
+            _ => {
+                pauses.remove(harness_id);
+                if let Some(file) = self.pause_file(harness_id) {
+                    let _ = std::fs::remove_file(file);
+                }
+                None
+            }
+        }
+    }
+
+    /// Ends the programs that nobody has used for `idle_timeout`. One that is answering stays,
+    /// however long it takes. Returns how many were ended.
     pub async fn reap_idle(&self) -> usize {
         let now = Instant::now();
         let mut evicted = Vec::new();
@@ -419,7 +642,11 @@ impl HarnessManager {
             let mut map = self.sessions.lock().await;
             let keys: Vec<String> = map
                 .iter()
-                .filter(|(_, s)| now.duration_since(s.last_used) >= self.idle_timeout)
+                // A turn holds its client, and can only get one while the map is locked.
+                .filter(|(_, s)| Arc::strong_count(&s.client) == 1)
+                .filter(|(_, s)| {
+                    s.client.is_closed() || now.duration_since(s.last_used) >= self.idle_timeout
+                })
                 .map(|(k, _)| k.clone())
                 .collect();
             for k in keys {
@@ -429,10 +656,20 @@ impl HarnessManager {
             }
         }
         let count = evicted.len();
-        for client in evicted {
-            client.shutdown().await;
-        }
+        shutdown_each(evicted).await;
         count
+    }
+
+    /// Ends idle programs from time to time, for as long as the server runs.
+    pub async fn reap_forever(&self) {
+        let every = (self.idle_timeout / 10).clamp(Duration::from_millis(50), REAP_EVERY);
+        loop {
+            tokio::time::sleep(every).await;
+            let ended = self.reap_idle().await;
+            if ended > 0 {
+                tracing::debug!(ended, "ended idle harness programs");
+            }
+        }
     }
 
     /// Close a specific conversation's ACP subprocess.
@@ -443,15 +680,26 @@ impl HarnessManager {
         }
     }
 
-    /// Gracefully terminate all pooled subprocesses (called on app shutdown).
+    /// The server stops: ends every program, also one that is answering, and starts no other.
+    pub async fn stop(&self) {
+        self.stopping
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.shutdown_all().await;
+    }
+
+    /// Ends all pooled programs.
     pub async fn shutdown_all(&self) {
         let all: Vec<Arc<AcpClient>> = {
             let mut map = self.sessions.lock().await;
             map.drain().map(|(_, s)| s.client).collect()
         };
-        for client in all {
-            client.shutdown().await;
-        }
+        shutdown_each(all).await;
+    }
+
+    /// Notes that `harness_id` turned out not to be signed in.
+    pub async fn signed_out(&self, harness_id: &str) {
+        self.remember(harness_id, |k| k.signed_in = Some(false))
+            .await;
     }
 
     async fn remember(&self, harness_id: &str, f: impl FnOnce(&mut KnownState)) {
@@ -528,10 +776,11 @@ impl HarnessManager {
                 .await
                 .map_err(|e| e.to_string())?;
             let method = adapter.sign_in_method(shared, &info.auth_methods)?;
-            client
-                .authenticate(&method, timeout)
-                .await
-                .map_err(|e| e.to_string())
+            match client.authenticate(&method, timeout).await {
+                // It is what was wanted.
+                Err(err) if err.is_already_signed_in() => Ok(serde_json::Value::Null),
+                other => other.map_err(|e| e.to_string()),
+            }
         };
         let outcome = tokio::select! {
             done = outcome => done,

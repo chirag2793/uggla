@@ -260,7 +260,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     keys.sandbox_dir = Some(sandbox_dir);
     keys.credentials_file = Some(credentials_file);
     keys.model_file = Some(model_file);
-    let (app, computers) = uggla_agent::build_runtime(store, Edition::Local, keys).await?;
+    // Before any coding agent can start.
+    uggla_agent::harness::confine::hide_database(&db_path);
+    let uggla_agent::Served {
+        router: app,
+        computers,
+        harnesses,
+    } = uggla_agent::build_runtime(store, Edition::Local, keys).await?;
     let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| {
         if e.kind() == std::io::ErrorKind::AddrInUse {
             format!(
@@ -307,6 +313,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let _ = deadline.wait_for(|stop| *stop).await;
             tokio::time::sleep(SHUTDOWN_GRACE).await;
         } => tracing::warn!("connections still open after {SHUTDOWN_GRACE:?}; stopping anyway"),
+    }
+    // A coding agent left behind would go on working, and be paid for, with nobody to stop it.
+    if tokio::time::timeout(SHUTDOWN_GRACE, harnesses.stop())
+        .await
+        .is_err()
+    {
+        tracing::warn!("some coding agents did not stop in time");
     }
     if let Some(computers) = computers
         && tokio::time::timeout(SHUTDOWN_GRACE, computers.stop_all())
