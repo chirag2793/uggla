@@ -1,4 +1,5 @@
-//! What a bot's computer does when the run that uses it waits for a person. The computer is the real guest daemon, in this process.
+//! What a bot's computer does when the run that uses it is stopped, or waits for a person. The
+//! computer is the real guest daemon, in this process.
 #![cfg(target_os = "linux")]
 
 mod support;
@@ -16,9 +17,21 @@ use tokio::net::TcpListener;
 use uggla_guest::browser::ChromiumSettings;
 use uggla_llm::Role;
 use uggla_store::RunState;
+use uuid::Uuid;
 
 use support::OwnDisk;
 use test_app::App;
+
+/// The processes that sleep for `seconds`, a number only one test uses.
+fn sleepers(seconds: &str) -> usize {
+    let wanted = format!("sleep\0{seconds}\0");
+    std::fs::read_dir("/proc")
+        .unwrap()
+        .flatten()
+        .filter_map(|p| std::fs::read(p.path().join("cmdline")).ok())
+        .filter(|line| line == wanted.as_bytes())
+        .count()
+}
 
 async fn until(what: &str, ready: impl Fn() -> bool) {
     let started = Instant::now();
@@ -26,6 +39,60 @@ async fn until(what: &str, ready: impl Fn() -> bool) {
         assert!(started.elapsed() < Duration::from_secs(15), "never: {what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+#[tokio::test]
+async fn stopping_a_run_ends_its_command_and_everything_that_command_started() {
+    let app = App::start(true).await;
+    let seconds = "177.0831";
+    app.model_calls(
+        "shell_exec",
+        json!({ "command": format!("sh -c 'sleep {seconds} & sleep {seconds} & wait'") }),
+    )
+    .await;
+    let (_, sent) = app
+        .post(
+            &format!("/v1/sessions/{}/messages", app.session),
+            json!({ "content": "wait", "model": "fake-eu" }),
+        )
+        .await;
+    let run: Uuid = sent["run_id"].as_str().unwrap().parse().unwrap();
+    until("the command runs", || sleepers(seconds) == 2).await;
+
+    let (status, stopped) = app.post(&format!("/v1/runs/{run}/cancel"), json!({})).await;
+    assert_eq!((status, &stopped["state"]), (200, &json!("cancelled")));
+    until("the whole group ended", || sleepers(seconds) == 0).await;
+
+    // The step is closed and says what happened, so a later message does not find it open.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let step = loop {
+        let activity = app.get(&format!("/v1/runs/{run}/activity")).await;
+        let step = activity["steps"][0].clone();
+        if step["finished_at"].is_string() {
+            break step;
+        }
+        assert!(Instant::now() < deadline, "still open: {activity}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert!(
+        step["summary_redacted"]
+            .as_str()
+            .unwrap()
+            .contains("stopped by the person"),
+        "{step}"
+    );
+    let run = app.scope.runs().get(run).await.unwrap().unwrap();
+    assert_eq!(run.state, RunState::Cancelled);
+
+    // The computer is free for the next message.
+    app.model_calls("shell_exec", json!({ "command": "echo ready" }))
+        .await;
+    app.model_says("ok").await;
+    let state = app.say("again").await.1;
+    if state == RunState::SuspendedApproval {
+        panic!("asked: {}", app.card().await);
+    }
+    assert_eq!(state, RunState::Completed);
 }
 
 #[tokio::test]
