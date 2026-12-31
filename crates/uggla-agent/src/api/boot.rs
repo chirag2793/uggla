@@ -919,4 +919,151 @@ mod recovery_tests {
         super::super::forget_tokens(&f.state, &f.gov, f.run.id).await;
         assert!(f.state.run_cancels.lock().await.is_empty());
     }
+
+    /// A tool that must not be used twice by itself, and does not come back the first time.
+    struct Once(Arc<AtomicUsize>);
+
+    #[async_trait]
+    impl ToolExecutor for Once {
+        fn definitions(&self) -> Vec<ToolDefinition> {
+            Vec::new()
+        }
+        fn is_idempotent(&self, _: &str) -> bool {
+            false
+        }
+        async fn execute(&self, _: &ToolCall, _: &str) -> Result<ToolOutput, AgentError> {
+            if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                std::future::pending::<()>().await;
+            }
+            Ok(ToolOutput {
+                summary: "rung".into(),
+                raw_json: json!({}),
+                idempotent: false,
+                tainted: false,
+            })
+        }
+    }
+
+    /// The server goes away in the middle of the call; the next one asks before it goes on.
+    async fn restarted_in_the_middle(choice: &str, used: usize, told: &str) {
+        let mut f = queued_run().await;
+        let uses = Arc::new(AtomicUsize::new(0));
+        f.state.tools = Arc::new(Once(Arc::clone(&uses)));
+        let mut verifier = StaticTokenVerifier::new();
+        verifier.insert(
+            "tok",
+            AuthPrincipal {
+                org_id: f.scope.org_id(),
+                subject_id: SubjectId::new(),
+                residency: OrgResidency::Eu,
+            },
+        );
+        f.state.auth = Arc::new(verifier);
+        let reply = |deltas| FakeResponse::Stream {
+            deltas,
+            per_delta_delay: Duration::ZERO,
+        };
+        let call = reply(vec![
+            Delta::ToolCallStart {
+                index: 0,
+                id: "c1".into(),
+                name: "read_page".into(),
+            },
+            Delta::ToolCallArgsDelta {
+                index: 0,
+                json_fragment: json!({ "door": 4 }).to_string(),
+            },
+            Delta::Done(FinishReason::ToolUse),
+        ]);
+        f.model.push_response(call).await;
+        start(&f, &f.gov).await;
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while uses.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the call began");
+        // Gone without a word, as after a power cut: nothing about the run is written.
+        f.gov.run_abandons.lock().await[&f.run.id].cancel();
+        idle(&f.gov).await;
+        let runs = f.scope.runs();
+        let long_ago = Utc::now() - chrono::Duration::hours(1);
+        runs.claim(f.run.id, &f.gov.worker_id, long_ago, RUN_LEASE_SECS)
+            .await
+            .unwrap();
+        assert_eq!(
+            runs.get(f.run.id).await.unwrap().unwrap().state,
+            RunState::Running
+        );
+
+        // A new process on the same database, with the same key for what is sealed in it.
+        let mut gov = GovernanceHandles::new(true);
+        gov.vault = Arc::clone(&f.gov.vault);
+        let gov = Arc::new(gov);
+        let router = build_governed_api_router(f.state.clone(), Arc::clone(&gov));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        recover_runs(&f.state, &gov).await;
+        idle(&gov).await;
+        let run = runs.get(f.run.id).await.unwrap().unwrap();
+        assert_eq!(run.state, RunState::NeedsAttention);
+        assert_eq!(uses.load(Ordering::SeqCst), 1, "not repeated by itself");
+
+        let http = uggla_llm::adapters::tls13_http_client().unwrap();
+        let path = format!("{base}/v1/runs/{}", f.run.id);
+        let asked = http.get(format!("{path}/interrupted")).bearer_auth("tok");
+        let asked: serde_json::Value = asked.send().await.unwrap().json().await.unwrap();
+        assert_eq!(asked["tool"], "read_page", "{asked}");
+        assert!(asked["arguments"].as_str().unwrap().contains("door"));
+
+        if choice == "stop" {
+            let stop = http.post(format!("{path}/cancel")).bearer_auth("tok");
+            assert_eq!(stop.send().await.unwrap().status(), 200);
+            idle(&gov).await;
+            let run = runs.get(f.run.id).await.unwrap().unwrap();
+            assert_eq!(run.state, RunState::Cancelled);
+            assert_eq!(f.model.recorded_calls().await.len(), 1);
+        } else {
+            f.model
+                .push_response(reply(vec![
+                    Delta::Text("Done.".into()),
+                    Delta::Done(FinishReason::Stop),
+                ]))
+                .await;
+            let decided = http
+                .post(format!("{path}/interrupted"))
+                .bearer_auth("tok")
+                .json(&json!({ "step_no": asked["step_no"], "choice": choice }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(decided.status(), 204);
+            idle(&gov).await;
+            let run = runs.get(f.run.id).await.unwrap().unwrap();
+            let seen = http.get(format!("{path}/activity")).bearer_auth("tok");
+            let seen = seen.send().await.unwrap().text().await.unwrap();
+            assert_eq!(run.state, RunState::Completed, "{seen}");
+            let calls = f.model.recorded_calls().await;
+            let heard = &calls.last().unwrap().messages.last().unwrap().content;
+            assert!(heard.contains(told), "{heard}");
+        }
+        assert_eq!(uses.load(Ordering::SeqCst), used);
+    }
+
+    #[tokio::test]
+    async fn a_call_cut_off_by_a_restart_is_left_alone_when_the_person_goes_on() {
+        restarted_in_the_middle("skip", 1, "decided not to").await;
+    }
+
+    #[tokio::test]
+    async fn a_call_cut_off_by_a_restart_is_repeated_when_the_person_says_so() {
+        restarted_in_the_middle("again", 2, "rung").await;
+    }
+
+    #[tokio::test]
+    async fn a_run_cut_off_by_a_restart_can_be_stopped() {
+        restarted_in_the_middle("stop", 1, "").await;
+    }
 }
