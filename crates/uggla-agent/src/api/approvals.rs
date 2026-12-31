@@ -314,6 +314,7 @@ pub(crate) async fn decide(
                 .await;
             receipts::settle_quietly(scope, &gov.automation, run.id).await;
             tasks::report_quietly(scope, run.id).await;
+            tasks::follow_up_after(state, gov, principal, run.session_id, run.id).await;
         }
     }
 

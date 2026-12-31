@@ -133,6 +133,7 @@ pub(crate) async fn spawn_turn(
         {
             tracing::warn!(%run_id, %err, "could not answer a message sent at the end of a run");
         }
+        tasks::follow_up_after(&state, &gov, &principal, session_id, run_id).await;
     });
 }
 

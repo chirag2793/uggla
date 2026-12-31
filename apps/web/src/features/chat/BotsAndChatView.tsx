@@ -296,6 +296,14 @@ function isBotTurn(item: TimelineItem): boolean {
   return item.kind === "run" || item.message.role === "assistant";
 }
 
+/** The other bot whose answer this row carries ("Reply from Math Bot"), while that bot exists. */
+function replyingBot(item: TimelineItem, bots: readonly BotRecord[]): BotRecord | undefined {
+  if (item.kind !== "message" || item.message.role !== "assistant") return undefined;
+  const name = /^\*\*Reply from ([^\n]+)\*\*(?:\r?\n|$)/.exec(item.message.content)?.[1];
+  if (name === undefined) return undefined;
+  return bots.find((b) => b.name.trim().toLowerCase() === name.trim().toLowerCase());
+}
+
 function Timestamp({
   iso,
   timeZone,
@@ -484,6 +492,7 @@ const TimelineMessageRow = React.memo(function TimelineMessageRow({
     </div>
   );
   if (message.role === "assistant") {
+    const replyBot = replyingBot(item, bots);
     return (
       <article
         data-timeline-item="true"
@@ -491,7 +500,10 @@ const TimelineMessageRow = React.memo(function TimelineMessageRow({
         className="turn turn--assistant"
       >
         <span className="sr-only">{message.role}</span>
-        <AuthorColumn name={authorName} config={authorConfig} />
+        <AuthorColumn
+          name={replyBot ? replyBot.name : authorName}
+          config={replyBot ? replyBot.config : authorConfig}
+        />
         <div className="turn__main">
           <div className="turn__card">
             <div className="turn__body">
@@ -1576,7 +1588,13 @@ function ChatScreen({
                   dayKey(previous.timestamp, timeZone) !== dayKey(item.timestamp, timeZone);
                 const botTurn = isBotTurn(item);
                 const showAuthor =
-                  botTurn && selectedBot !== null && (newDay || !previous || !isBotTurn(previous));
+                  botTurn &&
+                  selectedBot !== null &&
+                  (newDay ||
+                    !previous ||
+                    !isBotTurn(previous) ||
+                    // Otherwise this bot's words would seem to be the other bot's.
+                    replyingBot(previous, bots) !== undefined);
                 const author = showAuthor
                   ? { authorName: botName, authorConfig: selectedBot.config }
                   : {};

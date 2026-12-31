@@ -478,11 +478,6 @@ pub(crate) async fn spawn_run_execution(
                 .await;
             });
         }
-        if let Err(err) =
-            tasks::wake_after_reply(&state, &gov, &principal, &model_for_wake, run_id).await
-        {
-            tracing::warn!(%run_id, %err, "could not give the asking bot a turn");
-        }
         if let Err(err) = crate::steer::follow_up_if_missed(
             &state,
             &gov,
@@ -496,6 +491,8 @@ pub(crate) async fn spawn_run_execution(
         {
             tracing::warn!(%run_id, %err, "could not answer a message sent at the end of a run");
         }
+        // After that, so what a person wrote is answered before another bot's reply.
+        tasks::follow_up_after(&state, &gov, &principal, session_id, run_id).await;
     });
 }
 
