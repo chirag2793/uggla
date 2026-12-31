@@ -1018,9 +1018,10 @@ struct AllowReq {
     host: String,
 }
 
-/// "Allow" from a blocked-site card. A block rule for the host is turned into an allow rule;
-/// when the bot already runs on an allowlist the host is added to it. With neither, the site
-/// was refused for its address (private or fake-IP DNS), which no rule may override.
+/// "Allow" from a blocked-site card. The site is always saved, so the list of rules shows it. That
+/// opens a site a rule blocked, and adds one to the sites a limited bot may reach. On a bot that is
+/// not limited it must not close the other sites. A refusal for the address (private or fake-IP
+/// DNS) stays: no rule may override it.
 async fn allow_site(
     State(state): State<ApiState>,
     Extension(gov): Extension<Arc<GovernanceHandles>>,
@@ -1032,8 +1033,9 @@ async fn allow_site(
     if scope.bots().get(bot_id).await?.is_none() {
         return Err(ApiError::not_found("bot not found"));
     }
-    let host = req.host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let host = req.host.trim().trim_matches('.').to_ascii_lowercase();
     if host.is_empty()
+        || host.len() > 253
         || !host
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
@@ -1043,58 +1045,60 @@ async fn allow_site(
         ));
     }
     let rules = scope.computer().list_egress_rules(bot_id).await?;
-    let decision = allow_decision(&host, &rules);
-    if let AllowDecision::Upsert(suffix) = &decision {
-        scope
-            .computer()
-            .upsert_egress_rule(uggla_store::BotEgressRuleRecord {
-                bot_id,
-                org_id: scope.org_id(),
-                suffix: suffix.clone(),
-                effect: EgressRuleEffect::Allow,
-            })
-            .await?;
-        if let Some(sb) = &gov.sandboxes {
-            sb.prepare(scope.as_ref(), bot_id).await.map_err(internal)?;
-        }
-        append_audit(
-            scope.as_ref(),
-            &principal,
-            "bot.egress.allowed",
-            &bot_id.to_string(),
-        )
+    let allowed = allow_rule(&host, &rules);
+    scope
+        .computer()
+        .upsert_egress_rule(uggla_store::BotEgressRuleRecord {
+            bot_id,
+            org_id: scope.org_id(),
+            suffix: allowed.suffix.clone(),
+            effect: EgressRuleEffect::Allow,
+            limits_bot: allowed.limits_bot,
+        })
         .await?;
+    if let Some(sb) = &gov.sandboxes {
+        sb.prepare(scope.as_ref(), bot_id).await.map_err(internal)?;
     }
-    Ok(Json(match decision {
-        AllowDecision::Upsert(s) => json!({ "changed": true, "suffix": s }),
-        AllowDecision::NotByRule => json!({
-            "changed": false,
-            "reason": "No rule blocks this site. It was refused for its address (a private network or fake-IP DNS from a VPN), which Uggla never allows."
-        }),
-    }))
+    append_audit(
+        scope.as_ref(),
+        &principal,
+        "bot.egress.allowed",
+        &bot_id.to_string(),
+    )
+    .await?;
+    let mut answer = json!({ "changed": allowed.opens, "suffix": allowed.suffix });
+    if !allowed.opens {
+        answer["reason"] = json!(
+            "Saved, but no rule was blocking this site. If the bot still cannot reach it, it was refused for its address (a private network or fake-IP DNS from a VPN), which Uggla never allows."
+        );
+    }
+    Ok(Json(answer))
 }
 
+/// The rule "Allow" saves for a host.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum AllowDecision {
-    Upsert(String),
-    NotByRule,
+struct AllowRule {
+    suffix: String,
+    limits_bot: bool,
+    /// The bot's rules kept it from the site until now.
+    opens: bool,
 }
 
-pub(crate) fn allow_decision(
-    host: &str,
-    rules: &[uggla_store::BotEgressRuleRecord],
-) -> AllowDecision {
+fn allow_rule(host: &str, rules: &[uggla_store::BotEgressRuleRecord]) -> AllowRule {
     let matches = |suffix: &str| host == suffix || host.ends_with(&format!(".{suffix}"));
-    if let Some(block) = rules
-        .iter()
-        .find(|r| r.effect == EgressRuleEffect::Block && matches(&r.suffix))
-    {
-        return AllowDecision::Upsert(block.suffix.clone());
+    let rule_for = |effect| {
+        rules
+            .iter()
+            .find(move |r| r.effect == effect && matches(&r.suffix))
+    };
+    let blocked = rule_for(EgressRuleEffect::Block);
+    let missing = rule_for(EgressRuleEffect::Allow).is_none();
+    let limits_bot = uggla_computer::sandbox::limits_bot(rules);
+    AllowRule {
+        suffix: blocked.map_or(host, |r| &r.suffix).to_owned(),
+        limits_bot,
+        opens: blocked.is_some() || (limits_bot && missing),
     }
-    if rules.iter().any(|r| r.effect == EgressRuleEffect::Allow) {
-        return AllowDecision::Upsert(host.to_string());
-    }
-    AllowDecision::NotByRule
 }
 
 pub(crate) fn routes() -> Router<ApiState> {
@@ -1357,26 +1361,58 @@ mod tests {
             org_id: uggla_core::OrgId::from_uuid(Uuid::nil()),
             suffix: suffix.into(),
             effect,
+            limits_bot: true,
         }
     }
 
     #[test]
-    fn allow_turns_a_block_into_an_allow_and_extends_an_allowlist() {
-        let blocked = [rule("wikipedia.org", EgressRuleEffect::Block)];
-        assert_eq!(
-            allow_decision("en.wikipedia.org", &blocked),
-            AllowDecision::Upsert("wikipedia.org".into())
-        );
-        let allowlist = [rule("github.com", EgressRuleEffect::Allow)];
-        assert_eq!(
-            allow_decision("example.com", &allowlist),
-            AllowDecision::Upsert("example.com".into())
-        );
-        assert_eq!(allow_decision("example.com", &[]), AllowDecision::NotByRule);
-        assert_eq!(
-            allow_decision("example.com", &[rule("ads.net", EgressRuleEffect::Block)]),
-            AllowDecision::NotByRule
-        );
+    fn allow_opens_a_blocked_site_and_never_limits_an_open_bot() {
+        let saved = |suffix: &str, limits_bot, opens| AllowRule {
+            suffix: suffix.into(),
+            limits_bot,
+            opens,
+        };
+        let blocked = rule("wikipedia.org", EgressRuleEffect::Block);
+        let limit = rule("github.com", EgressRuleEffect::Allow);
+        let listed = BotEgressRuleRecord {
+            limits_bot: false,
+            ..limit.clone()
+        };
+        for (host, rules, wanted) in [
+            (
+                "github.com",
+                vec![limit.clone()],
+                saved("github.com", true, false),
+            ),
+            ("example.com", vec![], saved("example.com", false, false)),
+            (
+                "example.com",
+                vec![blocked.clone()],
+                saved("example.com", false, false),
+            ),
+            (
+                "example.com",
+                vec![listed],
+                saved("example.com", false, false),
+            ),
+            (
+                "example.com",
+                vec![limit.clone()],
+                saved("example.com", true, true),
+            ),
+            (
+                "en.wikipedia.org",
+                vec![blocked.clone()],
+                saved("wikipedia.org", false, true),
+            ),
+            (
+                "en.wikipedia.org",
+                vec![limit, blocked],
+                saved("wikipedia.org", true, true),
+            ),
+        ] {
+            assert_eq!(allow_rule(host, &rules), wanted, "{host} with {rules:?}");
+        }
     }
 
     #[test]

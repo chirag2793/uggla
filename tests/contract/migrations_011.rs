@@ -207,7 +207,7 @@ async fn pg_v011_upgrade_rls_and_rollback() {
     let versions: Vec<i32> = rows.into_iter().map(|r| r.get("version")).collect();
     assert_eq!(
         versions,
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     );
 
     run_all_011(&pg.store).await;

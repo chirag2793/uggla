@@ -26,6 +26,7 @@ import type {
   UpdateStatus,
   PageView,
   RunActivity,
+  AllowSiteResult,
   BotEgressRuleRecord,
   LocalBrowserStatus,
   LocalPcGrant,
@@ -1006,10 +1007,7 @@ export class UgglaApiClient {
     });
   }
 
-  allowSite(
-    botId: string,
-    host: string,
-  ): Promise<{ changed: boolean; suffix?: string; reason?: string }> {
+  allowSite(botId: string, host: string): Promise<AllowSiteResult> {
     return this.request("POST", "/v1/bots/" + encodeURIComponent(botId) + "/egress/allow", {
       body: { host },
     });

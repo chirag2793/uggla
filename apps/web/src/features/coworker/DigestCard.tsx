@@ -5,8 +5,9 @@ import type { BotRecord } from "../../api/types";
 import { Button, Card, Select } from "../../components/ui";
 import { useUgglaApp } from "../../state/sessionStore";
 
+// The text is the key: the message has two of these.
 const strong = (chunks: React.ReactNode[]): React.ReactElement => (
-  <strong>{React.Children.toArray(chunks)}</strong>
+  <strong key={chunks.filter((c) => typeof c === "string").join("")}>{chunks}</strong>
 );
 
 /** "What I did today" for one bot, sent to your channels on request. */

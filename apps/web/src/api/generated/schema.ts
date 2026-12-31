@@ -979,7 +979,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** GET /v1/bots/{id}/egress */
+        /** The sites allowed and blocked for a bot */
         get: operations["getV1BotsIdEgress"];
         /** Add or update a per-bot egress domain suffix rule */
         put: operations["putV1BotsIdEgress"];
@@ -1043,7 +1043,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** DELETE /v1/bots/{id}/egress/{suffix} */
+        /** Remove a site's rule */
         delete: operations["deleteV1BotsIdEgressSuffix"];
         options?: never;
         head?: never;
@@ -2377,7 +2377,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Let a bot's computer reach a site it was refused */
+        /** Let a bot's computer reach a site, without closing the others */
         post: operations["postV1BotsIdEgressAllow"];
         delete?: never;
         options?: never;
@@ -3095,6 +3095,36 @@ export interface components {
             value: string;
             origin_pattern: string;
             scope?: string | null;
+        };
+        BotEgressRuleRecord: {
+            /** Format: uuid */
+            bot_id: string;
+            /** Format: uuid */
+            org_id: string;
+            suffix: string;
+            /** @enum {string} */
+            effect: "allow" | "block";
+            /** @description For an allowed site: the bot may reach only its allowed sites. Means nothing for a blocked site. */
+            limits_bot: boolean;
+        };
+        UpsertEgressRuleReq: {
+            domain_suffix: string;
+            /**
+             * @description allow limits the bot to its allowed sites
+             * @enum {string}
+             */
+            effect: "allow" | "block";
+        };
+        AllowSiteReq: {
+            host: string;
+        };
+        AllowSiteResult: {
+            /** @description Whether a rule kept the bot from the site until now */
+            changed: boolean;
+            /** @description The site that was saved */
+            suffix: string;
+            /** @description Why nothing changed */
+            reason?: string;
         };
         SecretGrantRecord: {
             /** Format: uuid */
@@ -5173,15 +5203,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Success */
+            /** @description Every rule, by site */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["BotEgressRuleRecord"][];
                 };
             };
             default: components["responses"]["ApiError"];
@@ -5196,15 +5224,19 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertEgressRuleReq"];
+            };
+        };
         responses: {
-            /** @description Success */
+            /** @description The saved rule */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["BotEgressRuleRecord"];
                 };
             };
             default: components["responses"]["ApiError"];
@@ -5318,16 +5350,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Success */
-            200: {
+            /** @description Rule removed */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
+                content?: never;
             };
             default: components["responses"]["ApiError"];
         };
@@ -7451,15 +7479,19 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AllowSiteReq"];
+            };
+        };
         responses: {
-            /** @description Success */
+            /** @description The site is saved */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AllowSiteResult"];
                 };
             };
             default: components["responses"]["ApiError"];

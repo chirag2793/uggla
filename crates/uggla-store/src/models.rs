@@ -1608,6 +1608,9 @@ pub struct BotEgressRuleRecord {
     pub org_id: OrgId,
     pub suffix: String,
     pub effect: EgressRuleEffect,
+    /// For an allowed site: the bot may reach only its allowed sites. Without it the site is only
+    /// listed, and every other public site stays open. It means nothing for a blocked site.
+    pub limits_bot: bool,
 }
 
 /// What a long conversation carries forward (spec 017).

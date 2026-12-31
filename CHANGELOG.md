@@ -23,6 +23,12 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Fixed
 
+- **A site you allow for a bot is on its list of sites**, and can be taken off it. Before, an allow was
+  not saved when no rule blocked the site.
+- **"Allow" on a blocked site no longer blocks all the others.** On a bot that could open every public
+  site, it left the bot only the one site you had just allowed. A bot this happened to stays limited
+  until you remove that site from its list.
+- The API description says what the site rules really answer.
 - **A saved password can be typed again after you approve it.** While a run waited for the approval, its
   browser was closed and the page was gone. A field that is not a password field is now refused with a
   clear reason.
