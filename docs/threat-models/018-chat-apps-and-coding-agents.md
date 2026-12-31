@@ -44,7 +44,16 @@ sign-in and works on the bot's computer through Uggla's tools. A command the own
 
 **Accepted, by the owner's choice per bot (Soar):** its coding agent runs commands and changes files on
 the owner's computer without asking, also after it read untrusted content. Something it reads can then
-make it do harm with the owner's rights. This departs from principle II of the constitution. It is off
+make it do harm with the owner's rights. It is off
 by default, needs a confirmation that says so, and each such step is in the audit log. Sends, spending,
 connector writes and other MCP servers' tools still ask, but a command can reach the network by itself.
 Evidence: `crates/uggla-agent/src/harness/flight.rs`, `crates/uggla-agent/tests/harness_turn.rs`.
+
+**Exception to principle II of the constitution (Soar)**
+
+- **What:** a run that read untrusted content may run commands and change files on the owner's computer
+  without asking.
+- **Owner:** Chirag Panchal
+- **Rationale:** the owner chooses it for each bot, after a warning, to work without a card for every
+  command. No other level does this.
+- **Expiry:** none. The owner decided on 2027-01-01 that this is a standing exception.
