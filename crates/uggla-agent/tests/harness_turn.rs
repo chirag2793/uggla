@@ -96,15 +96,19 @@ fn starts(dir: &std::path::Path) -> usize {
 }
 
 /// A long-running child, as a harness starts one for a shell command. `mark` makes its command
-/// line one of a kind.
+/// line one of a kind. It has a process group of its own, as `agy` gives each command.
 fn start_child(mark: &str) {
-    std::process::Command::new("sleep")
+    let mut command = std::process::Command::new("sleep");
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command
         .arg(format!("120.{mark}"))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
         .unwrap();
+    std::thread::spawn(move || child.wait());
 }
 
 /// What a mock says about the prompt it was given: its text, and the pictures with it.
@@ -153,6 +157,7 @@ fn mock_troubled(mode: &str, next: &mut dyn FnMut() -> Option<Value>) {
                 prompts += 1;
                 match mode {
                     "crash" if first_start => {
+                        start_child(&std::env::var("UGGLA_TEST_MARK").unwrap());
                         chunk("half a rep");
                         std::process::exit(1);
                     }
@@ -709,13 +714,20 @@ async fn a_harness_that_crashed_is_started_again_for_the_next_message() {
     let run = app.say("my number is 41").await;
     let why = app.failure(run).await;
     assert!(why.contains("stopped unexpectedly"), "{why}");
+    #[cfg(target_os = "linux")]
+    assert!(!child_runs(&app), "the command it was running still runs");
 
     let run = app.say("what is my number?").await;
     app.until_state(run, RunState::Completed).await;
     let reply = app.replies().await.remove(0);
+    let (earlier, new) = reply.split_once("new message:").unwrap();
     assert!(
-        reply.contains("my number is 41") && reply.contains("what is my number?"),
+        earlier.contains("my number is 41\\n(An error ended this."),
         "the new one is told what was said: {reply}"
+    );
+    assert!(
+        new.contains("what is my number?") && !new.contains("41"),
+        "{reply}"
     );
     assert_eq!(app.starts(), 2);
     app.gov.harnesses.shutdown_all().await;
@@ -775,7 +787,13 @@ async fn stop_ends_everything(mode: &'static str, confined: bool) {
     assert_ne!(next, run);
     app.until_state(next, RunState::Completed).await;
     assert!(until(false).await, "the command still runs");
-    assert!(app.replies().await[0].contains("and now?"));
+    let reply = &app.replies().await[0];
+    let (earlier, new) = reply.split_once("new message:").unwrap();
+    assert!(new.contains("and now?") && !new.contains("a long command"));
+    assert!(
+        earlier.contains("a long command\\n(The person stopped this."),
+        "{reply}"
+    );
     assert_eq!(app.starts(), 2);
     app.gov.harnesses.shutdown_all().await;
 }

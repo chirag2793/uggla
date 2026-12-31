@@ -18,7 +18,7 @@ All notable changes to Uggla are listed here. The format follows
 ### Changed
 
 - **Stop ends a coding agent and every command it started.** The next message starts it again with the
-  conversation so far.
+  conversation so far, and it does not start again on what you stopped.
 - **A coding agent whose provider refuses or keeps limiting it is left alone for a minute**, also when the
   server restarts, instead of being tried again and again.
 - **A coding agent that can't be shut in doesn't start** on Linux and macOS, and its card says why;

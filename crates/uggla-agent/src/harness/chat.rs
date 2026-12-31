@@ -44,6 +44,10 @@ const APPROVAL_TTL_SECS: i64 = 900;
 const APPROVAL_POLL: Duration = Duration::from_millis(500);
 /// Earlier messages handed to a harness that has not seen the conversation yet.
 const HISTORY_CHARS: usize = 16_000;
+
+/// Follow a message in the handed over conversation that was not answered.
+const STOPPED_NOTE: &str = "(The person stopped this. Do not carry on with it unless they ask.)\n";
+const FAILED_NOTE: &str = "(An error ended this. Do not start it again unless they ask.)\n";
 /// How long a stopped turn gets to end by itself before the harness is killed.
 const STOP_GRACE: Duration = Duration::from_millis(2_500);
 /// Pictures sent along with one prompt; the newest are kept.
@@ -625,6 +629,60 @@ async fn attached_images(
     out
 }
 
+/// One message of the conversation.
+struct Said {
+    role: MessageRole,
+    text: String,
+    at: chrono::DateTime<Utc>,
+    /// What to say about it when the run that was to answer it did not.
+    note: Option<&'static str>,
+}
+
+/// A run that ended without a reply.
+struct CutShort {
+    /// The last moment a message for it can be from.
+    until: chrono::DateTime<Utc>,
+    at: chrono::DateTime<Utc>,
+    note: &'static str,
+}
+
+impl CutShort {
+    fn of(run: &uggla_store::models::RunRecord) -> Option<Self> {
+        let at = run.finished_at?;
+        match run.state {
+            // Stop is meant for all that was asked by then.
+            RunState::Cancelled => Some(Self {
+                until: at,
+                at,
+                note: STOPPED_NOTE,
+            }),
+            // It may not have read what was sent while it worked. That is still to be done.
+            RunState::Failed => Some(Self {
+                until: run.created_at,
+                at,
+                note: FAILED_NOTE,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// Mark the messages whose run ended without a reply.
+fn mark_cut_short(mut all: Vec<Said>, ends: &[CutShort]) -> Vec<Said> {
+    let mut answered = None;
+    for m in all.iter_mut().rev() {
+        if m.role == MessageRole::Assistant {
+            answered = Some(m.at);
+        } else {
+            m.note = ends
+                .iter()
+                .find(|e| e.until >= m.at && answered.is_none_or(|a| e.at < a))
+                .map(|e| e.note);
+        }
+    }
+    all
+}
+
 /// The person's messages for a run: those it starts with, and those sent while it works.
 struct Inbox<'a> {
     scope: &'a dyn OrgScope,
@@ -655,13 +713,21 @@ impl<'a> Inbox<'a> {
             waiting: Vec::new(),
         };
         let all = inbox.read().await?;
+        let ends: Vec<_> = scope
+            .runs()
+            .list_by_session(session_id)
+            .await?
+            .iter()
+            .filter_map(CutShort::of)
+            .collect();
+        let all = mark_cut_short(all, &ends);
         inbox.files = attached_names(&prompt_text(&all, false));
         inbox.first = prompt_text(&all, fresh);
         Ok(inbox)
     }
 
     /// Every message not read yet, from the person or a bot.
-    async fn read(&mut self) -> Result<Vec<(MessageRole, String)>, uggla_store::StoreError> {
+    async fn read(&mut self) -> Result<Vec<Said>, uggla_store::StoreError> {
         let mut all = Vec::new();
         loop {
             let page = self
@@ -681,7 +747,12 @@ impl<'a> Inbox<'a> {
                 if m.role == MessageRole::User {
                     self.read_until = Some(m.created_at);
                 }
-                all.push((m.role, String::from_utf8_lossy(&plain).into_owned()));
+                all.push(Said {
+                    role: m.role,
+                    text: String::from_utf8_lossy(&plain).into_owned(),
+                    at: m.created_at,
+                    note: None,
+                });
             }
         }
     }
@@ -691,8 +762,8 @@ impl<'a> Inbox<'a> {
         let new: Vec<String> = match self.read().await {
             Ok(all) => all
                 .into_iter()
-                .filter(|(role, _)| *role == MessageRole::User)
-                .map(|(_, t)| t)
+                .filter(|m| m.role == MessageRole::User)
+                .map(|m| m.text)
                 .collect(),
             Err(err) => {
                 tracing::debug!(%err, "could not look for new messages");
@@ -1094,27 +1165,37 @@ fn reads_inside(ask: &PermissionAsk, workspace: Option<&std::path::Path>) -> boo
 
 /// What to send the harness: the person's messages since the last reply. A harness that has not
 /// seen the conversation (a new session, for example after a restart) also gets the earlier
-/// messages, so it can follow on.
-fn prompt_text(all: &[(MessageRole, String)], fresh: bool) -> String {
+/// messages, so it can follow on. A message whose run was stopped or failed is an earlier one, and
+/// says so: handed over as new, it would be done after all.
+fn prompt_text(all: &[Said], fresh: bool) -> String {
+    let unanswered = all
+        .iter()
+        .rposition(|m| m.role == MessageRole::Assistant)
+        .map_or(0, |i| i + 1);
+    // The last message is what this run is for, even if an earlier run for it was cut short.
     let split = all
         .iter()
-        .rposition(|(role, _)| *role == MessageRole::Assistant)
-        .map_or(0, |i| i + 1);
-    let new: Vec<&str> = all[split..].iter().map(|(_, t)| t.as_str()).collect();
+        .take(all.len().saturating_sub(1))
+        .rposition(|m| m.note.is_some())
+        .map_or(unanswered, |i| unanswered.max(i + 1));
+    let new: Vec<&str> = all[split..].iter().map(|m| m.text.as_str()).collect();
     let new = new.join("\n\n");
-    if !fresh || split == 0 {
+    let known = if fresh { 0 } else { unanswered };
+    if known == split {
         return new;
     }
     const MIN_PIECE_CHARS: usize = 500;
     let mut earlier = String::new();
     let mut left = HISTORY_CHARS;
-    for (role, text) in all[..split].iter().rev() {
-        let who = if *role == MessageRole::User {
+    for m in all[known..split].iter().rev() {
+        let who = if m.role == MessageRole::User {
             "Person"
         } else {
             "You"
         };
-        let line = format!("{who}: {text}\n\n");
+        let text = &m.text;
+        let note = m.note.unwrap_or("");
+        let line = format!("{who}: {text}\n{note}\n");
         let size = line.chars().count();
         if size > left {
             // The end of a long message says more about what comes next than nothing at all.
@@ -1341,9 +1422,120 @@ mod tests {
         assert!(!compose_system_text("Pip", Some("  ")).contains("instructions"));
     }
 
+    fn time(at: i64) -> chrono::DateTime<Utc> {
+        chrono::DateTime::from_timestamp(at, 0).unwrap()
+    }
+
+    fn said(role: MessageRole, text: &str, at: i64) -> Said {
+        Said {
+            role,
+            text: text.into(),
+            at: time(at),
+            note: None,
+        }
+    }
+
+    #[test]
+    fn a_stopped_message_is_context_and_not_a_new_request() {
+        use MessageRole::{Assistant, User};
+        let stop = |at| CutShort {
+            until: time(at),
+            at: time(at),
+            note: STOPPED_NOTE,
+        };
+        let talk = || {
+            vec![
+                said(User, "long ago", 1),
+                said(User, "asked instead", 3),
+                said(Assistant, "answer", 4),
+                said(User, "delete it", 5),
+                said(User, "all of it", 6),
+                said(User, "hello", 8),
+            ]
+        };
+        let all = mark_cut_short(talk(), &[stop(2), stop(7)]);
+        let stopped: Vec<bool> = all.iter().map(|m| m.note.is_some()).collect();
+        assert_eq!(stopped, [true, false, false, true, true, false]);
+
+        let text = prompt_text(&all, true);
+        assert!(
+            text.ends_with("The person's new message:\n\nhello"),
+            "{text}"
+        );
+        assert_eq!(text.matches(STOPPED_NOTE).count(), 3, "{text}");
+        assert!(text.contains(&format!("Person: all of it\n{STOPPED_NOTE}")));
+        assert!(text.contains("Person: asked instead\n\nYou: answer\n\n"));
+
+        // A session that knows the conversation is told only what it has not answered.
+        let text = prompt_text(&all, false);
+        assert!(
+            text.ends_with("The person's new message:\n\nhello"),
+            "{text}"
+        );
+        assert!(
+            text.contains("delete it") && !text.contains("answer"),
+            "{text}"
+        );
+
+        // Not stopped: all of it is still to be done.
+        assert_eq!(
+            prompt_text(&mark_cut_short(talk(), &[stop(2)]), false),
+            "delete it\n\nall of it\n\nhello"
+        );
+        // Asked for again without a new message.
+        assert_eq!(
+            prompt_text(
+                &mark_cut_short(vec![said(User, "do it", 1)], &[stop(1)]),
+                true
+            ),
+            "do it"
+        );
+    }
+
+    #[test]
+    fn a_failed_message_is_context_but_one_sent_meanwhile_is_still_new() {
+        use MessageRole::User;
+        let run = |state| uggla_store::models::RunRecord {
+            id: Uuid::nil(),
+            org_id: uggla_core::OrgId::default(),
+            session_id: Uuid::nil(),
+            bot_id: Uuid::nil(),
+            state,
+            claimed_by: None,
+            claim_expires_at: None,
+            tainted: false,
+            created_at: time(2),
+            finished_at: Some(time(5)),
+        };
+        let text = |state| {
+            let talk = vec![
+                said(User, "break it", 1),
+                said(User, "sent meanwhile", 3),
+                said(User, "hello", 8),
+            ];
+            let ends: Vec<_> = CutShort::of(&run(state)).into_iter().collect();
+            prompt_text(&mark_cut_short(talk, &ends), true)
+        };
+        let failed = text(RunState::Failed);
+        assert!(
+            failed.contains(&format!("Person: break it\n{FAILED_NOTE}")),
+            "{failed}"
+        );
+        assert!(
+            failed.ends_with("new message:\n\nsent meanwhile\n\nhello"),
+            "{failed}"
+        );
+        let stopped = text(RunState::Cancelled);
+        assert!(stopped.ends_with("new message:\n\nhello"), "{stopped}");
+        assert_eq!(
+            text(RunState::Completed),
+            "break it\n\nsent meanwhile\n\nhello"
+        );
+    }
+
     #[test]
     fn a_new_session_gets_as_much_of_the_conversation_as_fits() {
-        let say = |role, text: &str| (role, text.to_string());
+        let say = |role, text: &str| said(role, text, 0);
         let long = format!("{}THE END", "x".repeat(HISTORY_CHARS * 2));
         let all = [
             say(MessageRole::User, "first"),

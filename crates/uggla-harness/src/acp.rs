@@ -326,12 +326,12 @@ impl AcpClient {
         if let Some(cwd) = &spec.cwd {
             cmd.current_dir(cwd);
         }
-        crate::process::own_group(&mut cmd);
+        let family = crate::process::own_family(&mut cmd);
         let mut child = cmd.spawn().map_err(AcpError::Spawn)?;
         let stdin = child.stdin.take().ok_or(AcpError::MissingPipe)?;
         let stdout = child.stdout.take().ok_or(AcpError::MissingPipe)?;
         let stderr = child.stderr.take();
-        let process = Process::watch(child);
+        let process = Process::watch(child, family);
         let mut exited = process.exited();
 
         let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(HashMap::new()));
