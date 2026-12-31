@@ -19,7 +19,9 @@ use tokio::sync::Mutex;
 use uggla_agent::harness::acp::{
     AcpAuthMethod, AcpClient, AcpError, AcpSpawnSpec, Dialect, ModelChoice,
 };
-use uggla_agent::harness::confine::{self, Confine, Confinement};
+use uggla_agent::harness::confine::Confine;
+#[cfg(target_os = "linux")]
+use uggla_agent::harness::confine::{self, Confinement};
 use uggla_agent::harness::{
     HarnessAdapter, HarnessDiscovery, HarnessManager, SignIn, discover_via_acp,
 };

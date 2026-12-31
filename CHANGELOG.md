@@ -23,6 +23,8 @@ All notable changes to Uggla are listed here. The format follows
   server restarts, instead of being tried again and again.
 - **A coding agent that can't be shut in doesn't start** on Linux and macOS, and its card says why;
   `UGGLA_HARNESS_CONFINE` changes that. A shared server starts none.
+- **Antigravity runs beside Uggla by default, not shut in**, so it has your own sign-in. It does a bot's
+  work on the bot's computer. `UGGLA_HARNESS_CONFINE=required` shuts it in like the others.
 - **A tool is judged by what it is, not by its name.** Every tool has an entry that says how risky it
   is, and one without an entry is refused. An approval says which scopes it can be approved with, so
   the server and the app no longer read that out of its text.

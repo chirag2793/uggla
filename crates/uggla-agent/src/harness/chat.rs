@@ -277,7 +277,7 @@ async fn run_turn(
         .ok_or("the harness is no longer there")?;
     let who = harness.name();
     // Who the bot is goes to the harness as its system prompt, not into the person's message.
-    let system_prompt = bot_system_text(scope, session_id).await;
+    let system_prompt = bot_system_text(scope, session_id, gov.sandboxes.is_some()).await;
     if system_prompt.as_ref().is_some_and(|p| p.has_skills) {
         // Skill text is untrusted, for a harness as for Uggla's own loop.
         super::mcp_tools::mark_tainted(scope, run_id).await;
@@ -1053,11 +1053,15 @@ fn forward(
 /// The harness's system prompt for this conversation's bot: who it is answering as, where it is,
 /// that Uggla approves risky tools, and the bot's own instructions. Short and factual: it names
 /// no tool the harness does not have. `None` when the conversation or bot cannot be found.
-pub(crate) async fn bot_system_text(scope: &dyn OrgScope, session_id: Uuid) -> Option<SystemText> {
+pub(crate) async fn bot_system_text(
+    scope: &dyn OrgScope,
+    session_id: Uuid,
+    has_computer: bool,
+) -> Option<SystemText> {
     let session = scope.sessions().get(session_id).await.ok()??;
     let bot = scope.bots().get(session.bot_id).await.ok()??;
     let own = crate::api::bot_system_prompt(scope, session_id).await;
-    let mut text = compose_system_text(&bot.name, own.as_deref());
+    let mut text = compose_system_text(&bot.name, own.as_deref(), has_computer);
     // A skill that does not load is left out here; reading it says why.
     let skills = crate::automation::run_context::allowed_skills(scope, bot.id)
         .await
@@ -1112,7 +1116,7 @@ fn skill_index(skills: &[(&str, &str)]) -> String {
     out
 }
 
-fn compose_system_text(bot_name: &str, instructions: Option<&str>) -> String {
+fn compose_system_text(bot_name: &str, instructions: Option<&str>, has_computer: bool) -> String {
     let mut text = format!(
         "You are answering as \"{bot_name}\", a bot in Uggla, a workspace where people work \
          with bots. Your working folder is Uggla's harness workspace. Uggla asks the person \
@@ -1123,6 +1127,15 @@ fn compose_system_text(bot_name: &str, instructions: Option<&str>) -> String {
          its web browser and the services the person connected, are found with tool_search. \
          Anything that makes or changes something asks the person first."
     );
+    if has_computer {
+        text.push_str(
+            "\n\nYou run on the person's own computer, so your own shell and file tools act there. \
+             Do this bot's work on the bot's computer instead: run commands with computer_shell, \
+             and read and write files with computer_read_file and computer_write_file. Use your \
+             own shell and file tools only when the person asks for something on their own \
+             computer.",
+        );
+    }
     if let Some(own) = instructions.map(str::trim).filter(|t| !t.is_empty()) {
         text.push_str("\n\nThe bot's instructions:\n");
         text.push_str(own);
@@ -1412,14 +1425,19 @@ mod tests {
 
     #[test]
     fn system_text_names_the_bot_and_carries_its_instructions() {
-        let t = compose_system_text("Pip the Owl", Some("  End every reply with HOOT.  "));
+        let t = compose_system_text("Pip the Owl", Some("  End every reply with HOOT.  "), false);
         assert!(t.contains("\"Pip the Owl\""));
         assert!(t.contains("harness workspace"));
         assert!(t.contains("approve risky tools"));
         assert!(t.ends_with("The bot's instructions:\nEnd every reply with HOOT."));
         // No instructions, or blank ones: just the identity paragraph.
-        assert!(!compose_system_text("Pip", None).contains("instructions"));
-        assert!(!compose_system_text("Pip", Some("  ")).contains("instructions"));
+        assert!(!compose_system_text("Pip", None, false).contains("instructions"));
+        // Where the bot has a computer, its work belongs there and not on the person's.
+        assert!(!t.contains("computer_shell"));
+        let t = compose_system_text("Pip", Some("Say HOOT."), true);
+        assert!(t.contains("run commands with computer_shell"));
+        assert!(t.ends_with("The bot's instructions:\nSay HOOT."));
+        assert!(!compose_system_text("Pip", Some("  "), false).contains("instructions"));
     }
 
     fn time(at: i64) -> chrono::DateTime<Utc> {
@@ -1567,9 +1585,9 @@ mod tests {
 
     #[test]
     fn a_renamed_bot_or_edited_instructions_change_the_system_text() {
-        let a = compose_system_text("Pip", Some("Say HOOT."));
-        assert_ne!(a, compose_system_text("Pop", Some("Say HOOT.")));
-        assert_ne!(a, compose_system_text("Pip", Some("Say CAW.")));
+        let a = compose_system_text("Pip", Some("Say HOOT."), false);
+        assert_ne!(a, compose_system_text("Pop", Some("Say HOOT."), false));
+        assert_ne!(a, compose_system_text("Pip", Some("Say CAW."), false));
     }
 
     #[test]

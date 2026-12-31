@@ -152,6 +152,7 @@ impl HarnessAdapter for ClaudeCodeAdapter {
                     writable: vec![config, crate::default_workspace().map_err(AcpError::Spawn)?],
                     readable,
                     nests_seatbelt: false,
+                    open_by_default: false,
                 }),
             });
         }

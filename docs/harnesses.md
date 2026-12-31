@@ -12,8 +12,15 @@ Uggla can start a local agent program and talk to it over **ACP** (the Agent Cli
 
 ## Shut in by the operating system
 
-Asking before each tool is the first guard. The second is that the whole harness program runs
-inside the operating system's own sandbox (`harness/confine.rs`), so a command that was approved
+**Antigravity runs beside Uggla, not shut in.** It uses your own sign-in, and it works on the bot's
+computer through Uggla's tools (below), the way Uggla's own loop does. With `UGGLA_SANDBOX` set it is
+told to do the bot's work there and to use its own shell only for something you want on your own
+computer. Its own tools have your rights on this computer: a command you approve can read and change
+what you can, Uggla's database included. The approval is the guard, so read the card.
+`UGGLA_HARNESS_CONFINE=required` shuts it in like the others.
+
+Claude Code and Codex are shut in. Asking before each tool is the first guard. The second is that the
+whole harness program runs inside the operating system's own sandbox (`harness/confine.rs`), so a command that was approved
 by mistake, or a tool that never asked, still cannot read your SSH keys or Uggla's database.
 
 | Host | How | What the program sees |
@@ -24,7 +31,8 @@ by mistake, or a tool that never asked, still cannot read your SSH keys or Uggla
 
 `UGGLA_HARNESS_CONFINE` is `required` (the default on Linux and macOS: a harness that cannot be shut
 in is not started, and its card says why), `auto` (the default on Windows, which has nothing to use:
-confine where the host can) or `off`. A shared server starts no harness at all. In every mode the server's own
+confine where the host can) or `off` (the default for Antigravity). A value you set counts for all of
+them. A shared server starts no harness at all. In every mode the server's own
 keys and tokens are removed from the program's environment.
 
 Uggla's database, wherever `UGGLA_DB_PATH` puts it, is hidden with its whole folder. Where that
@@ -36,9 +44,9 @@ What it does not do:
 - **The network stays open.** The program must reach its model provider. A harness that was talked
   into it can still send out what it can read, which is the workspace and its own folders.
 - With no session bus, a sign-in that `agy` keeps in a desktop keyring is not found. Letting it
-  reach the bus would show it every password in the keyring, so on Linux `agy` needs a sign-in of
-  its own, once. **Sign in** in the app shows the command to run in a terminal; `agy` then prints a
-  link and asks for the code. `UGGLA_HARNESS_CONFINE=off` is the other way out.
+  reach the bus would show it every password in the keyring, so on Linux an `agy` you shut in needs a
+  sign-in of its own, once. **Sign in** in the app shows the command to run in a terminal; `agy` then
+  prints a link and asks for the code.
 - Codex on macOS applies its own Seatbelt profile to commands, which cannot be nested, so there the
   outer one is left off.
 

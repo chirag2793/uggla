@@ -92,8 +92,8 @@ fn find_agy(
 }
 
 /// Uggla's own `agy` data folder, under `~/.gemini`, so Uggla's conversations and settings stay
-/// apart from the person's. Their sign-in carries over, unless it is in a desktop keyring that
-/// the confinement hides: see [`sign_in_command`].
+/// apart from the person's. Their sign-in carries over, unless `agy` is shut in and it is in a
+/// desktop keyring, which the confinement hides: see [`sign_in_command`].
 pub const AGY_APP_DATA_DIR: &str = "uggla-agy";
 
 /// The `toolPermission` Uggla runs `agy` with: ask before every tool, so each request can be
@@ -101,7 +101,7 @@ pub const AGY_APP_DATA_DIR: &str = "uggla-agy";
 pub const AGY_TOOL_PERMISSION: &str = "strict";
 
 /// The command with which a person signs `agy` in where it cannot reach the desktop keyring, as it
-/// cannot when Uggla runs it. With no keyring `agy` prints a link, asks for the code, and keeps
+/// cannot when Uggla runs it shut in. With no keyring `agy` prints a link, asks for the code, and keeps
 /// the sign-in in its own data folder. Opening the keyring to it instead would show it every
 /// password the person has there.
 fn sign_in_command(program: &std::path::Path) -> String {
@@ -256,6 +256,7 @@ impl HarnessAdapter for AntigravityAdapter {
                     .into_iter()
                     .collect(),
                 nests_seatbelt: false,
+                open_by_default: true,
             }),
         })
     }
@@ -275,10 +276,10 @@ impl HarnessAdapter for AntigravityAdapter {
             return None;
         }
         let program = self.resolve_binary()?;
-        let planned = crate::confine::planned(&Confine::default());
+        let planned = crate::confine::planned(&self.spawn_spec().ok()?.confine?);
         (planned == Confinement::Bubblewrap).then(|| {
             format!(
-                "Uggla keeps agy away from your desktop keyring, so it needs a sign-in of its own, \
+                "Uggla keeps agy away from your desktop keyring here, so it needs a sign-in of its own, \
                  once. Run this in a terminal and follow the link:\n{}",
                 sign_in_command(&program)
             )

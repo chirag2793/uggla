@@ -216,10 +216,10 @@ pub fn own_env(names: &[&str]) -> Vec<(String, String)> {
 /// Refuse a harness that must be shut in and cannot be.
 pub fn check_confined(adapter: &dyn HarnessAdapter, shared: bool) -> Result<(), String> {
     if shared {
-        return confine::allowed(Confinement::None, true);
+        return confine::allowed(&confine::Confine::default(), true);
     }
     match adapter.spawn_spec().ok().and_then(|s| s.confine) {
-        Some(needs) => confine::allowed(confine::planned(&needs), shared),
+        Some(needs) => confine::allowed(&needs, shared),
         None => Ok(()),
     }
 }

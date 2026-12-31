@@ -165,7 +165,9 @@ pub(crate) async fn prewarm_harness(
     };
     // A real conversation is prewarmed with its bot's system prompt, so the first turn reuses it.
     let system_prompt = match uuid::Uuid::parse_str(conv_id) {
-        Ok(session_id) => chat::bot_system_text(scope.as_ref(), session_id).await,
+        Ok(session_id) => {
+            chat::bot_system_text(scope.as_ref(), session_id, gov.sandboxes.is_some()).await
+        }
         Err(_) => None,
     };
     if let Some(adapter) = gov.harnesses.adapter(&id) {

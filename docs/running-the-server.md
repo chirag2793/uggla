@@ -89,7 +89,7 @@ and calls to the connectors and websites your bots use, subject to the approvals
 | `UGGLA_LLM_EXTRA_API_KEYS` | none | More keys of yours for the same provider, separated by commas or new lines. See [When a model keeps failing](#when-a-model-keeps-failing). |
 | `UGGLA_LLM_QUOTA_MARGIN_PERCENT` | `10` | A key with less than this share of its limit left is rested until the limit resets, if another key can take over. |
 | `UGGLA_LLM_BACKUP_PROVIDER`, `UGGLA_LLM_BACKUP_MODEL`, `UGGLA_LLM_BACKUP_API_KEY`, `UGGLA_LLM_BACKUP_BASE_URL`, `UGGLA_LLM_BACKUP_REGION` | none | A second provider for runs when the first has nothing left. It passes the same residency rules. |
-| `UGGLA_HARNESS_CONFINE` | `required` (`auto` on Windows) | Whether a coding agent (Antigravity, Claude Code, Codex) is shut in by the operating system: `auto`, `required` or `off`. See [harnesses.md](harnesses.md). |
+| `UGGLA_HARNESS_CONFINE` | `off` for Antigravity, `required` for Claude Code and Codex (`auto` on Windows) | Whether a coding agent is shut in by the operating system: `auto`, `required` or `off`. A value you set counts for all three. See [harnesses.md](harnesses.md). |
 | `UGGLA_AGY_BIN`, `AGY_BIN` | unset | Where the Antigravity CLI is, if not on `PATH` or in `~/.local/bin`. |
 | `ANTIGRAVITY_ACP_AUTH_METHOD` | unset | How `agy` signs in: `oauth-personal`, `oauth-business`, `gemini-api-key` or `agent-platform`. See [harnesses.md](harnesses.md). |
 | `UGGLA_HARNESS_MAX_QUOTA_WAIT_SECS` | `600` | Longest a chat turn waits for a coding agent's quota to come back. `0` never waits. |
