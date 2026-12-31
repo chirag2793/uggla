@@ -5,7 +5,7 @@
 //! - Stderr is drained into debug logs only; never mixed with protocol frames.
 //! - No OAuth tokens, cookies, or keyring files are read, stored, or logged.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -15,11 +15,14 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin};
+use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
 use crate::codex::{self, CodexLink};
 use crate::confine::{self, Confine};
+use crate::quota;
+use crate::tree::{KillOnDrop, MARK_ENV, Proc, Tree};
+use crate::usage::{Ledger, TurnUsage};
 
 /// Specification for spawning an ACP subprocess.
 #[derive(Debug, Clone, Default)]
@@ -129,6 +132,10 @@ pub enum AcpEvent {
     Error {
         message: String,
     },
+    /// The program says that its provider refuses it, and may go on trying by itself.
+    ProviderTrouble {
+        message: String,
+    },
 }
 
 /// Errors produced by the ACP stdio transport.
@@ -140,8 +147,13 @@ pub enum AcpError {
     MissingPipe,
     #[error("ACP I/O error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("ACP JSON-RPC error ({code}): {message}")]
-    Rpc { code: i64, message: String },
+    #[error("{}", rpc_text(*code, message, data.as_ref()))]
+    Rpc {
+        code: i64,
+        message: String,
+        /// What the program adds for other programs to read.
+        data: Option<Value>,
+    },
     #[error("ACP request timed out after {0:?}")]
     Timeout(Duration),
     #[error("ACP process closed unexpectedly")]
@@ -150,24 +162,43 @@ pub enum AcpError {
     Json(#[from] serde_json::Error),
     #[error("ACP agent reply was missing `{0}`")]
     BadReply(&'static str),
+    /// Something the person set up has to be put right first.
+    #[error("{0}")]
+    Setup(String),
+    /// The program's provider refused it a moment ago (see `HarnessManager::provider_refused`).
+    #[error(
+        "it is paused for another {} s, because its provider refused it: {why}",
+        left.as_secs().max(1)
+    )]
+    Paused { left: Duration, why: String },
 }
 
-impl AcpError {
-    /// True when the agent refused because nobody is signed in. ACP reserves code -32000 for
-    /// "authentication required"; the message check covers agents that use a generic code.
-    #[must_use]
-    pub fn is_auth_required(&self) -> bool {
-        match self {
-            Self::Rpc { code, message } => {
-                let m = message.to_ascii_lowercase();
-                *code == -32000
-                    || m.contains("auth")
-                    || m.contains("sign in")
-                    || m.contains("log in")
-                    || m.contains("login")
-            }
-            _ => false,
+/// The longest explanation from an error's `data` that is shown.
+const DETAIL_CHARS: usize = 300;
+
+fn rpc_text(code: i64, message: &str, data: Option<&Value>) -> String {
+    let detail = data
+        .and_then(|d| {
+            d.as_str().or_else(|| {
+                [
+                    "/details",
+                    "/detail",
+                    "/message",
+                    "/error/message",
+                    "/error",
+                ]
+                .iter()
+                .find_map(|p| d.pointer(p)?.as_str())
+            })
+        })
+        .map(str::trim)
+        .filter(|d| !d.is_empty() && !message.contains(*d));
+    match detail {
+        Some(d) => {
+            let d: String = d.chars().take(DETAIL_CHARS).collect();
+            format!("{message}: {d} (error {code})")
         }
+        None => format!("{message} (error {code})"),
     }
 }
 
@@ -190,9 +221,25 @@ pub struct PermissionAsk {
 
 type PermissionHandler = Arc<std::sync::Mutex<Option<mpsc::Sender<PermissionAsk>>>>;
 
-/// Live ACP subprocess connection reusable across turns in a session.
+/// How far gone a program is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Life {
+    Alive,
+    /// It no longer answers: it ended, or closed its output.
+    Closed,
+    /// It and all it started have ended.
+    Ended,
+}
+
+/// Live ACP subprocess connection reusable across turns in a session. Dropping it ends the program
+/// and all it started.
 pub struct AcpClient {
-    child: Mutex<Child>,
+    tree: Arc<Tree>,
+    kill: watch::Sender<bool>,
+    life: Arc<watch::Sender<Life>>,
+    ledger: Arc<std::sync::Mutex<Ledger>>,
+    /// The permission mode the session is in, as last reported.
+    mode: Arc<watch::Sender<Option<String>>>,
     stdin: Arc<Mutex<ChildStdin>>,
     next_id: AtomicU64,
     pending: Arc<Mutex<PendingMap>>,
@@ -209,6 +256,9 @@ impl AcpClient {
     /// Spawn a new ACP subprocess and start background stdout/stderr readers.
     pub async fn spawn(spec: &AcpSpawnSpec) -> Result<Arc<Self>, AcpError> {
         let mut cmd = confine::command(spec).map_err(AcpError::Spawn)?;
+        let mark = uuid::Uuid::new_v4().to_string();
+        cmd.env(MARK_ENV, &mark);
+        lead_a_group(&mut cmd);
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -220,6 +270,10 @@ impl AcpClient {
         let stdin = child.stdin.take().ok_or(AcpError::MissingPipe)?;
         let stdout = child.stdout.take().ok_or(AcpError::MissingPipe)?;
         let stderr = child.stderr.take();
+        let tree = Arc::new(Tree::new(child.id().ok_or(AcpError::Closed)?, mark));
+        // From here on, whatever happens, nothing the program starts is left behind.
+        let guard = KillOnDrop(Arc::clone(&tree));
+        let secrets: Arc<Vec<String>> = Arc::new(secrets(&spec.env));
 
         let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(HashMap::new()));
         // A long reply streams many small chunks; a full channel drops them.
@@ -228,7 +282,11 @@ impl AcpClient {
 
         let stdin = Arc::new(Mutex::new(stdin));
         let client = Arc::new(Self {
-            child: Mutex::new(child),
+            tree: Arc::clone(&tree),
+            kill: watch::Sender::new(false),
+            life: Arc::new(watch::Sender::new(Life::Alive)),
+            ledger: Arc::default(),
+            mode: Arc::new(watch::Sender::new(None)),
             stdin: Arc::clone(&stdin),
             next_id: AtomicU64::new(1),
             pending: Arc::clone(&pending),
@@ -247,8 +305,15 @@ impl AcpClient {
         let permissions_reader = Arc::clone(&permissions);
         let codex_reader = Arc::clone(&client.codex);
         let is_codex = spec.dialect == Dialect::Codex;
-        tokio::spawn(async move {
+        // Only Antigravity goes on by itself for long after its provider refused it.
+        let is_agy = spec.dialect == Dialect::Acp;
+        let life_reader = Arc::clone(&client.life);
+        let ledger_reader = Arc::clone(&client.ledger);
+        let mode_reader = Arc::clone(&client.mode);
+        let secrets_reader = Arc::clone(&secrets);
+        let reader = tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
+            let mut line_begins = true;
             while let Ok(Some(line)) = lines.next_line().await {
                 let trimmed = line.trim();
                 if trimmed.is_empty() {
@@ -314,16 +379,11 @@ impl AcpClient {
                     continue;
                 }
                 if let Some(id) = frame.get("id").and_then(Value::as_u64) {
+                    line_begins = true;
                     let tx = pending_reader.lock().await.remove(&id);
                     if let Some(sender) = tx {
                         if let Some(err) = frame.get("error") {
-                            let code = err.get("code").and_then(Value::as_i64).unwrap_or(-32000);
-                            let message = err
-                                .get("message")
-                                .and_then(Value::as_str)
-                                .unwrap_or("unknown ACP error")
-                                .to_string();
-                            let _ = sender.send(Err(AcpError::Rpc { code, message }));
+                            let _ = sender.send(Err(rpc_error(err, &secrets_reader)));
                         } else {
                             let result = frame.get("result").cloned().unwrap_or(Value::Null);
                             let _ = sender.send(Ok(result));
@@ -337,7 +397,20 @@ impl AcpClient {
                     let event = if is_codex {
                         codex_reader.notification(method, params)
                     } else {
-                        parse_notification(method, params)
+                        if let Some(update) = params.get("update") {
+                            if let Ok(mut ledger) = ledger_reader.lock() {
+                                ledger.update(update);
+                            }
+                            if let Some(mode) = mode_in_update(update) {
+                                mode_reader.send_replace(Some(mode));
+                            }
+                        }
+                        let event = parse_notification(method, params);
+                        if is_agy {
+                            provider_trouble(event, params, &mut line_begins)
+                        } else {
+                            event
+                        }
                     };
                     if let Some(event) = event {
                         let _ = events_reader.try_send(event);
@@ -345,12 +418,17 @@ impl AcpClient {
                 }
             }
             // Process stdout closed: fail all pending requests cleanly.
-            codex_reader.closed();
-            let mut map = pending_reader.lock().await;
-            for (_, sender) in map.drain() {
-                let _ = sender.send(Err(AcpError::Closed));
-            }
+            hang_up(&life_reader, &codex_reader, &pending_reader).await;
         });
+        tokio::spawn(watch_over(
+            child,
+            guard,
+            reader,
+            client.kill.subscribe(),
+            Arc::clone(&client.life),
+            Arc::clone(&client.codex),
+            pending,
+        ));
 
         // Route stderr safely to diagnostic logs only.
         if let Some(err_stream) = stderr {
@@ -363,13 +441,41 @@ impl AcpClient {
                         // Such a link can carry a one-time code, so it is not logged.
                         continue;
                     }
-                    let safe: String = line.chars().take(512).collect();
+                    let safe: String = scrub(&line, &secrets).chars().take(512).collect();
+                    if is_agy && quota::is_provider_trouble(&line) {
+                        let message = safe.trim().to_string();
+                        let _ = events_tx.try_send(AcpEvent::ProviderTrouble { message });
+                    }
                     tracing::debug!(target: "uggla_acp_stderr", "{safe}");
                 }
             });
         }
 
         Ok(client)
+    }
+
+    /// Whether the program can still answer.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        *self.life.borrow() >= Life::Closed
+    }
+
+    /// Waits until the program can no longer answer.
+    pub async fn closed(&self) {
+        let mut life = self.life.subscribe();
+        let _ = life.wait_for(|l| *l >= Life::Closed).await;
+    }
+
+    /// Every process of this program that is running now. Empty where that cannot be told.
+    #[must_use]
+    pub fn processes(&self) -> HashSet<Proc> {
+        self.tree.members()
+    }
+
+    /// What was used since the last call, as the program reported it.
+    #[must_use]
+    pub fn take_usage(&self) -> Option<TurnUsage> {
+        self.ledger.lock().ok()?.take()
     }
 
     /// Take the streaming event receiver (available once per client).
@@ -485,6 +591,12 @@ impl AcpClient {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().await.insert(id, tx);
+        // Looked at after the request is noted down: whoever closes the client says so first and
+        // then answers every request noted down, so none is left waiting.
+        if self.is_closed() {
+            self.pending.lock().await.remove(&id);
+            return Err(AcpError::Closed);
+        }
 
         let payload = json!({
             "jsonrpc": "2.0",
@@ -607,17 +719,20 @@ impl AcpClient {
         mcp_servers: Value,
         timeout: Duration,
     ) -> Result<(), AcpError> {
-        self.request(
-            "session/resume",
-            json!({
-                "sessionId": session_id,
-                "cwd": cwd.to_string_lossy(),
-                "mcpServers": mcp_servers,
-            }),
-            timeout,
-        )
-        .await
-        .map(|_| ())
+        let reply = self
+            .request(
+                "session/resume",
+                json!({
+                    "sessionId": session_id,
+                    "cwd": cwd.to_string_lossy(),
+                    "mcpServers": mcp_servers,
+                }),
+                timeout,
+            )
+            .await?;
+        // What it does not say is asked for before the next prompt.
+        self.mode.send_replace(mode_in_reply(&reply));
+        Ok(())
     }
 
     /// Open a new ACP session working in `cwd`, which must be an absolute path.
@@ -683,12 +798,68 @@ impl AcpClient {
         let current_model_id = models_obj
             .and_then(|m| m.get("currentModelId"))
             .and_then(Value::as_str)
-            .map(str::to_string);
+            .map(str::to_string)
+            .or_else(|| option_value(&res, "model"));
+        if let Ok(mut ledger) = self.ledger.lock() {
+            ledger.set_model(current_model_id.clone());
+        }
+        if self.dialect == Dialect::Claude {
+            self.mode.send_replace(mode_in_reply(&res));
+            self.ask_first(&session_id, timeout).await?;
+        }
         Ok(AcpNewSession {
             session_id,
             models,
             current_model_id,
         })
+    }
+
+    /// Makes sure the session is in the permission mode that asks before an edit or a command.
+    /// Claude Code may start in another, and leaves out a setting it refuses without a word, so
+    /// only what it then reports counts. A session that cannot be put there must not be used.
+    async fn ask_first(&self, session_id: &str, timeout: Duration) -> Result<(), AcpError> {
+        let asks = || self.mode.borrow().as_deref() == Some(ASKING_MODE);
+        if asks() {
+            return Ok(());
+        }
+        let was = self.mode.borrow().clone();
+        let set = self
+            .request(
+                "session/set_config_option",
+                json!({ "sessionId": session_id, "configId": MODE_OPTION, "value": ASKING_MODE }),
+                timeout,
+            )
+            .await;
+        let refused = match set {
+            Ok(reply) => {
+                if let Some(mode) = option_value(&reply, MODE_OPTION) {
+                    self.mode.send_replace(Some(mode));
+                }
+                None
+            }
+            Err(err @ (AcpError::Closed | AcpError::Io(_))) => return Err(err),
+            Err(err) => Some(err),
+        };
+        if !asks() {
+            // The older request answers nothing: the mode comes in a message of its own.
+            let mut mode = self.mode.subscribe();
+            let params = json!({ "sessionId": session_id, "modeId": ASKING_MODE });
+            self.request("session/set_mode", params, timeout).await.ok();
+            let _ = tokio::time::timeout(
+                Duration::from_secs(2),
+                mode.wait_for(|m| m.as_deref() == Some(ASKING_MODE)),
+            )
+            .await;
+        }
+        if asks() {
+            return Ok(());
+        }
+        let why = refused.map_or_else(String::new, |e| format!(" ({e})"));
+        Err(AcpError::Setup(format!(
+            "it did not switch to the mode that asks before each edit and command, so Uggla does \
+             not use it. It is in `{}`{why}.",
+            was.as_deref().unwrap_or("a mode it did not name")
+        )))
     }
 
     /// Send a prompt turn to an existing ACP session.
@@ -698,8 +869,15 @@ impl AcpClient {
         text: &str,
         timeout: Duration,
     ) -> Result<Value, AcpError> {
+        if let Ok(mut ledger) = self.ledger.lock() {
+            ledger.prompt_begins();
+        }
         if self.dialect == Dialect::Codex {
             return self.codex_turn(session_id, text, timeout).await;
+        }
+        if self.dialect == Dialect::Claude && self.mode.borrow().as_deref() != Some("plan") {
+            // It may have changed since the session was opened. "plan" changes nothing at all.
+            self.ask_first(session_id, SET_MODE_TIMEOUT).await?;
         }
         let res = self
             .request(
@@ -711,6 +889,9 @@ impl AcpClient {
                 timeout,
             )
             .await?;
+        if let Ok(mut ledger) = self.ledger.lock() {
+            ledger.answer(&res);
+        }
         let _ = self.events_tx.try_send(AcpEvent::Done {
             stop_reason: res
                 .get("stopReason")
@@ -782,6 +963,7 @@ impl AcpClient {
                     return Err(AcpError::Rpc {
                         code: -32000,
                         message,
+                        data: None,
                     });
                 }
                 Ok(Err(_)) => return Err(AcpError::Closed),
@@ -811,6 +993,7 @@ impl AcpClient {
             None if needed => Err(AcpError::Rpc {
                 code: -32000,
                 message: "Authentication required".into(),
+                data: None,
             }),
             None => Ok(Value::Null),
         }
@@ -888,13 +1071,124 @@ impl AcpClient {
         }
     }
 
-    /// Gracefully terminate the ACP child process so no orphans remain.
+    /// Ends the program and every process it started, and waits until they have ended.
     pub async fn shutdown(&self) {
-        let mut child = self.child.lock().await;
-        if let Ok(None) = child.try_wait() {
-            let _ = child.start_kill();
-            let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+        self.kill.send_replace(true);
+        let mut life = self.life.subscribe();
+        let _ = tokio::time::timeout(Duration::from_secs(5), life.wait_for(|l| *l == Life::Ended))
+            .await;
+    }
+}
+
+/// The permission mode in which Claude Code asks before each edit and command.
+const ASKING_MODE: &str = "default";
+const MODE_OPTION: &str = "mode";
+const SET_MODE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The value of a session's setting `id` in an answer or update that lists them.
+fn option_value(v: &Value, id: &str) -> Option<String> {
+    let options = v.get("configOptions")?.as_array()?;
+    let option = options
+        .iter()
+        .find(|o| o.get("id").and_then(Value::as_str) == Some(id))?;
+    Some(option.get("currentValue")?.as_str()?.to_string())
+}
+
+/// The mode in the answer that opens or resumes a session.
+fn mode_in_reply(reply: &Value) -> Option<String> {
+    option_value(reply, MODE_OPTION).or_else(|| {
+        let mode = reply.pointer("/modes/currentModeId")?;
+        Some(mode.as_str()?.to_string())
+    })
+}
+
+fn mode_in_update(update: &Value) -> Option<String> {
+    match update.get("sessionUpdate").and_then(Value::as_str)? {
+        "current_mode_update" => Some(update.get("currentModeId")?.as_str()?.to_string()),
+        "config_option_update" => option_value(update, MODE_OPTION),
+        _ => None,
+    }
+}
+
+/// Lets the program lead a process group, so the group can be ended as a whole and a Ctrl-C in
+/// the server's terminal goes to the server alone.
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn lead_a_group(cmd: &mut Command) {
+    #[cfg(unix)]
+    cmd.process_group(0);
+}
+
+/// Says that the program no longer answers, and tells everyone who waits for it.
+async fn hang_up(life: &watch::Sender<Life>, codex: &CodexLink, pending: &Mutex<PendingMap>) {
+    life.send_if_modified(|l| {
+        let alive = *l == Life::Alive;
+        if alive {
+            *l = Life::Closed;
         }
+        alive
+    });
+    codex.closed();
+    for (_, sender) in pending.lock().await.drain() {
+        let _ = sender.send(Err(AcpError::Closed));
+    }
+}
+
+/// Waits for the program to end, or ends it when told to or when its client is dropped, and then
+/// ends whatever it left running.
+async fn watch_over(
+    mut child: Child,
+    guard: KillOnDrop,
+    reader: tokio::task::JoinHandle<()>,
+    mut kill: watch::Receiver<bool>,
+    life: Arc<watch::Sender<Life>>,
+    codex: Arc<CodexLink>,
+    pending: Arc<Mutex<PendingMap>>,
+) {
+    let told = tokio::select! {
+        _ = child.wait() => false,
+        _ = kill.wait_for(|k| *k) => true,
+    };
+    if told {
+        guard.0.kill();
+        let _ = child.start_kill();
+        let _ = child.wait().await;
+    }
+    guard.0.root_ended();
+    guard.0.kill();
+    // What it wrote last may still be on the way.
+    let _ = tokio::time::timeout(Duration::from_millis(500), reader).await;
+    hang_up(&life, &codex, &pending).await;
+    life.send_replace(Life::Ended);
+}
+
+/// The values among the program's own variables that must never be shown.
+fn secrets(env: &[(String, String)]) -> Vec<String> {
+    env.iter()
+        .filter(|(name, value)| {
+            ["KEY", "TOKEN", "SECRET"].iter().any(|s| name.contains(s)) && value.len() >= 8
+        })
+        .map(|(_, value)| value.trim().to_string())
+        .collect()
+}
+
+fn scrub(text: &str, secrets: &[String]) -> String {
+    secrets
+        .iter()
+        .fold(text.to_string(), |t, s| t.replace(s.as_str(), "[key]"))
+}
+
+fn rpc_error(err: &Value, secrets: &[String]) -> AcpError {
+    let message = err
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown ACP error");
+    AcpError::Rpc {
+        code: err.get("code").and_then(Value::as_i64).unwrap_or(-32603),
+        message: scrub(message, secrets),
+        data: err
+            .get("data")
+            .filter(|d| !d.is_null())
+            .and_then(|d| serde_json::from_str(&scrub(&d.to_string(), secrets)).ok()),
     }
 }
 
@@ -1019,6 +1313,51 @@ fn answer_agent_request(method: &str, id: &Value, params: &Value) -> (Value, Opt
         }
         // We advertised no file-system or terminal capability, so these are not ours to serve.
         _ => (method_not_found(id, method), None),
+    }
+}
+
+/// Antigravity's own notice that its provider refuses it, in place of `event`. Its answers and its
+/// tools' output are not looked at beyond that notice: they may be about such errors.
+///
+/// `line_begins` says whether the next piece of the answer begins a line: in the middle of a
+/// sentence the same words are part of the answer.
+fn provider_trouble(
+    event: Option<AcpEvent>,
+    params: &Value,
+    line_begins: &mut bool,
+) -> Option<AcpEvent> {
+    const SAID_OR_DONE: [&str; 8] = [
+        "agent_message_chunk",
+        "agent_thought_chunk",
+        "user_message_chunk",
+        "tool_call",
+        "tool_call_update",
+        "plan",
+        "available_commands_update",
+        "usage_update",
+    ];
+    let trouble = match &event {
+        Some(AcpEvent::TextDelta { text }) => {
+            let notice = *line_begins && quota::is_attempt_notice(text);
+            *line_begins = text.ends_with('\n');
+            notice.then(|| text.clone())
+        }
+        Some(_) => {
+            *line_begins = true;
+            None
+        }
+        None => {
+            let update = params.get("update")?;
+            let kind = update.get("sessionUpdate").and_then(Value::as_str)?;
+            let text = update.to_string();
+            (!SAID_OR_DONE.contains(&kind) && quota::is_provider_trouble(&text)).then_some(text)
+        }
+    };
+    match trouble {
+        Some(text) => Some(AcpEvent::ProviderTrouble {
+            message: text.trim().chars().take(512).collect(),
+        }),
+        None => event,
     }
 }
 

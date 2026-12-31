@@ -221,6 +221,9 @@ async fn seven_day_daily_routine_soak_with_memory_skills_receipts_and_forecast()
                 output_tokens: Some(400),
                 figure_kind: "computed".into(),
                 cost_micro_eur: Some(11_000 + (day as i64) * 100),
+                cached_tokens: None,
+                reported_cost_micro: None,
+                reported_currency: None,
                 price_table_version: Some("2026-12-01".into()),
                 created_at: now + Duration::seconds(1),
             })

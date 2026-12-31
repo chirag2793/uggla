@@ -5557,8 +5557,11 @@
           "model",
           "input_tokens",
           "output_tokens",
+          "cached_tokens",
           "figure_kind",
           "cost_micro_eur",
+          "reported_cost_micro",
+          "reported_currency",
           "price_table_version",
           "created_at"
         ],
@@ -5587,11 +5590,31 @@
           "output_tokens": {
             "type": ["integer", "null"]
           },
+          "cached_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The part of `input_tokens` that came from the provider's cache."
+          },
           "figure_kind": {
             "$ref": "#/components/schemas/FigureKind"
           },
           "cost_micro_eur": {
             "type": ["integer", "null"]
+          },
+          "reported_cost_micro": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "What a coding agent says it cost, in millionths of `reported_currency`. Not part of any total in euros."
+          },
+          "reported_currency": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "price_table_version": {
             "type": ["string", "null"]

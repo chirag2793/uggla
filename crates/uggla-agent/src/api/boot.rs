@@ -330,18 +330,29 @@ pub async fn build_runtime_router(
     edition: Edition,
     keys: crate::runtime::RuntimeKeys,
 ) -> Result<Router, String> {
-    Ok(build_runtime(store, edition, keys).await?.0)
+    Ok(build_runtime(store, edition, keys).await?.router)
+}
+
+/// What a shipped server runs.
+pub struct Served {
+    pub router: Router,
+    /// The bot computers, when there are any: call [`SandboxManager::tidy_up`] once this process
+    /// has its port, and [`SandboxManager::stop_all`] before it exits.
+    pub computers: Option<Arc<SandboxManager>>,
+    /// The coding agents: call [`HarnessManager::stop`] before the process exits.
+    ///
+    /// [`HarnessManager::stop`]: crate::harness::HarnessManager::stop
+    pub harnesses: Arc<crate::harness::HarnessManager>,
 }
 
 /// The router for the shipped servers: real keys, the configured model and connectors,
-/// browser sign-in (local edition), the web app, run recovery and retention. With it come the
-/// bot computers, when there are any: call [`SandboxManager::tidy_up`] once this process has its
-/// port, and [`SandboxManager::stop_all`] before it exits.
+/// browser sign-in (local edition), the web app, run recovery and retention. With it comes what
+/// has to be stopped before the process exits.
 pub async fn build_runtime(
     store: Arc<dyn Store>,
     edition: Edition,
     keys: crate::runtime::RuntimeKeys,
-) -> Result<(Router, Option<Arc<SandboxManager>>), String> {
+) -> Result<Served, String> {
     let credentials_file = keys.credentials_file.clone();
     let runtime = runtime(store, edition, keys)?;
     replay_erasures(&runtime).await?;
@@ -388,13 +399,23 @@ pub async fn build_runtime(
     crate::runtime::supervise("chat relay", move || {
         crate::automation::relay::run_loop(s.clone(), g.clone())
     });
+    let harnesses = Arc::clone(&gov.harnesses);
+    let h = Arc::clone(&harnesses);
+    crate::runtime::supervise("idle harnesses", move || {
+        let h = Arc::clone(&h);
+        async move { h.reap_forever().await }
+    });
     let auth = Arc::clone(&state.auth);
     let computers = gov.sandboxes.clone();
     let api = build_governed_api_router(state, gov);
     let web_dir = std::env::var_os("UGGLA_WEB_DIR").map(std::path::PathBuf::from);
     let router = crate::web::with_web(api, auth, edition, web_dir, password)
         .layer(TraceLayer::new_for_http());
-    Ok((router, computers))
+    Ok(Served {
+        router,
+        computers,
+        harnesses,
+    })
 }
 
 /// On a fresh install, says in the terminal how to create the owner's account. Without an

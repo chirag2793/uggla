@@ -10,9 +10,20 @@ use async_trait::async_trait;
 
 use crate::acp::{AcpAuthMethod, AcpError, AcpSpawnSpec, Dialect};
 use crate::confine::{Confine, Confinement};
-use crate::{HarnessAdapter, HarnessDiscovery, discover_via_acp, find_on_path};
+use crate::{HarnessAdapter, HarnessDiscovery, discover_via_acp, locate};
 
 pub const AGY_BINARY_ENV: &str = "UGGLA_AGY_BIN";
+/// The name other programs that start `agy` use.
+pub const AGY_COMMON_BINARY_ENV: &str = "AGY_BIN";
+
+/// Which of `agy`'s ways to sign in to use, instead of the one Uggla picks.
+pub const AUTH_METHOD_ENV: &str = "ANTIGRAVITY_ACP_AUTH_METHOD";
+const AUTH_METHODS: [&str; 4] = [
+    "oauth-personal",
+    "oauth-business",
+    "gemini-api-key",
+    "agent-platform",
+];
 
 /// Uggla's own `agy` data folder, under `~/.gemini`, so Uggla's conversations and settings stay
 /// apart from the person's. Their sign-in carries over, unless it is in a desktop keyring that
@@ -96,18 +107,28 @@ impl AntigravityAdapter {
         Self { binary_override }
     }
 
-    fn resolve_binary(&self) -> Option<PathBuf> {
-        if let Some(p) = &self.binary_override {
-            return p.exists().then(|| p.clone());
+    fn resolve_binary(&self) -> Result<Option<PathBuf>, AcpError> {
+        locate::find(
+            self.binary_override.as_deref(),
+            &[AGY_BINARY_ENV, AGY_COMMON_BINARY_ENV],
+            "agy",
+            &[".local/bin/agy"],
+        )
+    }
+
+    /// The way to sign in that the person chose, if they did.
+    fn chosen_method() -> Result<Option<String>, String> {
+        let Ok(value) = std::env::var(AUTH_METHOD_ENV) else {
+            return Ok(None);
+        };
+        match value.trim() {
+            "" => Ok(None),
+            method if AUTH_METHODS.contains(&method) => Ok(Some(method.to_string())),
+            other => Err(format!(
+                "{AUTH_METHOD_ENV} is `{other}`, which is none of {}.",
+                AUTH_METHODS.join(", ")
+            )),
         }
-        if let Ok(env_path) = std::env::var(AGY_BINARY_ENV) {
-            let trimmed = env_path.trim();
-            if !trimmed.is_empty() {
-                let p = PathBuf::from(trimmed);
-                return p.exists().then_some(p);
-            }
-        }
-        find_on_path("agy")
     }
 
     fn api_key_present() -> bool {
@@ -143,7 +164,7 @@ impl HarnessAdapter for AntigravityAdapter {
     }
 
     fn spawn_spec(&self) -> Result<AcpSpawnSpec, AcpError> {
-        let Some(program) = self.resolve_binary() else {
+        let Some(program) = self.resolve_binary()? else {
             return Err(AcpError::Spawn(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 "agy binary not found on PATH",
@@ -156,6 +177,17 @@ impl HarnessAdapter for AntigravityAdapter {
             ))
         })?;
         ensure_tool_permission(&gemini).map_err(AcpError::Spawn)?;
+        // Only its own keys: nothing else of the server's reaches it.
+        let mut env = crate::own_env(&["GEMINI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"]);
+        if Self::chosen_method().is_ok_and(|m| m.as_deref() == Some("agent-platform")) {
+            // Google's own names for the project that pays and where it runs.
+            env.extend(crate::own_env(&[
+                "GOOGLE_CLOUD_PROJECT",
+                "GOOGLE_CLOUD_LOCATION",
+            ]));
+        }
+        let mut readable = locate::needed_by(&program);
+        readable.extend(std::env::var_os("GOOGLE_APPLICATION_CREDENTIALS").map(PathBuf::from));
         Ok(AcpSpawnSpec {
             program,
             // ACP is a subcommand of `agy`, not a flag: `agy --acp` exits with an error.
@@ -165,16 +197,12 @@ impl HarnessAdapter for AntigravityAdapter {
                 "--app-data-dir".into(),
                 AGY_APP_DATA_DIR.into(),
             ],
-            // Only its own key: nothing else of the server's reaches it.
-            env: crate::own_env(&["GEMINI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"]),
+            env,
             cwd: None,
             dialect: Dialect::Acp,
             confine: Some(Confine {
                 writable: vec![gemini, crate::default_workspace().map_err(AcpError::Spawn)?],
-                readable: std::env::var_os("GOOGLE_APPLICATION_CREDENTIALS")
-                    .map(PathBuf::from)
-                    .into_iter()
-                    .collect(),
+                readable,
                 nests_seatbelt: false,
             }),
         })
@@ -193,7 +221,7 @@ impl HarnessAdapter for AntigravityAdapter {
         if Self::api_key_present() {
             return None;
         }
-        let program = self.resolve_binary()?;
+        let program = self.resolve_binary().ok()??;
         let planned = crate::confine::planned(&Confine::default());
         (planned == Confinement::Bubblewrap).then(|| {
             format!(
@@ -204,13 +232,21 @@ impl HarnessAdapter for AntigravityAdapter {
         })
     }
 
+    fn keeps_retrying(&self) -> bool {
+        true
+    }
+
     fn sign_in_method(&self, shared: bool, offered: &[AcpAuthMethod]) -> Result<String, String> {
+        let chosen = Self::chosen_method()?;
+        if shared && chosen.as_deref().is_some_and(|m| m.starts_with("oauth-")) {
+            return Err("A shared server never uses one person's Google account.".into());
+        }
         // On a shared server everyone must use the server's own key, never one person's Google
         // account. Locally, each person signs in with their own Google account inside `agy`.
-        let wanted = if shared || Self::api_key_present() {
-            "gemini-api-key"
-        } else {
-            "oauth-personal"
+        let wanted = match chosen.as_deref() {
+            Some(chosen) => chosen,
+            None if shared || Self::api_key_present() => "gemini-api-key",
+            None => "oauth-personal",
         };
         if offered.iter().any(|m| m.id == wanted) {
             Ok(wanted.to_string())

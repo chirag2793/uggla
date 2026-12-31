@@ -7836,6 +7836,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "hex",
+ "nix 0.31.4",
  "rand 0.8.8",
  "regex",
  "rmcp",

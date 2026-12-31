@@ -1,6 +1,6 @@
 # Harnesses (Antigravity, Claude Code and Codex)
 
-Uggla can start a local agent program and talk to it over **ACP** (the Agent Client Protocol: JSON-RPC 2.0, one message per line on stdin and stdout). Antigravity is also in **Settings → Models → Model provider and key**, as "Antigravity (agy, your Google sign-in)": choosing it and clicking **Use Antigravity** signs in through `agy` if needed and makes chat answer with it. Saving any other provider there puts chat back on that provider. The **Harness** card above it shows the same state.
+Uggla can start a local agent program and talk to it over **ACP** (the Agent Client Protocol: JSON-RPC 2.0, one message per line on stdin and stdout). Antigravity is also in **Settings → Models → Model provider and key**, as "Antigravity (agy, your Google sign-in)": choosing it and clicking **Use Antigravity** signs in through `agy` if needed and makes chat answer with it. Saving any other provider there puts chat back on that provider. The **Harness** card above it, also under **Settings → Models**, shows the same state.
 
 > **Status:** With a harness chosen, chat turns go to it, and each tool it asks to run shows up in the chat for **Approve once** or **Deny**. Checked end to end with agy 1.6.1. The real Claude Code adapter (0.119.2) and the real Codex (0.180.0) have each started, spoken the protocol and opened a session inside the confinement below, but no model has answered through them yet: that needs an API key.
 
@@ -27,6 +27,10 @@ in is not started, and its card says why), `auto` (the default on Windows, which
 confine where the host can) or `off`. A shared server starts no harness at all. In every mode the server's own
 keys and tokens are removed from the program's environment.
 
+Uggla's database is hidden wherever `UGGLA_DB_PATH` puts it: its whole folder, or, where that folder
+holds something the program needs, the database and every file beside it whose name begins with the
+same word (`uggla.db-wal`, `uggla.credentials.json`, …). So give it a folder of its own.
+
 What it does not do:
 
 - **The network stays open.** The program must reach its model provider. A harness that was talked
@@ -40,15 +44,25 @@ What it does not do:
 
 ## Antigravity (`agy`)
 
-- **Install:** install the Antigravity CLI and put `agy` on `PATH`, or set `UGGLA_AGY_BIN`.
+- **Install:** install the Antigravity CLI. Uggla looks for it in this order: `UGGLA_AGY_BIN`, `AGY_BIN`, `PATH`, `~/.local/bin/agy`. If one of the two variables names something that cannot be run, the card says so and nothing else is started in its place.
 - **How Uggla starts it:** `agy acp --app-data-dir uggla-agy`.
   - ACP is a subcommand; `agy --acp` exits with "flags provided but not defined".
   - `--app-data-dir` takes a name under `~/.gemini` (an absolute path is refused). Uggla's conversations and settings are kept in `~/.gemini/uggla-agy`, apart from your own `agy` history. Your sign-in carries over.
 - **Checking the card:** the card runs only the ACP `initialize` handshake. It never opens a session, because `agy` saves every session (about 400 KB) to the person's history, and it never starts a sign-in on its own. So **Ready** means "installed and speaks ACP", not "signed in".
 - **Sign in:** this calls ACP `authenticate`, using a method `agy` advertises:
   - Locally it uses `oauth-personal`, your own Google account. When you are already signed in, `agy` answers at once with your plan (for example "Google AI Pro · Trial"), and the card shows it.
+  - `ANTIGRAVITY_ACP_AUTH_METHOD` picks another way: `oauth-personal`, `oauth-business`, `gemini-api-key` or `agent-platform` (which also gets `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION`). `agy` has to offer it. An answer that only says you are signed in already counts as signed in.
   - The flow for someone who is signed out has not been tested yet.
 - **Sessions:** `session/new` needs an absolute `cwd`. Without one, Uggla uses its own folder, `~/.uggla/harness-workspace` (readable only by you), never the shared temp folder or the server's working directory. A session that fails with "authentication required" turns the card to **Signed out**.
+
+### When Google refuses it
+
+`agy` goes on asking by itself when Google refuses it, which can get an account blocked. So Uggla ends it at once when
+
+- it reports `API error (attempt N)`, a 403 or `PERMISSION_DENIED`;
+- it reports a limit (429, `RESOURCE_EXHAUSTED`) for the second time in a row without saying when it ends, or one that ends later than Uggla waits (see **Out of quota** below).
+
+It is then not started for 60 seconds. That is kept in `~/.uggla/harness-state`, so restarting the server does not shorten it. A limit that is over soon is still waited for. Uggla looks for this in `agy`'s errors, its log and its own notices, not in what it answers; only an answer with a line that begins with `API error (attempt N)` is taken for the notice.
 
 ### Tool permission
 
@@ -68,12 +82,15 @@ What it does not do:
 - Each conversation keeps one `agy` session. A new session (after a restart, for example) is given the earlier messages so it can follow on.
 - **Who the bot is.** The conversation's bot reaches the harness as a real system prompt, not as text in the person's message. `session/new` carries it in `_meta.antigravity.systemPrompt.append` (agy 1.6.1 accepts this; the person's message reaches agy unchanged). The text is built in `chat.rs` (`bot_system_text`): "You are answering as "{name}", a bot in Uggla", that its working folder is Uggla's harness workspace, that Uggla asks the person to approve risky tools, then the bot's own instructions (its system prompt, role and group note, from `bot_system_prompt`). It names no tool agy lacks, and it carries none of Uggla's model-loop prompt or tool schemas: agy keeps running its own loop and tools. With no prompt (`None`) no `_meta` is sent.
 - **When the bot changes.** Each pooled session remembers a hash of the prompt it was opened with. If the bot is renamed or its instructions edited, the next turn opens a **new** `agy` session and stops the old one, and the earlier messages are sent again as for any new session (up to a size cap). agy's own memory of the old session (for example files it read) is **lost**. Tested against agy 1.6.1: it does accept `session/resume` and `session/load` with the same `_meta`, but a resume **adds** the new text to the old one instead of replacing it (after changing "say MOO" to "say OINK" a reply carried both), so a changed prompt would pile up. Uggla therefore opens a new session. Prewarming a real conversation uses the same prompt, so the first turn reuses that session.
-- **Stop** sends `session/cancel`.
+- **Stop** sends `session/cancel`, also while an approval card is open. If the harness has not stopped within 2.5 seconds, or something it started during the turn is still running then, Uggla ends the harness with every process it started: with the sandbox its whole process list ends, without it Uggla finds the processes by their group, their parents and a mark in their environment. On macOS without the sandbox, a command that left its group and lost its parent is not found; on Windows only the program itself is ended. The next message starts a new session with the conversation so far.
+- **When the harness dies,** also when only the coding agent inside its adapter does, the turn fails and says so. The next message starts it again with the conversation so far. What you had asked is not sent again by itself: the harness is told that part of it may be done.
+- **Idle programs** end after 5 minutes without a turn, and all of them end with the server. The harness's own memory of the conversation (files it read, for example) goes with them; the messages are given to it again.
 - Background tasks and routines still run on Uggla's own model: they rely on Uggla's tools.
-- The composer shows the harness's name in place of the model. **Settings → Harness → Stop using** puts chat back on Uggla's own model and stops `agy`.
+- The composer shows the harness's name in place of the model. **Stop using** on the **Harness** card (**Settings → Models**) puts chat back on Uggla's own model and stops `agy`.
 - **A message sent while it is still answering** goes into the running turn when the harness can take it. If it refuses, the message gets a turn of its own afterwards, so none is lost.
 - **Out of quota.** When the harness says its quota is used up and when it comes back ("Resets in 12m"), the turn waits and tries again, at most three times and at most `UGGLA_HARNESS_MAX_QUOTA_WAIT_SECS` each. A longer wait ends the turn and says when to come back.
-- Token usage is not recorded.
+- **Rate limits.** When a limit names no end, or is still there after three waits, the turn ends and says so.
+- **Usage** is on **Usage & Limits**: input, output and cached tokens of each turn as the harness reports them, once per turn, also for a turn that failed or was stopped. Claude Code also reports a cost in dollars. It is shown as reported, not converted, and **counts towards no budget in euros**. A turn the harness reports nothing for is not listed; Codex's usage is not read yet.
 
 ## Claude Code
 
@@ -82,7 +99,9 @@ What it does not do:
   ```bash
   npm install -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp
   ```
-- **Overrides:** `UGGLA_CLAUDE_ACP_BIN` and `CLAUDE_CODE_EXECUTABLE`.
+- **Where it looks:** for the adapter `UGGLA_CLAUDE_ACP_BIN`, `PATH`, `~/.local/bin/claude-agent-acp`; for the CLI `CLAUDE_CODE_EXECUTABLE`, `PATH`, `~/.local/bin/claude`, `~/.claude/local/claude`. The adapter needs Node.js, which is also looked for beside it and where nvm, Volta and Homebrew put it. If a variable names something that cannot be run, the card says so. When the adapter finds the CLI too old, its own message is shown.
+- **It asks first:** before the first message Uggla makes sure the session is in the permission mode `default`, which asks before edits and commands, and ends the turn if it cannot be put there. The `auto` mode is turned off in the managed settings.
+- **The key is refused:** the chat says to check `ANTHROPIC_API_KEY`. Set a valid one for the Uggla server and restart it.
 - **Strictest settings:** each session is opened with managed settings, the layer nothing in a project or in your own Claude settings can undo. Only managed hooks run (`allowManagedHooksOnly`), only managed permission rules count, and skipping permissions is disabled. Your own Claude settings are not read; it uses a folder of Uggla's own, `~/.uggla/claude-config`.
 - **Checked:** the real adapter 0.119.2 opens a session with these settings inside the confinement. Not checked: a real answer, or that a project hook is in fact refused.
 
@@ -111,6 +130,7 @@ The active harness is kept in memory for the whole server, like the model settin
 
 ## Tests
 
+- **Lifecycle:** `cargo test -p uggla-agent --test harness_lifecycle` runs a fake agent that crashes, hangs, leaves processes behind, is refused by its provider and reports usage, as Claude Code and as Antigravity. The real programs were not run for these.
 - **Everyday run:** `cargo test -p uggla-agent --test harness_acp` uses a mock agent that answers with the messages recorded from `agy acp`, including a permission request that is allowed, refused and left unanswered.
 - **Against the installed `agy`:** set `UGGLA_TEST_REAL_AGY=1`. `real_agy_speaks_acp` runs only the handshake. `real_agy_answers_as_the_named_bot` opens one session with a "Pip the Owl … end every reply with HOOT" system prompt and checks the reply has both. Both pass against agy 1.6.1.
 - The mock agent returns, as its session id, the text it received in `_meta`, so the mock tests can see exactly what `session/new` carried (and that `None` sends no `_meta`). `a_changed_bot_prompt_opens_a_new_session_…` covers reuse and replacement.

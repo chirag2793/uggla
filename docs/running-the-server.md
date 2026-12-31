@@ -422,9 +422,11 @@ A bot's shell reaches the internet through the same filtered proxy as its browse
 Chat can be answered by Google's Antigravity CLI (`agy`) instead of your model provider. It uses your
 own Google sign-in, and Uggla never reads it.
 
-1. Install `agy` and put it on your `PATH` (or set `UGGLA_AGY_BIN`).
+1. Install `agy`. Uggla finds it on your `PATH` or in `~/.local/bin`; otherwise set `UGGLA_AGY_BIN`
+   (or `AGY_BIN`).
 2. Open **Settings → Models**, choose **Antigravity (agy, your Google sign-in)** and click **Use
-   Antigravity**. It signs in through `agy` if needed. **Settings → Harness** shows the same choice.
+   Antigravity**. It signs in through `agy` if needed. The **Harness** card on the same page shows the
+   same choice.
 3. Chat now answers with Antigravity, and the message box shows its name. Choose another provider
    or click **Stop using** to go back.
 

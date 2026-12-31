@@ -11,6 +11,8 @@
 //! - **macOS:** `sandbox-exec` (Seatbelt), with the same rules for files.
 //! - **Elsewhere:** nothing to use, so only the environment is cleaned.
 //!
+//! The folder of Uggla's own database is hidden too, wherever it is (see [`hide_database`]).
+//!
 //! The network stays open: the program must reach its model provider and Uggla on this computer.
 //!
 //! `UGGLA_HARNESS_CONFINE` is `required` (the default on Linux and macOS: no harness starts
@@ -20,7 +22,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
@@ -80,7 +82,7 @@ fn mode() -> Mode {
 }
 
 /// The sandbox this computer can use, tried once.
-fn available() -> Confinement {
+pub fn available() -> Confinement {
     static FOUND: OnceLock<Confinement> = OnceLock::new();
     *FOUND.get_or_init(probe)
 }
@@ -246,6 +248,104 @@ pub(crate) fn command(spec: &AcpSpawnSpec) -> std::io::Result<Command> {
 /// Absolute, so a program of the same name on `PATH` is never used.
 const SEATBELT: &str = "/usr/bin/sandbox-exec";
 
+static DATABASE: RwLock<Option<PathBuf>> = RwLock::new(None);
+
+/// Tells where the server's database is, so no harness started from now on can read it, the files
+/// beside it that belong to it (its journal, the sign-in, the keys' salt) or its backups there.
+pub fn hide_database(file: &Path) {
+    if let Ok(mut slot) = DATABASE.write() {
+        *slot = Some(file.to_path_buf());
+    }
+}
+
+fn database() -> Option<PathBuf> {
+    DATABASE.read().ok().and_then(|d| d.clone()).or_else(|| {
+        std::env::var_os("UGGLA_DB_PATH")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+    })
+}
+
+/// What to hide of the database, for given folders that are mounted into the sandbox.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct DatabaseCover {
+    /// Its folder, emptied before anything is put back.
+    before: Option<PathBuf>,
+    /// What is covered last, over whatever was put back: whether each is a folder.
+    after: Vec<(PathBuf, bool)>,
+}
+
+/// Folders of the system without which nothing runs. A database in one is hidden file by file.
+fn holds_the_system(dir: &Path) -> bool {
+    dir.components().count() <= 1
+        || [
+            "/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/dev", "/proc", "/sys", "/nix",
+            "/System", "/Library",
+        ]
+        .iter()
+        .any(|s| dir.starts_with(s))
+        || [
+            "/opt",
+            "/var",
+            "/private",
+            "/private/var",
+            "/Users",
+            "/Applications",
+        ]
+        .iter()
+        .any(|s| dir == Path::new(s))
+}
+
+/// `mounted` is what is put back, really placed, and `program` what is started.
+fn cover_database(file: Option<&Path>, mounted: &[&PathBuf], program: &Path) -> DatabaseCover {
+    let Some(file) = file.and_then(|f| std::path::absolute(f).ok()) else {
+        return DatabaseCover::default();
+    };
+    let (Some(dir), Some(stem)) = (
+        file.parent().and_then(|d| d.canonicalize().ok()),
+        file.file_stem(),
+    ) else {
+        return DatabaseCover::default();
+    };
+    let inside = mounted.iter().any(|m| dir.starts_with(m) && dir != **m);
+    let is_mounted = mounted.iter().any(|m| dir == **m);
+    if !holds_the_system(&dir) && !program.starts_with(&dir) && !is_mounted {
+        return if inside {
+            DatabaseCover {
+                before: None,
+                after: vec![(dir, true)],
+            }
+        } else {
+            DatabaseCover {
+                before: Some(dir),
+                after: Vec::new(),
+            }
+        };
+    }
+    // The folder is needed, so only what belongs to the database goes: `uggla.db`, `uggla.db-wal`,
+    // `uggla.salt`, `uggla.credentials.json`, `uggla.sandboxes`.
+    let stem = stem.to_string_lossy().into_owned();
+    let mut after: Vec<(PathBuf, bool)> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.strip_prefix(&stem)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '-']))
+        })
+        // A link leads out of the folder, so what it leads to is covered.
+        .filter_map(|e| e.path().canonicalize().ok())
+        .map(|p| (p.is_dir(), p))
+        .map(|(is_dir, p)| (p, is_dir))
+        .collect();
+    after.sort();
+    DatabaseCover {
+        before: None,
+        after,
+    }
+}
+
 /// What is around the program on this computer.
 struct Surroundings {
     home: Option<PathBuf>,
@@ -253,6 +353,10 @@ struct Surroundings {
     hidden: Vec<PathBuf>,
     /// Parts of the home folder without which the program does not start.
     program_files: Vec<PathBuf>,
+    /// The server's database.
+    database: Option<PathBuf>,
+    /// The program itself, where it really is.
+    program: PathBuf,
 }
 
 impl Surroundings {
@@ -279,6 +383,8 @@ impl Surroundings {
             home,
             hidden,
             program_files,
+            database: database(),
+            program: real,
         }
     }
 }
@@ -376,11 +482,7 @@ fn bwrap_args(needs: &Confine, around: &Surroundings) -> Vec<OsString> {
     .map(Into::into)
     .collect();
     let mut emptied: Vec<PathBuf> = vec!["/tmp".into(), "/run".into()];
-    for dir in around.home.iter().chain(&around.hidden) {
-        args.push("--tmpfs".into());
-        args.push(dir.into());
-        emptied.push(dir.clone());
-    }
+    emptied.extend(around.home.iter().chain(&around.hidden).cloned());
     let mut links: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut find = |paths: &mut dyn Iterator<Item = &PathBuf>| {
         let mut found: Vec<PathBuf> = Vec::new();
@@ -401,6 +503,22 @@ fn bwrap_args(needs: &Confine, around: &Surroundings) -> Vec<OsString> {
     };
     let mut readable = find(&mut around.program_files.iter().chain(&needs.readable));
     let writable = find(&mut needs.writable.iter());
+    let mounted: Vec<&PathBuf> = readable.iter().chain(&writable).collect();
+    let cover = cover_database(around.database.as_deref(), &mounted, &around.program);
+    if let Some(dir) = cover.before
+        && !emptied.iter().any(|e| dir.starts_with(e))
+    {
+        emptied.push(dir);
+    }
+    // The outer folder first, or it would cover what was put back in an inner one. `/tmp` and
+    // `/run` are empty already.
+    let mut to_empty: Vec<&PathBuf> = emptied.iter().skip(2).collect();
+    to_empty.sort();
+    to_empty.dedup();
+    for dir in to_empty {
+        args.push("--tmpfs".into());
+        args.push(dir.into());
+    }
     // Everything else is there already, read-only.
     readable.retain(|p| emptied.iter().any(|e| p.starts_with(e)));
     // The writable ones last, so one inside a read-only folder stays writable.
@@ -423,12 +541,39 @@ fn bwrap_args(needs: &Confine, around: &Surroundings) -> Vec<OsString> {
             args.push(at.into());
         }
     }
+    for (path, is_dir) in cover.after {
+        // What lies in an emptied folder and was not put back is gone already.
+        if emptied.iter().any(|e| path.starts_with(e))
+            && !readable
+                .iter()
+                .chain(&writable)
+                .any(|p| path.starts_with(p))
+        {
+            continue;
+        }
+        if is_dir {
+            args.push("--tmpfs".into());
+        } else {
+            args.extend(["--ro-bind", "/dev/null"].map(OsString::from));
+        }
+        args.push(path.into());
+    }
     args
 }
 
 /// A Seatbelt profile and the paths it names. The last rule that matches wins.
 fn seatbelt(needs: &Confine, around: &Surroundings) -> (String, Vec<(String, PathBuf)>) {
     let mut params: Vec<(String, PathBuf)> = Vec::new();
+    let real = |p: &PathBuf| p.canonicalize().unwrap_or_else(|_| p.clone());
+    let put_back: Vec<PathBuf> = around
+        .program_files
+        .iter()
+        .chain(&needs.readable)
+        .chain(&needs.writable)
+        .map(real)
+        .collect();
+    let mounted: Vec<&PathBuf> = put_back.iter().collect();
+    let cover = cover_database(around.database.as_deref(), &mounted, &around.program);
     // Paths go in as parameters, never into the text, so no name can add a rule.
     let mut list = |prefix: &str, paths: &mut dyn Iterator<Item = &PathBuf>| {
         let mut rules = String::new();
@@ -440,12 +585,20 @@ fn seatbelt(needs: &Confine, around: &Surroundings) -> (String, Vec<(String, Pat
         }
         rules
     };
-    let hidden = list("HIDE", &mut around.home.iter().chain(&around.hidden));
+    let hidden = list(
+        "HIDE",
+        &mut around
+            .home
+            .iter()
+            .chain(&around.hidden)
+            .chain(&cover.before),
+    );
     let readable = list(
         "READ",
         &mut around.program_files.iter().chain(&needs.readable),
     );
     let writable = list("WRITE", &mut needs.writable.iter());
+    let covered = list("COVER", &mut cover.after.iter().map(|(p, _)| p));
     let mut text = String::from("(version 1)\n(allow default)\n(deny file-write*)\n");
     let mut rule = |head: &str, paths: &str| {
         if !paths.is_empty() {
@@ -455,6 +608,7 @@ fn seatbelt(needs: &Confine, around: &Surroundings) -> (String, Vec<(String, Pat
     rule("deny file-read-data", &hidden);
     rule("allow file-read*", &readable);
     rule("allow file-read* file-write*", &writable);
+    rule("deny file-read* file-write*", &covered);
     text.push_str(
         "(allow file-write* (subpath \"/private/tmp\") (subpath \"/private/var/folders\") \
          (subpath \"/dev\"))\n\
@@ -472,6 +626,8 @@ mod tests {
             home: Some(home.into()),
             hidden: Vec::new(),
             program_files: Vec::new(),
+            database: None,
+            program: "/bin/sh".into(),
         }
     }
 
@@ -589,6 +745,127 @@ mod tests {
         assert!(!Path::new("/etc/uggla").exists());
     }
 
+    #[test]
+    fn a_database_is_covered_with_its_folder_or_else_file_by_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let data = root.join("data");
+        std::fs::create_dir_all(data.join("uggla.sandboxes")).unwrap();
+        for f in [
+            "uggla.db",
+            "uggla.db-wal",
+            "uggla.credentials.json",
+            "ugglab.txt",
+        ] {
+            std::fs::write(data.join(f), "").unwrap();
+        }
+        let db = data.join("uggla.db");
+        let sh = Path::new("/bin/sh");
+        let whole = cover_database(Some(&db), &[], sh);
+        assert_eq!(whole.before.as_ref(), Some(&data));
+        assert!(whole.after.is_empty());
+        // Put back with a folder around it: covered again afterwards.
+        let around = cover_database(Some(&db), &[&root], sh);
+        assert_eq!(around.after, [(data.clone(), true)]);
+        // The folder itself is needed.
+        let by_file = [
+            (data.join("uggla.credentials.json"), false),
+            (db.clone(), false),
+            (data.join("uggla.db-wal"), false),
+            (data.join("uggla.sandboxes"), true),
+        ];
+        for cover in [
+            cover_database(Some(&db), &[&data], sh),
+            cover_database(Some(&db), &[], &data.join("agy")),
+        ] {
+            assert_eq!(cover.before, None);
+            assert_eq!(cover.after, by_file);
+        }
+        assert_eq!(cover_database(None, &[], sh), DatabaseCover::default());
+        assert!(holds_the_system(Path::new("/")) && holds_the_system(Path::new("/usr/local")));
+        assert!(!holds_the_system(Path::new("/data")) && !holds_the_system(Path::new("/opt/u")));
+    }
+
+    #[test]
+    fn a_seatbelt_profile_denies_the_database_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().canonicalize().unwrap();
+        std::fs::create_dir(work.join("db")).unwrap();
+        let needs = Confine {
+            writable: vec![work.clone()],
+            ..Confine::default()
+        };
+        let mut around = around(Path::new("/nowhere"));
+        around.database = Some(work.join("db/uggla.db"));
+        let (text, params) = seatbelt(&needs, &around);
+        let deny = text
+            .find("(deny file-read* file-write* (subpath (param \"COVER2\"")
+            .unwrap();
+        assert!(deny > text.find("WRITE1").unwrap(), "{text}");
+        assert_eq!(params[2].1, work.join("db"));
+    }
+
+    /// A database outside the home folder and the server's folder, as `UGGLA_DB_PATH` allows, in
+    /// each place it can be relative to what the program gets.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_shut_in_program_can_not_read_a_database_kept_anywhere() {
+        if available() != Confinement::Bubblewrap {
+            eprintln!("skipped: bwrap does not work here");
+            return;
+        }
+        let dir = tempfile::Builder::new()
+            .prefix("uggla-confine")
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (home, work) = (root.join("home"), root.join("home/work"));
+        // Elsewhere, around the home folder, in the workspace, and the workspace itself.
+        let places = [
+            root.join("data"),
+            root.clone(),
+            work.join("db"),
+            work.clone(),
+        ];
+        for place in places {
+            std::fs::create_dir_all(&work).unwrap();
+            std::fs::create_dir_all(&place).unwrap();
+            for f in [
+                "my.db",
+                "my.db-wal",
+                "my.db-shm",
+                "my.salt",
+                "my.credentials.json",
+            ] {
+                std::fs::write(place.join(f), "canary-secret").unwrap();
+            }
+            std::fs::write(work.join("notes"), "for the program").unwrap();
+            let needs = Confine {
+                writable: vec![work.clone()],
+                ..Confine::default()
+            };
+            let mut around = around(&home);
+            around.database = Some(place.join("my.db"));
+            let out = Command::new("bwrap")
+                .args(bwrap_args(&needs, &around))
+                .args(["--", "sh", "-c"])
+                .arg(format!(
+                    "cat {p}/*; cat {w}/notes; echo hi > {w}/ok; echo end",
+                    p = place.display(),
+                    w = work.display()
+                ))
+                .output()
+                .await
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(text.contains("end"), "{place:?}: {out:?}");
+            assert!(!text.contains("canary-secret"), "{place:?}: {text}");
+            assert!(text.contains("for the program"), "{place:?}: {out:?}");
+            assert!(work.join("ok").exists(), "{place:?}");
+            std::fs::remove_dir_all(&work).unwrap();
+        }
+    }
+
     /// The layout of a Node version manager and of Claude Code's own installer: `~/.local` is
     /// also an npm prefix, and what is on `PATH` are links.
     #[cfg(target_os = "linux")]
@@ -656,6 +933,8 @@ mod tests {
             home: Some(home.clone()),
             hidden: Vec::new(),
             program_files: program_files(&home, &program, path.iter().cloned()),
+            database: None,
+            program: program.clone(),
         };
         let needs = Confine {
             writable: vec![home.join(".tool")],

@@ -14,7 +14,7 @@ import type {
   UsageRecord,
 } from "../../api/types";
 import { UgglaAppProvider } from "../../state/sessionStore";
-import { aggregateUsage, UsageView } from "./UsageView";
+import { aggregateUsage, formatReported, UsageView } from "./UsageView";
 
 beforeAll(() => {
   if (typeof HTMLElement.prototype.scrollIntoView !== "function") {
@@ -113,7 +113,10 @@ function makeSampleUsageRecords(): UsageRecord[] {
       input_tokens: 1200,
       output_tokens: 450,
       figure_kind: "provider_reported",
+      cached_tokens: null,
       cost_micro_eur: 4_500_000,
+      reported_cost_micro: null,
+      reported_currency: null,
       price_table_version: "2026-12-01",
       created_at: "2026-12-07T09:15:00Z",
     },
@@ -126,7 +129,10 @@ function makeSampleUsageRecords(): UsageRecord[] {
       input_tokens: 800,
       output_tokens: 300,
       figure_kind: "estimated",
+      cached_tokens: null,
       cost_micro_eur: 750_000,
+      reported_cost_micro: null,
+      reported_currency: null,
       price_table_version: null,
       created_at: "2026-12-07T10:00:00Z",
     },
@@ -502,6 +508,56 @@ describe("usage summary by model", () => {
     ).toBeInTheDocument();
     const table = screen.getByRole("table", { name: /by model/i });
     expect(within(table).getByText("N/A")).toBeInTheDocument();
+  });
+
+  it("shows what a coding agent used and its cost in its own currency, apart from the euros", async () => {
+    const agent = {
+      provider: "claude-code",
+      model: "claude-fake-1",
+      input_tokens: 3000,
+      output_tokens: 200,
+      cached_tokens: 2000,
+      cost_micro_eur: null,
+      reported_cost_micro: 12_500,
+      reported_currency: "USD",
+      figure_kind: "provider_reported" as const,
+    };
+    const rows = [
+      record({ id: "a-1", ...agent }),
+      record({ id: "a-2", ...agent }),
+      record({
+        id: "g-1",
+        ...agent,
+        provider: "antigravity",
+        model: "default",
+        reported_cost_micro: null,
+        reported_currency: null,
+      }),
+    ];
+    const [claude] = aggregateUsage(rows);
+    expect(claude?.cachedTokens).toBe(4000);
+    expect(claude?.costMicroEur).toBe(0);
+    expect([...(claude?.reportedCosts ?? [])]).toEqual([["USD", 25_000]]);
+
+    const api = new UgglaApiClient({ csrfToken: "csrf-test" });
+    vi.spyOn(api, "getUsageLimits").mockResolvedValue(makeSampleUsageLimits());
+    vi.spyOn(api, "listUsage").mockResolvedValue(rows);
+    renderUsageView(api);
+
+    const table = await screen.findByRole("table", { name: /by model/i });
+    expect(within(table).getByText("$0.025")).toBeInTheDocument();
+    expect(within(table).getByText("(4K cached)")).toBeInTheDocument();
+    // Nothing is made up for the agent that reports no cost, and no price list is blamed.
+    expect(within(table).getByText("N/A")).toBeInTheDocument();
+    expect(screen.getByText("6K of the input from the cache")).toBeInTheDocument();
+    expect(screen.getByText(/Coding agents reported another \$0\.025/)).toBeInTheDocument();
+    expect(screen.getByText(/No cost reported/)).toBeInTheDocument();
+    expect(screen.queryByText(/price table does not list/i)).toBeNull();
+  });
+
+  it("writes a reported cost that is not money as it is", () => {
+    expect(formatReported(1_500_000, "credits", "en")).toBe("1.5 credits");
+    expect(formatReported(12_500, "USD", "en")).toBe("$0.0125");
   });
 
   it("shows the error and not the empty states when usage and limits cannot be loaded", async () => {

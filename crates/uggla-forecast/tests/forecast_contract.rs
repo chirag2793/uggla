@@ -164,8 +164,11 @@ async fn cost_forecast_accuracy_uncertainty_labels_and_budget_enforcement() {
                 model: "claude-sonnet".into(),
                 input_tokens: Some(4_000),
                 output_tokens: Some(800),
+                cached_tokens: None,
                 figure_kind: "computed".into(),
                 cost_micro_eur: Some(*cost),
+                reported_cost_micro: None,
+                reported_currency: None,
                 price_table_version: Some(table.version.clone()),
                 created_at: due,
             })

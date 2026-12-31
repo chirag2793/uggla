@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::acp::{AcpAuthMethod, AcpError, AcpSpawnSpec, Dialect};
 use crate::confine::Confine;
-use crate::{HarnessAdapter, HarnessDiscovery, HarnessStatus, discover_via_acp, find_on_path};
+use crate::{HarnessAdapter, HarnessDiscovery, HarnessStatus, discover_via_acp, locate};
 
 pub const CLAUDE_ACP_BIN_ENV: &str = "UGGLA_CLAUDE_ACP_BIN";
 pub const CLAUDE_EXECUTABLE_ENV: &str = "CLAUDE_CODE_EXECUTABLE";
@@ -34,7 +34,11 @@ pub(crate) fn session_meta(system_prompt: Option<&str>) -> Value {
             "managedSettings": {
                 "allowManagedHooksOnly": true,
                 "allowManagedPermissionRulesOnly": true,
-                "permissions": { "disableBypassPermissionsMode": "disable" },
+                "permissions": {
+                    "disableBypassPermissionsMode": "disable",
+                    // In "auto" a model decides what needs asking, not the person.
+                    "disableAutoMode": "disable",
+                },
             },
         } },
     });
@@ -59,32 +63,22 @@ impl ClaudeCodeAdapter {
         }
     }
 
-    fn resolve_claude_cli(&self) -> Option<PathBuf> {
-        if let Some(p) = &self.claude_override {
-            return p.exists().then(|| p.clone());
-        }
-        if let Ok(env_path) = std::env::var(CLAUDE_EXECUTABLE_ENV) {
-            let trimmed = env_path.trim();
-            if !trimmed.is_empty() {
-                let p = PathBuf::from(trimmed);
-                return p.exists().then_some(p);
-            }
-        }
-        find_on_path("claude")
+    fn resolve_claude_cli(&self) -> Result<Option<PathBuf>, AcpError> {
+        locate::find(
+            self.claude_override.as_deref(),
+            &[CLAUDE_EXECUTABLE_ENV],
+            "claude",
+            &[".local/bin/claude", ".claude/local/claude"],
+        )
     }
 
-    fn resolve_acp_binary(&self) -> Option<PathBuf> {
-        if let Some(p) = &self.acp_override {
-            return p.exists().then(|| p.clone());
-        }
-        if let Ok(env_path) = std::env::var(CLAUDE_ACP_BIN_ENV) {
-            let trimmed = env_path.trim();
-            if !trimmed.is_empty() {
-                let p = PathBuf::from(trimmed);
-                return p.exists().then_some(p);
-            }
-        }
-        find_on_path("claude-agent-acp")
+    fn resolve_acp_binary(&self) -> Result<Option<PathBuf>, AcpError> {
+        locate::find(
+            self.acp_override.as_deref(),
+            &[CLAUDE_ACP_BIN_ENV],
+            "claude-agent-acp",
+            &[".local/bin/claude-agent-acp"],
+        )
     }
 
     fn api_key_present() -> bool {
@@ -131,34 +125,37 @@ impl HarnessAdapter for ClaudeCodeAdapter {
                 crate::mcp_server::NOTIFY_USER
             ),
         ));
-        let mut readable = Vec::new();
-        if let Some(claude) = self.resolve_claude_cli() {
+        let Some(program) = self.resolve_acp_binary()? else {
+            return Err(AcpError::Spawn(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "claude-agent-acp binary not found on PATH",
+            )));
+        };
+        let mut readable = locate::needed_by(&program);
+        // Without a `claude` of the person's the adapter runs the one that came with it.
+        if let Some(claude) = self.resolve_claude_cli()? {
             env.push((
                 CLAUDE_EXECUTABLE_ENV.into(),
                 claude.to_string_lossy().into_owned(),
             ));
-            // The native installer links to a program elsewhere in the home folder.
-            readable.extend(claude.canonicalize());
-            readable.push(claude);
+            readable.extend(locate::needed_by(&claude));
         }
-        if let Some(acp_bin) = self.resolve_acp_binary() {
-            return Ok(AcpSpawnSpec {
-                program: acp_bin,
-                args: Vec::new(),
-                env,
-                cwd: None,
-                dialect: Dialect::Claude,
-                confine: Some(Confine {
-                    writable: vec![config, crate::default_workspace().map_err(AcpError::Spawn)?],
-                    readable,
-                    nests_seatbelt: false,
-                }),
-            });
+        if let Some(node) = locate::node_for(&program)? {
+            env.extend(locate::path_with(&node).map(|path| ("PATH".into(), path)));
+            readable.push(node);
         }
-        Err(AcpError::Spawn(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "claude-agent-acp binary not found on PATH",
-        )))
+        Ok(AcpSpawnSpec {
+            program,
+            args: Vec::new(),
+            env,
+            cwd: None,
+            dialect: Dialect::Claude,
+            confine: Some(Confine {
+                writable: vec![config, crate::default_workspace().map_err(AcpError::Spawn)?],
+                readable,
+                nests_seatbelt: false,
+            }),
+        })
     }
 
     async fn discover(&self, timeout: Duration) -> HarnessDiscovery {
@@ -184,6 +181,11 @@ impl HarnessAdapter for ClaudeCodeAdapter {
 
     fn can_sign_in(&self) -> bool {
         false
+    }
+
+    fn sign_in_advice(&self) -> String {
+        "Set ANTHROPIC_API_KEY to a valid Anthropic API key for the Uggla server and restart it."
+            .into()
     }
 
     fn sign_in_method(&self, _shared: bool, _offered: &[AcpAuthMethod]) -> Result<String, String> {
