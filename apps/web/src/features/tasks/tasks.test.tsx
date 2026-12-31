@@ -206,6 +206,37 @@ describe("background tasks", () => {
     expect(onFinished).toHaveBeenCalledTimes(1);
   });
 
+  it("tells the conversation of a task that started and ended between two looks", async () => {
+    const api = createApiClient();
+    const list = vi.spyOn(api, "listSessionTasks").mockResolvedValue([]);
+    const { onFinished, refresh } = mount(api);
+    await waitFor(() => {
+      expect(list).toHaveBeenCalledTimes(1);
+    });
+    list.mockResolvedValue([task({ state: "completed", finished_at: new Date().toISOString() })]);
+    refresh("b");
+    await waitFor(() => {
+      expect(onFinished).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("on the first look tells only of a task that has just ended", async () => {
+    for (const [ago, times] of [
+      [3_600_000, 0],
+      [1_000, 1],
+    ] as const) {
+      const api = createApiClient();
+      const ended = new Date(Date.now() - ago).toISOString();
+      vi.spyOn(api, "listSessionTasks").mockResolvedValue([
+        task({ state: "completed", finished_at: ended }),
+      ]);
+      const { onFinished } = mount(api);
+      await screen.findAllByRole("button", { name: /Task history/ });
+      expect(onFinished).toHaveBeenCalledTimes(times);
+      cleanup();
+    }
+  });
+
   it("treats only finished states as inactive", () => {
     expect(
       ["queued", "running", "suspended_approval"].map((s) => isTaskActive(s as never)),

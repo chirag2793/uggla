@@ -706,6 +706,9 @@ function ChatScreen({
     readonly runs: readonly RunActivity[];
   }>({ session: "", runs: [] });
   const [reloadKey, setReloadKey] = React.useState(0);
+  // Counts sent messages. One that mentions another bot starts a task there, which shows nothing
+  // here by itself.
+  const [sentCount, setSentCount] = React.useState(0);
   const [taskRunIds, setTaskRunIds] = React.useState<readonly string[]>([]);
   const capturedTimestampsRef = React.useRef<Map<string, string>>(new Map());
   const runTimestampsRef = React.useRef<Map<string, string>>(new Map());
@@ -938,6 +941,7 @@ function ChatScreen({
         runTimestampsRef.current.set(resp.run_id, nowIso);
       }
       sentRef.current.set(resp.message_id, sessionId);
+      setSentCount((n) => n + 1);
       setMessages((prev) =>
         prev.some((m) => m.id === resp.message_id)
           ? prev
@@ -1663,7 +1667,7 @@ function ChatScreen({
               />
               <BackgroundTasks
                 sessionId={selectedSessionId}
-                refreshKey={`${runStateKey}:${String(toolCallCount)}`}
+                refreshKey={`${runStateKey}:${String(toolCallCount)}:${String(sentCount)}`}
                 onFinished={handleTaskFinished}
                 onTasks={setTaskRunIds}
                 onBusyBots={handleBusyBots}
