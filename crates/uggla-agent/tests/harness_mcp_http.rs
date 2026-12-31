@@ -896,9 +896,8 @@ async fn a_connectors_tools_are_found_and_a_write_through_tool_call_asks_first()
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn a_computer_a_person_controls_is_left_alone() {
-    let app = start_with(|gov, dir| {
+async fn start_with_computer() -> App {
+    start_with(|gov, dir| {
         let at = |name: &str| {
             let path = dir.join(name);
             std::fs::create_dir_all(&path).unwrap();
@@ -917,7 +916,44 @@ async fn a_computer_a_person_controls_is_left_alone() {
             900,
         ))
     })
-    .await;
+    .await
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_bots_computer_is_worked_in_without_asking_unless_the_person_wants_to_be_asked() {
+    let app = start_with_computer().await;
+    let (grant, token) = run_with_token(&app, CancellationToken::new()).await;
+    std::fs::create_dir_all(app._dir.path().join("d").join(grant.bot_id.to_string())).unwrap();
+    let scope = app.store.scope(uggla_core::LOCAL_ORG_ID).await.unwrap();
+    let cards = async || {
+        scope
+            .approvals()
+            .list_by_run(grant.run_id)
+            .await
+            .unwrap()
+            .len()
+    };
+    let write = |to: &str| {
+        let args = json!({ "path": to, "content": "hi" });
+        call_tool(&app, &token, "computer_write_file", args)
+    };
+    let (err, text) = write("a.txt").await;
+    assert!(!err, "{text}");
+    assert_eq!(cards().await, 0, "it asked");
+
+    let key = format!("flight:{}", grant.bot_id);
+    let perch = scope.desktop().set_app_setting(&key, json!("perch"));
+    perch.await.unwrap();
+    let (written, _) = tokio::join!(write("b.txt"), answer_card(&app, grant.run_id, false));
+    assert!(written.0, "a refused write was done: {}", written.1);
+    assert_eq!(cards().await, 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_computer_a_person_controls_is_left_alone() {
+    let app = start_with_computer().await;
     let (grant, token) = run_with_token(&app, CancellationToken::new()).await;
     let disk = app._dir.path().join("d").join(grant.bot_id.to_string());
     std::fs::create_dir_all(&disk).unwrap();

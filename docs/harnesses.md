@@ -8,7 +8,7 @@ Uggla can start a local agent program and talk to it over **ACP** (the Agent Cli
 
 - It never reads, stores, logs or forwards a Google or Anthropic sign-in token, cookie or keyring entry. The harness program signs in by itself.
 - It never mixes anything into the protocol stream. `stdout` carries only JSON-RPC; `stderr` goes to debug logs.
-- It never lets the agent use Uggla's own files or terminals through ACP: the handshake declares `fs` and `terminal` as unsupported, so `agy` uses its own tools here (each asking first). The bot's sandbox computer reaches it only through the MCP tools below, each write needing an approval.
+- It never lets the agent use Uggla's own files or terminals through ACP: the handshake declares `fs` and `terminal` as unsupported, so `agy` uses its own tools here (each asking first). The bot's sandbox computer reaches it only through the MCP tools below, where [the level](#how-freely-a-bot-works-perch-glide-soar) decides what needs an approval.
 
 ## Shut in by the operating system
 
@@ -16,7 +16,8 @@ Uggla can start a local agent program and talk to it over **ACP** (the Agent Cli
 computer through Uggla's tools (below), the way Uggla's own loop does. With `UGGLA_SANDBOX` set it is
 told to do the bot's work there and to use its own shell only for something you want on your own
 computer. Its own tools have your rights on this computer: a command you approve can read and change
-what you can, Uggla's database included. The approval is the guard, so read the card.
+what you can, Uggla's database included. The approval is the guard, so read the card. At **Soar** (below)
+there is none.
 `UGGLA_HARNESS_CONFINE=required` shuts it in like the others.
 
 Claude Code and Codex are shut in. Asking before each tool is the first guard. The second is that the
@@ -49,6 +50,30 @@ What it does not do:
   prints a link and asks for the code.
 - Codex on macOS applies its own Seatbelt profile to commands, which cannot be nested, so there the
   outer one is left off.
+
+## How freely a bot works: Perch, Glide, Soar
+
+Next to the harness's name in the message box. It is kept per bot, counts for its coding agent in every
+conversation, and a change takes effect at once, also in the middle of a reply (a card already on screen
+still waits).
+
+| | Commands and files in the bot's computer | Commands and files on your computer |
+|---|---|---|
+| **Perch** | asks | asks |
+| **Glide** (the default) | goes ahead, as in Uggla's own loop | asks |
+| **Soar** (confirmed once when chosen) | goes ahead | goes ahead |
+
+These keep their own rules at every level:
+
+- saving a memory, making a bot or a group
+- `tool_call`: connectors, and browser steps that submit, send, spend or delete
+- a command that could reach a sign-in kept in the bot's computer
+- a tool of another MCP server that `agy` or Claude Code has from your own settings, such as your browser
+- folders you shared with Uggla's own loop
+
+What goes ahead without a card is in the audit log as `approval.not_asked`; if that cannot be written, it
+asks. A level that cannot be read counts as Perch. No tool of a bot changes the level.
+(`harness/flight.rs`, `GET` and `PUT /v1/bots/{id}/flight`.)
 
 ## Antigravity (`agy`)
 
@@ -150,7 +175,7 @@ agy runs its own loop and tools. Uggla only offers it extra tools, served from t
 | `bot_create` | a new bot owned by the person | **yes** |
 | `group_create` | a group of existing bots (by name or id, lead first) | **yes** |
 | `computer_read_file` | a file in the bot's own computer | no |
-| `computer_write_file`, `computer_shell` | write a file or run a command there | **yes** (a command is held to the `irreversible` class) |
+| `computer_write_file`, `computer_shell` | write a file or run a command there | at **Perch**, and when it could reach a sign-in (a command is held to the `irreversible` class) |
 
 The bot's computer is the sandbox Uggla's loop uses, with the bot's own limits on where it may connect. Its output is outside content: it comes back wrapped as untrusted and marks the run tainted. Where the server has no sandbox, the computer tools answer that it is not enabled. Nothing is offered for grants, policy, secrets or sign-in, and `agy` cannot change who may do what. Every action is done as the person the run is for. Notes, tasks and pages are **not** offered.
 
@@ -175,7 +200,7 @@ A write is checked before it asks: a group with a bot that does not exist, or a 
 
 **Per-run token.** A session lives across a conversation's turns, but each turn is a new run. At the start of every turn Uggla mints a token for that run (`RunTokens`: only a hash is kept; scoped to run, bot and conversation; 45 minutes at most), then `session/resume`s the agy session with the endpoint and that token. The token is revoked when the turn ends, however it ends, and is checked again on every call. The web app's token does not open this endpoint, and this endpoint's tokens open nothing else. If the resume fails the turn goes on without the tools.
 
-**Approvals.** A write is held in `mcp_server::dispatch` until a person approves it, asked again on every call, through the same signed-approval path `chat::decide` uses (`chat::request_decision`). The card shows exactly what would happen (the fact, the bot and its instructions, the group's members, the command, or the file path and content). agy's own permission request for these tools is let through without a second card, because the server enforces the rule itself; a request for any other server or tool still asks. A refused, expired or stopped approval returns a tool error and the tool never runs.
+**Approvals.** A write that needs a card is held in `mcp_server::dispatch` until a person approves it, asked again on every call, through the same signed-approval path `chat::decide` uses (`chat::request_decision`). The card shows exactly what would happen (the fact, the bot and its instructions, the group's members, the command, or the file path and content). agy's own permission request for these tools is let through without a second card, because the server enforces the rule itself; a request for any other server or tool still asks. A refused, expired or stopped approval returns a tool error and the tool never runs.
 
 **Tests.** `tests/harness_mcp_http.rs` (real router, approvals answered through the real decide route): no token, a made-up token and the web token get 401; a run's token stops working when the run ends; `initialize`, `tools/list`, unknown tool; reads need no card; a bot is made only after approval and not when refused, owned by the person; a group is made from names after approval and a doomed one asks nothing; an allowed skill is listed and reading it taints the run; the computer is refused where there is no sandbox; a write opens an approval card, saves nothing while it is open, and is refused when the run is stopped. Unit tests cover which agy permission requests count as Uggla's own tools. `harness_acp.rs` covers `resume_session` against the mock. By hand on a scratch server with the real agy and a Docker computer: bots, groups and skills were listed with no card; two bots and a group were made with one card each; a command ran in the bot's sandbox (as `nobody`), a file was written and read back, with a card for the command and the write; a fact was saved only after approving its card; a denied fact was not saved and agy said so; a recall in a new conversation returned it with no card; changing the bot's instructions changed the next reply in the same conversation.
 

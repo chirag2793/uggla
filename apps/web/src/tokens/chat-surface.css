@@ -971,3 +971,140 @@
     opacity: 1;
   }
 }
+
+/* How freely the bot works: a chip in the message box, and the owl's three levels above it. */
+.flight > .composer__chip {
+  max-width: none;
+}
+
+.composer__chip[data-level="soar"] {
+  color: var(--status-warning-text);
+  font-weight: 600;
+}
+
+.flight__panel {
+  position: absolute;
+  z-index: 20;
+  bottom: calc(100% + var(--space-2));
+  left: 0;
+  width: min(24rem, 100%);
+  padding: var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-elevated);
+  box-shadow: var(--shadow-lg);
+}
+
+.flight__levels {
+  --row: 3.75rem;
+  position: relative;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.flight__levels > legend {
+  padding: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+/* The branch the owl moves along. */
+.flight__owl {
+  position: absolute;
+  z-index: 1;
+  bottom: calc(var(--row) / 2 - 1rem);
+  left: var(--space-2);
+  display: grid;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  border: 1px solid var(--accent-primary);
+  border-radius: 999px;
+  background-color: var(--bg-elevated);
+  pointer-events: none;
+}
+
+.flight__levels[data-level="glide"] > .flight__owl {
+  transform: translateY(calc(var(--row) * -1));
+}
+
+.flight__levels[data-level="soar"] > .flight__owl {
+  transform: translateY(calc(var(--row) * -2));
+}
+
+.flight__level {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: var(--row);
+  padding: 0 var(--space-2) 0 3.25rem;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.flight__level::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--space-2) + 1rem - 1px);
+  width: 2px;
+  background-color: var(--border-default);
+  content: "";
+}
+
+.flight__owl + .flight__level::before {
+  top: 50%;
+}
+
+.flight__level:last-of-type::before {
+  bottom: 50%;
+}
+
+.flight__level:hover {
+  background-color: var(--bg-subtle);
+}
+
+.flight__level:has(input:checked) {
+  background-color: var(--accent-subtle);
+  color: var(--accent-subtle-text);
+}
+
+.flight__level:has(input:focus-visible) {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -2px;
+}
+
+.flight__level input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  cursor: pointer;
+}
+
+.flight__level strong,
+.flight__level small {
+  display: block;
+  line-height: 1.3;
+}
+
+.flight__level strong {
+  font-size: var(--text-sm);
+}
+
+.flight__level small,
+.flight__note {
+  font-size: var(--text-xs);
+}
+
+.flight__note {
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .flight__owl {
+    transition: transform 260ms var(--ease-spring, ease-out);
+  }
+}
