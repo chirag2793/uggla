@@ -23,6 +23,15 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Fixed
 
+- **A saved password can be typed again after you approve it.** While a run waited for the approval, its
+  browser was closed and the page was gone. A field that is not a password field is now refused with a
+  clear reason.
+- **Stop ends a running command at once**, together with everything it started, and the run says that it
+  was stopped.
+- **A stopped reply is not saved**, however late you press Stop, also with a coding agent and after an
+  approval. The text on screen stops moving at once.
+- **What another bot answers to an @mention shows up by itself**, without reloading the page.
+- A new routine accepts a cron line such as `0 9 * * 1`, as its form says.
 - **Reading no longer fails with "database is locked" on a slow disk.** Every request took the
   database's one write lock, even to read, so it waited for whatever was being written.
 - "Answered by" names a backup model only when that model wrote the reply, not when it only helped on
