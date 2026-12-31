@@ -2,10 +2,10 @@
 
 use chrono::Utc;
 use uggla_core::{ActorId, SubjectId};
-use uggla_store::{MessageRole, NewAudit, RunState};
+use uggla_store::{NewAudit, NewReply, RunState};
 
 use super::state::{Flow, LoopState, RunCtx};
-use super::{emit, run_audit_hmac};
+use super::{emit, run_audit_hmac, stop_cancelled};
 use crate::context::AgentEvent;
 use crate::loops::goal::GoalSpec;
 use uggla_agent_types::error::AgentError;
@@ -25,36 +25,36 @@ pub(super) async fn finish(
         None => (answer, None),
     };
     let RunCtx {
-        scope, run, events, ..
+        scope,
+        run,
+        events,
+        cancel,
+        ..
     } = *ctx;
     let run_id = run.id;
-    if !final_text.is_empty() {
-        let enc = scope.seal_interim(final_text.as_bytes())?;
+    let reply = if final_text.is_empty() {
+        None
+    } else {
         let sess = scope.sessions().get(run.session_id).await?;
         let subj = sess
             .map(|s| s.subject_id)
             .unwrap_or_else(|| uggla_core::SubjectId::from_uuid(run.bot_id));
-        let _ = scope
-            .messages()
-            .append(
-                run.session_id,
-                subj,
-                MessageRole::Assistant,
-                enc,
-                "org_interim_kek_v1",
-                st.run_tainted,
-            )
-            .await?;
+        Some(NewReply {
+            session_id: run.session_id,
+            subject_id: subj,
+            content_enc: scope.seal_interim(final_text.as_bytes())?,
+            content_key_ref: "org_interim_kek_v1".into(),
+        })
+    };
+    // A run the person stopped stays stopped, and its reply is not kept, however late the stop.
+    if cancel.is_cancelled()
+        || !scope
+            .runs()
+            .complete(run_id, reply, st.run_tainted, Utc::now())
+            .await?
+    {
+        return Ok(Flow::Finish(stop_cancelled(ctx, st.run_tainted).await?));
     }
-    scope
-        .runs()
-        .update_state(
-            run_id,
-            RunState::Completed,
-            st.run_tainted,
-            Some(Utc::now()),
-        )
-        .await?;
     emit(
         events,
         AgentEvent::RunState {

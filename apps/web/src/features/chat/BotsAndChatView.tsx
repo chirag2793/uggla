@@ -569,7 +569,7 @@ const TimelineRunRow = React.memo(function TimelineRunRow({
   const [wasLive] = React.useState(active);
   const working = active && (run.state === "running" || run.state === "queued");
   // What has arrived is drawn a little at a time, so it flows instead of landing in lumps.
-  const reply = useSmoothedReply(run.reply, wasLive);
+  const reply = useSmoothedReply(run.reply, wasLive && run.state !== "cancelled", !active);
   const writing = active || reply.length < run.reply.length;
   const replyRef = useFreshText(writing);
   // A model can put nothing but line breaks between two tool calls; drawn, that is an empty

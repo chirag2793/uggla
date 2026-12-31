@@ -292,6 +292,9 @@ pub(crate) async fn stop_run(
         .get(run_id)
         .await?
         .ok_or_else(|| ApiError::not_found("run not found"))?;
+    // In the store first: from then on the run cannot complete, so its reply is not kept.
+    let now = Utc::now();
+    let stopped = scope.runs().cancel(run_id, now).await?;
     let executing = match state.run_cancels.lock().await.get(&run_id) {
         Some(token) => {
             token.cancel();
@@ -301,12 +304,7 @@ pub(crate) async fn stop_run(
     };
     // A paused run has no executor; it is simply marked cancelled. The pause goes with it.
     let _ = scope.run_pauses().resume(run_id).await;
-    if !receipts::is_finished(run.state) {
-        let now = Utc::now();
-        scope
-            .runs()
-            .update_state(run_id, RunState::Cancelled, run.tainted, Some(now))
-            .await?;
+    if stopped {
         run.state = RunState::Cancelled;
         run.finished_at = Some(now);
         let _ = state
@@ -320,6 +318,9 @@ pub(crate) async fn stop_run(
                 },
             )
             .await;
+    } else if let Some(ended) = scope.runs().get(run_id).await? {
+        // It ended by itself first, and says how.
+        run = ended;
     }
     // An executor writes the receipt itself, after its last step is recorded.
     if !executing {

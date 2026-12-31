@@ -553,6 +553,7 @@ mod origin_tests {
 
 #[cfg(test)]
 mod recovery_tests {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
     use uggla_core::{OrgResidency, Region, SubjectId, ZdrStatus};
@@ -782,5 +783,140 @@ mod recovery_tests {
         let run = runs.get(f.run.id).await.unwrap().unwrap();
         assert_eq!(run.state, RunState::Cancelled);
         assert!(f.gov.run_models.lock().await.is_empty(), "forgotten");
+    }
+
+    async fn start(f: &Fixture, gov: &Arc<GovernanceHandles>) {
+        let runs = f.scope.runs();
+        runs.claim(f.run.id, &gov.worker_id, Utc::now(), RUN_LEASE_SECS)
+            .await
+            .unwrap();
+        let principal = AuthPrincipal {
+            org_id: f.scope.org_id(),
+            subject_id: SubjectId::new(),
+            residency: OrgResidency::Eu,
+        };
+        let (session, run) = (f.run.session_id, f.run.id);
+        let (state, gov) = (f.state.clone(), Arc::clone(gov));
+        spawn_run_execution(state, gov, principal, session, run, "fake-eu".into()).await;
+    }
+
+    async fn idle(gov: &GovernanceHandles) {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while gov.active_workers() > 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the execution ended");
+    }
+
+    /// Never stops writing and does not look at the token it is given, like a provider that
+    /// goes on until the connection is closed.
+    struct Endless {
+        like: FakeProvider,
+        written: Arc<AtomicUsize>,
+        closed: Arc<AtomicBool>,
+    }
+
+    struct SetOnDrop(Arc<AtomicBool>);
+    impl Drop for SetOnDrop {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[async_trait]
+    impl LlmProvider for Endless {
+        fn kind(&self) -> ProviderKind {
+            self.like.kind()
+        }
+        fn capabilities(&self) -> ProviderCapabilities {
+            self.like.capabilities()
+        }
+        fn metadata(&self) -> Option<&ProviderZdrMetadata> {
+            self.like.metadata()
+        }
+        async fn stream(
+            &self,
+            _: CompletionRequest,
+            _: CancellationToken,
+        ) -> Result<DeltaStream, LlmError> {
+            let open = (
+                SetOnDrop(Arc::clone(&self.closed)),
+                Arc::clone(&self.written),
+            );
+            Ok(Box::pin(futures_util::stream::unfold(
+                open,
+                |open| async move {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    open.1.fetch_add(1, Ordering::SeqCst);
+                    Some((Ok(Delta::Text("and on ".into())), open))
+                },
+            )))
+        }
+        fn usage_of(&self, r: &serde_json::Value, model: &str, t: &PriceTable) -> UsageSummary {
+            self.like.usage_of(r, model, t)
+        }
+        fn limits_of(&self, headers: &HeaderMap) -> Vec<LabelledFigure> {
+            self.like.limits_of(headers)
+        }
+    }
+
+    #[tokio::test]
+    async fn stopping_a_long_reply_closes_the_model_stream_and_keeps_none_of_it() {
+        let mut f = queued_run().await;
+        let (written, closed) = (
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        f.state.provider = Arc::new(Endless {
+            like: FakeProvider::new(f.model.metadata().cloned()),
+            written: Arc::clone(&written),
+            closed: Arc::clone(&closed),
+        });
+        start(&f, &f.gov).await;
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while written.load(Ordering::SeqCst) < 20 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("it writes");
+        assert!(!closed.load(Ordering::SeqCst));
+
+        let stopped = super::super::runs::stop_run(&f.state, &f.gov, &*f.scope, f.run.id)
+            .await
+            .unwrap_or_else(|_| panic!("could not stop"));
+        assert_eq!(stopped.state, RunState::Cancelled);
+        idle(&f.gov).await;
+        assert!(closed.load(Ordering::SeqCst), "the model went on writing");
+        let run = f.scope.runs().get(f.run.id).await.unwrap().unwrap();
+        assert_eq!(run.state, RunState::Cancelled);
+        let messages = f.scope.messages().list_paginated(f.run.session_id, 0, 9);
+        let messages = messages.await.unwrap();
+        assert_eq!(messages.len(), 1, "only what the person wrote");
+        assert!(f.state.run_cancels.lock().await.is_empty(), "forgotten");
+    }
+
+    /// A run that goes on after an approval starts while the execution before it still tidies up.
+    #[tokio::test]
+    async fn an_execution_that_ends_leaves_the_next_ones_stop_alone() {
+        let f = queued_run().await;
+        let token = CancellationToken::new();
+        f.state
+            .run_cancels
+            .lock()
+            .await
+            .insert(f.run.id, token.clone());
+        f.gov.executing_runs.lock().unwrap().insert(f.run.id, 1);
+        super::super::forget_tokens(&f.state, &f.gov, f.run.id).await;
+        super::super::runs::stop_run(&f.state, &f.gov, &*f.scope, f.run.id)
+            .await
+            .unwrap_or_else(|_| panic!("could not stop"));
+        assert!(token.is_cancelled(), "the stop reached the new execution");
+
+        f.gov.executing_runs.lock().unwrap().clear();
+        super::super::forget_tokens(&f.state, &f.gov, f.run.id).await;
+        assert!(f.state.run_cancels.lock().await.is_empty());
     }
 }

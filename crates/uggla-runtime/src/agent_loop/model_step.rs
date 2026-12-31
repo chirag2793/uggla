@@ -562,7 +562,17 @@ async fn read_reply(ctx: &RunCtx<'_>, req: CompletionRequest) -> Result<Reply, L
     // what the tool does, and they are redacted where they are shown.
     let mut mask = crate::output_mask::new();
 
-    while let Some(item) = delta_stream.next().await {
+    loop {
+        // Checked here too, so a stop does not depend on the provider noticing it. Dropping the
+        // stream closes the connection, which ends the generation.
+        let item = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(LlmError::Cancelled),
+            item = delta_stream.next() => item,
+        };
+        let Some(item) = item else {
+            break;
+        };
         match item? {
             Delta::Text(chunk) => {
                 let chunk = mask.push(&chunk);

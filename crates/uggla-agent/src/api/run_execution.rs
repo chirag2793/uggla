@@ -94,6 +94,15 @@ pub(crate) async fn spawn_run_execution(
         return;
     }
     let cancel = CancellationToken::new();
+    // From here on, so a computer that takes long to start does not cost the run its lease.
+    // Taken before the tokens are stored, see `forget_tokens`.
+    let mut hold = Some(RunHold::take(
+        &state,
+        &gov,
+        principal.org_id,
+        run_id,
+        cancel.clone(),
+    ));
     state
         .run_cancels
         .lock()
@@ -124,14 +133,6 @@ pub(crate) async fn spawn_run_execution(
 
     let gov = Arc::clone(&gov);
     let model_for_wake = model_owned.clone();
-    // From here on, so a computer that takes long to start does not cost the run its lease.
-    let mut hold = Some(RunHold::take(
-        &state,
-        &gov,
-        principal.org_id,
-        run_id,
-        cancel.clone(),
-    ));
     tokio::spawn(async move {
         let _guard = slot_guard;
         let (tx, mut rx) = mpsc::unbounded_channel();
@@ -439,8 +440,7 @@ pub(crate) async fn spawn_run_execution(
         }
         drop(tx);
         let _ = forwarder.await;
-        state.run_cancels.lock().await.remove(&run_id);
-        gov.run_abandons.lock().await.remove(&run_id);
+        forget_tokens(&state, &gov, run_id).await;
         if let Ok(scope) = state.store.scope(principal.org_id).await {
             // From here on the run's first checkpoint says which model it used.
             if let Ok(Some(run)) = scope.runs().get(run_id).await
@@ -572,6 +572,18 @@ impl Drop for RunHold {
                 executing.remove(&self.run_id);
             }
         }
+    }
+}
+
+/// Forgets how to stop a run whose execution is over. A run that waited for an approval may be
+/// going again by now, and what is stored is then the new execution's: without it a stop would
+/// reach nobody. That execution counts itself before it stores its tokens.
+pub(crate) async fn forget_tokens(state: &ApiState, gov: &GovernanceHandles, run_id: Uuid) {
+    let mut cancels = state.run_cancels.lock().await;
+    let mut abandons = gov.run_abandons.lock().await;
+    if !lock(&gov.executing_runs).contains_key(&run_id) {
+        cancels.remove(&run_id);
+        abandons.remove(&run_id);
     }
 }
 

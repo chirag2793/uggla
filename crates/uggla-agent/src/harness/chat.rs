@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 use uggla_approvals::decision::{compute_request_hash, verify_decision_signature};
 use uggla_approvals::queue::{ApprovalRequestInput, ApprovalService};
 use uggla_core::SubjectId;
-use uggla_store::{MessageRole, OrgScope, RunState};
+use uggla_store::{MessageRole, NewReply, OrgScope, RunRecord, RunState};
 use uuid::Uuid;
 
 use super::acp::{AcpClient, AcpError, AcpEvent, PermissionAsk};
@@ -107,6 +107,7 @@ pub(crate) async fn spawn_turn(
                 finish(scope.as_ref(), run_id, outcome, &tx).await;
             }
             Err(err) => {
+                drop(hold);
                 let _ = tx.send(AgentEvent::Error {
                     run_id,
                     message: err.to_string(),
@@ -117,7 +118,7 @@ pub(crate) async fn spawn_turn(
         drop(tx);
         let _ = forwarder.await;
         gov.harnesses.release_run(run_id);
-        state.run_cancels.lock().await.remove(&run_id);
+        crate::api::forget_tokens(&state, &gov, run_id).await;
         if let Ok(scope) = state.store.scope(principal.org_id).await {
             receipts::settle_quietly(scope.as_ref(), &gov.automation, run_id).await;
             tasks::report_quietly(scope.as_ref(), run_id).await;
@@ -150,14 +151,23 @@ async fn finish(
     let tainted = run.as_ref().is_some_and(|r| r.tainted);
     let (state, reason) = match outcome {
         Ok(TurnEnd::Replied(text)) => {
-            if let Some(run) = &run
-                && !text.trim().is_empty()
-                && let Err(err) =
-                    append_reply(scope, run.session_id, run.bot_id, &text, tainted).await
-            {
-                tracing::warn!(%run_id, %err, "could not save the harness reply");
+            // A run stopped meanwhile stays stopped, and its reply is not kept.
+            let kept = match &run {
+                Some(run) if !already_over => complete(scope, run, &text).await,
+                _ => Ok(false),
+            };
+            match kept {
+                Ok(true) => {
+                    let _ = tx.send(AgentEvent::RunState {
+                        run_id,
+                        state: RunState::Completed,
+                        reason: None,
+                    });
+                }
+                Ok(false) => {}
+                Err(err) => tracing::warn!(%run_id, %err, "could not save the harness reply"),
             }
-            (RunState::Completed, None)
+            return;
         }
         Ok(TurnEnd::Cancelled) => (RunState::Cancelled, Some("cancelled_by_user".to_string())),
         Err(message) => {
@@ -181,31 +191,27 @@ async fn finish(
     });
 }
 
-async fn append_reply(
+/// Ends the run with its reply. `false` when the person stopped it first.
+async fn complete(
     scope: &dyn OrgScope,
-    session_id: Uuid,
-    bot_id: Uuid,
+    run: &RunRecord,
     text: &str,
-    tainted: bool,
-) -> Result<(), uggla_store::StoreError> {
-    let enc = scope.seal_interim(text.as_bytes())?;
-    let subject = scope
-        .sessions()
-        .get(session_id)
-        .await?
-        .map_or_else(|| SubjectId::from_uuid(bot_id), |s| s.subject_id);
+) -> Result<bool, uggla_store::StoreError> {
+    let reply = if text.trim().is_empty() {
+        None
+    } else {
+        let subject = scope.sessions().get(run.session_id).await?;
+        Some(NewReply {
+            session_id: run.session_id,
+            subject_id: subject.map_or_else(|| SubjectId::from_uuid(run.bot_id), |s| s.subject_id),
+            content_enc: scope.seal_interim(text.as_bytes())?,
+            content_key_ref: "org_interim_kek_v1".into(),
+        })
+    };
     scope
-        .messages()
-        .append(
-            session_id,
-            subject,
-            MessageRole::Assistant,
-            enc,
-            "org_interim_kek_v1",
-            tainted,
-        )
-        .await?;
-    Ok(())
+        .runs()
+        .complete(run.id, reply, run.tainted, Utc::now())
+        .await
 }
 
 pub(crate) async fn set_state(
