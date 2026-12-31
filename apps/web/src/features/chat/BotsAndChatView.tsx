@@ -484,6 +484,10 @@ const TimelineMessageRow = React.memo(function TimelineMessageRow({
     </div>
   );
   if (message.role === "assistant") {
+    const replyMatch = /^\*\*Reply from ([^*\n]+)\*\*(?:\r?\n|$)/.exec(message.content);
+    const replyBot = replyMatch
+      ? bots.find((b) => b.name.toLowerCase() === replyMatch[1]?.trim().toLowerCase())
+      : undefined;
     return (
       <article
         data-timeline-item="true"
@@ -491,7 +495,10 @@ const TimelineMessageRow = React.memo(function TimelineMessageRow({
         className="turn turn--assistant"
       >
         <span className="sr-only">{message.role}</span>
-        <AuthorColumn name={authorName} config={authorConfig} />
+        <AuthorColumn
+          name={replyBot ? replyBot.name : authorName}
+          config={replyBot ? replyBot.config : authorConfig}
+        />
         <div className="turn__main">
           <div className="turn__card">
             <div className="turn__body">

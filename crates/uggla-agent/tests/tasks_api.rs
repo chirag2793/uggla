@@ -561,15 +561,22 @@ async fn a_bot_can_hand_work_to_another_bot_and_hear_back() {
         .task
         .push_response(say("Release 9.1 is out."))
         .await;
+    // The follow-up turn started when the delegated task finishes.
+    app.model
+        .chat
+        .push_response(say("Confirmed: Release 9.1 is out."))
+        .await;
     app.say(&session, "ask the researcher").await;
 
     let messages = app
         .until(&format!("/v1/sessions/{session}/messages"), |m| {
             mentions(m, "Background task finished: Researcher: look it up")
                 && mentions(m, "Handed off.")
+                && mentions(m, "Confirmed: Release 9.1 is out.")
         })
         .await;
     assert!(mentions(&messages, "Release 9.1 is out."));
+    assert!(mentions(&messages, "[Automatic: reply from Researcher]"));
 
     // The work ran as the other bot, not as the manager.
     let scope = app.scope().await;
@@ -1335,6 +1342,10 @@ async fn lending_a_computer_to_another_bot_waits_for_approval() {
         .await;
     app.model.chat.push_response(say("Handed over.")).await;
     app.model.task.push_response(say("Dashboard read.")).await;
+    app.model
+        .chat
+        .push_response(say("Thanks, got the dashboard."))
+        .await;
     let sent = app
         .say(&session, "have the researcher use my browser")
         .await;
@@ -1495,4 +1506,126 @@ async fn a_paused_task_gives_up_its_slot_and_waits_its_turn_when_resumed() {
         let id = t["run_id"].as_str().unwrap();
         app.post(&format!("/v1/runs/{id}/cancel"), json!({})).await;
     }
+}
+
+#[tokio::test]
+async fn a_delegated_task_gives_the_delegating_bot_a_follow_up_turn_and_no_sub_delegation() {
+    let app = App::start().await;
+    let lead = app.add_bot("Lead Bot", "You coordinate the group.").await;
+    let math = app.add_bot("Math Bot", "You do arithmetic.").await;
+    let ops = app.add_bot("Ops Bot", "You handle operations.").await;
+    let group = app
+        .post(
+            "/v1/groups",
+            json!({ "name": "Calc Team", "members": [lead, math, ops] }),
+        )
+        .await;
+    let session = group["session_id"].as_str().unwrap().to_string();
+
+    app.model
+        .chat
+        .push_response(call(
+            "Delegating to Math Bot. ",
+            "delegate_to_bot",
+            &json!({
+                "bot": "Math Bot",
+                "title": "Compute 19 * 21",
+                "instructions": "TASK: compute 19 * 21"
+            }),
+        ))
+        .await;
+    app.model
+        .chat
+        .push_response(say("I will multiply by 2 once Math Bot answers."))
+        .await;
+    app.model.task.push_response(say("399")).await;
+    app.model.chat.push_response(say("798")).await;
+
+    app.say(
+        &session,
+        "Lead Bot, please delegate to Math Bot to compute 19 * 21, then multiply by 2.",
+    )
+    .await;
+
+    let messages = app
+        .until(&format!("/v1/sessions/{session}/messages"), |m| {
+            mentions(m, "Background task finished: Math Bot: Compute 19 * 21")
+                && mentions(m, "399")
+                && mentions(m, "798")
+        })
+        .await;
+    let auto_msgs: Vec<_> = messages
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| {
+            m["content"]
+                .as_str()
+                .is_some_and(|c| c.starts_with("[Automatic: reply from Math Bot]"))
+        })
+        .collect();
+    assert_eq!(auto_msgs.len(), 1, "expected exactly one follow-up turn");
+    assert!(
+        auto_msgs[0]["content"].as_str().unwrap().contains("399"),
+        "follow-up turn must contain the delegated result: {}",
+        auto_msgs[0]
+    );
+
+    // The delegated bot must not receive `delegate_to_bot` in its tools.
+    let task_reqs = app.model.task.recorded_calls().await;
+    assert!(!task_reqs.is_empty());
+    for req in &task_reqs {
+        assert!(
+            !req.tools.iter().any(|t| t.name == "delegate_to_bot"),
+            "delegated bot must not be able to delegate further"
+        );
+    }
+}
+
+#[tokio::test]
+async fn delegated_tasks_stop_after_three_automatic_turns_without_a_person() {
+    let app = App::start().await;
+    let (_manager, session) = app.conversation().await;
+    app.add_bot("Helper", "You do tasks.").await;
+    for round in 0..4 {
+        app.model
+            .chat
+            .push_response(call(
+                "Delegating. ",
+                "delegate_to_bot",
+                &json!({
+                    "bot": "Helper",
+                    "title": format!("round {round}"),
+                    "instructions": format!("TASK: compute round {round}")
+                }),
+            ))
+            .await;
+        app.model.chat.push_response(say("Handed off.")).await;
+        app.model
+            .task
+            .push_response(say(&format!("delegated answer {round}")))
+            .await;
+    }
+    app.say(&session, "start").await;
+    app.until(&format!("/v1/sessions/{session}/messages"), |m| {
+        mentions(m, "delegated answer 3")
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let all = app.get(&format!("/v1/sessions/{session}/messages")).await;
+    let automatic = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| {
+            m["content"]
+                .as_str()
+                .unwrap()
+                .starts_with("[Automatic: reply from")
+        })
+        .count();
+    assert_eq!(
+        automatic, 3,
+        "the fourth delegated reply waits for a person"
+    );
 }

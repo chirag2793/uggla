@@ -1411,8 +1411,27 @@ async fn thread_partner(
     Ok(scope.bots().get(bot_id).await?.map(|b| b.name))
 }
 
-/// After a bot answers in a standing conversation, gives the bot that asked a turn to react,
-/// unless it is already busy or has been answering other bots for a while without a person.
+/// The bot a piece of work was handed to, if this task came from `delegate_to_bot`.
+async fn delegated_partner(
+    scope: &dyn OrgScope,
+    task: &BackgroundTaskRecord,
+) -> Result<Option<String>, AgentError> {
+    let Some(session) = scope.sessions().get(task.task_session_id).await? else {
+        return Ok(None);
+    };
+    if !session
+        .title
+        .as_deref()
+        .is_some_and(|t| t.starts_with(DELEGATED_TITLE_PREFIX))
+    {
+        return Ok(None);
+    }
+    Ok(scope.bots().get(session.bot_id).await?.map(|b| b.name))
+}
+
+/// After a bot answers in a standing conversation or finishes delegated work, gives the bot
+/// that asked a turn to react, unless it is already busy or has been answering other bots for
+/// a while without a person.
 pub(crate) async fn wake_after_reply(
     state: &ApiState,
     gov: &Arc<GovernanceHandles>,
@@ -1424,8 +1443,12 @@ pub(crate) async fn wake_after_reply(
     let Some(task) = scope.background_tasks().get(run_id).await? else {
         return Ok(());
     };
-    let Some(partner) = thread_partner(scope.as_ref(), &task).await? else {
-        return Ok(());
+    let (partner, is_delegated) = match thread_partner(scope.as_ref(), &task).await? {
+        Some(name) => (name, false),
+        None => match delegated_partner(scope.as_ref(), &task).await? {
+            Some(name) => (name, true),
+            None => return Ok(()),
+        },
     };
     let Some(run) = scope.runs().get(run_id).await? else {
         return Ok(());
@@ -1483,10 +1506,17 @@ pub(crate) async fn wake_after_reply(
     }
     let mut reply = final_reply(scope.as_ref(), task.task_session_id).await?;
     reply = reply.chars().take(6_000).collect();
-    let text = format!(
-        "{AUTO_TURN_MARKER}{partner}]\n{reply}\n\nContinue: answer them with message_bot if \
-         you need more from them, or give the person the result."
-    );
+    let text = if is_delegated {
+        format!(
+            "{AUTO_TURN_MARKER}{partner}]\n{reply}\n\nContinue: use this result to finish \
+             what the person asked, or delegate again if more work is needed."
+        )
+    } else {
+        format!(
+            "{AUTO_TURN_MARKER}{partner}]\n{reply}\n\nContinue: answer them with message_bot if \
+             you need more from them, or give the person the result."
+        )
+    };
     let msg = scope
         .messages()
         .append(

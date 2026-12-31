@@ -174,7 +174,7 @@ impl LocalFiles {
         let Ok(grant) = pick_grant(&grants, str_arg(&args, "folder")) else {
             return;
         };
-        let rel = rel_path(&args);
+        let rel = rel_path_in_root(&args, &grant.canonical_root);
         let Ok(path) = resolve_confined_path(Path::new(&grant.canonical_root), &rel, false) else {
             return;
         };
@@ -472,14 +472,33 @@ fn pick_grant<'a>(
     }
 }
 
-fn rel_path(args: &Value) -> String {
-    let raw = str_arg(args, "path").unwrap_or("").trim();
-    let trimmed = raw.trim_start_matches("./");
-    if trimmed.is_empty() {
-        ".".into()
-    } else {
-        trimmed.into()
+fn rel_path_in_root(args: &Value, canonical_root: &str) -> String {
+    let mut raw = str_arg(args, "path").unwrap_or("").trim();
+    let root = canonical_root.trim_end_matches('/');
+    if !root.is_empty() && raw.trim_end_matches('/') == root {
+        return String::new();
     }
+    if !root.is_empty()
+        && let Some(after) = raw.strip_prefix(root)
+        && let Some(rest) = after.strip_prefix('/')
+    {
+        raw = rest;
+    }
+    while let Some(rest) = raw.strip_prefix("./") {
+        raw = rest;
+    }
+    if raw.is_empty() || raw == "." {
+        return String::new();
+    }
+    if raw.ends_with('/') {
+        // Only trim trailing slashes when the path is otherwise relative, so "/" is never
+        // turned into the root directory.
+        let trimmed = raw.trim_end_matches('/');
+        if !trimmed.is_empty() {
+            raw = trimmed;
+        }
+    }
+    raw.into()
 }
 
 /// The risk of a call, for the approval rules. Creating a file is a write; replacing one that
@@ -496,11 +515,14 @@ pub async fn classify(scope: &dyn OrgScope, bot_id: Uuid, tool: &str, args: &Val
                 // The tool reports the mistake; nothing is written.
                 return RiskClass::ExternalWrite;
             };
-            let exists =
-                resolve_confined_path(Path::new(&grant.canonical_root), &rel_path(args), false)
-                    .map(|p| std::fs::symlink_metadata(p).is_ok())
-                    // A path the engine will refuse is not a plain create either.
-                    .unwrap_or(true);
+            let exists = resolve_confined_path(
+                Path::new(&grant.canonical_root),
+                &rel_path_in_root(args, &grant.canonical_root),
+                false,
+            )
+            .map(|p| std::fs::symlink_metadata(p).is_ok())
+            // A path the engine will refuse is not a plain create either.
+            .unwrap_or(true);
             if exists {
                 RiskClass::Irreversible
             } else {
@@ -705,7 +727,7 @@ impl LocalFilesTools {
             .ensure_grant(root)
             .await
             .map_err(explain)?;
-        let rel = rel_path(&args);
+        let rel = rel_path_in_root(&args, &grant.canonical_root);
         if call.name == IMPORT_TOOL {
             return self.import(grant, &rel, &args, call).await;
         }
@@ -792,7 +814,7 @@ fn explain(err: LocalPcError) -> String {
 
 fn render(root: &str, rel: &str, result: uggla_localpc::LocalPcOpResult) -> String {
     use uggla_localpc::LocalPcOpResult as R;
-    let shown = if rel == "." {
+    let shown = if rel.is_empty() || rel == "." {
         root.to_string()
     } else {
         format!("{root}/{rel}")
@@ -1070,5 +1092,192 @@ mod tests {
         assert!(render("/p", "x.bin", LocalPcOpResult::Bytes(vec![0, 1])).contains("binary"));
         let long = vec![b'a'; MAX_READ_BYTES + 1];
         assert!(render("/p", "big.txt", LocalPcOpResult::Bytes(long)).ends_with("KiB]"));
+        assert_eq!(
+            render("/p", "", LocalPcOpResult::DirEntries(vec![])),
+            "/p is empty."
+        );
+    }
+
+    struct NoInnerTools;
+
+    #[async_trait]
+    impl ToolExecutor for NoInnerTools {
+        fn definitions(&self) -> Vec<ToolDefinition> {
+            Vec::new()
+        }
+        fn is_idempotent(&self, _tool_name: &str) -> bool {
+            true
+        }
+        async fn execute(&self, call: &ToolCall, _key: &str) -> Result<ToolOutput, AgentError> {
+            Err(AgentError::ToolFailed(format!("no tool `{}`", call.name)))
+        }
+    }
+
+    async fn setup_local_files(root: &Path) -> (Arc<dyn ToolExecutor>, String, tempfile::TempDir) {
+        use uggla_store::Store;
+        let db_dir = tempfile::tempdir().unwrap();
+        let sqlite = uggla_store_sqlite::SqliteStore::open(uggla_store_sqlite::SqliteStoreConfig {
+            db_path: db_dir.path().join("test.sqlite"),
+            key_source: uggla_store_sqlite::SqliteKeySource::RawKey(zeroize::Zeroizing::new(
+                [0x31u8; 32],
+            )),
+            audit_kek: Some([0x32u8; 32]),
+            max_connections: 4,
+        })
+        .await
+        .unwrap();
+        sqlite.migrate().await.unwrap();
+        let org_id = OrgId::new();
+        sqlite
+            .ensure_org(org_id, uggla_core::OrgResidency::Eu)
+            .await
+            .unwrap();
+        let store: Arc<dyn Store> = Arc::new(sqlite);
+        let subject_id = SubjectId::new();
+        let bot_id = Uuid::new_v4();
+        let now = Utc::now();
+        let scope = store.scope(org_id).await.unwrap();
+        scope
+            .bots()
+            .upsert(uggla_store::BotRecord {
+                id: bot_id,
+                org_id,
+                name: "Coder".into(),
+                owner_subject: subject_id,
+                config: json!({}),
+                state: uggla_store::BotState::Active,
+                created_at: now,
+                updated_at: now,
+            })
+            .await
+            .unwrap();
+        scope
+            .extra_surfaces()
+            .upsert_surface_enablement(uggla_store::SurfaceEnablementRecord {
+                org_id,
+                bot_id: Uuid::nil(),
+                surface: Surface::LocalPc.as_db_str().unwrap_or("local_pc").into(),
+                enabled: true,
+                locked_by_policy: false,
+                enabled_by: Some(subject_id),
+                enabled_at: Some(now),
+            })
+            .await
+            .unwrap();
+        let canonical = std::fs::canonicalize(root).unwrap();
+        let canonical_str = canonical.to_string_lossy().into_owned();
+        scope
+            .extra_surfaces()
+            .insert_local_pc_grant(LocalPcGrantRecord {
+                id: Uuid::new_v4(),
+                org_id,
+                bot_id,
+                root_path: canonical_str.clone(),
+                canonical_root: canonical_str.clone(),
+                mode: LocalPcGrantMode::ReadWrite,
+                granted_by: subject_id,
+                revoked_at: None,
+                created_at: now,
+            })
+            .await
+            .unwrap();
+        let files = Arc::new(LocalFiles::new());
+        let wrapped = LocalFilesTools::wrap(
+            Arc::new(NoInnerTools),
+            files,
+            store,
+            org_id,
+            bot_id,
+            EnterprisePolicyLock::default(),
+        )
+        .await;
+        (wrapped, canonical_str, db_dir)
+    }
+
+    async fn call_list(tools: &dyn ToolExecutor, args: Value) -> ToolOutput {
+        tools
+            .execute(
+                &ToolCall {
+                    id: Uuid::new_v4().to_string(),
+                    name: LIST_TOOL.into(),
+                    arguments_json: args.to_string(),
+                },
+                "k",
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn listing_the_shared_root_works_and_escapes_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("calc.py"), "print(42)").unwrap();
+        let sub = dir.path().join("src");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::write(sub.join("lib.rs"), "pub fn ok() {}").unwrap();
+        std::fs::write(outside.path().join("secret.txt"), "nope").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("link_out")).unwrap();
+
+        let (tools, canonical_root, _db_dir) = setup_local_files(dir.path()).await;
+
+        // Listing the root by "", ".", "./", omitted path, and the full canonical path all work.
+        for args in [
+            json!({ "path": "" }),
+            json!({ "path": "." }),
+            json!({ "path": "./" }),
+            json!({}),
+            json!({ "path": canonical_root }),
+            json!({ "path": format!("{canonical_root}/") }),
+        ] {
+            let out = call_list(tools.as_ref(), args.clone()).await;
+            assert_eq!(out.raw_json["ok"], true, "args={args}: {}", out.summary);
+            assert!(
+                out.summary.contains("calc.py"),
+                "args={args}: {}",
+                out.summary
+            );
+            assert!(out.summary.contains("src/"), "args={args}: {}", out.summary);
+        }
+
+        // Listing a subfolder works (relative, with trailing slash, and with full path).
+        for path in [
+            "src".to_string(),
+            "src/".to_string(),
+            format!("{canonical_root}/src"),
+        ] {
+            let out = call_list(tools.as_ref(), json!({ "path": path })).await;
+            assert_eq!(out.raw_json["ok"], true, "path={path}: {}", out.summary);
+            assert!(
+                out.summary.contains("lib.rs"),
+                "path={path}: {}",
+                out.summary
+            );
+        }
+
+        // Traversal and absolute paths outside the root are still refused.
+        let refused = "That path leads outside the shared folder, so it is refused.";
+        for bad in [
+            "../x".to_string(),
+            "src/../../x".to_string(),
+            "/etc/passwd".to_string(),
+            "~/.ssh".to_string(),
+            "/".to_string(),
+            format!("{canonical_root}-evil"),
+            format!("{canonical_root}/../x"),
+        ] {
+            let out = call_list(tools.as_ref(), json!({ "path": bad })).await;
+            assert_eq!(out.raw_json["ok"], false, "bad={bad}: {}", out.summary);
+            assert_eq!(out.summary, refused, "bad={bad}");
+        }
+
+        // A symlink inside the root pointing outside is refused with the same message.
+        #[cfg(unix)]
+        {
+            let out = call_list(tools.as_ref(), json!({ "path": "link_out" })).await;
+            assert_eq!(out.raw_json["ok"], false, "{}", out.summary);
+            assert_eq!(out.summary, refused);
+        }
     }
 }
