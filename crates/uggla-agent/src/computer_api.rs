@@ -410,6 +410,34 @@ pub(crate) async fn upload_bot_file(
     Ok((StatusCode::CREATED, Json(BotFileView::from(rec))))
 }
 
+/// A file in a bot's workspace, by a name [`sanitize_bot_filename`] has passed.
+pub(crate) async fn read_bot_file(
+    gov: &GovernanceHandles,
+    scope: &dyn uggla_store::OrgScope,
+    bot_id: Uuid,
+    safe_name: &str,
+) -> Result<Vec<u8>, ApiError> {
+    Ok(if let Some(sb) = guest_only_files(gov) {
+        sb.read_file(scope, bot_id, safe_name)
+            .await
+            .map_err(computer_unavailable)?
+    } else if let Some(ref sb) = gov.sandboxes {
+        let sbx_id = SandboxId::from_uuid(bot_id);
+        match sb.driver().get_file(sbx_id, safe_name).await {
+            Ok(b) => b,
+            Err(_) => {
+                let workspace = host_workspace_dir(gov, bot_id)?;
+                let path = ensure_confined_child(&workspace, safe_name)?;
+                read_in_place(&path).map_err(|_| ApiError::not_found("file bytes not found"))?
+            }
+        }
+    } else {
+        let workspace = host_workspace_dir(gov, bot_id)?;
+        let path = ensure_confined_child(&workspace, safe_name)?;
+        read_in_place(&path).map_err(|_| ApiError::not_found("file bytes not found"))?
+    })
+}
+
 pub(crate) async fn download_bot_file(
     State(state): State<ApiState>,
     Extension(gov): Extension<Arc<GovernanceHandles>>,
@@ -425,25 +453,7 @@ pub(crate) async fn download_bot_file(
     }
     let safe_name = sanitize_bot_filename(&rec.name).map_err(ApiError::bad_request)?;
 
-    let bytes = if let Some(sb) = guest_only_files(&gov) {
-        sb.read_file(&*scope, bot_id, &safe_name)
-            .await
-            .map_err(computer_unavailable)?
-    } else if let Some(ref sb) = gov.sandboxes {
-        let sbx_id = SandboxId::from_uuid(bot_id);
-        match sb.driver().get_file(sbx_id, &safe_name).await {
-            Ok(b) => b,
-            Err(_) => {
-                let workspace = host_workspace_dir(&gov, bot_id)?;
-                let path = ensure_confined_child(&workspace, &safe_name)?;
-                read_in_place(&path).map_err(|_| ApiError::not_found("file bytes not found"))?
-            }
-        }
-    } else {
-        let workspace = host_workspace_dir(&gov, bot_id)?;
-        let path = ensure_confined_child(&workspace, &safe_name)?;
-        read_in_place(&path).map_err(|_| ApiError::not_found("file bytes not found"))?
-    };
+    let bytes = read_bot_file(&gov, &*scope, bot_id, &safe_name).await?;
 
     if bytes.len() > MAX_BOT_FILE_BYTES {
         return Err(ApiError::new(

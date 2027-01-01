@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -66,6 +66,60 @@ pub struct HarnessModel {
     pub name: Option<String>,
 }
 
+/// What a session offers to choose from, and what it is set to.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelMenu {
+    pub models: Vec<HarnessModel>,
+    /// Reasoning efforts, such as "low" and "high".
+    #[serde(default)]
+    pub efforts: Vec<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    /// The models came as a session option, so one is chosen that way too.
+    #[serde(default)]
+    pub by_option: bool,
+}
+
+impl ModelMenu {
+    /// The name the chosen model is counted under.
+    fn label(&self) -> Option<String> {
+        let model = self.model.clone()?;
+        Some(match &self.effort {
+            Some(effort) if !model.ends_with(effort.as_str()) => format!("{model} ({effort})"),
+            _ => model,
+        })
+    }
+}
+
+/// The model a person chose. `None` leaves it to the harness.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ModelChoice {
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+}
+
+/// A picture that goes with a prompt.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PromptImage {
+    pub mime_type: String,
+    pub data_base64: String,
+}
+
+impl std::fmt::Debug for PromptImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "PromptImage({}, {} bytes)",
+            self.mime_type,
+            self.data_base64.len()
+        )
+    }
+}
+
 /// The ACP protocol version this client speaks. Agents reply with the version they accept.
 pub const ACP_PROTOCOL_VERSION: u64 = 1;
 
@@ -97,6 +151,27 @@ pub struct AcpNewSession {
     pub session_id: String,
     pub models: Vec<HarnessModel>,
     pub current_model_id: Option<String>,
+    /// Reasoning efforts the session offers.
+    #[serde(default)]
+    pub efforts: Vec<String>,
+    #[serde(default)]
+    pub current_effort: Option<String>,
+    /// The models came from `configOptions`.
+    #[serde(default)]
+    pub by_option: bool,
+}
+
+impl AcpNewSession {
+    #[must_use]
+    pub fn menu(&self) -> ModelMenu {
+        ModelMenu {
+            models: self.models.clone(),
+            efforts: self.efforts.clone(),
+            model: self.current_model_id.clone(),
+            effort: self.current_effort.clone(),
+            by_option: self.by_option,
+        }
+    }
 }
 
 /// Streaming event emitted by an ACP session turn.
@@ -250,6 +325,7 @@ pub struct AcpClient {
     codex: Arc<CodexLink>,
     /// The last sign-in link the program gave, on its error stream or in an answer.
     link: Arc<watch::Sender<Option<SignInLink>>>,
+    takes_images: AtomicBool,
 }
 
 impl AcpClient {
@@ -296,6 +372,7 @@ impl AcpClient {
             dialect: spec.dialect,
             codex: Arc::new(CodexLink::default()),
             link: Arc::new(watch::Sender::new(None)),
+            takes_images: AtomicBool::new(false),
         });
 
         // Drain stdout strictly as JSON-RPC 2.0 frames.
@@ -654,6 +731,9 @@ impl AcpClient {
             )
             .await?;
 
+        let images = result.pointer("/agentCapabilities/promptCapabilities/image");
+        self.takes_images
+            .store(images == Some(&Value::Bool(true)), Ordering::Relaxed);
         let agent_info = result.get("agentInfo");
         let text = |v: Option<&Value>, key: &str| {
             v.and_then(|o| o.get(key))
@@ -707,6 +787,57 @@ impl AcpClient {
         }
         self.request("authenticate", json!({ "methodId": method_id }), timeout)
             .await
+    }
+
+    /// Set the model, the reasoning effort or both for `session_id`. Returns the menu as it is
+    /// afterwards.
+    pub async fn choose_model(
+        &self,
+        session_id: &str,
+        choice: &ModelChoice,
+        mut menu: ModelMenu,
+        timeout: Duration,
+    ) -> Result<ModelMenu, AcpError> {
+        // The model first: which efforts there are can depend on it.
+        for (option, wanted) in [("model", &choice.model), ("thought_level", &choice.effort)] {
+            let Some(wanted) = wanted else { continue };
+            if option == "model" && !menu.by_option {
+                self.request(
+                    "session/set_model",
+                    json!({ "sessionId": session_id, "modelId": wanted }),
+                    timeout,
+                )
+                .await?;
+                menu.model = Some(wanted.clone());
+                continue;
+            }
+            let reply = self
+                .request(
+                    "session/set_config_option",
+                    json!({ "sessionId": session_id, "configId": option, "value": wanted }),
+                    timeout,
+                )
+                .await?;
+            if option == "model" {
+                menu.model = Some(wanted.clone());
+            } else {
+                menu.effort = Some(wanted.clone());
+            }
+            read_options(&reply, &mut menu);
+        }
+        self.count_under(&menu);
+        Ok(menu)
+    }
+
+    fn count_under(&self, menu: &ModelMenu) {
+        let name = match self.dialect {
+            Dialect::Acp => menu.label(),
+            // Claude Code names the model again with each figure, without an effort.
+            _ => menu.model.clone(),
+        };
+        if let Ok(mut ledger) = self.ledger.lock() {
+            ledger.set_model(name);
+        }
     }
 
     /// Re-open `session_id` with a fresh list of MCP servers. Antigravity uses the new servers'
@@ -795,22 +926,28 @@ impl AcpClient {
                     .collect()
             })
             .unwrap_or_default();
-        let current_model_id = models_obj
-            .and_then(|m| m.get("currentModelId"))
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .or_else(|| option_value(&res, "model"));
-        if let Ok(mut ledger) = self.ledger.lock() {
-            ledger.set_model(current_model_id.clone());
-        }
+        let mut menu = ModelMenu {
+            models,
+            model: models_obj
+                .and_then(|m| m.get("currentModelId"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| option_value(&res, "model")),
+            ..ModelMenu::default()
+        };
+        read_options(&res, &mut menu);
+        self.count_under(&menu);
         if self.dialect == Dialect::Claude {
             self.mode.send_replace(mode_in_reply(&res));
             self.ask_first(&session_id, timeout).await?;
         }
         Ok(AcpNewSession {
             session_id,
-            models,
-            current_model_id,
+            models: menu.models,
+            current_model_id: menu.model,
+            efforts: menu.efforts,
+            current_effort: menu.effort,
+            by_option: menu.by_option,
         })
     }
 
@@ -869,6 +1006,18 @@ impl AcpClient {
         text: &str,
         timeout: Duration,
     ) -> Result<Value, AcpError> {
+        self.prompt_with(session_id, text, &[], timeout).await
+    }
+
+    /// Like [`Self::prompt`], with pictures. They are left out for a program that takes none; the
+    /// text still names the files.
+    pub async fn prompt_with(
+        &self,
+        session_id: &str,
+        text: &str,
+        images: &[PromptImage],
+        timeout: Duration,
+    ) -> Result<Value, AcpError> {
         if let Ok(mut ledger) = self.ledger.lock() {
             ledger.prompt_begins();
         }
@@ -879,13 +1028,16 @@ impl AcpClient {
             // It may have changed since the session was opened. "plan" changes nothing at all.
             self.ask_first(session_id, SET_MODE_TIMEOUT).await?;
         }
+        let mut blocks = vec![json!({ "type": "text", "text": text })];
+        if self.takes_images.load(Ordering::Relaxed) {
+            blocks.extend(images.iter().map(
+                |i| json!({ "type": "image", "mimeType": i.mime_type, "data": i.data_base64 }),
+            ));
+        }
         let res = self
             .request(
                 "session/prompt",
-                json!({
-                    "sessionId": session_id,
-                    "prompt": [{ "type": "text", "text": text }],
-                }),
+                json!({ "sessionId": session_id, "prompt": blocks }),
                 timeout,
             )
             .await?;
@@ -1048,6 +1200,7 @@ impl AcpClient {
                 .get("model")
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            ..AcpNewSession::default()
         })
     }
 
@@ -1092,6 +1245,49 @@ fn option_value(v: &Value, id: &str) -> Option<String> {
         .iter()
         .find(|o| o.get("id").and_then(Value::as_str) == Some(id))?;
     Some(option.get("currentValue")?.as_str()?.to_string())
+}
+
+/// Read the models and reasoning efforts out of `configOptions`, where there are any.
+fn read_options(reply: &Value, menu: &mut ModelMenu) {
+    let Some(all) = reply.get("configOptions").and_then(Value::as_array) else {
+        return;
+    };
+    for option in all {
+        let is = |name: &str| {
+            [option.get("id"), option.get("category")]
+                .iter()
+                .any(|v| v.and_then(Value::as_str) == Some(name))
+        };
+        let current = option
+            .get("currentValue")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        // The choices may be in groups.
+        let choices: Vec<HarnessModel> = option
+            .get("options")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .flat_map(|o| match o.get("options").and_then(Value::as_array) {
+                Some(group) => group.iter().collect(),
+                None => vec![o],
+            })
+            .filter_map(|o| {
+                Some(HarnessModel {
+                    id: o.get("value")?.as_str()?.to_string(),
+                    name: o.get("name").and_then(Value::as_str).map(str::to_string),
+                })
+            })
+            .collect();
+        if is("model") && !choices.is_empty() {
+            menu.models = choices;
+            menu.model = current.or(menu.model.take());
+            menu.by_option = true;
+        } else if is("thought_level") {
+            menu.efforts = choices.into_iter().map(|c| c.id).collect();
+            menu.effort = current;
+        }
+    }
 }
 
 /// The mode in the answer that opens or resumes a session.
@@ -1429,5 +1625,35 @@ mod link_tests {
             "not https"
         );
         assert!(sign_in_link("https://auth.a@evil.example/login").is_none());
+    }
+}
+
+#[cfg(test)]
+mod reply_tests {
+    use super::*;
+
+    #[test]
+    fn models_and_efforts_are_read_from_session_options_in_groups_or_not() {
+        let mut menu = ModelMenu::default();
+        read_options(&json!({ "models": {} }), &mut menu);
+        assert_eq!(menu, ModelMenu::default());
+        read_options(
+            &json!({ "configOptions": [
+                { "id": "mode", "currentValue": "default", "options": [{ "value": "plan" }] },
+                { "id": "model", "currentValue": "b", "options": [
+                    { "value": "a", "name": "A" },
+                    { "group": "more", "options": [{ "value": "b", "name": "B" }] },
+                ] },
+                { "id": "x", "category": "thought_level", "currentValue": "low",
+                  "options": [{ "value": "low" }, { "value": "high" }] },
+            ] }),
+            &mut menu,
+        );
+        let ids: Vec<_> = menu.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert_eq!(menu.efforts, ["low", "high"]);
+        assert_eq!(menu.model.as_deref(), Some("b"));
+        assert_eq!(menu.effort.as_deref(), Some("low"));
+        assert!(menu.by_option);
     }
 }

@@ -117,6 +117,7 @@ impl HarnessAdapter for CodexAdapter {
                 writable: vec![home, crate::default_workspace().map_err(AcpError::Spawn)?],
                 readable: Vec::new(),
                 nests_seatbelt: true,
+                open_by_default: false,
             }),
         })
     }

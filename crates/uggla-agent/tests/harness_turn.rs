@@ -16,7 +16,9 @@ use async_trait::async_trait;
 use chrono::Utc;
 use harness_app::App;
 use serde_json::{Value, json};
-use uggla_agent::harness::acp::{AcpAuthMethod, AcpClient, AcpError, AcpSpawnSpec, Dialect};
+use uggla_agent::harness::acp::{
+    AcpAuthMethod, AcpClient, AcpError, AcpSpawnSpec, Dialect, ModelChoice,
+};
 use uggla_agent::harness::{
     HarnessAdapter, HarnessDiscovery, HarnessManager, SignIn, discover_via_acp,
 };
@@ -62,8 +64,66 @@ fn mock_harness_entry() {
     };
     if mode == "codex" {
         mock_codex(&mut next);
-    } else {
+    } else if ["busy", "quota"].contains(&mode.as_str()) {
         mock_acp(&mode, &mut next);
+    } else {
+        mock_models(&mode, &mut next);
+    }
+}
+
+/// What a mock says about the prompt it was given: its text, and the pictures with it.
+fn describe(params: &Value, model: &str) -> String {
+    let blocks = params["prompt"].as_array().unwrap();
+    let images: Vec<String> = blocks[1..]
+        .iter()
+        .map(|b| format!("{} {} {}", b["type"], b["mimeType"], b["data"]))
+        .collect();
+    format!("[{model}: {} {}]", blocks[0]["text"], images.join(";"))
+}
+
+/// Offers models, takes pictures and answers with what it was given. In the mode `ends` it ends
+/// after its first answer.
+fn mock_models(mode: &str, next: &mut dyn FnMut() -> Option<Value>) {
+    let mut model = "small".to_string();
+    let mut effort = "low".to_string();
+    let options = |model: &str, effort: &str| {
+        json!([
+            { "id": "model", "category": "model", "type": "select", "currentValue": model,
+              "options": [{ "value": "small", "name": "Small" }, { "value": "big", "name": "Big" }] },
+            { "id": "thought_level", "category": "thought_level", "type": "select",
+              "currentValue": effort, "options": [{ "value": "low" }, { "value": "high" }] },
+        ])
+    };
+    while let Some(m) = next() {
+        let id = m["id"].clone();
+        match m["method"].as_str().unwrap_or("") {
+            "initialize" => ok(
+                &id,
+                json!({ "protocolVersion": 1,
+                        "agentCapabilities": { "promptCapabilities": { "image": true } } }),
+            ),
+            "session/new" => ok(
+                &id,
+                json!({ "sessionId": "s", "configOptions": options(&model, &effort) }),
+            ),
+            "session/set_config_option" => {
+                if m["params"]["configId"] == "model" {
+                    model = m["params"]["value"].as_str().unwrap().into();
+                } else {
+                    effort = m["params"]["value"].as_str().unwrap().into();
+                }
+                ok(&id, json!({ "configOptions": options(&model, &effort) }));
+            }
+            "session/prompt" => {
+                chunk(&describe(&m["params"], &model));
+                let used = json!({ "inputTokens": 250, "outputTokens": 12 });
+                ok(&id, json!({ "stopReason": "end_turn", "usage": used }));
+                if mode == "ends" {
+                    std::process::exit(1);
+                }
+            }
+            _ => ok(&id, json!({})),
+        }
     }
 }
 
@@ -221,9 +281,20 @@ impl HarnessAdapter for Mock {
     async fn discover(&self, timeout: Duration) -> HarnessDiscovery {
         discover_via_acp(self.spawn_spec(), timeout, "").await
     }
+    fn can_choose_model(&self) -> bool {
+        true
+    }
     fn sign_in_method(&self, _: bool, _: &[AcpAuthMethod]) -> Result<String, String> {
         Ok("device".into())
     }
+}
+
+/// A manager as a server that keeps its state in `dir` has it: a second one is that server started
+/// again.
+fn manager_in(dir: &std::path::Path, mode: &'static str) -> Arc<HarnessManager> {
+    let dialect = Dialect::Acp;
+    let mock = Arc::new(Mock { mode, dialect });
+    HarnessManager::build(vec![mock], TIMEOUT, TIMEOUT, Some(dir.into()))
 }
 
 async fn start(mode: &'static str, dialect: Dialect) -> App {
@@ -377,6 +448,166 @@ async fn a_harness_gets_its_turn_with_another_bots_result_once_it_is_free() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(app.runs().await, 2);
+    app.gov.harnesses.shutdown_all().await;
+}
+
+/// The one card of a codex turn is for a command on the person's own computer.
+#[tokio::test]
+async fn a_command_on_their_computer_goes_ahead_only_when_the_person_said_so() {
+    let app = start("codex", Dialect::Codex).await;
+    let scope = app.store.scope(uggla_core::LOCAL_ORG_ID).await.unwrap();
+    let bot = scope.bots().list(false).await.unwrap().remove(0).id;
+    let url = format!("{}/v1/bots/{bot}/flight", app.base);
+    let set = async |level: &str| {
+        let put = app.client.put(&url).bearer_auth("tok");
+        let sent = put.json(&json!({ "level": level })).send().await.unwrap();
+        sent.status()
+    };
+    let got = app.client.get(&url).bearer_auth("tok").send().await;
+    assert_eq!(
+        got.unwrap().json::<Value>().await.unwrap(),
+        json!({ "level": "glide" })
+    );
+    assert_eq!(set("fly").await, 422);
+    let nobody = app.client.put(&url).json(&json!({ "level": "soar" }));
+    assert_eq!(nobody.send().await.unwrap().status(), 401);
+
+    for level in ["perch", "glide"] {
+        assert!(set(level).await.is_success());
+        let run = app.say("run the tests").await;
+        app.until_state(run, RunState::SuspendedApproval).await;
+        app.post(&format!("/v1/runs/{run}/cancel"), json!({})).await;
+        app.until_state(run, RunState::Cancelled).await;
+    }
+
+    assert!(set("soar").await.is_success());
+    let run = app.say("run the tests").await;
+    // The mock waits for a second message before it ends its turn. Sent before the command was
+    // allowed, it could still become part of the first prompt.
+    for _ in 0..200 {
+        let audit = scope.audit().list_from(1).await.unwrap();
+        if audit.iter().any(|a| a.action_class == "approval.not_asked") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(app.say("only the unit tests").await, run);
+    app.until_state(run, RunState::Completed).await;
+    assert!(scope.approvals().list_by_run(run).await.unwrap().is_empty());
+    assert!(app.replies().await[0].contains("[accept;"));
+
+    // A choice nobody can read means asking.
+    let key = format!("flight:{bot}");
+    let desktop = scope.desktop();
+    desktop.set_app_setting(&key, json!("fly")).await.unwrap();
+    let run = app.say("run the tests").await;
+    app.until_state(run, RunState::SuspendedApproval).await;
+    app.gov.harnesses.shutdown_all().await;
+}
+
+/// The next message is sent at once: whoever notices first that the program ended, it costs nothing.
+#[tokio::test]
+async fn a_harness_that_ended_between_two_messages_costs_no_message() {
+    let app = start("ends", Dialect::Acp).await;
+    for text in ["one", "two", "three"] {
+        let run = app.say(text).await;
+        app.until_state(run, RunState::Completed).await;
+    }
+    let reply = app.replies().await.remove(2);
+    assert!(
+        reply.contains("Person: one") && reply.contains("three"),
+        "{reply}"
+    );
+    app.gov.harnesses.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn another_model_answers_the_same_chat_and_knows_what_was_said() {
+    let kept = tempfile::tempdir().unwrap();
+    let app = harness_app::start_with(manager_in(kept.path(), "models")).await;
+    let run = app.say("my number is 41").await;
+    app.until_state(run, RunState::Completed).await;
+    let put = async |body: Value| {
+        app.client
+            .put(format!("{}/v1/settings/harnesses/mock/model", app.base))
+            .bearer_auth("tok")
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+    };
+    assert_eq!(put(json!({ "model": "huge" })).await.status(), 400);
+    assert_eq!(put(json!({ "effort": "wild" })).await.status(), 400);
+    let res = put(json!({ "model": "big", "effort": "high" })).await;
+    assert!(res.status().is_success());
+    let view: Value = serde_json::from_str(&res.text().await.unwrap()).unwrap();
+    let card = &view["harnesses"][0];
+    assert_eq!(
+        (&card["model"], &card["effort"]),
+        (&json!("big"), &json!("high"))
+    );
+    assert_eq!(card["models"][1]["id"], "big");
+
+    let run = app.say("what is my number?").await;
+    app.until_state(run, RunState::Completed).await;
+    let replies = app.replies().await;
+    assert!(replies[0].starts_with("[small:"), "{replies:?}");
+    assert!(
+        replies[1].starts_with("[big:") && replies[1].contains("my number is 41"),
+        "{replies:?}"
+    );
+    // Each is counted under the model that answered.
+    let scope = app.store.scope(uggla_core::LOCAL_ORG_ID).await.unwrap();
+    let mut usage = scope.usage().list_org(9).await.unwrap();
+    usage.sort_by_key(|u| u.created_at);
+    let counted: Vec<_> = usage
+        .iter()
+        .map(|u| (u.model.as_str(), u.input_tokens, u.output_tokens))
+        .collect();
+    assert_eq!(
+        counted,
+        [
+            ("small (low)", Some(250), Some(12)),
+            ("big (high)", Some(250), Some(12))
+        ]
+    );
+    // The list and the choice are there before any session after a restart.
+    let again = manager_in(kept.path(), "models");
+    let card = again.list(false).await.harnesses.remove(0);
+    assert_eq!((card.model.as_deref(), card.models.len()), (Some("big"), 2));
+    again
+        .choose_model("mock", ModelChoice::default())
+        .await
+        .unwrap();
+    app.gov.harnesses.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn an_attached_picture_goes_with_the_message_and_not_with_the_next() {
+    let app = start("pictures", Dialect::Acp).await;
+    let scope = app.store.scope(uggla_core::LOCAL_ORG_ID).await.unwrap();
+    let bot = scope
+        .sessions()
+        .get(app.session)
+        .await
+        .unwrap()
+        .unwrap()
+        .bot_id;
+    let file = json!({ "filename": "dot.png", "content_base64": "aGVsbG8=" });
+    app.post(&format!("/v1/bots/{bot}/files"), file).await;
+    let run = app
+        .say("what is this?\n[Attached file: dot.png]\n[Attached file: gone.png]")
+        .await;
+    app.until_state(run, RunState::Completed).await;
+    let run = app.say("thanks").await;
+    app.until_state(run, RunState::Completed).await;
+    let replies = app.replies().await;
+    assert_eq!(replies[0].matches("\"image\"").count(), 1, "{replies:?}");
+    assert!(
+        replies[0].contains("\"image\" \"image/png\" \"aGVsbG8=\""),
+        "{replies:?}"
+    );
+    assert!(!replies[1].contains("image/png"), "{replies:?}");
     app.gov.harnesses.shutdown_all().await;
 }
 

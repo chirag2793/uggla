@@ -2,8 +2,8 @@
 //!
 //! Every tool calls what Uggla already does: the same functions the web API and Uggla's own loop
 //! use. Reads need no approval. A write (making a bot or a group, saving a memory, running a
-//! command in the bot's computer, writing a file there) waits for the person, every time; the
-//! hold itself is in [`super::mcp_server::dispatch`]. Nothing here changes who may do what:
+//! command in the bot's computer, writing a file there) waits for the person, unless they let the
+//! bot go ahead with it (see [`flight`]); the hold itself is in [`super::mcp_server::dispatch`]. Nothing here changes who may do what:
 //! there is no tool for grants, policy, secrets or sign-in.
 
 use std::collections::HashMap;
@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use super::catalogue::{self, Catalogue};
 use super::chat::{request_decision, set_state};
+use super::flight;
 use super::mcp_server::{ApprovalGate, RunGrant, ToolDef, UgglaTools, Verdict};
 use crate::agent_loop::ToolExecutor;
 use crate::api::GovernanceHandles;
@@ -353,6 +354,27 @@ impl LiveTools {
         ))
     }
 
+    /// Whether the person lets this bot do it without asking, see [`flight`].
+    async fn goes_ahead(&self, grant: &RunGrant, tool: &str, args: &Value) -> bool {
+        let Ok((scope, _)) = self.serving(grant).await else {
+            return false;
+        };
+        let scope = scope.as_ref();
+        let level = flight::level(scope, grant.bot_id).await;
+        // A run that cannot be read is taken to have seen content from outside.
+        let tainted =
+            !matches!(scope.runs().get(grant.run_id).await, Ok(Some(run)) if !run.tainted);
+        let sign_ins = flight::reaches_sign_ins(
+            self.gov.sandboxes.as_ref(),
+            grant.bot_id,
+            tool,
+            args,
+            tainted,
+        );
+        level.covers_ours(tool, sign_ins)
+            && flight::record(scope, grant.bot_id, grant.run_id, tool).await
+    }
+
     /// Run one of the bot's computer tools. The computer is the bot's own: a sandbox with a
     /// filtered connection, the same one Uggla's loop uses.
     async fn computer(
@@ -411,6 +433,7 @@ impl UgglaTools for LiveTools {
             return Verdict::Run;
         }
         match self.check(grant, def.name, args).await {
+            Ok(()) if self.goes_ahead(grant, def.name, args).await => Verdict::Run,
             Ok(()) => Verdict::Ask(risk_of(def.name)),
             Err(why) => Verdict::Refuse(why),
         }

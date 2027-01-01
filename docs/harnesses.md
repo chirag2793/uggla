@@ -8,12 +8,20 @@ Uggla can start a local agent program and talk to it over **ACP** (the Agent Cli
 
 - It never reads, stores, logs or forwards a Google or Anthropic sign-in token, cookie or keyring entry. The harness program signs in by itself.
 - It never mixes anything into the protocol stream. `stdout` carries only JSON-RPC; `stderr` goes to debug logs.
-- It never lets the agent use Uggla's own files or terminals through ACP: the handshake declares `fs` and `terminal` as unsupported, so `agy` uses its own tools here (each asking first). The bot's sandbox computer reaches it only through the MCP tools below, each write needing an approval.
+- It never lets the agent use Uggla's own files or terminals through ACP: the handshake declares `fs` and `terminal` as unsupported, so `agy` uses its own tools here (each asking first). The bot's sandbox computer reaches it only through the MCP tools below, where [the level](#how-freely-a-bot-works-perch-glide-soar) decides what needs an approval.
 
 ## Shut in by the operating system
 
-Asking before each tool is the first guard. The second is that the whole harness program runs
-inside the operating system's own sandbox (`harness/confine.rs`), so a command that was approved
+**Antigravity runs beside Uggla, not shut in.** It uses your own sign-in, and it works on the bot's
+computer through Uggla's tools (below), the way Uggla's own loop does. With `UGGLA_SANDBOX` set it is
+told to do the bot's work there and to use its own shell only for something you want on your own
+computer. Its own tools have your rights on this computer: a command you approve can read and change
+what you can, Uggla's database included. The approval is the guard, so read the card. At **Soar** (below)
+there is none.
+`UGGLA_HARNESS_CONFINE=required` shuts it in like the others.
+
+Claude Code and Codex are shut in. Asking before each tool is the first guard. The second is that the
+whole harness program runs inside the operating system's own sandbox (`harness/confine.rs`), so a command that was approved
 by mistake, or a tool that never asked, still cannot read your SSH keys or Uggla's database.
 
 | Host | How | What the program sees |
@@ -24,7 +32,8 @@ by mistake, or a tool that never asked, still cannot read your SSH keys or Uggla
 
 `UGGLA_HARNESS_CONFINE` is `required` (the default on Linux and macOS: a harness that cannot be shut
 in is not started, and its card says why), `auto` (the default on Windows, which has nothing to use:
-confine where the host can) or `off`. A shared server starts no harness at all. In every mode the server's own
+confine where the host can) or `off` (the default for Antigravity). A value you set counts for all of
+them. A shared server starts no harness at all. In every mode the server's own
 keys and tokens are removed from the program's environment.
 
 Uggla's database is hidden wherever `UGGLA_DB_PATH` puts it: its whole folder, or, where that folder
@@ -36,11 +45,35 @@ What it does not do:
 - **The network stays open.** The program must reach its model provider. A harness that was talked
   into it can still send out what it can read, which is the workspace and its own folders.
 - With no session bus, a sign-in that `agy` keeps in a desktop keyring is not found. Letting it
-  reach the bus would show it every password in the keyring, so on Linux `agy` needs a sign-in of
-  its own, once. **Sign in** in the app shows the command to run in a terminal; `agy` then prints a
-  link and asks for the code. `UGGLA_HARNESS_CONFINE=off` is the other way out.
+  reach the bus would show it every password in the keyring, so on Linux an `agy` you shut in needs a
+  sign-in of its own, once. **Sign in** in the app shows the command to run in a terminal; `agy` then
+  prints a link and asks for the code.
 - Codex on macOS applies its own Seatbelt profile to commands, which cannot be nested, so there the
   outer one is left off.
+
+## How freely a bot works: Perch, Glide, Soar
+
+Next to the harness's name in the message box. It is kept per bot, counts for its coding agent in every
+conversation, and a change takes effect at once, also in the middle of a reply (a card already on screen
+still waits).
+
+| | Commands and files in the bot's computer | Commands and files on your computer |
+|---|---|---|
+| **Perch** | asks | asks |
+| **Glide** (the default) | goes ahead, as in Uggla's own loop | asks |
+| **Soar** (confirmed once when chosen) | goes ahead | goes ahead |
+
+These keep their own rules at every level:
+
+- saving a memory, making a bot or a group
+- `tool_call`: connectors, and browser steps that submit, send, spend or delete
+- a command that could reach a sign-in kept in the bot's computer
+- a tool of another MCP server that `agy` or Claude Code has from your own settings, such as your browser
+- folders you shared with Uggla's own loop
+
+What goes ahead without a card is in the audit log as `approval.not_asked`; if that cannot be written, it
+asks. A level that cannot be read counts as Perch. No tool of a bot changes the level.
+(`harness/flight.rs`, `GET` and `PUT /v1/bots/{id}/flight`.)
 
 ## Antigravity (`agy`)
 
@@ -51,7 +84,7 @@ What it does not do:
 - **Checking the card:** the card runs only the ACP `initialize` handshake. It never opens a session, because `agy` saves every session (about 400 KB) to the person's history, and it never starts a sign-in on its own. So **Ready** means "installed and speaks ACP", not "signed in".
 - **Sign in:** this calls ACP `authenticate`, using a method `agy` advertises:
   - Locally it uses `oauth-personal`, your own Google account. When you are already signed in, `agy` answers at once with your plan (for example "Google AI Pro · Trial"), and the card shows it.
-  - `ANTIGRAVITY_ACP_AUTH_METHOD` picks another way: `oauth-personal`, `oauth-business`, `gemini-api-key` or `agent-platform` (which also gets `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION`). `agy` has to offer it. An answer that only says you are signed in already counts as signed in.
+  - `ANTIGRAVITY_ACP_AUTH_METHOD` picks another way: `oauth-personal`, `oauth-business`, `gemini-api-key` or `agent-platform` (which also gets `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION`). `agy` has to offer it. With `gemini-api-key` or `agent-platform`, Uggla signs in each time it starts `agy`, since nobody is needed for it. An answer that only says you are signed in already counts as signed in.
   - The flow for someone who is signed out has not been tested yet.
 - **Sessions:** `session/new` needs an absolute `cwd`. Without one, Uggla uses its own folder, `~/.uggla/harness-workspace` (readable only by you), never the shared temp folder or the server's working directory. A session that fails with "authentication required" turns the card to **Signed out**.
 
@@ -79,14 +112,17 @@ It is then not started for 60 seconds. That is kept in `~/.uggla/harness-state`,
 
 - A new harness session is told which bot it answers as: the bot's name and its instructions (and role or group note). Instructions changed later reach it in its next new session.
 - A chat message goes to the active harness whole: `agy` answers with its own models and tools. Uggla never uses a harness as a bare model inside Uggla's own agent loop.
-- Each conversation keeps one `agy` session. A new session (after a restart, for example) is given the earlier messages so it can follow on.
+- Each conversation keeps one `agy` session. A new session (after a restart, for example) is given the earlier messages (about 16,000 characters) so it can follow on.
 - **Who the bot is.** The conversation's bot reaches the harness as a real system prompt, not as text in the person's message. `session/new` carries it in `_meta.antigravity.systemPrompt.append` (agy 1.6.1 accepts this; the person's message reaches agy unchanged). The text is built in `chat.rs` (`bot_system_text`): "You are answering as "{name}", a bot in Uggla", that its working folder is Uggla's harness workspace, that Uggla asks the person to approve risky tools, then the bot's own instructions (its system prompt, role and group note, from `bot_system_prompt`). It names no tool agy lacks, and it carries none of Uggla's model-loop prompt or tool schemas: agy keeps running its own loop and tools. With no prompt (`None`) no `_meta` is sent.
 - **When the bot changes.** Each pooled session remembers a hash of the prompt it was opened with. If the bot is renamed or its instructions edited, the next turn opens a **new** `agy` session and stops the old one, and the earlier messages are sent again as for any new session (up to a size cap). agy's own memory of the old session (for example files it read) is **lost**. Tested against agy 1.6.1: it does accept `session/resume` and `session/load` with the same `_meta`, but a resume **adds** the new text to the old one instead of replacing it (after changing "say MOO" to "say OINK" a reply carried both), so a changed prompt would pile up. Uggla therefore opens a new session. Prewarming a real conversation uses the same prompt, so the first turn reuses that session.
 - **Stop** sends `session/cancel`, also while an approval card is open. If the harness has not stopped within 2.5 seconds, or something it started during the turn is still running then, Uggla ends the harness with every process it started: with the sandbox its whole process list ends, without it Uggla finds the processes by their group, their parents and a mark in their environment. On macOS without the sandbox, a command that left its group and lost its parent is not found; on Windows only the program itself is ended. The next message starts a new session with the conversation so far.
-- **When the harness dies,** also when only the coding agent inside its adapter does, the turn fails and says so. The next message starts it again with the conversation so far. What you had asked is not sent again by itself: the harness is told that part of it may be done.
+- **A request that was stopped or failed is not started again.** The next message goes to the harness as the only new one. The request before it is handed over as part of the conversation, marked as stopped or failed, so "try again" still works.
+- **When the harness dies,** also when only the coding agent inside its adapter does, the turn fails and says so. The next message starts it again with the conversation so far. If it died between two turns, nothing is lost: the message gets a new one.
 - **Idle programs** end after 5 minutes without a turn, and all of them end with the server. The harness's own memory of the conversation (files it read, for example) goes with them; the messages are given to it again.
+- **Model.** Settings → Models → Harness offers the models and reasoning efforts `agy` listed in its last session. Choosing one applies to every conversation from its next message, in a new session given the earlier messages. The list and the choice are kept in `~/.uggla/harness-state`, so they outlive a restart.
+- **Pictures** attached to a message (PNG, JPEG, GIF, WebP; the newest eight) are sent with it, if the harness takes pictures. Other files are only named.
 - Background tasks and routines still run on Uggla's own model: they rely on Uggla's tools.
-- The composer shows the harness's name in place of the model. **Stop using** on the **Harness** card (**Settings → Models**) puts chat back on Uggla's own model and stops `agy`.
+- The composer shows the harness's name in place of the model. **Settings → Models → Harness → Stop using** puts chat back on Uggla's own model and stops `agy`.
 - **A message sent while it is still answering** goes into the running turn when the harness can take it. If it refuses, the message gets a turn of its own afterwards, so none is lost.
 - **Out of quota.** When the harness says its quota is used up and when it comes back ("Resets in 12m"), the turn waits and tries again, at most three times and at most `UGGLA_HARNESS_MAX_QUOTA_WAIT_SECS` each. A longer wait ends the turn and says when to come back.
 - **Rate limits.** When a limit names no end, or is still there after three waits, the turn ends and says so.
@@ -124,6 +160,7 @@ On a hosted server (`Edition::Hosted`) harnesses are turned off, with or without
 - **`GET /v1/settings/harnesses/active`:** which harness answers chat, if any. Starts nothing.
 - **`DELETE /v1/settings/harnesses/active`:** stops using the harness; chat goes back to Uggla's own model.
 - **`POST /v1/settings/harnesses/{id}/login`:** signs in through ACP `authenticate`. Claude Code refuses.
+- **`PUT /v1/settings/harnesses/{id}/model`:** `{"model","effort"}`, each optional; one left out goes back to the harness's own. Only for Antigravity.
 - **`POST /v1/settings/harnesses/{id}/prewarm`:** starts a session for a conversation, or reuses its existing one.
 
 The active harness is kept in memory for the whole server, like the model settings. It resets when the server restarts, and chat then goes back to Uggla's own model.
@@ -150,7 +187,7 @@ agy runs its own loop and tools. Uggla only offers it extra tools, served from t
 | `bot_create` | a new bot owned by the person | **yes** |
 | `group_create` | a group of existing bots (by name or id, lead first) | **yes** |
 | `computer_read_file` | a file in the bot's own computer | no |
-| `computer_write_file`, `computer_shell` | write a file or run a command there | **yes** (a command is held to the `irreversible` class) |
+| `computer_write_file`, `computer_shell` | write a file or run a command there | at **Perch**, and when it could reach a sign-in (a command is held to the `irreversible` class) |
 
 The bot's computer is the sandbox Uggla's loop uses, with the bot's own limits on where it may connect. Its output is outside content: it comes back wrapped as untrusted and marks the run tainted. Where the server has no sandbox, the computer tools answer that it is not enabled. Nothing is offered for grants, policy, secrets or sign-in, and `agy` cannot change who may do what. Every action is done as the person the run is for. Notes, tasks and pages are **not** offered.
 
@@ -175,7 +212,7 @@ A write is checked before it asks: a group with a bot that does not exist, or a 
 
 **Per-run token.** A session lives across a conversation's turns, but each turn is a new run. At the start of every turn Uggla mints a token for that run (`RunTokens`: only a hash is kept; scoped to run, bot and conversation; 45 minutes at most), then `session/resume`s the agy session with the endpoint and that token. The token is revoked when the turn ends, however it ends, and is checked again on every call. The web app's token does not open this endpoint, and this endpoint's tokens open nothing else. If the resume fails the turn goes on without the tools.
 
-**Approvals.** A write is held in `mcp_server::dispatch` until a person approves it, asked again on every call, through the same signed-approval path `chat::decide` uses (`chat::request_decision`). The card shows exactly what would happen (the fact, the bot and its instructions, the group's members, the command, or the file path and content). agy's own permission request for these tools is let through without a second card, because the server enforces the rule itself; a request for any other server or tool still asks. A refused, expired or stopped approval returns a tool error and the tool never runs.
+**Approvals.** A write that needs a card is held in `mcp_server::dispatch` until a person approves it, asked again on every call, through the same signed-approval path `chat::decide` uses (`chat::request_decision`). The card shows exactly what would happen (the fact, the bot and its instructions, the group's members, the command, or the file path and content). agy's own permission request for these tools is let through without a second card, because the server enforces the rule itself; a request for any other server or tool still asks. A refused, expired or stopped approval returns a tool error and the tool never runs.
 
 **Tests.** `tests/harness_mcp_http.rs` (real router, approvals answered through the real decide route): no token, a made-up token and the web token get 401; a run's token stops working when the run ends; `initialize`, `tools/list`, unknown tool; reads need no card; a bot is made only after approval and not when refused, owned by the person; a group is made from names after approval and a doomed one asks nothing; an allowed skill is listed and reading it taints the run; the computer is refused where there is no sandbox; a write opens an approval card, saves nothing while it is open, and is refused when the run is stopped. Unit tests cover which agy permission requests count as Uggla's own tools. `harness_acp.rs` covers `resume_session` against the mock. By hand on a scratch server with the real agy and a Docker computer: bots, groups and skills were listed with no card; two bots and a group were made with one card each; a command ran in the bot's sandbox (as `nobody`), a file was written and read back, with a card for the command and the write; a fact was saved only after approving its card; a denied fact was not saved and agy said so; a recall in a new conversation returned it with no card; changing the bot's instructions changed the next reply in the same conversation.
 

@@ -15,6 +15,8 @@ import type {
   ActiveHarness,
   HarnessesView,
   HarnessLoginResp,
+  HarnessModelReq,
+  FlightLevel,
   BotSkill,
   PublishedSkill,
   MemoryItem,
@@ -1306,6 +1308,23 @@ export class UgglaApiClient {
       `/v1/settings/harnesses/${encodeSegment(id)}/login`,
       { body: {} },
     );
+  }
+
+  getBotFlight(botId: string): Promise<FlightLevel> {
+    return this.request<FlightLevel>("GET", `/v1/bots/${encodeSegment(botId)}/flight`);
+  }
+
+  setBotFlight(botId: string, level: FlightLevel["level"]): Promise<FlightLevel> {
+    return this.request<FlightLevel>("PUT", `/v1/bots/${encodeSegment(botId)}/flight`, {
+      body: { level },
+    });
+  }
+
+  /** The model and effort it answers with; one left out goes back to the harness's own. */
+  chooseHarnessModel(id: string, choice: HarnessModelReq): Promise<HarnessesView> {
+    return this.request<HarnessesView>("PUT", `/v1/settings/harnesses/${encodeSegment(id)}/model`, {
+      body: choice,
+    });
   }
 
   prewarmHarness(

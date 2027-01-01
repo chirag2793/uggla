@@ -16,7 +16,8 @@
 //! The network stays open: the program must reach its model provider and Uggla on this computer.
 //!
 //! `UGGLA_HARNESS_CONFINE` is `required` (the default on Linux and macOS: no harness starts
-//! without it), `auto` (the default elsewhere: confine where this computer can) or `off`. A shared
+//! without it), `auto` (the default elsewhere: confine where this computer can) or `off` (the
+//! default for a program that is [`Confine::open_by_default`], which is Antigravity). A shared
 //! server does not start a harness at all: the network stays open to it, and there it would be the
 //! network of the server everyone shares.
 
@@ -39,6 +40,9 @@ pub struct Confine {
     /// The program puts its own operating-system sandbox around every command it runs, and that
     /// sandbox cannot start inside another one here (Seatbelt does not nest).
     pub nests_seatbelt: bool,
+    /// It is shut in only when `UGGLA_HARNESS_CONFINE` asks for it: it works beside Uggla, with
+    /// the person's own sign-in, and uses the bot's computer through Uggla's tools.
+    pub open_by_default: bool,
 }
 
 /// How a harness is shut in on this computer.
@@ -77,8 +81,18 @@ fn mode_from(value: Option<&str>) -> Mode {
     }
 }
 
-fn mode() -> Mode {
-    mode_from(std::env::var("UGGLA_HARNESS_CONFINE").ok().as_deref())
+fn mode_for(needs: &Confine, value: Option<&str>) -> Mode {
+    if needs.open_by_default && value.is_none_or(|v| v.trim().is_empty()) {
+        return Mode::Off;
+    }
+    mode_from(value)
+}
+
+fn mode(needs: &Confine) -> Mode {
+    mode_for(
+        needs,
+        std::env::var("UGGLA_HARNESS_CONFINE").ok().as_deref(),
+    )
 }
 
 /// The sandbox this computer can use, tried once.
@@ -122,7 +136,7 @@ fn probe() -> Confinement {
 /// How a program with these needs would be shut in if started now.
 #[must_use]
 pub fn planned(needs: &Confine) -> Confinement {
-    if mode() == Mode::Off {
+    if mode(needs) == Mode::Off {
         return Confinement::None;
     }
     match available() {
@@ -132,8 +146,8 @@ pub fn planned(needs: &Confine) -> Confinement {
 }
 
 /// Whether a harness may be used here.
-pub(crate) fn allowed(planned: Confinement, shared: bool) -> Result<(), String> {
-    allowed_in(mode(), planned, shared)
+pub(crate) fn allowed(needs: &Confine, shared: bool) -> Result<(), String> {
+    allowed_in(mode(needs), planned(needs), shared)
 }
 
 fn allowed_in(mode: Mode, planned: Confinement, shared: bool) -> Result<(), String> {
@@ -212,8 +226,8 @@ fn child_env(
 /// The command that starts `spec`, shut in as far as this computer allows.
 pub(crate) fn command(spec: &AcpSpawnSpec) -> std::io::Result<Command> {
     let how = spec.confine.as_ref().map_or(Confinement::None, planned);
-    if spec.confine.is_some() {
-        allowed(how, false).map_err(std::io::Error::other)?;
+    if let Some(needs) = &spec.confine {
+        allowed(needs, false).map_err(std::io::Error::other)?;
     }
     let needs = spec.confine.clone().unwrap_or_default();
     for dir in &needs.writable {
@@ -653,6 +667,19 @@ mod tests {
         assert_eq!(mode_from(Some(" Auto ")), Mode::Auto);
         assert_eq!(mode_from(Some("off")), Mode::Off);
         assert_eq!(mode_from(Some("flase")), Mode::Required);
+
+        // Set, it counts for every program. Not set, one may have a default of its own.
+        let open = Confine {
+            open_by_default: true,
+            ..Confine::default()
+        };
+        for unset in [None, Some(""), Some(" ")] {
+            assert_eq!(mode_for(&open, unset), Mode::Off);
+            assert_eq!(mode_for(&Confine::default(), unset), DEFAULT_MODE);
+        }
+        assert_eq!(mode_for(&open, Some("required")), Mode::Required);
+        assert_eq!(mode_for(&open, Some("auto")), Mode::Auto);
+        assert_eq!(mode_for(&open, Some("flase")), Mode::Required);
     }
 
     #[test]

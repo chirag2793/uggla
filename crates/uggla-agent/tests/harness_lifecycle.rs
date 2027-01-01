@@ -392,7 +392,7 @@ impl HarnessAdapter for Fake {
             confine: self.confined.then(|| Confine {
                 writable: vec![self.dir.clone()],
                 readable: vec![program.clone()],
-                nests_seatbelt: false,
+                ..Confine::default()
             }),
             program,
             cwd: None,
@@ -636,7 +636,14 @@ async fn stop_ends_everything(kind: &str, confined: bool, order: &str) {
     t.turn("and now?", RunState::Completed).await;
     assert_eq!(running(&mark), 0, "{kind} {confined} {order}");
     assert_eq!(t.logged("start"), 2);
-    assert!(t.last_reply().await.contains("and now?"));
+    // What was stopped is told as such, and is not part of what is asked now.
+    let got = t.last_reply().await;
+    let (earlier, new) = got.split_once("The person's new message:").unwrap();
+    assert!(
+        earlier.contains(&mark) && earlier.contains("The person stopped this"),
+        "{got}"
+    );
+    assert!(new.contains("and now?") && !new.contains(&mark), "{got}");
     assert_eq!(
         running(&others),
         bystanders,

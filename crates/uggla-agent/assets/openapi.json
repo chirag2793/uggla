@@ -263,6 +263,61 @@
         }
       }
     },
+    "/v1/bots/{id}/flight": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getBotFlight",
+        "summary": "How much the bot's coding agent does without asking",
+        "responses": {
+          "200": {
+            "description": "The level now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlightLevel"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setBotFlight",
+        "summary": "Choose how much the bot's coding agent does without asking",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlightLevel"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The level now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlightLevel"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
     "/v1/bots/{id}/sessions": {
       "parameters": [
         {
@@ -2623,6 +2678,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HarnessLoginResp"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/v1/settings/harnesses/{id}/model": {
+      "put": {
+        "operationId": "chooseHarnessModel",
+        "summary": "Choose the model and reasoning effort a harness answers with; an absent one goes back to its own",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HarnessModelReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Harnesses after the choice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessesView"
                 }
               }
             }
@@ -7446,7 +7542,9 @@
           "install_command",
           "api_key_env",
           "api_key_configured",
-          "can_sign_in"
+          "can_sign_in",
+          "efforts",
+          "can_choose_model"
         ],
         "properties": {
           "id": {
@@ -7486,6 +7584,25 @@
           "account": {
             "type": "string",
             "description": "The plan the harness reported at the last sign-in."
+          },
+          "model": {
+            "type": "string",
+            "description": "The model the person chose; without one the harness uses its own."
+          },
+          "effort": {
+            "type": "string",
+            "description": "The reasoning effort the person chose."
+          },
+          "efforts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The reasoning efforts it offers."
+          },
+          "can_choose_model": {
+            "type": "boolean",
+            "description": "Whether its model can be chosen here."
           }
         }
       },
@@ -7525,6 +7642,35 @@
         "required": ["id"],
         "properties": {
           "id": {
+            "type": "string"
+          }
+        }
+      },
+      "FlightLevel": {
+        "type": "object",
+        "required": [
+          "level"
+        ],
+        "properties": {
+          "level": {
+            "type": "string",
+            "enum": [
+              "perch",
+              "glide",
+              "soar"
+            ],
+            "description": "perch asks before every command and change, glide works in the bot's own computer without asking, soar also on the person's computer"
+          }
+        }
+      },
+      "HarnessModelReq": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "effort": {
             "type": "string"
           }
         }

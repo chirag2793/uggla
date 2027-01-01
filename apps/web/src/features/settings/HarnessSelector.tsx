@@ -9,7 +9,7 @@ import {
   GlassDialogDescription,
   GlassDialogTitle,
 } from "@/components/glass/dialog";
-import { Banner, Button, Card, Skeleton, Tooltip } from "../../components/ui";
+import { Banner, Button, Card, Select, Skeleton, Tooltip } from "../../components/ui";
 import { MODELS_CHANGED_EVENT, announceModelsChanged } from "../../state/modelsChanged";
 import { useUgglaApp } from "../../state/sessionStore";
 
@@ -29,6 +29,9 @@ const HARNESS_VISUALS: Readonly<Record<string, HarnessVisual>> = {
 };
 
 const DEFAULT_VISUAL: HarnessVisual = { icon: Cpu, accentClass: "harness-card__icon--default" };
+
+/** Stands for "the harness's own choice"; no model or effort is called that. */
+const OWN_CHOICE = "harness:own";
 
 export interface HarnessSelectorProps {
   /** Called whenever the active harness changes so dependent model views can refresh. */
@@ -143,6 +146,29 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
     }
   };
 
+  // Open conversations move to it with their next message.
+  const handleChoose = async (
+    harness: HarnessInfo,
+    part: "model" | "effort",
+    value: string,
+  ): Promise<void> => {
+    const next = { model: harness.model, effort: harness.effort, [part]: value };
+    setBusyId(harness.id);
+    setError(null);
+    try {
+      setView(
+        await api.chooseHarnessModel(harness.id, {
+          ...(next.model && next.model !== OWN_CHOICE ? { model: next.model } : {}),
+          ...(next.effort && next.effort !== OWN_CHOICE ? { effort: next.effort } : {}),
+        }),
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   // Chat goes back to the model chosen below.
   const handleStop = async (harness: HarnessInfo): Promise<void> => {
     setBusyId(harness.id);
@@ -185,6 +211,11 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
       }
     });
   };
+
+  const ownChoice = intl.formatMessage({
+    id: "settings.harness.ownChoice",
+    defaultMessage: "Chosen by the agent",
+  });
 
   return (
     <Card
@@ -372,6 +403,43 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
                       ) : null}
                     </div>
                   </div>
+
+                  {active && harness.can_choose_model && harness.models.length > 0 ? (
+                    <div className="stack stack--sm">
+                      <Select
+                        label={intl.formatMessage({
+                          id: "settings.harness.model",
+                          defaultMessage: "Model",
+                        })}
+                        value={harness.model ?? OWN_CHOICE}
+                        disabled={busy}
+                        options={[
+                          { value: OWN_CHOICE, label: ownChoice },
+                          ...harness.models.map((m) => ({ value: m.id, label: m.name ?? m.id })),
+                        ]}
+                        onValueChange={(value) => {
+                          void handleChoose(harness, "model", value);
+                        }}
+                      />
+                      {harness.efforts && harness.efforts.length > 0 ? (
+                        <Select
+                          label={intl.formatMessage({
+                            id: "settings.harness.effort",
+                            defaultMessage: "Reasoning effort",
+                          })}
+                          value={harness.effort ?? OWN_CHOICE}
+                          disabled={busy}
+                          options={[
+                            { value: OWN_CHOICE, label: ownChoice },
+                            ...harness.efforts.map((e) => ({ value: e, label: e })),
+                          ]}
+                          onValueChange={(value) => {
+                            void handleChoose(harness, "effort", value);
+                          }}
+                        />
+                      ) : null}
+                    </div>
+                  ) : null}
 
                   <div className="harness-card__footer">
                     {active ? (

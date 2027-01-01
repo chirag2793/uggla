@@ -9,6 +9,12 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Added
 
+- **You choose how freely a bot's coding agent works**, in the message box: **Perch** asks before every
+  command and change, **Glide** (the default) works in the bot's computer without asking, and **Soar**
+  does so on your computer too.
+- **Choose the model Antigravity answers with**, and its reasoning effort, under Settings → Models → Harness. The
+  same chat goes on with the new model.
+- Pictures you attach go to Antigravity with your message.
 - **What Claude Code and Antigravity use is on the usage page**: input, output and cached tokens of each
   turn, and the cost Claude Code reports. That cost is in dollars, is not converted, and counts towards
   no budget.
@@ -24,6 +30,8 @@ All notable changes to Uggla are listed here. The format follows
   message starts it again with the conversation so far.
 - **A coding agent that can't be shut in doesn't start** on Linux and macOS, and its card says why;
   `UGGLA_HARNESS_CONFINE` changes that. A shared server starts none.
+- **Antigravity runs beside Uggla by default, not shut in**, so it has your own sign-in. It does a bot's
+  work on the bot's computer. `UGGLA_HARNESS_CONFINE=required` shuts it in like the others.
 - **A tool is judged by what it is, not by its name.** Every tool has an entry that says how risky it
   is, and one without an entry is refused. An approval says which scopes it can be approved with, so
   the server and the app no longer read that out of its text.
@@ -38,7 +46,8 @@ All notable changes to Uggla are listed here. The format follows
 
 - **Chat works again after Claude Code or Antigravity crashed.** Every later message in that chat used
   to fail until the server was restarted. Now the turn says what happened and your next message starts
-  the agent again with the conversation so far. What you had asked is not simply done a second time.
+  the agent again with the conversation so far. What you had asked, or stopped, is not simply done a
+  second time.
 - **Stop ends everything a coding agent started.** If it doesn't stop within a few seconds, or leaves a
   command running, it is ended with all its processes, also while an approval waits.
 - **A refused API key says what to do**: check `ANTHROPIC_API_KEY` and restart the server. The key itself
@@ -196,7 +205,7 @@ glass look as the default.
 ### Added
 
 - **Chat can be answered by Antigravity (`agy`).** Choose **Antigravity** under **Settings → Models**
-  (or **Settings → Harness**); it signs in with your own Google account through `agy`, which Uggla
+  (or **Settings → Models → Harness**); it signs in with your own Google account through `agy`, which Uggla
   never reads. Each file write or command it wants to run shows up as an approval card, and **Stop**
   cancels the turn. The bot's name and instructions go to it as its system prompt. Background tasks
   and routines still use Uggla's own model. The choice is kept in memory, so after a restart chat

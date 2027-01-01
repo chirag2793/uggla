@@ -128,6 +128,26 @@ export interface paths {
         patch: operations["updateBot"];
         trace?: never;
     };
+    "/v1/bots/{id}/flight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        /** How much the bot's coding agent does without asking */
+        get: operations["getBotFlight"];
+        /** Choose how much the bot's coding agent does without asking */
+        put: operations["setBotFlight"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/bots/{id}/sessions": {
         parameters: {
             query?: never;
@@ -1403,6 +1423,23 @@ export interface paths {
         put?: never;
         /** Start the harness's own ACP sign-in; Uggla never sees a token */
         post: operations["loginHarness"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/harnesses/{id}/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Choose the model and reasoning effort a harness answers with; an absent one goes back to its own */
+        put: operations["chooseHarnessModel"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3658,6 +3695,14 @@ export interface components {
             can_sign_in: boolean;
             /** @description The plan the harness reported at the last sign-in. */
             account?: string;
+            /** @description The model the person chose; without one the harness uses its own. */
+            model?: string;
+            /** @description The reasoning effort the person chose. */
+            effort?: string;
+            /** @description The reasoning efforts it offers. */
+            efforts: string[];
+            /** @description Whether its model can be chosen here. */
+            can_choose_model: boolean;
         };
         ActiveHarness: {
             active_id?: string;
@@ -3670,6 +3715,17 @@ export interface components {
         };
         SelectHarnessReq: {
             id: string;
+        };
+        FlightLevel: {
+            /**
+             * @description perch asks before every command and change, glide works in the bot's own computer without asking, soar also on the person's computer
+             * @enum {string}
+             */
+            level: "perch" | "glide" | "soar";
+        };
+        HarnessModelReq: {
+            model?: string;
+            effort?: string;
         };
         PrewarmHarnessReq: {
             conversation_id?: string;
@@ -3976,6 +4032,56 @@ export interface operations {
             };
             400: components["responses"]["ApiError"];
             404: components["responses"]["ApiError"];
+        };
+    };
+    getBotFlight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The level now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlightLevel"];
+                };
+            };
+            default: components["responses"]["ApiError"];
+        };
+    };
+    setBotFlight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlightLevel"];
+            };
+        };
+        responses: {
+            /** @description The level now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlightLevel"];
+                };
+            };
+            default: components["responses"]["ApiError"];
         };
     };
     listBotSessions: {
@@ -6021,6 +6127,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HarnessLoginResp"];
+                };
+            };
+            default: components["responses"]["ApiError"];
+        };
+    };
+    chooseHarnessModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HarnessModelReq"];
+            };
+        };
+        responses: {
+            /** @description Harnesses after the choice */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HarnessesView"];
                 };
             };
             default: components["responses"]["ApiError"];

@@ -63,6 +63,14 @@ pub struct HarnessInfo {
     pub name: String,
     pub status: HarnessStatus,
     pub models: Vec<HarnessModel>,
+    /// The model and reasoning effort the person chose; without one, the harness's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// The reasoning efforts it offers.
+    pub efforts: Vec<String>,
+    pub can_choose_model: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -117,10 +125,18 @@ pub trait HarnessAdapter: Send + Sync {
     fn confined_sign_in_help(&self) -> Option<String> {
         None
     }
+    /// A sign-in to do each time the program starts: one the person set that needs nobody there.
+    fn sign_in_each_start(&self) -> Option<String> {
+        None
+    }
+    /// Whether the person can choose the model it answers with in Uggla.
+    fn can_choose_model(&self) -> bool {
+        false
+    }
     /// What the person does when this harness is signed out or its key is refused.
     fn sign_in_advice(&self) -> String {
         format!(
-            "Sign in to {} under Settings → Models, then try again.",
+            "Sign in to {} under Settings → Models → Harness, then try again.",
             self.name()
         )
     }
@@ -229,10 +245,10 @@ pub fn own_env(names: &[&str]) -> Vec<(String, String)> {
 /// Refuse a harness that must be shut in and cannot be.
 pub fn check_confined(adapter: &dyn HarnessAdapter, shared: bool) -> Result<(), String> {
     if shared {
-        return confine::allowed(Confinement::None, true);
+        return confine::allowed(&confine::Confine::default(), true);
     }
     match adapter.spawn_spec().ok().and_then(|s| s.confine) {
-        Some(needs) => confine::allowed(confine::planned(&needs), shared),
+        Some(needs) => confine::allowed(&needs, shared),
         None => Ok(()),
     }
 }

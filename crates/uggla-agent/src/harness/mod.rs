@@ -3,6 +3,7 @@
 
 mod catalogue;
 pub(crate) mod chat;
+pub(crate) mod flight;
 pub(crate) mod mcp_http;
 pub(crate) mod mcp_tools;
 
@@ -131,6 +132,24 @@ pub(crate) async fn login_harness(
     Ok(Json(resp))
 }
 
+/// `PUT /v1/settings/harnesses/{id}/model`: the model and reasoning effort it answers with. An
+/// absent one goes back to the harness's own.
+pub(crate) async fn choose_harness_model(
+    State(state): State<ApiState>,
+    Extension(gov): Extension<Arc<GovernanceHandles>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(choice): Json<acp::ModelChoice>,
+) -> Result<Json<HarnessesView>, ApiError> {
+    let (_principal, _scope) = authenticate(&state, &headers).await?;
+    gov.harnesses
+        .choose_model(&id, choice)
+        .await
+        .map_err(ApiError::bad_request)?;
+    let shared = state.edition == Edition::Hosted;
+    Ok(Json(gov.harnesses.list(shared).await))
+}
+
 /// `POST /v1/settings/harnesses/{id}/prewarm`
 pub(crate) async fn prewarm_harness(
     State(state): State<ApiState>,
@@ -147,7 +166,9 @@ pub(crate) async fn prewarm_harness(
     };
     // A real conversation is prewarmed with its bot's system prompt, so the first turn reuses it.
     let system_prompt = match uuid::Uuid::parse_str(conv_id) {
-        Ok(session_id) => chat::bot_system_text(scope.as_ref(), session_id).await,
+        Ok(session_id) => {
+            chat::bot_system_text(scope.as_ref(), session_id, gov.sandboxes.is_some()).await
+        }
         Err(_) => None,
     };
     if let Some(adapter) = gov.harnesses.adapter(&id) {

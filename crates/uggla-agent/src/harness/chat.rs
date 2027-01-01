@@ -22,7 +22,8 @@ use uggla_core::SubjectId;
 use uggla_store::{MessageRole, NewReply, OrgScope, RunRecord, RunState, UsageRecord};
 use uuid::Uuid;
 
-use super::acp::{AcpClient, AcpError, AcpEvent, PermissionAsk};
+use super::acp::{AcpClient, AcpError, AcpEvent, PermissionAsk, PromptImage};
+use super::flight;
 use super::mcp_http::RunLive;
 use super::mcp_server::RunGrant;
 use super::mcp_server::servers_json;
@@ -45,7 +46,14 @@ const APPROVAL_POLL: Duration = Duration::from_millis(500);
 /// How long a harness may take to stop, with all it started, before it is ended from outside.
 const STOP_GRACE: Duration = Duration::from_millis(2_500);
 /// Earlier messages handed to a harness that has not seen the conversation yet.
-const HISTORY_CHARS: usize = 12_000;
+const HISTORY_CHARS: usize = 16_000;
+/// Follow a message in the handed over conversation that was not answered.
+const STOPPED_NOTE: &str = "(The person stopped this, so part of it may be done. Do not carry on \
+                            with it unless they ask.)\n";
+const FAILED_NOTE: &str = "(An error ended this, so part of it may be done. Do not start it again \
+                           unless they ask.)\n";
+/// Pictures sent along with one prompt; the newest are kept.
+const MAX_IMAGES: usize = 8;
 /// How much of a file the harness wants to write is shown in the approval.
 const PREVIEW_CHARS: usize = 1_500;
 
@@ -271,48 +279,67 @@ async fn run_turn(
         () = cancel.cancelled() => return Ok(TurnEnd::Cancelled),
     };
     // Who the bot is goes to the harness as its system prompt, not into the person's message.
-    let system_prompt = bot_system_text(scope, session_id).await;
+    let system_prompt = bot_system_text(scope, session_id, gov.sandboxes.is_some()).await;
     if system_prompt.as_ref().is_some_and(|p| p.has_skills) {
         // Skill text is untrusted, for a harness as for Uggla's own loop.
         super::mcp_tools::mark_tainted(scope, run_id).await;
     }
-    let opened = tokio::select! {
-        opened = gov.harnesses.session_for(
-            &conversation,
-            harness_id,
-            None,
-            system_prompt.as_ref().map(|p| p.text.as_str()),
-            Some(mcp_url),
-        ) => opened,
-        () = cancel.cancelled() => return Ok(TurnEnd::Cancelled),
-    };
-    let session = match opened {
-        Ok(session) => session,
-        Err(err) => {
-            gov.harnesses.not_sent(&conversation, run_id).await;
-            if trouble(gov, harness_id, &err).await {
-                return Err(paused_text(harness.name(), &err.to_string()));
-            }
-            return Err(match err.failure() {
-                Failure::SignedOut | Failure::Refused | Failure::RateLimit => {
-                    failure_text(harness.as_ref(), &err)
+    let mut again = false;
+    let (client, end, result) = loop {
+        let opened = tokio::select! {
+            opened = gov.harnesses.session_for(
+                &conversation,
+                harness_id,
+                None,
+                system_prompt.as_ref().map(|p| p.text.as_str()),
+                Some(mcp_url),
+            ) => opened,
+            () = cancel.cancelled() => return Ok(TurnEnd::Cancelled),
+        };
+        let session = match opened {
+            Ok(session) => session,
+            Err(err) => {
+                gov.harnesses.not_sent(&conversation, run_id).await;
+                if trouble(gov, harness_id, &err).await {
+                    return Err(paused_text(harness.name(), &err.to_string()));
                 }
-                _ => format!("Could not start {}: {err}", harness.name()),
-            });
+                return Err(match err.failure() {
+                    Failure::SignedOut | Failure::Refused | Failure::RateLimit => {
+                        failure_text(harness.as_ref(), &err)
+                    }
+                    _ => format!("Could not start {}: {err}", harness.name()),
+                });
+            }
+        };
+        let client = Arc::clone(&session.client);
+        let mut end = After::Keep;
+        let result = in_session(
+            read_until,
+            scope,
+            gov,
+            session_id,
+            run_id,
+            Arc::clone(&harness),
+            principal,
+            mcp_url,
+            tx,
+            cancel,
+            session,
+            &mut end,
+        )
+        .await;
+        if end == After::Reopen && !again {
+            again = true;
+            gov.harnesses.evict(&conversation, &client).await;
+            continue;
         }
+        break (client, end, result);
     };
-    let client = Arc::clone(&session.client);
-    let mut end = After::Keep;
-    let result = in_session(
-        read_until, scope, gov, session_id, run_id, harness, principal, mcp_url, tx, cancel,
-        session, &mut end,
-    )
-    .await;
     // Also for a turn that failed or was stopped: it was paid for all the same.
     if let Some(used) = client.take_usage() {
         record_usage(scope, run_id, harness_id, used).await;
     }
-    if end == After::End || client.is_closed() {
+    if end != After::Keep || client.is_closed() {
         gov.harnesses.evict(&conversation, &client).await;
     } else {
         gov.harnesses.end_turn(&conversation).await;
@@ -326,6 +353,8 @@ enum After {
     Keep,
     /// It no longer works or did not stop: its programs are ended, and the next turn gets new ones.
     End,
+    /// It ended before it was asked anything, so the same turn can have a new one.
+    Reopen,
 }
 
 /// Tells the manager that a provider refused the harness. `true` when it is stopped for a while.
@@ -469,6 +498,10 @@ async fn in_session(
                 }
             };
             if let Err(err) = resumed {
+                if err.failure() == Failure::Gone && !session.fresh {
+                    *after = After::Reopen;
+                    return Err(failure_text(harness.as_ref(), &err));
+                }
                 tracing::warn!(%run_id, %err, "the harness did not take Uggla's tools");
             }
             live
@@ -521,13 +554,14 @@ async fn in_session(
     };
     let running_before = processes(&client).await;
     let mut text = std::mem::take(&mut inbox.first);
+    let mut images = attached_images(scope, gov, bot_id, &inbox.files).await;
     let mut waits = 0;
     let result = loop {
         let res = turn
             .prompt(
                 &client,
                 &session.session_id,
-                &text,
+                (&text, &images),
                 &mut events,
                 &mut asks,
                 &mut said,
@@ -561,6 +595,7 @@ async fn in_session(
                         text = "Your quota is back. Carry on from where you stopped, and do not \
                                 repeat what is already done."
                             .into();
+                        images.clear();
                     }
                     continue;
                 }
@@ -580,6 +615,7 @@ async fn in_session(
         match inbox.take_waiting() {
             Some(more) if res.is_ok() => {
                 turn.say("\n\n");
+                images = attached_images(scope, gov, bot_id, &attached_names(&more)).await;
                 text = more;
             }
             _ => break res,
@@ -659,11 +695,126 @@ async fn left_running(client: &Arc<AcpClient>, before: &HashSet<Proc>, until: In
     }
 }
 
+/// The files named in a message, as the chat writes them (`attachmentNote` in the web app).
+fn attached_names(message: &str) -> Vec<String> {
+    message
+        .lines()
+        .filter_map(|l| {
+            let name = l
+                .trim()
+                .strip_prefix("[Attached file: ")?
+                .strip_suffix(']')?;
+            (!name.is_empty()).then(|| name.to_string())
+        })
+        .collect()
+}
+
+fn image_type(name: &str) -> Option<&'static str> {
+    match name.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        _ => None,
+    }
+}
+
+/// The pictures among the files a message names, from the bot's workspace. One that cannot be
+/// read is left out: the message still names it.
+async fn attached_images(
+    scope: &dyn OrgScope,
+    gov: &GovernanceHandles,
+    bot_id: Uuid,
+    names: &[String],
+) -> Vec<PromptImage> {
+    use base64::Engine as _;
+    let mut out = Vec::new();
+    let pictures: Vec<_> = names
+        .iter()
+        .filter_map(|n| Some((n, image_type(n)?)))
+        .collect();
+    for (name, mime) in pictures
+        .iter()
+        .skip(pictures.len().saturating_sub(MAX_IMAGES))
+    {
+        let Ok(safe) = crate::sandbox::sanitize_bot_filename(name) else {
+            continue;
+        };
+        match crate::computer_api::read_bot_file(gov, scope, bot_id, &safe).await {
+            Ok(bytes) if bytes.len() <= crate::sandbox::MAX_BOT_FILE_BYTES => {
+                out.push(PromptImage {
+                    mime_type: (*mime).to_string(),
+                    data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+                });
+            }
+            Ok(_) => tracing::warn!("an attached picture is too large for the harness"),
+            Err(_) => tracing::warn!("an attached picture could not be read for the harness"),
+        }
+    }
+    out
+}
+
+/// One message of the conversation.
+struct Said {
+    role: MessageRole,
+    text: String,
+    at: chrono::DateTime<Utc>,
+    /// What to say about it when the run that was to answer it did not.
+    note: Option<&'static str>,
+}
+
+/// A run that ended without a reply.
+struct CutShort {
+    /// The last moment a message for it can be from.
+    until: chrono::DateTime<Utc>,
+    at: chrono::DateTime<Utc>,
+    note: &'static str,
+}
+
+impl CutShort {
+    fn of(run: &uggla_store::models::RunRecord) -> Option<Self> {
+        let at = run.finished_at?;
+        match run.state {
+            // Stop is meant for all that was asked by then.
+            RunState::Cancelled => Some(Self {
+                until: at,
+                at,
+                note: STOPPED_NOTE,
+            }),
+            // It may not have read what was sent while it worked. That is still to be done.
+            RunState::Failed => Some(Self {
+                until: run.created_at,
+                at,
+                note: FAILED_NOTE,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// Mark the messages whose run ended without a reply.
+fn mark_cut_short(mut all: Vec<Said>, ends: &[CutShort]) -> Vec<Said> {
+    let mut answered = None;
+    for m in all.iter_mut().rev() {
+        if m.role == MessageRole::Assistant {
+            answered = Some(m.at);
+        } else {
+            m.note = ends
+                .iter()
+                .find(|e| e.until >= m.at && answered.is_none_or(|a| e.at < a))
+                .map(|e| e.note);
+        }
+    }
+    all
+}
+
 /// The person's messages for a run: those it starts with, and those sent while it works.
 struct Inbox<'a> {
     scope: &'a dyn OrgScope,
     session_id: Uuid,
     first: String,
+    /// The files named in the new messages of `first`.
+    files: Vec<String>,
     after: u64,
     /// When the last message handed over was sent.
     read_until: Option<chrono::DateTime<Utc>>,
@@ -672,6 +823,7 @@ struct Inbox<'a> {
 }
 
 impl<'a> Inbox<'a> {
+    /// `skip` are the present run and those that never began.
     async fn open(
         scope: &'a dyn OrgScope,
         session_id: Uuid,
@@ -682,13 +834,23 @@ impl<'a> Inbox<'a> {
             scope,
             session_id,
             first: String::new(),
+            files: Vec::new(),
             after: 0,
             read_until: None,
             waiting: Vec::new(),
         };
         let all = inbox.read().await?;
-        let broken_off = broken_off(scope, session_id, skip).await?;
-        inbox.first = prompt_text(&all, fresh, broken_off);
+        let ends: Vec<_> = scope
+            .runs()
+            .list_by_session(session_id)
+            .await?
+            .iter()
+            .filter(|r| !skip.contains(&r.id))
+            .filter_map(CutShort::of)
+            .collect();
+        let all = mark_cut_short(all, &ends);
+        inbox.files = attached_names(&prompt_text(&all, false));
+        inbox.first = prompt_text(&all, fresh);
         Ok(inbox)
     }
 
@@ -717,6 +879,7 @@ impl<'a> Inbox<'a> {
                     role: m.role,
                     text: String::from_utf8_lossy(&plain).into_owned(),
                     at: m.created_at,
+                    note: None,
                 });
             }
         }
@@ -747,32 +910,6 @@ impl<'a> Inbox<'a> {
             )
         })
     }
-}
-
-/// A message of the conversation.
-struct Said {
-    role: MessageRole,
-    text: String,
-    at: chrono::DateTime<Utc>,
-}
-
-/// When the conversation's last turn broke off or was stopped, if it did. What the person had asked
-/// by then was handed over already. `skip` are the present run and those that never began.
-async fn broken_off(
-    scope: &dyn OrgScope,
-    session_id: Uuid,
-    skip: &[Uuid],
-) -> Result<Option<chrono::DateTime<Utc>>, uggla_store::StoreError> {
-    let last = scope
-        .runs()
-        .list_by_session(session_id)
-        .await?
-        .into_iter()
-        .filter(|r| !skip.contains(&r.id))
-        .max_by_key(|r| r.created_at);
-    Ok(last
-        .filter(|r| matches!(r.state, RunState::Failed | RunState::Cancelled))
-        .and_then(|r| r.finished_at))
 }
 
 /// A turn in progress.
@@ -851,13 +988,13 @@ impl Turn<'_> {
         &mut self,
         client: &Arc<AcpClient>,
         session: &str,
-        text: &str,
+        (text, images): (&str, &[PromptImage]),
         events: &mut mpsc::Receiver<AcpEvent>,
         asks: &mut mpsc::Receiver<PermissionAsk>,
         said: &mut mpsc::UnboundedReceiver<String>,
         inbox: &mut Inbox<'_>,
     ) -> Result<Value, AcpError> {
-        let prompt = client.prompt(session, text, TURN_TIMEOUT);
+        let prompt = client.prompt_with(session, text, images, TURN_TIMEOUT);
         tokio::pin!(prompt);
         let mut look = tokio::time::interval(NEW_MESSAGE_POLL);
         look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -953,6 +1090,14 @@ impl Turn<'_> {
         {
             return true;
         }
+        // Without a trace of it, it is not done without asking.
+        if flight::level(self.scope, self.bot_id)
+            .await
+            .covers_theirs(&kind, &ask.tool_call)
+            && flight::record(self.scope, self.bot_id, self.run_id, &kind).await
+        {
+            return true;
+        }
         let (allow, for_run) = decide(
             self.scope,
             self.gov,
@@ -1038,11 +1183,15 @@ fn forward(
 /// The harness's system prompt for this conversation's bot: who it is answering as, where it is,
 /// that Uggla approves risky tools, and the bot's own instructions. Short and factual: it names
 /// no tool the harness does not have. `None` when the conversation or bot cannot be found.
-pub(crate) async fn bot_system_text(scope: &dyn OrgScope, session_id: Uuid) -> Option<SystemText> {
+pub(crate) async fn bot_system_text(
+    scope: &dyn OrgScope,
+    session_id: Uuid,
+    has_computer: bool,
+) -> Option<SystemText> {
     let session = scope.sessions().get(session_id).await.ok()??;
     let bot = scope.bots().get(session.bot_id).await.ok()??;
     let own = crate::api::bot_system_prompt(scope, session_id).await;
-    let mut text = compose_system_text(&bot.name, own.as_deref());
+    let mut text = compose_system_text(&bot.name, own.as_deref(), has_computer);
     // A skill that does not load is left out here; reading it says why.
     let skills = crate::automation::run_context::allowed_skills(scope, bot.id)
         .await
@@ -1097,7 +1246,7 @@ fn skill_index(skills: &[(&str, &str)]) -> String {
     out
 }
 
-fn compose_system_text(bot_name: &str, instructions: Option<&str>) -> String {
+fn compose_system_text(bot_name: &str, instructions: Option<&str>, has_computer: bool) -> String {
     let mut text = format!(
         "You are answering as \"{bot_name}\", a bot in Uggla, a workspace where people work \
          with bots. Your working folder is Uggla's harness workspace. Uggla asks the person \
@@ -1108,6 +1257,15 @@ fn compose_system_text(bot_name: &str, instructions: Option<&str>) -> String {
          its web browser and the services the person connected, are found with tool_search. \
          Anything that makes or changes something asks the person first."
     );
+    if has_computer {
+        text.push_str(
+            "\n\nYou run on the person's own computer, so your own shell and file tools act there. \
+             Do this bot's work on the bot's computer instead: run commands with computer_shell, \
+             and read and write files with computer_read_file and computer_write_file. Use your \
+             own shell and file tools only when the person asks for something on their own \
+             computer.",
+        );
+    }
     if let Some(own) = instructions.map(str::trim).filter(|t| !t.is_empty()) {
         text.push_str("\n\nThe bot's instructions:\n");
         text.push_str(own);
@@ -1150,46 +1308,47 @@ fn reads_inside(ask: &PermissionAsk, workspace: Option<&std::path::Path>) -> boo
 
 /// What to send the harness: the person's messages since the last reply. A harness that has not
 /// seen the conversation (a new session, for example after a restart) also gets the earlier
-/// messages, so it can follow on.
-///
-/// What was asked before the last turn was broken off may be partly done, so it is told as such and
-/// not simply asked again. When nothing came after it, the person wants it tried again.
-fn prompt_text(all: &[Said], fresh: bool, broken_off: Option<chrono::DateTime<Utc>>) -> String {
-    let split = all
+/// messages, so it can follow on. A message whose run was stopped or failed is an earlier one, and
+/// says so: handed over as new, it would be done after all.
+fn prompt_text(all: &[Said], fresh: bool) -> String {
+    let unanswered = all
         .iter()
         .rposition(|m| m.role == MessageRole::Assistant)
         .map_or(0, |i| i + 1);
-    let join = |part: &[Said]| -> String {
-        let texts: Vec<&str> = part.iter().map(|m| m.text.as_str()).collect();
-        texts.join("\n\n")
-    };
-    let since = &all[split..];
-    let asked = broken_off.map_or(0, |at| since.partition_point(|m| m.at < at));
-    let new = if asked == 0 || asked == since.len() {
-        join(since)
-    } else {
-        format!(
-            "You were stopped while you worked on this, so part of it may be done. Do not start \
-             it again unless the person asks for it:\n\n{}\n\n---\n\nThe person's new \
-             message:\n\n{}",
-            join(&since[..asked]),
-            join(&since[asked..])
-        )
-    };
-    if !fresh || split == 0 {
+    // The last message is what this run is for, even if an earlier run for it was cut short.
+    let split = all
+        .iter()
+        .take(all.len().saturating_sub(1))
+        .rposition(|m| m.note.is_some())
+        .map_or(unanswered, |i| unanswered.max(i + 1));
+    let new: Vec<&str> = all[split..].iter().map(|m| m.text.as_str()).collect();
+    let new = new.join("\n\n");
+    let known = if fresh { 0 } else { unanswered };
+    if known == split {
         return new;
     }
+    const MIN_PIECE_CHARS: usize = 500;
     let mut earlier = String::new();
-    for m in all[..split].iter().rev() {
+    let mut left = HISTORY_CHARS;
+    for m in all[known..split].iter().rev() {
         let who = if m.role == MessageRole::User {
             "Person"
         } else {
             "You"
         };
-        let line = format!("{who}: {}\n\n", m.text);
-        if earlier.len() + line.len() > HISTORY_CHARS {
+        let text = &m.text;
+        let note = m.note.unwrap_or("");
+        let line = format!("{who}: {text}\n{note}\n");
+        let size = line.chars().count();
+        if size > left {
+            // The end of a long message says more about what comes next than nothing at all.
+            if left > MIN_PIECE_CHARS {
+                let end: String = line.chars().skip(size - left).collect();
+                earlier.insert_str(0, &format!("{who}: […] {end}"));
+            }
             break;
         }
+        left -= size;
         earlier.insert_str(0, &line);
     }
     format!("Earlier in this conversation:\n\n{earlier}---\n\nThe person's new message:\n\n{new}")
@@ -1396,21 +1555,169 @@ mod tests {
 
     #[test]
     fn system_text_names_the_bot_and_carries_its_instructions() {
-        let t = compose_system_text("Pip the Owl", Some("  End every reply with HOOT.  "));
+        let t = compose_system_text("Pip the Owl", Some("  End every reply with HOOT.  "), false);
         assert!(t.contains("\"Pip the Owl\""));
         assert!(t.contains("harness workspace"));
         assert!(t.contains("approve risky tools"));
         assert!(t.ends_with("The bot's instructions:\nEnd every reply with HOOT."));
         // No instructions, or blank ones: just the identity paragraph.
-        assert!(!compose_system_text("Pip", None).contains("instructions"));
-        assert!(!compose_system_text("Pip", Some("  ")).contains("instructions"));
+        assert!(!compose_system_text("Pip", None, false).contains("instructions"));
+        // Where the bot has a computer, its work belongs there and not on the person's.
+        assert!(!t.contains("computer_shell"));
+        let t = compose_system_text("Pip", Some("Say HOOT."), true);
+        assert!(t.contains("run commands with computer_shell"));
+        assert!(t.ends_with("The bot's instructions:\nSay HOOT."));
+        assert!(!compose_system_text("Pip", Some("  "), false).contains("instructions"));
+    }
+
+    fn time(at: i64) -> chrono::DateTime<Utc> {
+        chrono::DateTime::from_timestamp(at, 0).unwrap()
+    }
+
+    fn said(role: MessageRole, text: &str, at: i64) -> Said {
+        Said {
+            role,
+            text: text.into(),
+            at: time(at),
+            note: None,
+        }
+    }
+
+    #[test]
+    fn a_stopped_message_is_context_and_not_a_new_request() {
+        use MessageRole::{Assistant, User};
+        let stop = |at| CutShort {
+            until: time(at),
+            at: time(at),
+            note: STOPPED_NOTE,
+        };
+        let talk = || {
+            vec![
+                said(User, "long ago", 1),
+                said(User, "asked instead", 3),
+                said(Assistant, "answer", 4),
+                said(User, "delete it", 5),
+                said(User, "all of it", 6),
+                said(User, "hello", 8),
+            ]
+        };
+        let all = mark_cut_short(talk(), &[stop(2), stop(7)]);
+        let stopped: Vec<bool> = all.iter().map(|m| m.note.is_some()).collect();
+        assert_eq!(stopped, [true, false, false, true, true, false]);
+
+        let text = prompt_text(&all, true);
+        assert!(
+            text.ends_with("The person's new message:\n\nhello"),
+            "{text}"
+        );
+        assert_eq!(text.matches(STOPPED_NOTE).count(), 3, "{text}");
+        assert!(text.contains(&format!("Person: all of it\n{STOPPED_NOTE}")));
+        assert!(text.contains("Person: asked instead\n\nYou: answer\n\n"));
+
+        // A session that knows the conversation is told only what it has not answered.
+        let text = prompt_text(&all, false);
+        assert!(
+            text.ends_with("The person's new message:\n\nhello"),
+            "{text}"
+        );
+        assert!(
+            text.contains("delete it") && !text.contains("answer"),
+            "{text}"
+        );
+
+        // Not stopped: all of it is still to be done.
+        assert_eq!(
+            prompt_text(&mark_cut_short(talk(), &[stop(2)]), false),
+            "delete it\n\nall of it\n\nhello"
+        );
+        // Asked for again without a new message.
+        assert_eq!(
+            prompt_text(
+                &mark_cut_short(vec![said(User, "do it", 1)], &[stop(1)]),
+                true
+            ),
+            "do it"
+        );
+    }
+
+    #[test]
+    fn a_failed_message_is_context_but_one_sent_meanwhile_is_still_new() {
+        use MessageRole::User;
+        let run = |state| uggla_store::models::RunRecord {
+            id: Uuid::nil(),
+            org_id: uggla_core::OrgId::default(),
+            session_id: Uuid::nil(),
+            bot_id: Uuid::nil(),
+            state,
+            claimed_by: None,
+            claim_expires_at: None,
+            tainted: false,
+            created_at: time(2),
+            finished_at: Some(time(5)),
+        };
+        let text = |state| {
+            let talk = vec![
+                said(User, "break it", 1),
+                said(User, "sent meanwhile", 3),
+                said(User, "hello", 8),
+            ];
+            let ends: Vec<_> = CutShort::of(&run(state)).into_iter().collect();
+            prompt_text(&mark_cut_short(talk, &ends), true)
+        };
+        let failed = text(RunState::Failed);
+        assert!(
+            failed.contains(&format!("Person: break it\n{FAILED_NOTE}")),
+            "{failed}"
+        );
+        assert!(
+            failed.ends_with("new message:\n\nsent meanwhile\n\nhello"),
+            "{failed}"
+        );
+        let stopped = text(RunState::Cancelled);
+        assert!(stopped.ends_with("new message:\n\nhello"), "{stopped}");
+        assert_eq!(
+            text(RunState::Completed),
+            "break it\n\nsent meanwhile\n\nhello"
+        );
+    }
+
+    #[test]
+    fn a_new_session_gets_as_much_of_the_conversation_as_fits() {
+        let say = |role, text: &str| said(role, text, 0);
+        let long = format!("{}THE END", "x".repeat(HISTORY_CHARS * 2));
+        let all = [
+            say(MessageRole::User, "first"),
+            say(MessageRole::Assistant, &long),
+            say(MessageRole::User, "short question"),
+            say(MessageRole::Assistant, "short answer"),
+            say(MessageRole::User, "now this"),
+        ];
+        let text = prompt_text(&all, true);
+        assert!(text.ends_with("The person's new message:\n\nnow this"));
+        assert!(text.contains("Person: short question") && text.contains("You: short answer"));
+        assert!(
+            text.contains("THE END"),
+            "the end of a long message is kept"
+        );
+        assert!(!text.contains("first"));
+        assert!(text.len() < HISTORY_CHARS + 200, "{}", text.len());
+        assert_eq!(prompt_text(&all, false), "now this");
+    }
+
+    #[test]
+    fn attached_files_are_found_and_only_pictures_have_a_picture_type() {
+        let names = attached_names("look\n[Attached file: a b.PNG]\n [Attached file: n.txt] \n[x]");
+        assert_eq!(names, ["a b.PNG", "n.txt"]);
+        assert_eq!(image_type(&names[0]), Some("image/png"));
+        assert_eq!(image_type(&names[1]), None);
+        assert_eq!(image_type("png"), None);
     }
 
     #[test]
     fn a_renamed_bot_or_edited_instructions_change_the_system_text() {
-        let a = compose_system_text("Pip", Some("Say HOOT."));
-        assert_ne!(a, compose_system_text("Pop", Some("Say HOOT.")));
-        assert_ne!(a, compose_system_text("Pip", Some("Say CAW.")));
+        let a = compose_system_text("Pip", Some("Say HOOT."), false);
+        assert_ne!(a, compose_system_text("Pop", Some("Say HOOT."), false));
+        assert_ne!(a, compose_system_text("Pip", Some("Say CAW."), false));
     }
 
     #[test]

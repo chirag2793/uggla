@@ -49,6 +49,7 @@ import { GlassAvatarGroup } from "@/components/glass/avatar";
 import { BotAvatar } from "./BotAvatar";
 import { ConversationPanel } from "./ConversationPanel";
 import { InlineApprovals } from "./InlineApprovals";
+import { FlightPicker } from "./FlightPicker";
 import { InterruptedStep } from "./InterruptedStep";
 import { TaintBadge } from "./TaintBadge";
 import { showRunTaint } from "./taintSource";
@@ -1822,6 +1823,9 @@ function ChatScreen({
                 ) : (
                   <span />
                 )}
+                {selectedBot && harness?.name ? (
+                  <FlightPicker botId={selectedBot.id} botName={selectedBot.name} />
+                ) : null}
                 {addressed ? <MentionChip bot={addressed.bot} /> : null}
               </div>
               <div className="composer__buttons">
