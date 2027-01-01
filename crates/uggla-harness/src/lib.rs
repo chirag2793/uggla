@@ -7,6 +7,7 @@
 
 pub mod acp;
 pub mod antigravity;
+mod claude_cli;
 pub mod claude_code;
 pub mod codex;
 pub mod confine;
@@ -24,7 +25,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use acp::{AcpAuthMethod, AcpClient, AcpError, AcpSpawnSpec, HarnessModel};
+use acp::{AcpAuthMethod, AcpClient, AcpError, AcpSpawnSpec, HarnessModel, ModelMenu};
 use confine::Confinement;
 pub use failure::Failure;
 pub use manager::{HarnessManager, OpenSession, SESSION_TIMEOUT, SignIn, TurnLock};
@@ -54,6 +55,25 @@ pub struct HarnessDiscovery {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auth_hint: Option<String>,
+    /// The models it offers, where a look at it already tells.
+    #[serde(skip)]
+    pub menu: Option<ModelMenu>,
+    /// How the person is signed in, such as "Claude max", where a look at it already tells.
+    #[serde(skip)]
+    pub account: Option<String>,
+}
+
+impl HarnessDiscovery {
+    #[must_use]
+    pub fn new(status: HarnessStatus, error: Option<String>, auth_hint: Option<String>) -> Self {
+        Self {
+            status,
+            error,
+            auth_hint,
+            menu: None,
+            account: None,
+        }
+    }
 }
 
 /// API payload describing one harness in the selector UI.
@@ -84,6 +104,10 @@ pub struct HarnessInfo {
     /// The account plan the harness reported at the last sign-in, such as "Google AI Pro".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    /// The command with which the person signs in, in a terminal of their own. Uggla never runs it.
+    /// Set only where a harness uses the person's own sign-in and Uggla has no part in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sign_in_command: Option<String>,
     /// How this computer shuts the program in; `none` means it does not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confinement: Option<Confinement>,
@@ -120,6 +144,10 @@ pub trait HarnessAdapter: Send + Sync {
     /// Whether Uggla may start this harness's own sign-in at all.
     fn can_sign_in(&self) -> bool {
         true
+    }
+    /// The command with which the person signs in by themselves, where Uggla has no part in it.
+    fn sign_in_command(&self) -> Option<&'static str> {
+        None
     }
     /// What to do when a sign-in fails because the program is shut in, if there is a way.
     fn confined_sign_in_help(&self) -> Option<String> {
@@ -159,41 +187,25 @@ pub async fn discover_via_acp(
         Ok(spec) => spec,
         // It may well be installed, only not where the person said.
         Err(err @ AcpError::Setup(_)) => {
-            return HarnessDiscovery {
-                status: HarnessStatus::Error,
-                error: Some(err.to_string()),
-                auth_hint: None,
-            };
+            return HarnessDiscovery::new(HarnessStatus::Error, Some(err.to_string()), None);
         }
         Err(_) => {
-            return HarnessDiscovery {
-                status: HarnessStatus::NotInstalled,
-                error: None,
-                auth_hint: Some(install_hint.to_string()),
-            };
+            return HarnessDiscovery::new(
+                HarnessStatus::NotInstalled,
+                None,
+                Some(install_hint.to_string()),
+            );
         }
     };
     let client = match AcpClient::spawn(&spec).await {
         Ok(c) => c,
         Err(err) => {
-            return HarnessDiscovery {
-                status: HarnessStatus::Error,
-                error: Some(err.to_string()),
-                auth_hint: None,
-            };
+            return HarnessDiscovery::new(HarnessStatus::Error, Some(err.to_string()), None);
         }
     };
     let result = match client.initialize(timeout).await {
-        Ok(_) => HarnessDiscovery {
-            status: HarnessStatus::Ready,
-            error: None,
-            auth_hint: None,
-        },
-        Err(err) => HarnessDiscovery {
-            status: HarnessStatus::Error,
-            error: Some(err.to_string()),
-            auth_hint: None,
-        },
+        Ok(_) => HarnessDiscovery::new(HarnessStatus::Ready, None, None),
+        Err(err) => HarnessDiscovery::new(HarnessStatus::Error, Some(err.to_string()), None),
     };
     client.shutdown().await;
     result

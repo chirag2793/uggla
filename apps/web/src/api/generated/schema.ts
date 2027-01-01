@@ -3695,6 +3695,8 @@ export interface components {
             can_sign_in: boolean;
             /** @description The plan the harness reported at the last sign-in. */
             account?: string;
+            /** @description The command with which the person signs in, in a terminal of their own. Uggla never runs it. Only set where Uggla has no part in the sign-in. */
+            sign_in_command?: string;
             /** @description The model the person chose; without one the harness uses its own. */
             model?: string;
             /** @description The reasoning effort the person chose. */

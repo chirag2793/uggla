@@ -145,6 +145,11 @@ pub fn planned(needs: &Confine) -> Confinement {
     }
 }
 
+/// Whether `UGGLA_HARNESS_CONFINE` asks for a program with these needs to be shut in.
+pub(crate) fn asked_for(needs: &Confine) -> bool {
+    mode(needs) != Mode::Off
+}
+
 /// Whether a harness may be used here.
 pub(crate) fn allowed(needs: &Confine, shared: bool) -> Result<(), String> {
     allowed_in(mode(needs), planned(needs), shared)

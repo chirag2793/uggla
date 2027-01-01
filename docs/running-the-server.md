@@ -90,6 +90,7 @@ and calls to the connectors and websites your bots use, subject to the approvals
 | `UGGLA_LLM_QUOTA_MARGIN_PERCENT` | `10` | A key with less than this share of its limit left is rested until the limit resets, if another key can take over. |
 | `UGGLA_LLM_BACKUP_PROVIDER`, `UGGLA_LLM_BACKUP_MODEL`, `UGGLA_LLM_BACKUP_API_KEY`, `UGGLA_LLM_BACKUP_BASE_URL`, `UGGLA_LLM_BACKUP_REGION` | none | A second provider for runs when the first has nothing left. It passes the same residency rules. |
 | `UGGLA_HARNESS_CONFINE` | `off` for Antigravity, `required` for Claude Code and Codex (`auto` on Windows) | Whether a coding agent is shut in by the operating system: `auto`, `required` or `off`. A value you set counts for all three. See [harnesses.md](harnesses.md). |
+| `UGGLA_CLAUDE_OWN_LOGIN` | off | `1` lets the installed `claude` answer with the sign-in of the person who runs Uggla, instead of an API key. It then runs with that person's full rights, so it does not start when `UGGLA_HARNESS_CONFINE` is set to anything but `off`, and never on a shared server. Read [With your own sign-in](harnesses.md#with-your-own-sign-in) first. |
 | `UGGLA_AGY_BIN`, `AGY_BIN` | unset | Where the Antigravity CLI is, if not on `PATH` or in `~/.local/bin`. |
 | `ANTIGRAVITY_ACP_AUTH_METHOD` | unset | How `agy` signs in: `oauth-personal`, `oauth-business`, `gemini-api-key` or `agent-platform`. See [harnesses.md](harnesses.md). |
 | `UGGLA_HARNESS_MAX_QUOTA_WAIT_SECS` | `600` | Longest a chat turn waits for a coding agent's quota to come back. `0` never waits. |
@@ -627,6 +628,8 @@ little high when a cheaper fallback answered.
   - show a timeline of the jobs in this conversation.
 
 ## When a bot asks first
+
+[approvals.md](approvals.md) is the overview: each answer, how long a card waits, coding agents, and your phone.
 
 Routine work on the bot's own computer just goes ahead: searching, reading and writing files in its
 workspace, running commands in its shell, using its virtual desktop, and typing and clicking in its

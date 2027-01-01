@@ -7,5 +7,6 @@ ignore = [
     "RUSTSEC-2026-0733", # eventsource-stream has no fixed release; uggla-llm strips the byte order mark first, with tests
     "RUSTSEC-2026-0724", # zbus 4.4.0 is only in the lock file (unused option of keyring 3), never built; zbus 5 is patched
     "RUSTSEC-2026-0740", # the same zbus 4.4.0, never built; zbus 5.19.2 has the fix
+    "RUSTSEC-2026-0752", # the same zbus 4.4.0, never built; zbus 5.19.3 has the fix. cargo-deny still checks what is built
     "RUSTSEC-2026-0741", # zvariant 4.2.0, only there for that zbus; zvariant 5.15.2 has the fix
 ]

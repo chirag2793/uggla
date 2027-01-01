@@ -44,7 +44,7 @@ A Rust design for AI coworkers with their own sandboxed computers, shipped as a 
 
 > **Confirmed exception**
 >
-> v0.1.0 includes every capability that was previously staged after the first cut, with one exception already decided: LLM providers connect by API key only. The usage UI shows only usage tracked through Uggla plus provider-reported API limits. Subscription sign-in and provider partnerships stay after v0.1.0, and only where a provider officially allows them. Anthropic does not allow Claude subscription sign-in in third-party apps, so that remains out.
+> v0.1.0 includes every capability that was previously staged after the first cut, with one exception already decided: LLM providers connect by API key only. The usage UI shows only usage tracked through Uggla plus provider-reported API limits. Subscription sign-in and provider partnerships stay after v0.1.0, and only where a provider officially allows them. Anthropic does not allow third-party apps to offer Claude sign-in, so Uggla offers none. One optional way lets the person's own installed Claude Code answer with their own sign-in (`UGGLA_CLAUDE_OWN_LOGIN`, see [harnesses.md](harnesses.md#with-your-own-sign-in)). It is off by default until Anthropic confirms it.
 
 Uggla is an AI-coworker platform: each bot owns a persistent sandboxed computer (desktop and browser), talks to its human in chat or by voice, runs routines on a schedule or on events, remembers facts, maintains an opt-in wiki, loads reusable skills, calls external systems through MCP connectors, uses saved logins without ever showing them to the model, and must ask a human before doing anything risky. The backend is Rust. It ships two ways from one codebase: a hosted public multi-tenant service, and self-hosted native installers (.exe, .dmg, .deb, .tar.gz), plus iOS and Android apps in v0.1.0. Everything here is an original design; public projects were used only as general inspiration.
 
@@ -77,7 +77,7 @@ v0.1.0 is one public release of the full product, not a thin MVP. The stages bel
 - Break the prompt-injection trifecta: once a run has read untrusted content, any outward write or secret fill needs approval.
 - Connectors: MCP first, full catalog in v0.1.0 (batch 1 and 2), plus a public marketplace of signed manifests. OAuth app verification for the hosted edition is a launch gate.
 - LLM Wiki, skill store, visual workflow builder, multi-agent hiring, local-PC mode and the Chrome-extension driver all ship in v0.1.0. Wiki and self-improvement stay opt-in and approval-gated. Local-PC and the extension stay off by default and always ask.
-- LLM providers in v0.1.0: API keys only, plus OpenAI-compatible and local endpoints. Usage UI shows Uggla-tracked usage and provider-reported API limits. Subscription sign-in stays after v0.1.0.
+- LLM providers in v0.1.0: API keys only, plus OpenAI-compatible and local endpoints. Usage UI shows Uggla-tracked usage and provider-reported API limits. Subscription sign-in for providers stays after v0.1.0. Coding agents are separate: see [harnesses.md](harnesses.md).
 - Differentiators all ship: rewind and replay, dry-run, signed receipts, hiring contracts, teach-once, hosted-brain redactor, budget guardrails, trust-score suggestions that never auto-apply.
 - Staffing: five engineers was estimated at 46–54 weeks before adding enterprise security and EU GDPR compliance; absorbing mTLS, SLSA L3/SBOMs, EU regional cells, GDPR crypto-shredding/ZDR, DR automation, and external audits/legal gates extends the full-scope 5-engineer calendar to **~75–90 weeks**.
 - Encryption & compliance baseline: TLS 1.3 minimum (`rustls`) in transit, AES-256 at rest (RDS Postgres, S3/backups, and `bundled-sqlcipher` with Argon2id for self-host SQLite), mTLS at service network boundaries (intra-process calls remain direct Rust traits), `eu-central-1` GDPR regional isolation, fail-closed ZDR LLM routing (`PlatformManagedZdr` vs. `ByoKeyUnverified` waivers), and zero-PII HMAC-SHA256 hash-chained audit logs with per-org/per-subject KMS DEK crypto-shredding + out-of-band S3 Object Lock tombstones.
@@ -343,11 +343,11 @@ Licenses, checked in the local clones: OpenBot is MIT. Linger is a modified Apac
 
 > **Confirmed: API keys only in v0.1.0**
 >
-> v0.1.0 connects Anthropic Claude, OpenAI, Google Gemini, DeepSeek, and any OpenAI-compatible or local endpoint by API key only. The usage UI shows only usage tracked through Uggla and provider-reported API limits (rate-limit headers, balance, admin usage APIs). Every number is labelled provider-reported, computed or estimated. Subscription sign-in and partnerships stay after v0.1.0. We never scrape consumer web sessions or use unofficial endpoints.
+> v0.1.0 connects Anthropic Claude, OpenAI, Google Gemini, DeepSeek, and any OpenAI-compatible or local endpoint by API key only. The usage UI shows only usage tracked through Uggla and provider-reported API limits (rate-limit headers, balance, admin usage APIs). Every number is labelled provider-reported, computed or estimated. Subscription sign-in and partnerships stay after v0.1.0. We never scrape consumer web sessions or use unofficial endpoints. This is about model providers; a coding agent signs in by itself (see [harnesses.md](harnesses.md)).
 
 | Provider | v0.1.0 connection | Usage and limits shown | After v0.1.0 |
 | --- | --- | --- | --- |
-| Anthropic Claude | API key in the vault | `anthropic-ratelimit-*` headers; Admin API usage and cost if an Admin key is provided | No Claude subscription sign-in (Anthropic forbids it in third-party apps) |
+| Anthropic Claude | API key in the vault | `anthropic-ratelimit-*` headers; Admin API usage and cost if an Admin key is provided | No Claude sign-in in Uggla (Anthropic does not allow third-party apps to offer it). The person's own installed Claude Code can answer with their own sign-in; off by default until Anthropic confirms it |
 | OpenAI / ChatGPT | API key in the vault | `x-ratelimit-*` headers; Admin API usage and costs if an admin key is provided | Sign in with ChatGPT only if OpenAI approves a partnership |
 | Google Gemini | Gemini API key | AI Studio dashboard is not in-product; we show our metering. No remaining-quota headers found | Vertex via Google Cloud identity; Antigravity subscription quota is not an official third-party API |
 | DeepSeek | API key | `GET /user/balance`; concurrency 429s; cost estimated with peak/off-peak prices | Unchanged unless they add a usage API |
@@ -622,7 +622,7 @@ This is a recommendation only. It does not change the decision that v0.1.0 inclu
 | Q4 | Which client first? | Answered for v0.1.0: web, the Tauri desktop app, and iOS and Android apps. |
 | Q5 | Infra and distribution budget? | Open, and larger now: microVM hosts, GPU pool, signing, CDN, security review, OAuth verification, Apple and Google developer accounts, a self-host relay, and store commission on IAP |
 | Q6 | Default routine autonomy? | Open. Proposed and currently built: `supervised` (risky steps ask). |
-| Q7 | API-key only vs subscription sign-in? | Answered: API keys only in v0.1.0; subscription sign-in stays after |
+| Q7 | API-key only vs subscription sign-in? | Answered for model providers: API keys only in v0.1.0; subscription sign-in stays after. Open for Claude Code with the person's own sign-in: built, off by default until Anthropic confirms it |
 
 Open questions that most change the v0.1.0 plan, most important first:
 

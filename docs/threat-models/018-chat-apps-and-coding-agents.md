@@ -26,10 +26,13 @@ The program is trusted to speak its protocol, not to behave: it runs a model tha
 
 | Threat | Mitigation | Evidence |
 | --- | --- | --- |
-| It reads SSH keys, the browser profile or Uggla's database | Claude Code and Codex start in the operating system's sandbox with an empty home folder. Antigravity does not by default: `agy` is set to ask before every tool, and each request becomes an approval. | tests in `crates/uggla-harness/src/confine.rs` |
+| It reads SSH keys, the browser profile or Uggla's database | Claude Code with an API key and Codex start in the operating system's sandbox with an empty home folder. Claude Code with the owner's own sign-in does not (see below). Antigravity does not by default: `agy` is set to ask before every tool, and each request becomes an approval. | tests in `crates/uggla-harness/src/confine.rs` |
 | It takes the server's keys from its environment | They are removed in every mode. | same |
 | It starts something outside its sandbox through a system service | In that sandbox there is no `/run`: no Docker socket, no session bus. | same |
 | A hook or saved rule in a project skips the approval (Claude Code) | Managed settings allow only managed hooks and rules. | `crates/uggla-harness/src/claude_code.rs` |
+| Claude Code with the owner's sign-in runs a tool without asking | A hook makes every tool ask, and a version that does not confirm it is not used. Settings, hooks and MCP servers of the owner or a project are not loaded. Unknown tools are refused. A tool that ran unasked ends the program. | `crates/uggla-harness/src/claude_cli.rs`, `crates/uggla-agent/tests/harness_own_login.rs` |
+| The owner's Claude account leaks through Uggla | Uggla never opens the credential files or starts the sign-in. Of `claude auth status` it reads four fields; email and organization are not kept, returned or logged. | same |
+| Another program reads the run's token from the command line | The token and the bot's instructions go over the pipe. | same |
 | It reaches a tool it should not through `tool_call` | The named tool goes through the same policy, grants and approvals as in Uggla's own loop. | `crates/uggla-agent/tests/harness_mcp_http.rs` |
 
 **Accepted:** the network is open to it, so it can send out what it can read. On Windows only
@@ -41,6 +44,13 @@ Linux and macOS one that cannot be shut in is not started, unless the person set
 sign-in and works on the bot's computer through Uggla's tools. A command the owner approves, or a tool
 `agy` runs without asking, can reach what the owner can, Uggla's database included.
 `UGGLA_HARNESS_CONFINE=required` shuts it in.
+
+**Accepted, only with `UGGLA_CLAUDE_OWN_LOGIN` (off by default):** Claude Code runs beside Uggla with the
+owner's rights, because it has to reach the owner's own sign-in. A command the owner approves can reach what
+the owner can, Uggla's database included. It does not start when `UGGLA_HARNESS_CONFINE` asks for shutting it
+in, nor on a shared server. A hook command in settings that an organization manages on the computer runs
+without asking Uggla. Uggla trusts the program's word that the hook is in place; its check for a tool that ran
+unasked comes after the tool.
 
 **Accepted, by the owner's choice per bot (Soar):** its coding agent runs commands and changes files on
 the owner's computer without asking, also after it read untrusted content. Something it reads can then

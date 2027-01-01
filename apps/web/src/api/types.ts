@@ -287,6 +287,8 @@ export interface HarnessInfo {
   readonly can_sign_in: boolean;
   /** The plan the harness reported at the last sign-in, such as "Google AI Pro". */
   readonly account?: string;
+  /** What the person types in their own terminal to sign in, where Uggla has no part in it. */
+  readonly sign_in_command?: string;
   /** How this computer shuts the program in; "none" means it does not. */
   readonly confinement?: "bubblewrap" | "seatbelt" | "own" | "none";
 }

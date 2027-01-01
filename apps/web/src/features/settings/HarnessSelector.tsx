@@ -12,6 +12,7 @@ import {
 import { Banner, Button, Card, Select, Skeleton, Tooltip } from "../../components/ui";
 import { MODELS_CHANGED_EVENT, announceModelsChanged } from "../../state/modelsChanged";
 import { useUgglaApp } from "../../state/sessionStore";
+import { HarnessSteps } from "./HarnessSteps";
 
 interface HarnessVisual {
   readonly icon: React.ComponentType<{ size?: number; "aria-hidden"?: boolean }>;
@@ -230,7 +231,7 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
             content={intl.formatMessage({
               id: "settings.harness.tooltip",
               defaultMessage:
-                "Antigravity uses your own sign-in in agy on this computer. Claude Code runs with an Anthropic API key. Uggla never reads or stores sign-in tokens.",
+                "Antigravity uses your own sign-in in agy on this computer. Claude Code runs with an Anthropic API key, or with your own sign-in if this server is set up for it. Uggla never reads or stores sign-in tokens.",
             })}
           >
             <button
@@ -353,7 +354,7 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
                       <span className="harness-card__name">{harness.name}</span>
                       {harness.status === "unauthenticated" ? (
                         <span className="harness-card__status-text harness-card__status-text--warn">
-                          {harness.can_sign_in ? (
+                          {harness.can_sign_in || harness.sign_in_command !== undefined ? (
                             <FormattedMessage
                               id="settings.harness.signedOut"
                               defaultMessage="Signed out"
@@ -385,6 +386,17 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
                           />
                         </span>
                       ) : null}
+                      {harness.status === "unauthenticated" &&
+                      harness.id === "claude-code" &&
+                      harness.sign_in_command === undefined ? (
+                        <span className="harness-card__status-text">
+                          <FormattedMessage
+                            id="settings.harness.whyApiKey"
+                            defaultMessage="Anthropic asks apps like Uggla to use an API key, not your Claude login. Set {env} for the Uggla server and restart it."
+                            values={{ env: harness.api_key_env }}
+                          />
+                        </span>
+                      ) : null}
                       {harness.confinement === "none" && harness.status !== "not_installed" ? (
                         <span className="harness-card__status-text harness-card__status-text--warn">
                           <FormattedMessage
@@ -403,6 +415,10 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
                       ) : null}
                     </div>
                   </div>
+
+                  {harness.sign_in_command !== undefined && !view.shared_server_mode ? (
+                    <HarnessSteps harness={harness} />
+                  ) : null}
 
                   {active && harness.can_choose_model && harness.models.length > 0 ? (
                     <div className="stack stack--sm">
@@ -486,7 +502,8 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
                       >
                         <FormattedMessage id="settings.harness.signIn" defaultMessage="Sign in" />
                       </Button>
-                    ) : harness.status === "not_installed" ? (
+                    ) : harness.status === "not_installed" &&
+                      harness.sign_in_command === undefined ? (
                       <Button
                         variant="secondary"
                         size="sm"
@@ -511,7 +528,14 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
                       >
                         <RotateCcw size={14} aria-hidden="true" />
                         <span>
-                          <FormattedMessage id="error.retry" defaultMessage="Retry" />
+                          {harness.sign_in_command !== undefined ? (
+                            <FormattedMessage
+                              id="settings.harness.recheck"
+                              defaultMessage="Check again"
+                            />
+                          ) : (
+                            <FormattedMessage id="error.retry" defaultMessage="Retry" />
+                          )}
                         </span>
                       </Button>
                     )}
