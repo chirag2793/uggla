@@ -41,22 +41,20 @@ export function SharedFolders({ botId }: { readonly botId: string }): React.Reac
       <h2>
         <FormattedMessage id="files.shared" defaultMessage="Shared folders on this computer" />
       </h2>
-      <ul className="file-list">
+      <ul className="list-rows">
         {grants.map((g) => (
-          <li key={g.id} className="work-card">
-            <span className="file-card">
-              <span className="file-card__icon" aria-hidden="true">
-                <FolderOpen size={18} />
-              </span>
-              <span className="file-card__text">
-                <span className="work-card__title">{g.canonical_root}</span>
-                <span className="work-card__meta">
-                  {g.mode === "read" ? (
-                    <FormattedMessage id="files.sharedRead" defaultMessage="Can read" />
-                  ) : (
-                    <FormattedMessage id="files.sharedWrite" defaultMessage="Can read and change" />
-                  )}
-                </span>
+          <li key={g.id} className="list-row">
+            <span className="list-row__tile" data-tone="neutral" aria-hidden="true">
+              <FolderOpen size={20} strokeWidth={1.75} />
+            </span>
+            <span className="list-row__text">
+              <span className="list-row__title">{g.canonical_root}</span>
+              <span className="list-row__meta">
+                {g.mode === "read" ? (
+                  <FormattedMessage id="files.sharedRead" defaultMessage="Can read" />
+                ) : (
+                  <FormattedMessage id="files.sharedWrite" defaultMessage="Can read and change" />
+                )}
               </span>
             </span>
           </li>

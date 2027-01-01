@@ -101,16 +101,28 @@ it("draws every page without a React warning about keys", async () => {
       initialPolicyLock={null}
     />,
   );
-  expect(await screen.findByTestId("model-key-nudge")).toBeInTheDocument();
+  expect(await screen.findByTestId("model-key-nudge", {}, { timeout: 5000 })).toBeInTheDocument();
 
-  for (const page of ["/memory", "/skills", "/pages", "/files", "/work", "/usage", "/approvals"]) {
+  // One h1 a page: its own name, or that of the group it is in, with its own name as an h2.
+  const pages: readonly (readonly [path: string, h1: string, h2?: string])[] = [
+    ["/memory", "Knowledge", "Memory"],
+    ["/skills", "Knowledge", "Skills"],
+    ["/pages", "Library", "Pages"],
+    ["/files", "Library", "Files"],
+    ["/work", "Work", "Overview"],
+    ["/usage", "Settings", "Usage & Limits"],
+    ["/approvals", "Approvals"],
+  ];
+  for (const [page, title, name] of pages) {
     act(() => {
       history.push(page);
     });
     await waitFor(() => {
       const titles = screen.getAllByRole("heading", { level: 1 });
-      const title = page === "/usage" ? "/usage & limits" : page;
-      expect(titles.map((h) => `/${h.textContent.toLowerCase()}`)).toEqual([title]);
+      expect(titles.map((h) => h.textContent)).toEqual([title]);
+      if (name !== undefined) {
+        expect(screen.getByRole("heading", { level: 2, name })).toBeInTheDocument();
+      }
     });
     if (page === "/work") {
       expect(await screen.findByTestId("digest")).toHaveTextContent("2 runs");

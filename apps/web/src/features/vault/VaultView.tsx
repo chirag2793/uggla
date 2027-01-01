@@ -22,6 +22,7 @@ import {
   type SelectOption,
   Switch,
 } from "../../components/ui";
+import { PageHeader } from "../../components/PageHeader";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
 
@@ -216,17 +217,17 @@ export function VaultView(): React.ReactElement {
 
   return (
     <section className="stack" aria-labelledby="vault-page-title">
-      <header className="stack">
-        <h1 id="vault-page-title">
-          <FormattedMessage id="vault.title" defaultMessage="Vault" />
-        </h1>
-        <Banner variant="info" role="status">
+      <PageHeader
+        titleId="vault-page-title"
+        level={2}
+        title={<FormattedMessage id="vault.title" defaultMessage="Vault" />}
+        description={
           <FormattedMessage
             id="vault.neverShownNotice"
             defaultMessage="Secret values are stored server-side and are never displayed in the web UI."
           />
-        </Banner>
-      </header>
+        }
+      />
 
       {pendingFillApprovals.length > 0 ? (
         <Banner

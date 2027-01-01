@@ -17,9 +17,11 @@ import {
   type BadgeVariant,
   ConfirmDialog,
 } from "../../components/ui";
+import { PageHeader } from "../../components/PageHeader";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
 import { NewRoutineForm } from "./NewRoutineForm";
+import { describeCron } from "./schedule";
 
 const SHA256_K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -292,6 +294,45 @@ function getRunStateBadgeVariant(state: RoutineRunState): BadgeVariant {
   }
 }
 
+function runStateLabel(state: RoutineRunState, intl: IntlShape): string {
+  switch (state) {
+    case "pending":
+      return intl.formatMessage({ id: "routines.state.pending", defaultMessage: "Waiting" });
+    case "started":
+      return intl.formatMessage({ id: "routines.state.started", defaultMessage: "Starting" });
+    case "running":
+      return intl.formatMessage({ id: "routines.state.running", defaultMessage: "Running" });
+    case "completed":
+      return intl.formatMessage({ id: "routines.state.completed", defaultMessage: "Done" });
+    case "quiet":
+      return intl.formatMessage({
+        id: "routines.state.quiet",
+        defaultMessage: "Nothing to report",
+      });
+    case "failed":
+      return intl.formatMessage({ id: "routines.state.failed", defaultMessage: "Failed" });
+    case "stopped":
+      return intl.formatMessage({ id: "routines.state.stopped", defaultMessage: "Stopped" });
+    case "skipped":
+      return intl.formatMessage({ id: "routines.state.skipped", defaultMessage: "Skipped" });
+  }
+}
+
+function triggerLabel(kind: RoutineView["trigger_kind"], intl: IntlShape): string {
+  switch (kind) {
+    case "cron":
+      return intl.formatMessage({ id: "routines.kindSchedule", defaultMessage: "On a schedule" });
+    case "webhook":
+      return intl.formatMessage({ id: "routines.kindWebhook", defaultMessage: "On a web call" });
+    case "event":
+      return intl.formatMessage({ id: "routines.kindEvent", defaultMessage: "On an event" });
+    case "after":
+      return intl.formatMessage({ id: "routines.kindAfter", defaultMessage: "After a routine" });
+    case "manual":
+      return intl.formatMessage({ id: "routines.kindManual", defaultMessage: "Started by hand" });
+  }
+}
+
 function formatTriggerSchedule(
   routine: RoutineView,
   all: readonly RoutineView[],
@@ -308,7 +349,7 @@ function formatTriggerSchedule(
   }
   const cron = readStringField(trigger, "cron") ?? readStringField(trigger, "schedule");
   if (cron !== null) {
-    return `${cron} (${routine.tz})`;
+    return `${describeCron(cron, intl) ?? cron} (${routine.tz})`;
   }
   const path = readStringField(trigger, "path");
   if (path !== null) {
@@ -572,33 +613,40 @@ export function RoutinesView(): React.ReactElement {
   });
 
   return (
-    <section aria-labelledby="routines-heading" className="stack">
-      <div className="cluster row-between">
-        <h1 id="routines-heading" className="m-0">
-          {titleText}
-        </h1>
-        <div className="cluster">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => void loadRoutines()}
-            disabled={loadingRoutines}
-          >
-            {intl.formatMessage({ id: "routines.refresh", defaultMessage: "Refresh" })}
-          </Button>
-          {!creating ? (
+    <section aria-labelledby="routines-heading" className="work-page">
+      <PageHeader
+        titleId="routines-heading"
+        level={2}
+        hideTitle
+        title={titleText}
+        description={intl.formatMessage({
+          id: "routines.description",
+          defaultMessage: "Work a bot does by itself, on a schedule or when something happens.",
+        })}
+        actions={
+          <div className="cluster">
             <Button
-              variant="primary"
+              variant="secondary"
               size="sm"
-              onClick={() => {
-                setCreating(true);
-              }}
+              onClick={() => void loadRoutines()}
+              disabled={loadingRoutines}
             >
-              {intl.formatMessage({ id: "routines.new.open", defaultMessage: "New routine" })}
+              {intl.formatMessage({ id: "routines.refresh", defaultMessage: "Refresh" })}
             </Button>
-          ) : null}
-        </div>
-      </div>
+            {!creating ? (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  setCreating(true);
+                }}
+              >
+                {intl.formatMessage({ id: "routines.new.open", defaultMessage: "New routine" })}
+              </Button>
+            ) : null}
+          </div>
+        }
+      />
 
       {creating ? (
         <NewRoutineForm
@@ -660,9 +708,17 @@ export function RoutinesView(): React.ReactElement {
                 description={formatTriggerSchedule(routine, routines, intl)}
                 headerActions={
                   <div className="cluster">
-                    <Badge variant="info">{routine.trigger_kind}</Badge>
+                    <Badge variant="info">{triggerLabel(routine.trigger_kind, intl)}</Badge>
                     <Badge variant={routine.autonomy === "autonomous" ? "warning" : "neutral"}>
-                      {routine.autonomy}
+                      {routine.autonomy === "autonomous"
+                        ? intl.formatMessage({
+                            id: "routines.worksAlone",
+                            defaultMessage: "Works on its own",
+                          })
+                        : intl.formatMessage({
+                            id: "routines.asksFirst",
+                            defaultMessage: "Asks first",
+                          })}
                     </Badge>
                     {routine.quiet === true ? (
                       <Badge variant="neutral">
@@ -782,8 +838,12 @@ export function RoutinesView(): React.ReactElement {
                   <li key={run.id} className="ui-card routine-run-card">
                     <div className="cluster row-between">
                       <div className="cluster">
-                        <Badge variant={getRunStateBadgeVariant(run.state)}>{run.state}</Badge>
-                        <span className="mono-xs">{run.run_id ?? run.id}</span>
+                        <Badge variant={getRunStateBadgeVariant(run.state)}>
+                          {runStateLabel(run.state, intl)}
+                        </Badge>
+                        <strong className="routine-run-card__when">
+                          {safeFormatTimestamp(run.started_at ?? run.due_at, timeZone)}
+                        </strong>
                         <span className="ui-field__hint">
                           {intl.formatMessage(
                             { id: "routines.attemptLabel", defaultMessage: "Attempt #{attempt}" },
@@ -864,6 +924,12 @@ export function RoutinesView(): React.ReactElement {
                           )}
                         </span>
                       ) : null}
+                      <span className="routine-run-card__id">
+                        {intl.formatMessage(
+                          { id: "routines.runId", defaultMessage: "Run ID: {id}" },
+                          { id: run.run_id ?? run.id },
+                        )}
+                      </span>
                     </div>
 
                     {run.error ? (

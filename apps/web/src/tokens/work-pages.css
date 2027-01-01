@@ -4,32 +4,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
-  max-width: 72rem;
-}
-
-.work-page__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--space-3) var(--space-5);
-}
-
-.work-page__intro {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  max-width: 40rem;
-}
-
-.work-page__intro h1,
-.work-page__intro h3 {
-  margin: 0;
-}
-
-.work-page__intro p {
-  margin: 0;
-  color: var(--text-muted);
 }
 
 .work-page__tools {
@@ -79,11 +53,8 @@
 .work-section-head > h2,
 .work-page__section > h2 {
   margin: 0;
-  font-size: var(--text-sm);
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-  color: var(--text-muted);
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
 }
 
 /* The bots as a row of owls. */
@@ -100,7 +71,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 2.375rem;
+  min-height: var(--control-height);
   padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-full);
@@ -110,8 +81,8 @@
   font-size: var(--text-sm);
   cursor: pointer;
   transition:
-    background-color 140ms ease,
-    border-color 140ms ease;
+    background-color var(--dur-1) ease,
+    border-color var(--dur-1) ease;
 }
 
 .bot-switch__item:hover {
@@ -148,7 +119,7 @@
 .chip {
   display: inline-flex;
   align-items: center;
-  min-height: 2.375rem;
+  min-height: var(--control-height);
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-full);
@@ -158,9 +129,9 @@
   font-size: var(--text-sm);
   cursor: pointer;
   transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    color 140ms ease;
+    background-color var(--dur-1) ease,
+    border-color var(--dur-1) ease,
+    color var(--dur-1) ease;
 }
 
 .chip:hover {
@@ -253,7 +224,7 @@
   display: flex;
   gap: var(--space-1);
   opacity: 0;
-  transition: opacity 120ms ease;
+  transition: opacity var(--dur-1) ease;
 }
 
 .work-card:hover .work-card__hover,
@@ -359,40 +330,6 @@
   .files-layout[data-open="true"] {
     grid-template-columns: minmax(0, 1fr);
   }
-}
-
-.file-card {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-}
-
-.file-card__icon {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 2.5rem;
-  height: 2.5rem;
-  border-radius: var(--radius-md);
-  background-color: var(--accent-subtle);
-  color: var(--accent-subtle-text);
-}
-
-.file-card__text {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.file-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
 .file-panel__body {

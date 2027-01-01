@@ -1,0 +1,306 @@
+/* The parts every page is built from: its head, its tabs, its filters and its rows. */
+
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-5);
+  min-height: 2.75rem;
+}
+
+.page-head__text {
+  flex: 1 1 0;
+  min-width: min-content;
+}
+
+/* A description needs room to read before buttons may sit beside it. */
+.page-head__text:has(> .page-head__description) {
+  flex-basis: 14rem;
+  min-width: 0;
+}
+
+.page-head__title {
+  margin: 0;
+  font-weight: var(--font-semibold);
+  line-height: var(--leading-tight);
+}
+
+h1.page-head__title {
+  font-size: var(--text-title);
+  letter-spacing: -0.02em;
+}
+
+h2.page-head__title,
+h3.page-head__title {
+  font-size: var(--text-xl);
+  letter-spacing: -0.01em;
+}
+
+.page-head__description {
+  max-width: 42rem;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.page-head__title + .page-head__description {
+  margin-block-start: var(--space-1);
+}
+
+.page-head__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Tabs under a section's title. */
+.section-head {
+  flex: none;
+}
+
+.section-tabs {
+  position: relative;
+  display: flex;
+  gap: var(--space-6);
+  margin-block-start: var(--space-2);
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.section-tabs__tab {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-target-min);
+  color: var(--text-muted);
+  font-size: var(--text-row);
+  font-weight: 550;
+  text-decoration: none;
+}
+
+.section-tabs__tab:is(:hover, [aria-current="page"]) {
+  color: var(--text-primary);
+}
+
+/* As large as the open tab; only its lower edge is drawn. */
+.section-tabs__marker {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  border-block-end: 2px solid var(--accent-primary);
+  pointer-events: none;
+}
+
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block-end: var(--space-2);
+}
+
+.filter-row .ui-field {
+  width: auto;
+}
+
+.filter-row .ui-select-trigger.ui-select-trigger {
+  width: auto;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.filter-row .ui-select-trigger.ui-select-trigger:is(:hover, [data-state="open"]) {
+  background-color: var(--bg-subtle);
+}
+
+.filter-row__end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+}
+
+/* Plain rows: no card around the list, none around a row. */
+.filter-row + .list-rows,
+.filter-row {
+  margin-inline: calc(-1 * var(--space-3));
+}
+
+.list-rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 4rem;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: start;
+}
+
+button.list-row {
+  cursor: pointer;
+}
+
+button.list-row:is(:hover, [aria-current="true"]) {
+  background-color: var(--bg-subtle);
+}
+
+.list-row__tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: var(--radius-tile);
+  background-color: var(--bg-muted);
+  color: var(--text-secondary);
+}
+
+.list-row__tile[data-tone="info"] {
+  background-color: var(--accent-subtle);
+  color: var(--accent-subtle-text);
+}
+
+.list-row__tile[data-tone="success"] {
+  background-color: color-mix(in srgb, var(--status-success-border) 16%, var(--bg-surface));
+  color: var(--status-success-text);
+}
+
+.list-row__tile[data-tone="warning"] {
+  background-color: color-mix(in srgb, var(--status-warning-border) 16%, var(--bg-surface));
+  color: var(--status-warning-text);
+}
+
+.list-row__tile[data-tone="danger"] {
+  background-color: color-mix(in srgb, var(--status-danger-border) 14%, var(--bg-surface));
+  color: var(--status-danger-text);
+}
+
+.list-row__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.list-row__title {
+  overflow-wrap: anywhere;
+  font-size: var(--text-row);
+  font-weight: 550;
+  line-height: var(--leading-tight);
+}
+
+.list-row__meta {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-tight);
+}
+
+/* Settings: the sections on the left, the open one beside them. */
+.settings-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.settings {
+  display: grid;
+  grid-template-columns: 12.5rem minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-8);
+}
+
+.settings__nav {
+  position: sticky;
+  inset-block-start: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.settings__nav-item {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control-height);
+  padding-inline: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-row);
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.settings__nav-item:hover {
+  color: var(--text-primary);
+}
+
+.settings__nav-item[aria-current="page"] {
+  color: var(--nav-active-text);
+}
+
+.settings__nav-indicator {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  border-radius: var(--radius-md);
+  background-color: var(--nav-active-bg);
+  pointer-events: none;
+}
+
+.settings__nav-indicator[data-empty],
+.section-tabs__marker[data-empty] {
+  opacity: 0;
+}
+
+@media (max-width: 60rem) {
+  .settings {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-5);
+  }
+
+  /* One row that scrolls sideways, edge to edge. */
+  .settings__nav {
+    position: relative;
+    flex-direction: row;
+    margin-inline: calc(-1 * var(--space-4));
+    padding-inline: var(--space-4);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .settings__nav-item {
+    min-height: var(--touch-target-min);
+    white-space: nowrap;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .section-tabs__marker,
+  .settings__nav-indicator {
+    transition:
+      transform var(--dur-2) var(--ease-out),
+      width var(--dur-2) var(--ease-out),
+      height var(--dur-2) var(--ease-out);
+  }
+}

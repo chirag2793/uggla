@@ -1,8 +1,6 @@
 import * as React from "react";
 import { useRouter } from "@tanstack/react-router";
 import type { SurfaceName } from "../../api/types";
-import { Cpu, Laptop, ShieldCheck, SlidersHorizontal, type LucideIcon } from "lucide-react";
-import { useSlidingIndicator } from "../../components/glass/indicator";
 import { FormattedMessage, useIntl } from "react-intl";
 import {
   Banner,
@@ -27,6 +25,12 @@ import { ComputersSection } from "./ComputersSection";
 import { HarnessSelector } from "./HarnessSelector";
 import { ModelKeyCard } from "./ModelKeyCard";
 import { ModelsSection } from "./ModelsSection";
+import {
+  SETTINGS_SECTIONS,
+  SettingsShell,
+  type SettingsRouterLike,
+  type SettingsSection,
+} from "./SettingsShell";
 import {
   jobNotificationsEnabled,
   notificationsSupported,
@@ -64,41 +68,17 @@ function createEnterprisePolicyLock(reason: string, policyId: string): Enterpris
   };
 }
 
-type SettingsSection = "general" | "computers" | "models" | "surfaces";
-
-const SECTIONS: readonly { readonly id: SettingsSection; readonly icon: LucideIcon }[] = [
-  { id: "general", icon: SlidersHorizontal },
-  { id: "computers", icon: Laptop },
-  { id: "models", icon: Cpu },
-  { id: "surfaces", icon: ShieldCheck },
-];
-
 function readSectionFromUrl(): SettingsSection {
   if (typeof window === "undefined") {
     return "general";
   }
   const wanted = new URLSearchParams(window.location.search).get("section");
-  return SECTIONS.find((s) => s.id === wanted)?.id ?? "general";
-}
-
-interface SettingsRouterLike {
-  subscribe?: (eventType: "onResolved", fn: () => void) => () => void;
-  navigate?: (opts: {
-    to: string;
-    search?: Record<string, string>;
-    replace?: boolean;
-  }) => Promise<void> | void;
+  return SETTINGS_SECTIONS.find((s) => s.id === wanted)?.id ?? "general";
 }
 
 export function SettingsView(): React.ReactElement {
   const intl = useIntl();
   const router = useRouter({ warn: false }) as unknown as SettingsRouterLike | undefined;
-  const settingsNavRef = React.useRef<HTMLElement | null>(null);
-  const settingsIndicatorRef = React.useRef<HTMLSpanElement | null>(null);
-  useSlidingIndicator(settingsNavRef, settingsIndicatorRef, {
-    selected: '.settings__nav-item[aria-current="page"]',
-    item: ".settings__nav-item",
-  });
   const [notifyJobs, setNotifyJobs] = React.useState(jobNotificationsEnabled);
   const [section, setSection] = React.useState<SettingsSection>(readSectionFromUrl);
 
@@ -303,346 +283,305 @@ export function SettingsView(): React.ReactElement {
 
   const advancedMode = useAdvancedMode();
 
-  const sectionLabel = (id: SettingsSection): string =>
-    id === "general"
-      ? intl.formatMessage({ id: "settings.sectionGeneral", defaultMessage: "General" })
-      : id === "computers"
-        ? intl.formatMessage({ id: "settings.sectionComputers", defaultMessage: "Computers" })
-        : id === "models"
-          ? intl.formatMessage({ id: "settings.sectionModels", defaultMessage: "Models" })
-          : intl.formatMessage({
-              id: "settings.sectionSurfaces",
-              defaultMessage: "Surfaces & policy",
-            });
-
   return (
-    <div className="settings">
-      <nav
-        ref={settingsNavRef}
-        className="settings__nav"
-        aria-label={intl.formatMessage({
-          id: "settings.sectionsLabel",
-          defaultMessage: "Settings sections",
-        })}
-      >
-        <h1>
-          <FormattedMessage id="nav.settings" />
-        </h1>
-        <span ref={settingsIndicatorRef} className="settings__nav-indicator" aria-hidden="true" />
-        {SECTIONS.map(({ id, icon: Icon }) => (
-          <button
-            key={id}
-            type="button"
-            className="settings__nav-item"
-            aria-current={section === id ? "page" : undefined}
-            onClick={() => {
-              selectSection(id);
+    <SettingsShell current={section} onSelectSection={selectSection}>
+      {section === "computers" ? <ComputersSection /> : null}
+      {section === "models" ? (
+        <>
+          <HarnessSelector
+            onChanged={() => {
+              setModelsEpoch((n) => n + 1);
             }}
-          >
-            <Icon size={16} aria-hidden="true" />
-            {sectionLabel(id)}
-          </button>
-        ))}
-      </nav>
-      <div key={section} className="settings__body stack">
-        {section === "computers" ? <ComputersSection /> : null}
-        {section === "models" ? (
-          <>
-            <HarnessSelector
-              onChanged={() => {
-                setModelsEpoch((n) => n + 1);
-              }}
-            />
-            <ModelKeyCard
-              onChanged={() => {
-                setModelsEpoch((n) => n + 1);
-              }}
-            />
-            <ModelsSection key={modelsEpoch} />
-          </>
-        ) : null}
-        {section === "general" ? (
-          <>
-            <Card
-              title={intl.formatMessage({
-                id: "settings.interfaceTitle",
-                defaultMessage: "Interface",
-              })}
-            >
-              <Switch
-                id="interface-advanced"
-                label={intl.formatMessage({
-                  id: "settings.advancedLabel",
-                  defaultMessage: "Advanced tools",
-                })}
-                description={intl.formatMessage({
-                  id: "settings.advancedDescription",
-                  defaultMessage: "Usage, Live View, Vault, and the full detail of each step.",
-                })}
-                checked={advancedMode}
-                onCheckedChange={(checked) => {
-                  setInterfaceMode(checked ? "advanced" : "simple");
-                }}
-              />
-              <Switch
-                id="notify-jobs"
-                label={intl.formatMessage({
-                  id: "settings.notifyJobsLabel",
-                  defaultMessage: "Notify me about background jobs",
-                })}
-                description={intl.formatMessage({
-                  id: "settings.notifyJobsDescription",
-                  defaultMessage:
-                    "A desktop notification when a job finishes, stops or needs your approval, while Uggla is in the background.",
-                })}
-                checked={notifyJobs}
-                disabled={!notificationsSupported()}
-                onCheckedChange={(checked) => {
-                  void setJobNotifications(checked).then(setNotifyJobs);
-                }}
-              />
-            </Card>
-
-            <Card
-              title={intl.formatMessage({
-                id: "settings.appearanceTitle",
-                defaultMessage: "Display & localization preferences",
-              })}
-              description={intl.formatMessage({
-                id: "settings.appearanceDescription",
-                defaultMessage:
-                  "Customize theme contrast, layout density, and explicit timestamp time zone.",
-              })}
-            >
-              <div className="stack">
-                <Select
-                  id="settings-theme-select"
-                  label={intl.formatMessage({
-                    id: "settings.themeLabel",
-                    defaultMessage: "Theme",
-                  })}
-                  options={themeOptions}
-                  value={themeChoice === "high-contrast" ? SYSTEM_THEME : themeChoice}
-                  onValueChange={(nextValue) => {
-                    if (isThemeChoice(nextValue)) {
-                      setThemeChoice(nextValue);
-                    }
-                  }}
-                />
-
-                <Switch
-                  id="settings-high-contrast"
-                  label={intl.formatMessage({
-                    id: "common.themeHighContrast",
-                    defaultMessage: "High contrast",
-                  })}
-                  description={intl.formatMessage({
-                    id: "settings.highContrastDescription",
-                    defaultMessage:
-                      "Solid surfaces and stronger colors. Also on when your system asks for more contrast.",
-                  })}
-                  checked={theme === "high-contrast"}
-                  // Following a system that asks for more contrast: the system's setting decides.
-                  disabled={theme === "high-contrast" && themeChoice === SYSTEM_THEME}
-                  onCheckedChange={(checked) => {
-                    setThemeChoice(checked ? "high-contrast" : SYSTEM_THEME);
-                  }}
-                />
-
-                <Select
-                  id="settings-density-select"
-                  label={intl.formatMessage({
-                    id: "settings.densityLabel",
-                    defaultMessage: "Layout density",
-                  })}
-                  options={densityOptions}
-                  value={density}
-                  onValueChange={(nextValue) => {
-                    const nextDensity: UiDensity =
-                      nextValue === "compact" ? "compact" : "comfortable";
-                    setDensity(nextDensity);
-                  }}
-                />
-
-                <Select
-                  id="settings-language-select"
-                  label={intl.formatMessage({
-                    id: "settings.languageLabel",
-                    defaultMessage: "Language",
-                  })}
-                  hint={intl.formatMessage({
-                    id: "settings.languageHint",
-                    defaultMessage: "The page reloads to change language.",
-                  })}
-                  options={SUPPORTED_LOCALES.map((tag) => ({
-                    value: tag,
-                    label: LOCALE_NAMES[tag],
-                  }))}
-                  value={detectLocale()}
-                  onValueChange={(nextValue) => {
-                    const chosen = SUPPORTED_LOCALES.find((tag) => tag === nextValue);
-                    if (chosen !== undefined && chosen !== detectLocale()) {
-                      saveLocale(chosen);
-                      globalThis.location.reload();
-                    }
-                  }}
-                />
-
-                <Select
-                  id="settings-timezone-select"
-                  label={intl.formatMessage({
-                    id: "settings.timeZoneLabel",
-                    defaultMessage: "Explicit time zone",
-                  })}
-                  hint={intl.formatMessage({
-                    id: "settings.timeZoneHint",
-                    defaultMessage:
-                      "All audit, approval, and session timestamps render with explicit time zone abbreviations.",
-                  })}
-                  options={timeZoneOptions}
-                  value={timeZone}
-                  onValueChange={(nextValue) => {
-                    setTimeZone(nextValue);
-                  }}
-                />
-
-                <p data-testid="timezone-preview">
-                  <FormattedMessage
-                    id="settings.timeZonePreview"
-                    defaultMessage="Timestamp preview: {timestamp}"
-                    values={{ timestamp: previewTimestamp }}
-                  />
-                </p>
-              </div>
-            </Card>
-
-            <AboutCard />
-          </>
-        ) : null}
-
-        {section === "surfaces" ? (
+          />
+          <ModelKeyCard
+            onChanged={() => {
+              setModelsEpoch((n) => n + 1);
+            }}
+          />
+          <ModelsSection key={modelsEpoch} />
+        </>
+      ) : null}
+      {section === "general" ? (
+        <>
           <Card
             title={intl.formatMessage({
-              id: "settings.policySectionTitle",
-              defaultMessage: "Surface capabilities & enterprise policy locks",
+              id: "settings.interfaceTitle",
+              defaultMessage: "Interface",
+            })}
+          >
+            <Switch
+              id="interface-advanced"
+              label={intl.formatMessage({
+                id: "settings.advancedLabel",
+                defaultMessage: "Advanced tools",
+              })}
+              description={intl.formatMessage({
+                id: "settings.advancedDescription",
+                defaultMessage: "Usage, Live View, Vault, and the full detail of each step.",
+              })}
+              checked={advancedMode}
+              onCheckedChange={(checked) => {
+                setInterfaceMode(checked ? "advanced" : "simple");
+              }}
+            />
+            <Switch
+              id="notify-jobs"
+              label={intl.formatMessage({
+                id: "settings.notifyJobsLabel",
+                defaultMessage: "Notify me about background jobs",
+              })}
+              description={intl.formatMessage({
+                id: "settings.notifyJobsDescription",
+                defaultMessage:
+                  "A desktop notification when a job finishes, stops or needs your approval, while Uggla is in the background.",
+              })}
+              checked={notifyJobs}
+              disabled={!notificationsSupported()}
+              onCheckedChange={(checked) => {
+                void setJobNotifications(checked).then(setNotifyJobs);
+              }}
+            />
+          </Card>
+
+          <Card
+            title={intl.formatMessage({
+              id: "settings.appearanceTitle",
+              defaultMessage: "Display & localization preferences",
             })}
             description={intl.formatMessage({
-              id: "settings.policySectionDescription",
+              id: "settings.appearanceDescription",
               defaultMessage:
-                "Server-enforced enterprise policies lock restricted capabilities. Disabling controls in the UI is informational and enforced by the backend.",
+                "Customize theme contrast, layout density, and explicit timestamp time zone.",
             })}
-            headerActions={
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={isRefreshingPolicy}
-                onClick={() => {
-                  void handleRefreshPolicy();
-                }}
-              >
-                <FormattedMessage id="settings.refreshPolicyLock" defaultMessage="Refresh policy" />
-              </Button>
-            }
           >
             <div className="stack">
-              {hasAnyLock ? (
-                <Banner
-                  variant="info"
-                  role="status"
-                  title={<FormattedMessage id="policy.lockedByOrg" />}
-                >
-                  <FormattedMessage
-                    id="settings.policyActiveNotice"
-                    defaultMessage="One or more surface controls are locked by EnterprisePolicyLock."
-                  />
-                </Banner>
-              ) : null}
+              <Select
+                id="settings-theme-select"
+                label={intl.formatMessage({
+                  id: "settings.themeLabel",
+                  defaultMessage: "Theme",
+                })}
+                options={themeOptions}
+                value={themeChoice === "high-contrast" ? SYSTEM_THEME : themeChoice}
+                onValueChange={(nextValue) => {
+                  if (isThemeChoice(nextValue)) {
+                    setThemeChoice(nextValue);
+                  }
+                }}
+              />
 
-              {policyLock === null ? (
-                <Banner
-                  variant="info"
-                  role="status"
-                  title={intl.formatMessage({
-                    id: "settings.policyUnavailable",
-                    defaultMessage: "Policy lock state not loaded yet.",
-                  })}
+              <Switch
+                id="settings-high-contrast"
+                label={intl.formatMessage({
+                  id: "common.themeHighContrast",
+                  defaultMessage: "High contrast",
+                })}
+                description={intl.formatMessage({
+                  id: "settings.highContrastDescription",
+                  defaultMessage:
+                    "Solid surfaces and stronger colors. Also on when your system asks for more contrast.",
+                })}
+                checked={theme === "high-contrast"}
+                // Following a system that asks for more contrast: the system's setting decides.
+                disabled={theme === "high-contrast" && themeChoice === SYSTEM_THEME}
+                onCheckedChange={(checked) => {
+                  setThemeChoice(checked ? "high-contrast" : SYSTEM_THEME);
+                }}
+              />
+
+              <Select
+                id="settings-density-select"
+                label={intl.formatMessage({
+                  id: "settings.densityLabel",
+                  defaultMessage: "Layout density",
+                })}
+                options={densityOptions}
+                value={density}
+                onValueChange={(nextValue) => {
+                  const nextDensity: UiDensity =
+                    nextValue === "compact" ? "compact" : "comfortable";
+                  setDensity(nextDensity);
+                }}
+              />
+
+              <Select
+                id="settings-language-select"
+                label={intl.formatMessage({
+                  id: "settings.languageLabel",
+                  defaultMessage: "Language",
+                })}
+                hint={intl.formatMessage({
+                  id: "settings.languageHint",
+                  defaultMessage: "The page reloads to change language.",
+                })}
+                options={SUPPORTED_LOCALES.map((tag) => ({
+                  value: tag,
+                  label: LOCALE_NAMES[tag],
+                }))}
+                value={detectLocale()}
+                onValueChange={(nextValue) => {
+                  const chosen = SUPPORTED_LOCALES.find((tag) => tag === nextValue);
+                  if (chosen !== undefined && chosen !== detectLocale()) {
+                    saveLocale(chosen);
+                    globalThis.location.reload();
+                  }
+                }}
+              />
+
+              <Select
+                id="settings-timezone-select"
+                label={intl.formatMessage({
+                  id: "settings.timeZoneLabel",
+                  defaultMessage: "Explicit time zone",
+                })}
+                hint={intl.formatMessage({
+                  id: "settings.timeZoneHint",
+                  defaultMessage:
+                    "All audit, approval, and session timestamps render with explicit time zone abbreviations.",
+                })}
+                options={timeZoneOptions}
+                value={timeZone}
+                onValueChange={(nextValue) => {
+                  setTimeZone(nextValue);
+                }}
+              />
+
+              <p className="ui-field__hint" data-testid="timezone-preview">
+                <FormattedMessage
+                  id="settings.timeZonePreview"
+                  defaultMessage="Timestamp preview: {timestamp}"
+                  values={{ timestamp: previewTimestamp }}
                 />
-              ) : null}
-
-              {surfaceError !== null ? (
-                <Banner variant="danger" role="alert">
-                  {surfaceError}
-                </Banner>
-              ) : null}
-
-              <Switch
-                id="policy-toggle-local-pc"
-                label={intl.formatMessage({
-                  id: "settings.localPcLabel",
-                  defaultMessage: "Local PC folders",
-                })}
-                description={intl.formatMessage({
-                  id: "settings.localPcDescription",
-                  defaultMessage:
-                    "Let bots work in folders on this computer that you share with each one (bot settings, Folders). They ask before every action.",
-                })}
-                checked={localPcLock ? false : surfaceState.local_pc_enabled}
-                disabled={Boolean(localPcLock)}
-                {...(localPcLock ? { policyLock: localPcLock } : {})}
-                onCheckedChange={(checked) => {
-                  if (!localPcLock) {
-                    saveSurface("local_pc", "local_pc_enabled", checked);
-                  }
-                }}
-              />
-
-              <Switch
-                id="policy-toggle-cloud-stt"
-                label={intl.formatMessage({
-                  id: "settings.cloudSttLabel",
-                  defaultMessage: "Cloud speech-to-text",
-                })}
-                description={intl.formatMessage({
-                  id: "settings.cloudSttDescription",
-                  defaultMessage: "Allow cloud voice transcription before inserting drafts.",
-                })}
-                checked={cloudSttLock ? false : surfaceState.cloud_stt_enabled}
-                disabled={Boolean(cloudSttLock)}
-                {...(cloudSttLock ? { policyLock: cloudSttLock } : {})}
-                onCheckedChange={(checked) => {
-                  if (!cloudSttLock) {
-                    saveSurface("cloud_stt", "cloud_stt_enabled", checked);
-                  }
-                }}
-              />
-
-              <Switch
-                id="policy-toggle-verified-marketplace"
-                label={intl.formatMessage({
-                  id: "settings.verifiedMarketplaceLabel",
-                  defaultMessage: "Require verified marketplace connectors",
-                })}
-                description={intl.formatMessage({
-                  id: "settings.verifiedMarketplaceDescription",
-                  defaultMessage:
-                    "Block installation of unverified connectors when enforced by enterprise policy.",
-                })}
-                checked={verifiedMarketplaceLock ? true : surfaceState.require_verified_marketplace}
-                disabled={Boolean(verifiedMarketplaceLock)}
-                {...(verifiedMarketplaceLock ? { policyLock: verifiedMarketplaceLock } : {})}
-                onCheckedChange={(checked) => {
-                  if (!verifiedMarketplaceLock) {
-                    setSurfaceState((prev) => ({
-                      ...prev,
-                      require_verified_marketplace: checked,
-                    }));
-                  }
-                }}
-              />
+              </p>
             </div>
           </Card>
-        ) : null}
-      </div>
-    </div>
+
+          <AboutCard />
+        </>
+      ) : null}
+
+      {section === "surfaces" ? (
+        <Card
+          title={intl.formatMessage({
+            id: "settings.policySectionTitle",
+            defaultMessage: "Surface capabilities & enterprise policy locks",
+          })}
+          description={intl.formatMessage({
+            id: "settings.policySectionDescription",
+            defaultMessage:
+              "Server-enforced enterprise policies lock restricted capabilities. Disabling controls in the UI is informational and enforced by the backend.",
+          })}
+          headerActions={
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={isRefreshingPolicy}
+              onClick={() => {
+                void handleRefreshPolicy();
+              }}
+            >
+              <FormattedMessage id="settings.refreshPolicyLock" defaultMessage="Refresh policy" />
+            </Button>
+          }
+        >
+          <div className="stack">
+            {hasAnyLock ? (
+              <Banner
+                variant="info"
+                role="status"
+                title={<FormattedMessage id="policy.lockedByOrg" />}
+              >
+                <FormattedMessage
+                  id="settings.policyActiveNotice"
+                  defaultMessage="One or more surface controls are locked by EnterprisePolicyLock."
+                />
+              </Banner>
+            ) : null}
+
+            {policyLock === null ? (
+              <Banner
+                variant="info"
+                role="status"
+                title={intl.formatMessage({
+                  id: "settings.policyUnavailable",
+                  defaultMessage: "Policy lock state not loaded yet.",
+                })}
+              />
+            ) : null}
+
+            {surfaceError !== null ? (
+              <Banner variant="danger" role="alert">
+                {surfaceError}
+              </Banner>
+            ) : null}
+
+            <Switch
+              id="policy-toggle-local-pc"
+              label={intl.formatMessage({
+                id: "settings.localPcLabel",
+                defaultMessage: "Local PC folders",
+              })}
+              description={intl.formatMessage({
+                id: "settings.localPcDescription",
+                defaultMessage:
+                  "Let bots work in folders on this computer that you share with each one (bot settings, Folders). They ask before every action.",
+              })}
+              checked={localPcLock ? false : surfaceState.local_pc_enabled}
+              disabled={Boolean(localPcLock)}
+              {...(localPcLock ? { policyLock: localPcLock } : {})}
+              onCheckedChange={(checked) => {
+                if (!localPcLock) {
+                  saveSurface("local_pc", "local_pc_enabled", checked);
+                }
+              }}
+            />
+
+            <Switch
+              id="policy-toggle-cloud-stt"
+              label={intl.formatMessage({
+                id: "settings.cloudSttLabel",
+                defaultMessage: "Cloud speech-to-text",
+              })}
+              description={intl.formatMessage({
+                id: "settings.cloudSttDescription",
+                defaultMessage: "Allow cloud voice transcription before inserting drafts.",
+              })}
+              checked={cloudSttLock ? false : surfaceState.cloud_stt_enabled}
+              disabled={Boolean(cloudSttLock)}
+              {...(cloudSttLock ? { policyLock: cloudSttLock } : {})}
+              onCheckedChange={(checked) => {
+                if (!cloudSttLock) {
+                  saveSurface("cloud_stt", "cloud_stt_enabled", checked);
+                }
+              }}
+            />
+
+            <Switch
+              id="policy-toggle-verified-marketplace"
+              label={intl.formatMessage({
+                id: "settings.verifiedMarketplaceLabel",
+                defaultMessage: "Require verified marketplace connectors",
+              })}
+              description={intl.formatMessage({
+                id: "settings.verifiedMarketplaceDescription",
+                defaultMessage:
+                  "Block installation of unverified connectors when enforced by enterprise policy.",
+              })}
+              checked={verifiedMarketplaceLock ? true : surfaceState.require_verified_marketplace}
+              disabled={Boolean(verifiedMarketplaceLock)}
+              {...(verifiedMarketplaceLock ? { policyLock: verifiedMarketplaceLock } : {})}
+              onCheckedChange={(checked) => {
+                if (!verifiedMarketplaceLock) {
+                  setSurfaceState((prev) => ({
+                    ...prev,
+                    require_verified_marketplace: checked,
+                  }));
+                }
+              }}
+            />
+          </div>
+        </Card>
+      ) : null}
+    </SettingsShell>
   );
 }

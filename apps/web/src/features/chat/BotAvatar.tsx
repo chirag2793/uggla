@@ -1,6 +1,6 @@
 import type * as React from "react";
 import { GlassAvatar, type AvatarStatus } from "@/components/glass/avatar";
-import { Avatar } from "../../avatars/Avatar";
+import { Avatar, AVATAR_COLORS } from "../../avatars/Avatar";
 import "../../avatars/Avatar.css";
 import spriteUrl from "../../avatars/avatars-sprite.svg?url";
 import type { AvatarMood } from "../../avatars/avatar-types";
@@ -55,5 +55,23 @@ export function BotAvatar({
         />
       }
     />
+  );
+}
+
+/** The owl on a square tile tinted with its own colour: the picture at the start of a row. */
+export function BotTile({
+  name,
+  config,
+  mood = "idle",
+}: {
+  readonly name: string;
+  readonly config?: Readonly<Record<string, unknown>> | undefined;
+  readonly mood?: AvatarMood;
+}): React.ReactElement {
+  const tint = AVATAR_COLORS[lookOf(name, config).color].hex;
+  return (
+    <span className="side-tile" style={{ ["--tile-tint" as string]: tint }} aria-hidden="true">
+      <BotAvatar name={name} config={config} size={30} mood={mood} presence={false} />
+    </span>
   );
 }

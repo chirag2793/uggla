@@ -263,8 +263,15 @@ describe("AppShell and createAppRouter", () => {
     expect(menuButton).toHaveAttribute("aria-expanded", "false");
     await user.click(menuButton);
     expect(menuButton).toHaveAttribute("aria-expanded", "true");
-    expect(menuButton).toHaveAccessibleName(/close navigation menu/i);
     expect(navEl).toHaveAttribute("data-mobile-open", "true");
+
+    // The dimmed page beside the drawer closes it, and so does Escape.
+    await user.click(screen.getByRole("button", { name: /close navigation menu/i }));
+    expect(menuButton).toHaveAttribute("aria-expanded", "false");
+    await user.click(menuButton);
+    await user.keyboard("{Escape}");
+    expect(menuButton).toHaveAttribute("aria-expanded", "false");
+    await user.click(menuButton);
 
     // Clicking a nav link closes the mobile menu
     await user.click(screen.getByTestId("app-account-trigger"));
@@ -295,7 +302,7 @@ describe("AppShell and createAppRouter", () => {
     const user = userEvent.setup();
     const { wsClient } = createControllableWsClient();
     const apiClient = createApiClient({ fetchImpl: createMockFetch() });
-    const router = createAppRouter(createMemoryHistory({ initialEntries: ["/bots"] }));
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ["/work"] }));
 
     function NotificationHarness(): React.ReactElement {
       const { pushNotification } = useUgglaApp();
@@ -439,8 +446,14 @@ describe("AppShell and createAppRouter", () => {
     );
 
     await screen.findByRole("navigation", { name: "Primary" });
-    const restrictedBadges = screen.getAllByLabelText("Role restricted");
-    expect(restrictedBadges).toHaveLength(4);
+    // Approvals in the rail; Usage and Vault in Settings.
+    expect(screen.getAllByLabelText("Role restricted")).toHaveLength(1);
+    act(() => {
+      history.push("/settings");
+    });
+    await waitFor(() => {
+      expect(screen.getAllByLabelText("Role restricted")).toHaveLength(3);
+    });
     setInterfaceMode("simple");
   });
 
@@ -489,19 +502,15 @@ describe("AppShell and createAppRouter", () => {
     );
 
     await screen.findByRole("navigation", { name: "Primary" });
-    const manage = container.querySelector<HTMLDetailsElement>("details.app-nav__manage");
-    const dots = container.querySelector<HTMLElement>("details.app-nav__manage > summary");
-    if (manage === null || dots === null) {
-      throw new Error("the Manage group is missing");
-    }
-    // Open on a Manage page; picking a page closes the whole menu, folded panel or not.
-    expect(manage.open).toBe(true);
     await user.click(screen.getByRole("button", { name: "Hide the side panel" }));
     const account = container.querySelector<HTMLDetailsElement>("details.app-nav__account");
     await user.click(screen.getByTestId("app-account-trigger"));
     expect(account?.open).toBe(true);
-    await user.click(within(manage).getByRole("link", { name: /Usage/ }));
+    // Settings, the theme and Log out: the pages themselves are in the rail.
+    expect(within(screen.getByTestId("app-account-menu")).getAllByRole("link")).toHaveLength(2);
+    await user.click(screen.getByTestId("nav-settings"));
     expect(account?.open).toBe(false);
+    expect(await screen.findByRole("link", { name: /Usage/ })).toBeInTheDocument();
     setInterfaceMode("simple");
   });
 
@@ -535,7 +544,7 @@ describe("AppShell and createAppRouter", () => {
       { path: "/skills", testId: "nav-skills" },
       { path: "/bots", testId: "nav-chat" },
       { path: "/chat", testId: "nav-chat" },
-      { path: "/liveview", testId: "nav-liveview" },
+      { path: "/liveview", testId: "nav-chat" },
     ];
 
     for (const entry of routesToVisit) {

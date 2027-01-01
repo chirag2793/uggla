@@ -1,5 +1,6 @@
 import * as React from "react";
 import type { ApprovalView } from "../../api/types";
+import { APPROVALS_CHANGED_EVENT } from "../../state/approvalsChanged";
 import { startVisibleInterval } from "../../state/polling";
 import { useUgglaApp } from "../../state/sessionStore";
 import { isApprovalExpired } from "./decision";
@@ -39,9 +40,15 @@ export function usePendingApprovals(
   React.useEffect(() => {
     void fetchOnce();
     if (!enabled) {
-      return;
+      return undefined;
     }
-    return startVisibleInterval(fetchOnce, intervalMs, true);
+    const stopPolling = startVisibleInterval(fetchOnce, intervalMs, true);
+    const onChanged = (): void => void fetchOnce();
+    window.addEventListener(APPROVALS_CHANGED_EVENT, onChanged);
+    return () => {
+      stopPolling();
+      window.removeEventListener(APPROVALS_CHANGED_EVENT, onChanged);
+    };
   }, [enabled, intervalMs, fetchOnce, refreshKey]);
 
   return { pending, refresh };
