@@ -2,7 +2,7 @@
 
 Uggla can start a local agent program and talk to it over **ACP** (the Agent Client Protocol: JSON-RPC 2.0, one message per line on stdin and stdout). Antigravity is also in **Settings → Models → Model provider and key**, as "Antigravity (agy, your Google sign-in)": choosing it and clicking **Use Antigravity** signs in through `agy` if needed and makes chat answer with it. Saving any other provider there puts chat back on that provider. The **Harness** card above it, also under **Settings → Models**, shows the same state.
 
-> **Status:** With a harness chosen, chat turns go to it, and each tool it asks to run shows up in the chat for **Approve once** or **Deny**. Checked end to end with agy 1.6.1. The real Claude Code adapter (0.119.2) and the real Codex (0.180.0) have each started, spoken the protocol and opened a session inside the confinement below, but no model has answered through them yet: that needs an API key.
+> **Status:** With a harness chosen, chat turns go to it, and each tool it asks to run shows up in the chat for **Approve once** or **Deny**. Checked end to end with agy 1.6.1. The real Claude Code adapter (0.119.2) and the real Codex (0.180.0) have each started, spoken the protocol and opened a session inside the confinement below, but no model has answered through them yet: that needs an API key. Claude Code with your own sign-in has been tried only against a stand-in for Anthropic's API.
 
 ## What Uggla never does
 
@@ -12,7 +12,8 @@ Uggla can start a local agent program and talk to it over **ACP** (the Agent Cli
 
 ## Shut in by the operating system
 
-**Antigravity runs beside Uggla, not shut in.** It uses your own sign-in, and it works on the bot's
+**Antigravity runs beside Uggla, not shut in.** So does Claude Code [with your own sign-in](#with-your-own-sign-in).
+Antigravity uses your own sign-in, and it works on the bot's
 computer through Uggla's tools (below), the way Uggla's own loop does. With `UGGLA_SANDBOX` set it is
 told to do the bot's work there and to use its own shell only for something you want on your own
 computer. Its own tools have your rights on this computer: a command you approve can read and change
@@ -20,7 +21,7 @@ what you can, Uggla's database included. The approval is the guard, so read the 
 there is none.
 `UGGLA_HARNESS_CONFINE=required` shuts it in like the others.
 
-Claude Code and Codex are shut in. Asking before each tool is the first guard. The second is that the
+Claude Code with an API key and Codex are shut in. Asking before each tool is the first guard. The second is that the
 whole harness program runs inside the operating system's own sandbox (`harness/confine.rs`), so a command that was approved
 by mistake, or a tool that never asked, still cannot read your SSH keys or Uggla's database.
 
@@ -33,7 +34,7 @@ by mistake, or a tool that never asked, still cannot read your SSH keys or Uggla
 `UGGLA_HARNESS_CONFINE` is `required` (the default on Linux and macOS: a harness that cannot be shut
 in is not started, and its card says why), `auto` (the default on Windows, which has nothing to use:
 confine where the host can) or `off` (the default for Antigravity). A value you set counts for all of
-them. A shared server starts no harness at all. In every mode the server's own
+them. Claude Code with your own sign-in can't be shut in, so there any value but `off` keeps it from starting. A shared server starts no harness at all. In every mode the server's own
 keys and tokens are removed from the program's environment.
 
 Uggla's database is hidden wherever `UGGLA_DB_PATH` puts it: its whole folder, or, where that folder
@@ -52,6 +53,8 @@ What it does not do:
   outer one is left off.
 
 ## How freely a bot works: Perch, Glide, Soar
+
+For everyday use, [approvals.md](approvals.md) says what asks and what each answer covers.
 
 Next to the harness's name in the message box. It is kept per bot, counts for its coding agent in every
 conversation, and a change takes effect at once, also in the middle of a reply (a card already on screen
@@ -119,18 +122,30 @@ It is then not started for 60 seconds. That is kept in `~/.uggla/harness-state`,
 - **A request that was stopped or failed is not started again.** The next message goes to the harness as the only new one. The request before it is handed over as part of the conversation, marked as stopped or failed, so "try again" still works.
 - **When the harness dies,** also when only the coding agent inside its adapter does, the turn fails and says so. The next message starts it again with the conversation so far. If it died between two turns, nothing is lost: the message gets a new one.
 - **Idle programs** end after 5 minutes without a turn, and all of them end with the server. The harness's own memory of the conversation (files it read, for example) goes with them; the messages are given to it again.
-- **Model.** Settings → Models → Harness offers the models and reasoning efforts the harness listed in its last session, for Antigravity and Claude Code; before the first message there is nothing to choose yet. A chosen effort is left out with a model that does not have it, and a model that is no longer offered gives way to the harness's own. Choosing one applies to every conversation from its next message, in a new session given the earlier messages. The list and the choice are kept in `~/.uggla/harness-state`, so they outlive a restart.
+- **Model.** Settings → Models → Harness offers the models and reasoning efforts the harness listed in its last session, for Antigravity and Claude Code; before the first message there is nothing to choose yet, except for Claude Code with your own sign-in, which lists them at once. A chosen effort is left out with a model that does not have it, and a model that is no longer offered gives way to the harness's own. Choosing one applies to every conversation from its next message, in a new session given the earlier messages. The list and the choice are kept in `~/.uggla/harness-state`, so they outlive a restart.
 - **Pictures** attached to a message (PNG, JPEG, GIF, WebP; the newest eight) are sent with it, if the harness takes pictures. Other files are only named.
 - Background tasks and routines still run on Uggla's own model: they rely on Uggla's tools.
 - The composer shows the harness's name in place of the model. **Settings → Models → Harness → Stop using** puts chat back on Uggla's own model and stops `agy`.
 - **A message sent while it is still answering** goes into the running turn when the harness can take it. If it refuses, the message gets a turn of its own afterwards, so none is lost.
 - **Out of quota.** When the harness says its quota is used up and when it comes back ("Resets in 12m"), the turn waits and tries again, at most three times and at most `UGGLA_HARNESS_MAX_QUOTA_WAIT_SECS` each. A longer wait ends the turn and says when to come back.
 - **Rate limits.** When a limit names no end, or is still there after three waits, the turn ends and says so.
-- **Usage** is on **Usage & Limits**: input, output and cached tokens of each turn as the harness reports them, once per turn, also for a turn that failed or was stopped. Claude Code also reports a cost in dollars. It is shown as reported, not converted, and **counts towards no budget in euros**. A turn the harness reports nothing for is not listed; Codex's usage is not read yet.
+- **Usage** is on **Usage & Limits**: input, output and cached tokens of each turn as the harness reports them, once per turn, also for a turn that failed or was stopped. Claude Code also reports a cost in dollars, which is left out when a plan pays. It is shown as reported, not converted, and **counts towards no budget in euros**. A turn the harness reports nothing for is not listed; Codex's usage is not read yet.
 
 ## Claude Code
 
-- **API key only:** Claude Code runs here with an Anthropic API key, and there is no **Sign in** button. Anthropic does not allow Claude subscription sign-in in third-party apps unless it approved them (see `docs/roadmap.md`). So a `claude` that is signed in on the same computer still needs a key here; its login is neither read nor used.
+There are two ways. Without a setting it is the first.
+
+| | With an API key (the default) | With your own sign-in |
+|---|---|---|
+| Turned on by | `ANTHROPIC_API_KEY` for the Uggla server | `UGGLA_CLAUDE_OWN_LOGIN=1` for the Uggla server |
+| What Uggla starts | the ACP adapter, which starts `claude` | the installed `claude` itself |
+| Whose account | the key's | the one you signed in to `claude` with |
+| Shut in | yes, on Linux and macOS | **no** |
+| Your `claude` login | neither read nor used | used by `claude`, never read by Uggla |
+
+### With an API key
+
+- **No sign-in here:** there is no **Sign in** button, and a `claude` that is signed in on the same computer still needs a key. The adapter is built on Anthropic's Agent SDK, which is for API keys.
 - **Setup:** set `ANTHROPIC_API_KEY` for the Uggla server, then install the `claude` CLI and the ACP adapter:
   ```bash
   npm install -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp
@@ -140,6 +155,37 @@ It is then not started for 60 seconds. That is kept in `~/.uggla/harness-state`,
 - **The key is refused:** the chat says to check `ANTHROPIC_API_KEY`. Set a valid one for the Uggla server and restart it.
 - **Strictest settings:** each session is opened with managed settings, the layer nothing in a project or in your own Claude settings can undo. Only managed hooks run (`allowManagedHooksOnly`), only managed permission rules count, and skipping permissions is disabled. Your own Claude settings are not read; it uses a folder of Uggla's own, `~/.uggla/claude-config`.
 - **Checked:** the real adapter 0.119.2 opens a session with these settings inside the confinement, and 0.118.1 lists its models and efforts there and takes a choice of both. Not checked: a real answer, or that a project hook is in fact refused.
+
+### With your own sign-in
+
+**Off by default, and it stays off until Anthropic has confirmed that it may be used this way.** That is an open question, not a settled one. Decide for yourself whether to turn it on.
+
+1. Set `UGGLA_CLAUDE_OWN_LOGIN=1` for the Uggla server and restart it. Only `1`, `true`, `yes` and `on` count.
+2. The card under **Settings → Models → Harness** shows three steps. **Install:** `npm install -g @anthropic-ai/claude-code`. The adapter is not needed.
+3. **Sign in:** run `claude auth login` in your own terminal, as the same user that runs Uggla. Uggla never starts it, and has no button for it.
+4. **Ready:** press **Check again**, then **Use**.
+
+**What it costs.** It uses your own Claude account and its limits. If you signed in with Console or an API key, Anthropic bills you per use. Uggla refuses no kind of sign-in. With a plan, the dollars Claude Code names are only what the work would have cost with a key, so Uggla does not show them. It shows the tokens.
+
+**What unconfined means.** Claude Code has to reach its own sign-in, so it runs beside Uggla, not shut in. Its tools have your full rights on this computer. A command you approve can read and change what you can: your SSH keys, your browser profile, Uggla's database. The approval is the only guard, and at **Soar** there is none for commands and files. If `UGGLA_HARNESS_CONFINE` is set to anything but `off`, Uggla does not start it, and the card says why. It never runs less shut in than you asked for.
+
+**What Uggla does**
+
+- **The program is not changed.** Uggla starts the `claude` you installed and exchanges JSON lines with it (`--input-format stream-json`). `harness/claude_cli.rs` translates them.
+- **The sign-in is looked at, not touched.** `claude auth status --json` is asked, and only `loggedIn`, `authMethod`, `apiProvider` and `subscriptionType` are read. Email and organization are not kept, logged or returned, and are taken out of error texts.
+- **No key of the server goes along.** Its environment is cleaned as for every harness. `ANTHROPIC_API_KEY` and the like are not passed on, so they can't replace your sign-in. Neither is `CLAUDE_CONFIG_DIR`: if you moved Claude's folder, the card says you are signed out.
+- **Every tool asks Uggla.** Uggla registers a hook that answers "ask" for each tool, so neither Claude's own list of harmless commands nor an allow rule skips the question. A version that does not confirm the hook is not used. If a tool ran without a question, the turn fails and the program is ended. What Uggla can't read or doesn't know is refused.
+- **Your own Claude setup does not count here.** Your and the project's settings, allow rules, hooks, MCP servers, slash commands and memory files are not loaded. Skipping permissions and the `auto` mode are switched off.
+- **The token for Uggla's tools** goes over the pipe, not on the command line.
+- **Uggla asks it to save no transcript.** What it leaves behind anyway is in [privacy.md](privacy.md#what-a-coding-agent-leaves-on-your-computer).
+
+**Gaps to know about**
+
+- Settings your organization manages on the computer still count. A hook command in them runs without asking Uggla.
+- `@path` in a message does not attach the file. Claude reads it with a tool, which asks.
+- Commands in the background are off, so a long command holds up the answer.
+
+**Checked:** `claude` 2.1.358 on Linux, without network and against a stand-in for Anthropic's API: the handshake, the hook, a helper's own command, Uggla's tools, models and efforts, Stop, a message sent meanwhile, and a refused key. **Not checked:** a real answer, any real sign-in, a real plan's limit, and macOS or Windows. The shapes of the limit notice and of `subscriptionType` come from the types in `@anthropic-ai/claude-agent-sdk` 0.3.358.
 
 ## Codex
 
@@ -159,7 +205,7 @@ On a hosted server (`Edition::Hosted`) harnesses are turned off, with or without
 - **`POST /v1/settings/harnesses/select`:** makes a ready harness the active one, and stops the sessions of the others.
 - **`GET /v1/settings/harnesses/active`:** which harness answers chat, if any. Starts nothing.
 - **`DELETE /v1/settings/harnesses/active`:** stops using the harness; chat goes back to Uggla's own model.
-- **`POST /v1/settings/harnesses/{id}/login`:** signs in through ACP `authenticate`. Claude Code refuses.
+- **`POST /v1/settings/harnesses/{id}/login`:** signs in through ACP `authenticate`. Claude Code refuses. `sign_in_command` in the list is what the person runs instead.
 - **`PUT /v1/settings/harnesses/{id}/model`:** `{"model","effort"}`, each optional; one left out goes back to the harness's own. For Antigravity and Claude Code.
 - **`POST /v1/settings/harnesses/{id}/prewarm`:** starts a session for a conversation, or reuses its existing one.
 
@@ -167,6 +213,7 @@ The active harness is kept in memory for the whole server, like the model settin
 
 ## Tests
 
+- **Claude Code with your own sign-in:** `cargo test -p uggla-agent --test harness_own_login` runs the real adapter with a fake `claude`.
 - **Lifecycle:** `cargo test -p uggla-agent --test harness_lifecycle` runs a fake agent that crashes, hangs, leaves processes behind, is refused by its provider and reports usage, as Claude Code and as Antigravity. The real programs were not run for these.
 - **Everyday run:** `cargo test -p uggla-agent --test harness_acp` uses a mock agent that answers with the messages recorded from `agy acp`, including a permission request that is allowed, refused and left unanswered.
 - **Against the installed `agy`:** set `UGGLA_TEST_REAL_AGY=1`. `real_agy_speaks_acp` runs only the handshake. `real_agy_answers_as_the_named_bot` opens one session with a "Pip the Owl … end every reply with HOOT" system prompt and checks the reply has both. Both pass against agy 1.6.1.

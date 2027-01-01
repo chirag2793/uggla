@@ -24,7 +24,7 @@ What Uggla gives each bot:
 - **Connectors.** Bots reach outside tools through MCP servers, from the built-in catalog or your own server. Saved logins stay in an encrypted vault and are never shown to the model.
 - **Looks.** Light and dark glass that follows your system, switched from the account menu, and a high-contrast mode in Settings that also turns on when your system asks for more contrast.
 - **From your phone.** Connect Telegram, Slack or Discord to talk to a bot and approve its actions, or install the web app on your home screen. See [docs/chat-apps.md](docs/chat-apps.md).
-- **Your own coding agent, if you want it.** Chat can be answered by Google's Antigravity (`agy`) under your own Google sign-in, by Claude Code with an API key, or by Codex, each shut in by the operating system on Linux and macOS (not tried on a real Mac yet; on Windows it runs with your own rights), with Uggla asking you before it writes a file or runs a command. Uggla lends it the bot's memory and skills, lets it list your bots and groups, and, each time you approve, create a bot or a group or use the bot's computer. See [docs/harnesses.md](docs/harnesses.md).
+- **Your own coding agent, if you want it.** Chat can be answered by Google's Antigravity (`agy`) under your own Google sign-in, by Claude Code with an API key, or by Codex. Uggla asks you before it writes a file or runs a command. Claude Code with a key and Codex are shut in by the operating system on Linux and macOS (not tried on a real Mac yet); Antigravity, and everything on Windows, runs with your own rights. Uggla lends it the bot's memory and skills, lets it list your bots and groups, and, each time you approve, create a bot or a group or use the bot's computer. See [docs/harnesses.md](docs/harnesses.md).
 - **Human approvals.** When a bot sends, posts, spends, deletes or uses a secret through its browser, a connector or Uggla itself, it stops and asks you first. Commands in the shell of its own computer run without asking, and they can reach the internet through the filtered proxy; site rules limit where to. Once someone has signed in to a site on that computer, a bot that has read untrusted content asks before it uses the shell too.
 
 Uggla is planned in two editions from one codebase: a **self-hosted** edition that runs on your own machine, and a **hosted** multi-tenant service. Created by [Chirag Panchal](https://github.com/chirag2793).
@@ -38,7 +38,7 @@ Uggla is planned in two editions from one codebase: a **self-hosted** edition th
 - **The self-hosted (local) edition is what the beta ships.** It has one owner account. The hosted edition exists in the code but has not been run against real cloud infrastructure.
 - **Bot computers run in containers** (Docker or Podman). Containers are fine for your own use, but they share the host kernel and are **not** suitable for untrusted users.
 - **Stronger isolation with Firecracker microVMs** can be tried on your own Linux server with KVM. It is new, not in the release builds, and has been run end to end on one Linux machine, with a stand-in model. An outside security review comes before any untrusted tenant is allowed. See [docs/running-the-server.md](docs/running-the-server.md#bot-computers-in-microvms).
-- Model providers connect with **API keys** (or a local OpenAI-compatible server). **Antigravity** can answer chat through your own Google sign-in; it is checked against `agy` 1.6.1 on Linux. Claude Code and Codex adapters exist; both real programs start and open a session, but no answer from either has been checked yet.
+- Model providers connect with **API keys** (or a local OpenAI-compatible server). **Antigravity** can answer chat through your own Google sign-in; it is checked against `agy` 1.6.1 on Linux. Claude Code and Codex adapters exist; both real programs start and open a session, but no answer from either has been checked yet. Claude Code with your own sign-in is an option that is [off by default](docs/harnesses.md#with-your-own-sign-in).
 
 Uggla sends nothing to the project: no analytics or telemetry. Your data stays on your machine except what goes to the services you configure; see the [privacy policy](docs/privacy.md).
 
@@ -163,6 +163,8 @@ flowchart LR
 | [Architecture notes (S0–S1)](docs/architecture-s0-s1.md) | Two-edition wiring, stores, sandbox channel, AWS foundation |
 | [Interactive architecture view](.archify/architecture-uggla-20261211-102743/uggla-architecture.html) | Linux-beta architecture diagram (download and open locally if GitHub shows the source) |
 | [Chat apps](docs/chat-apps.md) | Connecting Telegram, Slack or Discord step by step, and approving from your phone |
+| [Approvals](docs/approvals.md) | What a bot asks you first, what each answer covers, and what an approval does not protect you from |
+| [Privacy](docs/privacy.md) | What is stored where, what is sent to whom, and how to delete it |
 | [Harnesses](docs/harnesses.md) | Answering chat with Antigravity, how its tool requests become approvals, and the Uggla tools it can use |
 | [Loops](docs/loops.md) | The verification, policy and evaluation loops around the agent loop |
 | [Threat model](docs/threat-model.md) and [per-feature threat models](docs/threat-models) | Trust boundaries, STRIDE analysis and open controls |
