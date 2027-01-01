@@ -23,9 +23,15 @@ export function useLeaving<T extends { readonly id: string }>(
   let current = seen;
   if (seen.items !== items) {
     const kept = new Set(items.map((item) => item.id));
-    const gone = seen.items
+    const left = seen.items
       .map((item, at) => ({ item, at }))
       .filter(({ item }) => !kept.has(item.id));
+    const stillLeaving = seen.gone.filter(({ item }) => !kept.has(item.id));
+    // A list that is read again meanwhile does not cut short, or start over, what is folding away.
+    const gone =
+      left.length === 0 && stillLeaving.length === seen.gone.length
+        ? seen.gone
+        : [...stillLeaving, ...left];
     current = { items, gone };
     setSeen(current);
   }

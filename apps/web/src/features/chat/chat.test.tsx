@@ -494,6 +494,37 @@ describe("BotsAndChatView", () => {
     expect(options.map((o) => o.textContent)).toEqual(["Scribe"]);
   });
 
+  it("shows and opens a bot's newest chat, though the server lists the oldest first", async () => {
+    const user = userEvent.setup();
+    const bot2 = { ...BOT_1, id: "bot-2", name: "Scribe" };
+    const chat = (id: string, title: string, created_at: string): SessionRecord => ({
+      ...SESSION_1,
+      id,
+      bot_id: bot2.id,
+      title,
+      created_at,
+    });
+    const harness = createTestHarness({
+      bots: [BOT_1, bot2],
+      sessions: [
+        SESSION_1,
+        chat("old", "First words", "2026-01-02T10:00:00Z"),
+        chat("new", "Latest words", "2026-01-09T10:00:00Z"),
+      ],
+    });
+    renderChatView(harness, { initialBotId: "bot-1" });
+
+    const list = within(await screen.findByRole("list", { name: "Conversations" }));
+    const row = await list.findByRole("button", { name: /^Scribe/ });
+    expect(row).toHaveTextContent("Latest words");
+    expect(row.querySelector("time")).toHaveAttribute("datetime", "2026-01-09T10:00:00Z");
+
+    await user.click(row);
+    const chats = list.getAllByRole("button", { name: /^(First|Latest) words$/ });
+    expect(chats.map((c) => c.textContent)).toEqual(["Latest words", "First words"]);
+    expect(chats[0]).toHaveAttribute("aria-current", "true");
+  });
+
   it("shows what a mentioned bot answered without a reload", async () => {
     const user = userEvent.setup();
     const helper = { ...BOT_1, id: "bot-2", name: "Helper Bot" };

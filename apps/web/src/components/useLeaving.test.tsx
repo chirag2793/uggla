@@ -36,4 +36,20 @@ describe("useLeaving", () => {
     rerender({ items: [A, B] });
     expect(result.current.map((entry) => entry.item.id)).toEqual(["a", "b"]);
   });
+
+  it("keeps folding away while the list is read again", () => {
+    const { result, rerender } = renderHook(({ items }) => useLeaving(items), {
+      initialProps: { items: [A, B, C] },
+    });
+    rerender({ items: [A, C] });
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    rerender({ items: [A, C] });
+    expect(result.current.map((entry) => entry.item.id)).toEqual(["a", "b", "c"]);
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(result.current.map((entry) => entry.item.id)).toEqual(["a", "c"]);
+  });
 });

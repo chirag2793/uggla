@@ -96,6 +96,13 @@ export interface WorkspaceProviderProps {
   readonly initialSessionId?: string;
 }
 
+/** Every bot's chats, the newest first. The server lists a bot's oldest chat first. */
+function newestFirst(perBot: readonly unknown[]): readonly SessionRecord[] {
+  return perBot
+    .flatMap((s) => (Array.isArray(s) ? (s as SessionRecord[]) : []))
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+}
+
 export function WorkspaceProvider({
   children,
   initialBotId,
@@ -154,7 +161,7 @@ export function WorkspaceProvider({
         if (cancelled) {
           return;
         }
-        const all = perBot.flatMap((s) => (Array.isArray(s) ? s : []));
+        const all = newestFirst(perBot);
         setGroups(Array.isArray(foundGroups) ? foundGroups : []);
         const first = nextBots.find((b) => b.id === initialBotId) ?? nextBots[0];
         const open =
@@ -232,7 +239,7 @@ export function WorkspaceProvider({
         if (cancelled) {
           return true;
         }
-        const nextSessions = perBot.flatMap((s) => (Array.isArray(s) ? s : []));
+        const nextSessions = newestFirst(perBot);
         const nextGroups = Array.isArray(foundGroups) ? foundGroups : [];
         setBots((prev) => (jsonEquals(prev, nextBots) ? prev : nextBots));
         setSessions((prev) => (jsonEquals(prev, nextSessions) ? prev : nextSessions));

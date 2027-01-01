@@ -897,8 +897,25 @@ button.run-results__card:focus-visible {
 
 @media (prefers-reduced-motion: no-preference) {
   .approval-leaving {
-    display: block;
-    animation: orc-approval-out var(--dur-3) ease-in both;
+    display: grid;
+    animation: orc-fold-away var(--dur-3) var(--ease-out) both;
+  }
+
+  .approval-leaving > div {
+    min-height: 0;
+    overflow: hidden;
+  }
+}
+
+@keyframes orc-fold-away {
+  from {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
   }
 }
 

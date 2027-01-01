@@ -16,6 +16,7 @@ import {
 } from "../../components/ui";
 import { PageHeader } from "../../components/PageHeader";
 import { useLeaving } from "../../components/useLeaving";
+import { announceApprovalsChanged } from "../../state/approvalsChanged";
 import { formatExplicitTimestamp } from "../../i18n";
 import {
   buildSignedApprovalPayload,
@@ -154,6 +155,9 @@ export function ApprovalsView(): React.ReactElement {
   const [approvals, setApprovals] = React.useState<readonly ApprovalView[]>([]);
   const entries = useLeaving(approvals);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  // The request decided last. It leaves the list but stays open beside it, so that a second click
+  // on the same spot does not decide the next one.
+  const [decided, setDecided] = React.useState<ApprovalView | null>(null);
   const [loading, setLoading] = React.useState<boolean>(true);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   // False until the list has come back once, so nothing claims it is empty before then.
@@ -213,8 +217,12 @@ export function ApprovalsView(): React.ReactElement {
   }, [loadApprovals]);
 
   const selectedApproval = React.useMemo(
-    () => approvals.find((item) => item.id === selectedId) ?? approvals[0] ?? null,
-    [approvals, selectedId],
+    () =>
+      approvals.find((item) => item.id === selectedId) ??
+      (decided?.id === selectedId ? decided : null) ??
+      approvals[0] ??
+      null,
+    [approvals, decided, selectedId],
   );
 
   const pendingCount = React.useMemo(
@@ -252,7 +260,10 @@ export function ApprovalsView(): React.ReactElement {
         }
 
         const updated = await api.decideApproval(approval.id, signed.payload);
-        setApprovals((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        setDecided(updated);
+        setSelectedId(updated.id);
+        setApprovals((prev) => prev.filter((item) => item.id !== updated.id));
+        announceApprovalsChanged();
         setAlwaysDialogOpen(false);
 
         const decisionText = approve
@@ -373,6 +384,67 @@ export function ApprovalsView(): React.ReactElement {
     { count: pendingCount },
   );
 
+  const itemBody = (item: ApprovalView): React.ReactElement => {
+    const effectiveState = getEffectiveState(item);
+    const normalizedOrigin = normalizeOrigin(item.origin);
+    return (
+      <>
+        <span className="approval-item__title">
+          {redactSecrets(item.summary.split("\n", 1)[0] ?? "")}
+        </span>
+        <span className="approval-item__meta">
+          {item.bot_name
+            ? intl.formatMessage(
+                {
+                  id: "approvals.botStepLabel",
+                  defaultMessage: "{botName} · Step {stepNo}",
+                },
+                { botName: item.bot_name, stepNo: item.step_no },
+              )
+            : intl.formatMessage(
+                {
+                  id: "approvals.runStepLabel",
+                  defaultMessage: "Run {runId} · Step {stepNo}",
+                },
+                { runId: item.run_id, stepNo: item.step_no },
+              )}
+        </span>
+        <span className="approval-item__meta">
+          {normalizedOrigin ??
+            intl.formatMessage({
+              id: "approvals.noOrigin",
+              defaultMessage: "Internal workspace origin",
+            })}
+        </span>
+        {/* In the button's name: it tells two alike requests apart. */}
+        <span className="sr-only">{item.request_hash_hex}</span>
+        <div className="cluster approval-item__badges">
+          <Badge variant={getStateBadgeVariant(effectiveState)}>
+            {stateLabel(effectiveState, intl)}
+          </Badge>
+          <Badge variant={getRiskBadgeVariant(item.risk_class)}>
+            {intl.formatMessage(
+              {
+                id: "approvals.riskLevel",
+                defaultMessage: "Risk level: {level}",
+              },
+              { level: item.risk_class },
+            )}
+          </Badge>
+          {item.tainted ? (
+            <Badge variant="taint">
+              {intl.formatMessage({
+                id: "approvals.taintedBadge",
+                defaultMessage: "Untrusted content",
+              })}
+            </Badge>
+          ) : null}
+        </div>
+      </>
+    );
+  };
+
+  const nothingOpen = entries.length === 0 && selectedApproval === null;
   const selectedEffectiveState = selectedApproval ? getEffectiveState(selectedApproval) : null;
   const selectedExpired = selectedApproval ? isApprovalExpired(selectedApproval) : false;
   const selectedIsPending = selectedEffectiveState === "pending" && !selectedExpired;
@@ -456,7 +528,7 @@ export function ApprovalsView(): React.ReactElement {
         </Banner>
       ) : null}
 
-      {loading && approvals.length === 0 ? (
+      {loading && nothingOpen ? (
         <div className="stack" role="status">
           <span className="sr-only">
             {intl.formatMessage({ id: "common.loading", defaultMessage: "Loading..." })}
@@ -466,7 +538,7 @@ export function ApprovalsView(): React.ReactElement {
         </div>
       ) : null}
 
-      {!loading && approvals.length === 0 && !loadError ? (
+      {!loading && nothingOpen && !loadError ? (
         <Card title={titleText}>
           <EmptyState
             icon={ShieldCheck}
@@ -478,7 +550,7 @@ export function ApprovalsView(): React.ReactElement {
         </Card>
       ) : null}
 
-      {approvals.length > 0 ? (
+      {!nothingOpen ? (
         <div className="approvals-grid">
           <Card
             title={intl.formatMessage({
@@ -486,22 +558,26 @@ export function ApprovalsView(): React.ReactElement {
               defaultMessage: "Approval requests",
             })}
           >
+            {entries.length === 0 ? (
+              <p className="m-0">
+                {intl.formatMessage({
+                  id: "approvals.emptyInbox",
+                  defaultMessage: "No pending approval requests.",
+                })}
+              </p>
+            ) : null}
             <ul className="stack clean-list clean-list--sm">
               {entries.map(({ item, index: idx }) => {
                 if (idx === null) {
                   return (
                     <li key={item.id} className="approval-leaving" aria-hidden="true">
-                      <div className="ui-card approval-item">
-                        <span className="approval-item__title">
-                          {redactSecrets(item.summary.split("\n", 1)[0] ?? "")}
-                        </span>
+                      <div>
+                        <div className="ui-card approval-item">{itemBody(item)}</div>
                       </div>
                     </li>
                   );
                 }
-                const effectiveState = getEffectiveState(item);
                 const isSelected = selectedApproval?.id === item.id;
-                const normalizedOrigin = normalizeOrigin(item.origin);
                 return (
                   <li key={item.id}>
                     <button
@@ -518,57 +594,7 @@ export function ApprovalsView(): React.ReactElement {
                       }}
                       className="ui-card approval-item"
                     >
-                      <span className="approval-item__title">
-                        {redactSecrets(item.summary.split("\n", 1)[0] ?? "")}
-                      </span>
-                      <span className="approval-item__meta">
-                        {item.bot_name
-                          ? intl.formatMessage(
-                              {
-                                id: "approvals.botStepLabel",
-                                defaultMessage: "{botName} · Step {stepNo}",
-                              },
-                              { botName: item.bot_name, stepNo: item.step_no },
-                            )
-                          : intl.formatMessage(
-                              {
-                                id: "approvals.runStepLabel",
-                                defaultMessage: "Run {runId} · Step {stepNo}",
-                              },
-                              { runId: item.run_id, stepNo: item.step_no },
-                            )}
-                      </span>
-                      <span className="approval-item__meta">
-                        {normalizedOrigin ??
-                          intl.formatMessage({
-                            id: "approvals.noOrigin",
-                            defaultMessage: "Internal workspace origin",
-                          })}
-                      </span>
-                      {/* In the button's name: it tells two alike requests apart. */}
-                      <span className="sr-only">{item.request_hash_hex}</span>
-                      <div className="cluster approval-item__badges">
-                        <Badge variant={getStateBadgeVariant(effectiveState)}>
-                          {stateLabel(effectiveState, intl)}
-                        </Badge>
-                        <Badge variant={getRiskBadgeVariant(item.risk_class)}>
-                          {intl.formatMessage(
-                            {
-                              id: "approvals.riskLevel",
-                              defaultMessage: "Risk level: {level}",
-                            },
-                            { level: item.risk_class },
-                          )}
-                        </Badge>
-                        {item.tainted ? (
-                          <Badge variant="taint">
-                            {intl.formatMessage({
-                              id: "approvals.taintedBadge",
-                              defaultMessage: "Untrusted content",
-                            })}
-                          </Badge>
-                        ) : null}
-                      </div>
+                      {itemBody(item)}
                     </button>
                   </li>
                 );

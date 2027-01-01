@@ -3,6 +3,8 @@ import { FormattedMessage, useIntl } from "react-intl";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
 import { Badge, Banner, Button } from "../../components/ui";
 import type { ApprovalView } from "../../api/types";
+import { useLeaving } from "../../components/useLeaving";
+import { announceApprovalsChanged } from "../../state/approvalsChanged";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
 import {
@@ -33,11 +35,11 @@ export function InlineApprovals({
 }: InlineApprovalsProps): React.ReactElement | null {
   const intl = useIntl();
   const { api, timeZone } = useUgglaApp();
-  const { pending, refresh } = usePendingApprovals(POLL_MS, refreshKey);
+  const { pending } = usePendingApprovals(POLL_MS, refreshKey);
   const [runSessions, setRunSessions] = React.useState<ReadonlyMap<string, string>>(new Map());
   const [busyId, setBusyId] = React.useState<string | null>(null);
   const [outcome, setOutcome] = React.useState<Outcome | null>(null);
-  // A decided card slides away while the list catches up.
+  // A decided card slides away, also when the list no longer has it.
   const [leaving, setLeaving] = React.useState<ReadonlySet<string>>(new Set());
 
   React.useEffect(() => {
@@ -78,14 +80,15 @@ export function InlineApprovals({
     } catch (err: unknown) {
       setOutcome({ kind: "failed", detail: err instanceof Error ? err.message : String(err) });
     } finally {
-      await refresh();
+      announceApprovalsChanged();
       setBusyId(null);
     }
   };
 
-  const mine = pending.filter(
-    (a) => runSessions.get(a.run_id) === sessionId || extraRunIds.includes(a.run_id),
-  );
+  const mine = useLeaving(pending)
+    .filter(({ item, index }) => index !== null || leaving.has(item.id))
+    .map(({ item }) => item)
+    .filter((a) => runSessions.get(a.run_id) === sessionId || extraRunIds.includes(a.run_id));
 
   return (
     <>
@@ -158,7 +161,7 @@ export function InlineApprovals({
                   <Button
                     size="sm"
                     variant="primary"
-                    disabled={busyId !== null}
+                    disabled={busyId !== null || leaving.has(approval.id)}
                     onClick={() => void decide(approval, true, "once")}
                   >
                     <FormattedMessage id="chat.approveOnce" defaultMessage="Approve once" />
@@ -174,7 +177,7 @@ export function InlineApprovals({
                     <Button
                       size="sm"
                       variant="ghost"
-                      disabled={busyId !== null}
+                      disabled={busyId !== null || leaving.has(approval.id)}
                       onClick={() => void decide(approval, true, "run")}
                     >
                       <FormattedMessage
@@ -186,7 +189,7 @@ export function InlineApprovals({
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={busyId !== null}
+                    disabled={busyId !== null || leaving.has(approval.id)}
                     onClick={() => void decide(approval, false, "once")}
                   >
                     <FormattedMessage id="chat.deny" defaultMessage="Deny" />

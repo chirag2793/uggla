@@ -12,6 +12,7 @@ import {
   type PlatformCapabilities,
 } from "../../platform";
 import { UgglaAppProvider, useUgglaApp } from "../../state/sessionStore";
+import { APPROVALS_CHANGED_EVENT } from "../../state/approvalsChanged";
 import { ApprovalsView, buildSignedApprovalPayload } from "./ApprovalsView";
 
 const TEST_SESSION: UiSession = {
@@ -301,6 +302,33 @@ describe("ApprovalsView (T013)", () => {
         request_hash_hex: "hash-deny-789",
       });
     });
+  });
+
+  it("takes a decided request out of the list, and leaves the next one undecided", async () => {
+    const user = userEvent.setup();
+    const first = makeApproval({ id: "apr-1", request_hash_hex: "hash-first" });
+    const second = makeApproval({ id: "apr-2", request_hash_hex: "hash-second" });
+    const decideApproval = vi.fn().mockResolvedValue({ ...first, state: "denied" });
+    const changed = vi.fn();
+    window.addEventListener(APPROVALS_CHANGED_EVENT, changed);
+    renderApprovalsView(
+      createMockApi({ listApprovals: vi.fn().mockResolvedValue([first, second]), decideApproval }),
+    );
+
+    await screen.findByRole("button", { name: /hash-first/ });
+    await user.dblClick(screen.getByRole("button", { name: "Deny" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /hash-first/ })).toBeNull();
+    });
+    expect(document.querySelector(".approval-leaving")).not.toBeNull();
+    await waitFor(() => {
+      expect(document.querySelector(".approval-leaving")).toBeNull();
+    });
+    expect(screen.getByRole("button", { name: /hash-second/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
+    expect(decideApproval).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenCalledTimes(1);
+    window.removeEventListener(APPROVALS_CHANGED_EVENT, changed);
   });
 
   it("requires ConfirmDialog for Approve Always and closes on Escape without submitting", async () => {
