@@ -855,10 +855,11 @@ fn tool_call(request: &Value, cwd: &Path) -> Option<Value> {
         return None;
     }
     let absolute = |p: &str| json!({ "path": cwd.join(p).to_string_lossy() });
-    // A pattern can name another place than the folder it is used in.
+    // A pattern can name another place than the folder it is used in. Judged by its text, the same
+    // on every system: to Windows, "/etc" is not absolute and "C:x" is on another drive.
     let strays = |key: &str| {
         text(input, key).is_some_and(|p| {
-            Path::new(p).is_absolute() || p.contains("..") || p.contains(['~', '{', '\\'])
+            p.starts_with('/') || p.contains("..") || p.contains(['~', '{', '\\', ':'])
         })
     };
     let location = match tool {
@@ -1056,7 +1057,8 @@ mod tests {
             &json!({ "file_path": "a.txt", "old_string": "x", "new_string": "y" }),
         );
         let edit = edit.ask.unwrap().tool_call;
-        assert_eq!(edit["locations"][0]["path"], "/ws/a.txt");
+        let path = edit["locations"][0]["path"].as_str().unwrap();
+        assert_eq!(Path::new(path), Path::new("/ws").join("a.txt"));
         assert_eq!(edit["content"][0]["newText"], "y");
         assert_eq!(edit["kind"], "edit");
         let own = ask("mcp__uggla__send_message", &json!({})).ask.unwrap();
@@ -1071,12 +1073,24 @@ mod tests {
         let at = |tool: &str, input: Value| {
             ask(tool, &input).ask.unwrap().tool_call["locations"].clone()
         };
-        assert_eq!(at("Glob", json!({ "pattern": "*.rs" }))[0]["path"], "/ws/");
+        let here = at("Glob", json!({ "pattern": "*.rs" }));
+        assert_eq!(
+            Path::new(here[0]["path"].as_str().unwrap()),
+            Path::new("/ws")
+        );
         assert_eq!(
             at("Grep", json!({ "pattern": "/x", "path": "/etc" }))[0]["path"],
             "/etc"
         );
-        for pattern in ["/etc/*", "../*", "~/*", "{/etc,.}/*"] {
+        for pattern in [
+            "/etc/*",
+            "../*",
+            "~/*",
+            "{/etc,.}/*",
+            "C:/x/*",
+            "C:x",
+            "\\x",
+        ] {
             assert_eq!(
                 at("Glob", json!({ "pattern": pattern })),
                 json!([]),
