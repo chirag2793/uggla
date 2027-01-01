@@ -62,6 +62,37 @@ test.describe("Glass themes", () => {
   }
 
   for (const theme of THEMES) {
+    test(`${theme}: the menu, the chat and a page are panes of glass over the wallpaper`, async ({
+      page,
+      isMobile,
+    }) => {
+      test.skip(isMobile, "On a phone the page fills the screen and the menu is a solid drawer.");
+      await page.addInitScript((name) => {
+        window.localStorage.setItem("uggla.theme", name);
+      }, theme);
+      await openApp(page);
+      const look = (selector: string) =>
+        page.locator(selector).evaluate((el) => {
+          const style = getComputedStyle(el);
+          const alpha = /(?:\/|,[^,]+,[^,]+,)\s*([\d.]+)\)$/.exec(style.backgroundColor)?.[1];
+          return {
+            seeThrough: alpha !== undefined && Number(alpha) > 0.5 && Number(alpha) < 1,
+            lit: style.boxShadow.includes("inset"),
+            apart: el.getBoundingClientRect().top >= 8,
+          };
+        });
+      const glass = { seeThrough: true, lit: true, apart: true };
+      expect(await look(".app-nav")).toEqual(glass);
+      expect(await look(".chat-main")).toEqual(glass);
+      await page.goto("/approvals");
+      await expect(page.getByRole("heading", { name: "Approvals", level: 1 })).toBeVisible();
+      expect(await look(".app-content")).toEqual(glass);
+      await waitForMotionToSettle(page);
+      await runAxeAudit(page, `${theme} approvals`);
+    });
+  }
+
+  for (const theme of THEMES) {
     test(`${theme}: the Create bot window stays a window`, async ({ page }) => {
       await page.addInitScript((name) => {
         window.localStorage.setItem("uggla.theme", name);
