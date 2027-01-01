@@ -204,10 +204,10 @@ describe("RoutinesView (T015)", () => {
     expect(screen.getByRole("heading", { name: "PR Webhook Triage" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "On-Demand Cleanup" })).toBeInTheDocument();
 
-    expect(screen.getByText("cron")).toBeInTheDocument();
-    expect(screen.getByText("webhook")).toBeInTheDocument();
-    expect(screen.getByText("manual")).toBeInTheDocument();
-    expect(screen.getByText(/0 2 \* \* \*/)).toBeInTheDocument();
+    expect(screen.getByText("On a schedule")).toBeInTheDocument();
+    expect(screen.getByText("On a web call")).toBeInTheDocument();
+    expect(screen.getByText("Started by hand")).toBeInTheDocument();
+    expect(screen.getByText("Every day at 02:00 (UTC)")).toBeInTheDocument();
 
     // Run history with explicit timestamps & trace/error
     expect(

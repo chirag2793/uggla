@@ -72,22 +72,49 @@ export async function openSidebar(page: Page): Promise<void> {
   }
 }
 
+/** The pages behind another one, and the rail's item that leads there. */
+const SECTION_OF: Readonly<Record<string, string>> = {
+  routines: "Work",
+  files: "Library",
+  pages: "Library",
+  memory: "Knowledge",
+  skills: "Knowledge",
+};
+const IN_SETTINGS = ["usage & limits", "vault", "connectors"];
+
+/** Goes to a page the way a person does: the rail, then a tab, Settings, or the chat's computer. */
 export async function navigateViaNav(page: Page, linkName: RegExp): Promise<void> {
   await openSidebar(page);
-  const menu = await openAccountMenu(page);
-  // Open the Manage section if the page is listed there and it is closed.
-  const closedSection = menu
-    .locator("details:not([open])")
-    .filter({ has: page.locator("a", { hasText: linkName }) });
-  if ((await closedSection.count()) > 0) {
-    await closedSection.locator("summary").click();
+  const rail = page.getByRole("navigation", { name: "Primary" });
+  const main = page.locator("#main-content");
+  if (linkName.test("settings") || IN_SETTINGS.some((name) => linkName.test(name))) {
+    const menu = await openAccountMenu(page);
+    await menu.getByRole("link", { name: "Settings", exact: true }).click();
+    if (!linkName.test("settings")) {
+      await main.getByRole("link", { name: linkName }).click();
+    }
+    return;
   }
-  const link = menu.getByRole("link", { name: linkName }).first();
-  await expect(link).toBeVisible();
-  await link.click();
+  if (linkName.test("live view")) {
+    await rail.getByRole("link", { name: "Chats" }).click();
+    const show = page.getByRole("button", { name: "Show computer" });
+    await show.or(page.getByTestId("open-liveview")).first().waitFor();
+    if (await show.isVisible()) {
+      await show.click();
+    }
+    await page.getByTestId("open-liveview").click();
+    return;
+  }
+  const section = Object.entries(SECTION_OF).find(([name]) => linkName.test(name))?.[1];
+  if (section !== undefined) {
+    await rail.getByRole("link", { name: section }).click();
+    await main.getByRole("link", { name: linkName }).click();
+    return;
+  }
+  await rail.getByRole("link", { name: linkName }).first().click();
 }
 
-/** Opens the account menu at the foot of the sidebar, which holds every page. */
+/** Opens the account menu at the foot of the rail: Settings, the theme and Log out. */
 export async function openAccountMenu(page: Page): Promise<Locator> {
   const menu = page.getByTestId("app-account-menu");
   if (!(await menu.isVisible())) {

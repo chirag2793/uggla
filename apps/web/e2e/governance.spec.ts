@@ -51,9 +51,9 @@ test.describe("US5–US7: Routines, Usage, Vault, Connectors & Policy Locks (T01
     await openApp(page);
     await navigateViaNav(page, /usage & limits/i);
 
-    // Every figure must carry provenance label (provider_reported / computed / estimated).
-    await expect(page.getByText(/provider_reported|provider reported/i).first()).toBeVisible();
-    await expect(page.getByText(/computed/i).first()).toBeVisible();
+    // Every figure must carry provenance label (reported / calculated / estimated).
+    await expect(page.getByText(/reported by provider/i).first()).toBeVisible();
+    await expect(page.getByText(/calculated/i).first()).toBeVisible();
     await expect(page.getByText(/estimated/i).first()).toBeVisible();
 
     // No subscription plan quota language shown.

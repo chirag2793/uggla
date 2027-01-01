@@ -1,7 +1,12 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { getSecurityHeaders, validateUrlHasNoTokens } from "../src/security/csp.ts";
 import { assertStorageClean } from "../src/security/canary.ts";
-import { loginAsLocalOwner, openApp, navigateViaNav, resetE2eServer } from "./helpers.ts";
+import { loginAsLocalOwner, openAccountMenu, openApp, resetE2eServer } from "./helpers.ts";
+
+/** The account page, behind the name at the top of the account menu. */
+async function openAccountPage(page: Page): Promise<void> {
+  await (await openAccountMenu(page)).getByTestId("nav-auth").click();
+}
 
 test.describe("US1: Authentication & Session Security (T005)", () => {
   test.beforeEach(async ({ request }) => {
@@ -32,7 +37,7 @@ test.describe("US1: Authentication & Session Security (T005)", () => {
     await openApp(page);
     await expect(page.getByRole("textbox", { name: /message input/i })).toBeVisible();
     await expect(page.getByLabel("Install token")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /sign out/i })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /log out/i })).toHaveCount(0);
   });
 
   test.skip("hosted session (seeded through the mock IdP) sets an HttpOnly cookie and shows device-bound session", async ({
@@ -40,7 +45,7 @@ test.describe("US1: Authentication & Session Security (T005)", () => {
     context,
   }) => {
     await openApp(page);
-    await navigateViaNav(page, /account/i);
+    await openAccountPage(page);
 
     await expect(page.getByText(/device-bound session active/i)).toBeVisible();
     await expect(page.getByText(/role:\s*owner/i)).toBeVisible();
@@ -83,7 +88,7 @@ test.describe("US1: Authentication & Session Security (T005)", () => {
     ).not.toBeVisible();
 
     await loginAsLocalOwner(page, seeded.localInstallToken);
-    await navigateViaNav(page, /account/i);
+    await openAccountPage(page);
     await expect(page.getByText(/device-bound session active/i)).toBeVisible();
   });
 
@@ -93,7 +98,7 @@ test.describe("US1: Authentication & Session Security (T005)", () => {
   }) => {
     await openApp(page);
 
-    const signOutBtn = page.getByRole("button", { name: /sign out/i });
+    const signOutBtn = page.getByRole("button", { name: /log out/i });
     await expect(signOutBtn).toBeVisible();
     await signOutBtn.click();
 

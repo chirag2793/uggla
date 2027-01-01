@@ -411,8 +411,8 @@ describe("BotsAndChatView", () => {
     expect(row).toHaveTextContent("2 conversations");
     await user.click(row);
     expect(nav.queryByText("Second chat")).toBeNull();
-    expect(nav.getByRole("button", { expanded: false })).toBeInTheDocument();
-    await user.click(nav.getByRole("button", { expanded: false }));
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    await user.click(row);
     expect(await nav.findByText("Second chat")).toBeInTheDocument();
   });
 

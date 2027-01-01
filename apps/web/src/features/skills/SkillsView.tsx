@@ -10,6 +10,7 @@ import type {
 import { Sparkles } from "lucide-react";
 import { EmptyState } from "../../components/EmptyState";
 import { Badge, Banner, Button, Input, Skeleton, Switch } from "../../components/ui";
+import { PageHeader } from "../../components/PageHeader";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
 import { BotPicker } from "../memory/BotPicker";
@@ -67,7 +68,6 @@ export function SkillsView({
   const intl = useIntl();
   const [picked, setPicked] = React.useState<BotRecord | null>(null);
   const bot = fixedBot ?? picked;
-  const Heading = fixedBot ? "h3" : "h1";
   const [loaded, setLoaded] = React.useState<Loaded | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [reload, setReload] = React.useState(0);
@@ -201,39 +201,40 @@ export function SkillsView({
 
   return (
     <section className="work-page" aria-labelledby="skills-title">
-      <header className="work-page__head">
-        <div className="work-page__intro">
-          <Heading id="skills-title">
-            <FormattedMessage id="skills.title" defaultMessage="Skills" />
-          </Heading>
-          <p>
-            <FormattedMessage
-              id="skills.description"
-              defaultMessage="Reusable know-how a bot can follow. A skill never gives a bot new tools or secrets, and a new version only applies when you choose it."
-            />
-          </p>
-        </div>
-        <div className="work-page__tools">
-          {fixedBot ? null : (
-            <BotPicker
-              selectedId={botId}
-              onSelect={(next) => {
-                setLoaded(null);
-                setPicked(next);
-              }}
-            />
-          )}
-          {bot !== null ? (
-            <Button
-              onClick={() => {
-                setCreating(true);
-              }}
-            >
-              <FormattedMessage id="skills.new" defaultMessage="New skill" />
-            </Button>
-          ) : null}
-        </div>
-      </header>
+      <PageHeader
+        titleId="skills-title"
+        level={fixedBot ? 3 : 2}
+        hideTitle={fixedBot === undefined}
+        title={<FormattedMessage id="skills.title" defaultMessage="Skills" />}
+        description={
+          <FormattedMessage
+            id="skills.description"
+            defaultMessage="Reusable know-how a bot can follow. A skill never gives a bot new tools or secrets, and a new version only applies when you choose it."
+          />
+        }
+        actions={
+          <div className="work-page__tools">
+            {fixedBot ? null : (
+              <BotPicker
+                selectedId={botId}
+                onSelect={(next) => {
+                  setLoaded(null);
+                  setPicked(next);
+                }}
+              />
+            )}
+            {bot !== null ? (
+              <Button
+                onClick={() => {
+                  setCreating(true);
+                }}
+              >
+                <FormattedMessage id="skills.new" defaultMessage="New skill" />
+              </Button>
+            ) : null}
+          </div>
+        }
+      />
       {error !== null ? (
         <Banner
           variant="danger"

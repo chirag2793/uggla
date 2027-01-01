@@ -2,7 +2,7 @@ import * as React from "react";
 import { BudgetLevelBanner } from "../coworker/CoworkerTab";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, BarChart3, Plus, Trash2, Wallet } from "lucide-react";
-import { FormattedMessage, useIntl } from "react-intl";
+import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import { EmptyState } from "../../components/EmptyState";
 import type {
   FigureKind,
@@ -27,6 +27,7 @@ import {
   Switch,
   Tooltip,
 } from "../../components/ui";
+import { PageHeader } from "../../components/PageHeader";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
 
@@ -39,23 +40,41 @@ const PROVIDER_OPTIONS: readonly SelectOption[] = [
   { value: "fake", label: "fake" },
 ];
 
-const SCOPE_OPTIONS: readonly SelectOption[] = [
-  { value: "org", label: "org" },
-  { value: "bot", label: "bot" },
-  { value: "session", label: "session" },
-];
+type Wording = Readonly<Record<string, { readonly id: string; readonly defaultMessage: string }>>;
 
-const PERIOD_OPTIONS: readonly SelectOption[] = [
-  { value: "daily", label: "daily" },
-  { value: "monthly", label: "monthly" },
-  { value: "total", label: "total" },
-];
+/** What the server's own words mean to a person. */
+const SCOPE_WORDS: Wording = {
+  org: { id: "usage.scopeOrg", defaultMessage: "Everything" },
+  bot: { id: "usage.scopeBot", defaultMessage: "One bot" },
+  session: { id: "usage.scopeSession", defaultMessage: "One chat" },
+};
+const PERIOD_WORDS: Wording = {
+  daily: { id: "usage.periodDaily", defaultMessage: "Per day" },
+  monthly: { id: "usage.periodMonthly", defaultMessage: "Per month" },
+  total: { id: "usage.periodTotal", defaultMessage: "In total" },
+};
+const ON_CAP_WORDS: Wording = {
+  stop: { id: "usage.onCapStop", defaultMessage: "Stop" },
+  ask: { id: "usage.onCapAsk", defaultMessage: "Ask me" },
+  degrade: { id: "usage.onCapDegrade", defaultMessage: "Use a cheaper model" },
+};
+const SOURCE_WORDS: Wording = {
+  provider_reported: { id: "usage.sourceReported", defaultMessage: "Reported by provider" },
+  computed: { id: "usage.sourceCalculated", defaultMessage: "Calculated" },
+  estimated: { id: "usage.sourceEstimated", defaultMessage: "Estimated" },
+};
 
-const ON_CAP_OPTIONS: readonly SelectOption[] = [
-  { value: "stop", label: "stop" },
-  { value: "ask", label: "ask" },
-  { value: "degrade", label: "degrade" },
-];
+function say(words: Wording, value: string, intl: IntlShape): string {
+  const message = Object.entries(words).find(([key]) => key === value)?.[1];
+  return message ? intl.formatMessage(message) : value;
+}
+
+function optionsOf(words: Wording, intl: IntlShape): SelectOption[] {
+  return Object.entries(words).map(([value, message]) => ({
+    value,
+    label: intl.formatMessage(message),
+  }));
+}
 
 function isProviderKind(value: string): value is ProviderKind {
   return (
@@ -142,12 +161,15 @@ interface ProvenanceFigureProps {
   readonly kind: FigureKind;
 }
 
+/** A figure and where it comes from: the label, the amount and the source, each on its own line
+ *  so figures beside each other line up however long the words are. */
 function ProvenanceFigure({ label, valueText, kind }: ProvenanceFigureProps): React.ReactElement {
+  const intl = useIntl();
   return (
-    <span data-testid="provenance-figure" className="cluster">
-      {label ? <span>{label}: </span> : null}
-      <strong>{valueText}</strong>
-      <Badge variant={badgeVariantForFigureKind(kind)}>{kind}</Badge>
+    <span data-testid="provenance-figure" data-kind={kind} className="usage-figure">
+      {label ? <span className="usage-figure__label">{label}</span> : null}
+      <strong className="usage-figure__value">{valueText}</strong>
+      <Badge variant={badgeVariantForFigureKind(kind)}>{say(SOURCE_WORDS, kind, intl)}</Badge>
     </span>
   );
 }
@@ -445,17 +467,17 @@ export function UsageView(): React.ReactElement {
 
   return (
     <section className="stack usage-page" aria-labelledby="usage-page-title">
-      <header className="stack">
-        <h1 id="usage-page-title">
-          <FormattedMessage id="usage.title" defaultMessage="Usage & Limits" />
-        </h1>
-        <p className="ui-card__description">
+      <PageHeader
+        titleId="usage-page-title"
+        level={2}
+        title={<FormattedMessage id="usage.title" defaultMessage="Usage & Limits" />}
+        description={
           <FormattedMessage
-            id="usage.provenanceNotice"
-            defaultMessage="What your providers have been used for. Each figure is labelled provider_reported, computed or estimated."
+            id="usage.sourceNotice"
+            defaultMessage="What your providers have been used for. Each figure says whether the provider reported it, or Uggla calculated or estimated it."
           />
-        </p>
-      </header>
+        }
+      />
 
       {statusBanner ? (
         <Banner variant="info" role="status">
@@ -637,16 +659,19 @@ export function UsageView(): React.ReactElement {
                           <FormattedMessage
                             id="usage.budgetScopeHeading"
                             defaultMessage="{scope} ({period})"
-                            values={{ scope: budget.scope, period: budget.period }}
+                            values={{
+                              scope: say(SCOPE_WORDS, budget.scope, intl),
+                              period: say(PERIOD_WORDS, budget.period, intl),
+                            }}
                           />
                         </h3>
-                        {budget.scope_id ? (
+                        {budget.scope_id && budget.scope !== "org" ? (
                           <p className="ui-card__description">{budget.scope_id}</p>
                         ) : null}
                         <BudgetLevelBanner budget={budget} />
                       </div>
                       <div className="cluster">
-                        <Badge variant="neutral">{budget.on_cap}</Badge>
+                        <Badge variant="neutral">{say(ON_CAP_WORDS, budget.on_cap, intl)}</Badge>
                         <Button
                           variant="secondary"
                           size="sm"
@@ -762,7 +787,7 @@ export function UsageView(): React.ReactElement {
                   id: "usage.scopeLabel",
                   defaultMessage: "Scope",
                 })}
-                options={SCOPE_OPTIONS}
+                options={optionsOf(SCOPE_WORDS, intl)}
                 value={scope}
                 onValueChange={(next) => {
                   if (isBudgetScope(next)) {
@@ -788,7 +813,7 @@ export function UsageView(): React.ReactElement {
                   id: "usage.periodLabel",
                   defaultMessage: "Period",
                 })}
-                options={PERIOD_OPTIONS}
+                options={optionsOf(PERIOD_WORDS, intl)}
                 value={period}
                 onValueChange={(next) => {
                   if (isBudgetPeriod(next)) {
@@ -815,7 +840,7 @@ export function UsageView(): React.ReactElement {
                   id: "usage.onCapLabel",
                   defaultMessage: "On cap",
                 })}
-                options={ON_CAP_OPTIONS}
+                options={optionsOf(ON_CAP_WORDS, intl)}
                 value={onCap}
                 onValueChange={(next) => {
                   if (isOnCapAction(next)) {
@@ -1227,7 +1252,9 @@ export function UsageView(): React.ReactElement {
                           )}
                         </td>
                         <td>
-                          <Badge variant={badgeVariantForFigureKind(row.kind)}>{row.kind}</Badge>
+                          <Badge variant={badgeVariantForFigureKind(row.kind)}>
+                            {say(SOURCE_WORDS, row.kind, intl)}
+                          </Badge>
                         </td>
                       </tr>
                     );

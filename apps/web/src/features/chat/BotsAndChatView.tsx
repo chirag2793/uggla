@@ -6,6 +6,7 @@ import {
   ChevronDown,
   History,
   Monitor,
+  MonitorPlay,
   Plus,
   Settings2,
   Square,
@@ -42,6 +43,7 @@ import { copyText } from "../../components/copyText";
 import { AppLink, Banner, Button, Tooltip } from "../../components/ui";
 import { formatExplicitTimestamp } from "../../i18n";
 import { deliverVoiceTranscript, getPlatformCapabilities } from "../../platform";
+import { useAdvancedMode } from "../../state/interfaceMode";
 import { useUgglaApp } from "../../state/sessionStore";
 import { APPROVER_ROLES } from "../approvals/usePendingApprovals";
 import type { AvatarMood } from "../../avatars/avatar-types";
@@ -678,6 +680,7 @@ function ChatScreen({
   readonly registerAnswer: (answer: ((text: string) => void) | null) => void;
 }): React.ReactElement {
   const intl = useIntl();
+  const advancedMode = useAdvancedMode();
   const { api, ws, wsState, timeZone, hasRole } = useUgglaApp();
   const {
     selectedBot,
@@ -1921,6 +1924,12 @@ function ChatScreen({
               {...(selectedBot ? { sandboxId: selectedBot.id, botName: selectedBot.name } : {})}
             />
           </React.Suspense>
+          {advancedMode ? (
+            <AppLink className="chat-computer__settings" to="/liveview" data-testid="open-liveview">
+              <MonitorPlay size={14} aria-hidden="true" />
+              <FormattedMessage id="chat.openLiveView" defaultMessage="Open Live View" />
+            </AppLink>
+          ) : null}
           {selectedBot ? (
             <AppLink className="chat-computer__settings" to="/settings?section=computers">
               <Settings2 size={14} aria-hidden="true" />

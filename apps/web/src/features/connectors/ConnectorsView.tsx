@@ -30,6 +30,7 @@ import {
   Skeleton,
   Switch,
 } from "../../components/ui";
+import { PageHeader } from "../../components/PageHeader";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
 import { AddServerDialog } from "./AddServerDialog";
@@ -667,29 +668,31 @@ export function ConnectorsView(): React.ReactElement {
 
   return (
     <section className="stack connectors-page" aria-labelledby="connectors-page-title">
-      <header className="connectors-head">
-        <h1 id="connectors-page-title">
-          <FormattedMessage id="connectors.title" defaultMessage="Connect apps" />
-        </h1>
-        <span className="connectors-count">
+      <PageHeader
+        titleId="connectors-page-title"
+        level={2}
+        title={<FormattedMessage id="connectors.title" defaultMessage="Connect apps" />}
+        description={
           <FormattedMessage
             id="connectors.connectedCount"
             defaultMessage="{count, number} connected"
             values={{ count: connectedCount }}
           />
-        </span>
-        {session?.edition === "local" && !requireVerifiedMarketplace ? (
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              setAdding(true);
-            }}
-          >
-            <FormattedMessage id="connectors.addServer" defaultMessage="Add your own server" />
-          </Button>
-        ) : null}
-      </header>
+        }
+        actions={
+          session?.edition === "local" && !requireVerifiedMarketplace ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setAdding(true);
+              }}
+            >
+              <FormattedMessage id="connectors.addServer" defaultMessage="Add your own server" />
+            </Button>
+          ) : null
+        }
+      />
 
       {adding ? (
         <AddServerDialog

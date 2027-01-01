@@ -23,6 +23,22 @@ export const KIND_ICONS: Readonly<Record<ArtifactKind, LucideIcon>> = {
   other: FileIcon,
 };
 
+/** The colour of a file's tile, so a list can be scanned by kind. */
+export const KIND_TONES: Readonly<
+  Record<ArtifactKind, "info" | "success" | "warning" | "danger" | "neutral">
+> = {
+  document: "info",
+  spreadsheet: "success",
+  presentation: "warning",
+  pdf: "danger",
+  markdown: "info",
+  image: "danger",
+  text: "neutral",
+  code: "neutral",
+  archive: "neutral",
+  other: "neutral",
+};
+
 const BY_EXTENSION: Readonly<Record<string, ArtifactKind>> = {
   doc: "document",
   docx: "document",

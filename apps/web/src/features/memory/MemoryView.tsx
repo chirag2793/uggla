@@ -13,7 +13,7 @@ import {
   Textarea,
   Tooltip,
 } from "../../components/ui";
-import { formatExplicitTimestamp } from "../../i18n";
+import { PageHeader } from "../../components/PageHeader";
 import { useUgglaApp } from "../../state/sessionStore";
 import { BotPicker } from "./BotPicker";
 
@@ -39,7 +39,6 @@ export function MemoryView({
   const intl = useIntl();
   const [picked, setPicked] = React.useState<BotRecord | null>(null);
   const bot = fixedBot ?? picked;
-  const Heading = fixedBot ? "h3" : "h1";
   const [items, setItems] = React.useState<readonly MemoryItem[] | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [reload, setReload] = React.useState(0);
@@ -190,7 +189,7 @@ export function MemoryView({
               <div className="work-card__meta">
                 <span>{sourceOf(memory)}</span>
                 <span aria-hidden="true">·</span>
-                <span>{formatExplicitTimestamp(memory.created_at, timeZone)}</span>
+                <span>{intl.formatDate(memory.created_at, { dateStyle: "medium", timeZone })}</span>
               </div>
               <div className="work-card__actions">
                 {isPending ? (
@@ -249,29 +248,30 @@ export function MemoryView({
 
   return (
     <section className="work-page" aria-labelledby="memory-title">
-      <header className="work-page__head">
-        <div className="work-page__intro">
-          <Heading id="memory-title">
-            <FormattedMessage id="memory.title" defaultMessage="Memory" />
-          </Heading>
-          <p>
-            <FormattedMessage
-              id="memory.description"
-              defaultMessage="What each bot remembers about you and your work. Correct or remove anything; nothing learned from untrusted content is used until you approve it."
-            />
-          </p>
-        </div>
-        {fixedBot ? null : (
-          <BotPicker
-            selectedId={botId}
-            chooseDefault={chooseRecentBot}
-            onSelect={(next) => {
-              setItems(null);
-              setPicked(next);
-            }}
+      <PageHeader
+        titleId="memory-title"
+        level={fixedBot ? 3 : 2}
+        hideTitle={fixedBot === undefined}
+        title={<FormattedMessage id="memory.title" defaultMessage="Memory" />}
+        description={
+          <FormattedMessage
+            id="memory.description"
+            defaultMessage="What each bot remembers about you and your work. Correct or remove anything; nothing learned from untrusted content is used until you approve it."
           />
-        )}
-      </header>
+        }
+        actions={
+          fixedBot ? null : (
+            <BotPicker
+              selectedId={botId}
+              chooseDefault={chooseRecentBot}
+              onSelect={(next) => {
+                setItems(null);
+                setPicked(next);
+              }}
+            />
+          )
+        }
+      />
       {error !== null ? (
         <Banner variant="danger" role="alert">
           {error}

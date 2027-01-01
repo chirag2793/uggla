@@ -30,6 +30,18 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Changed
 
+- **A simpler layout.** Five named icons on the left (Chats, Approvals, Work, Library, Knowledge), your
+  chats beside them, and a small menu on your initials with Settings, the dark theme and Log out. Work
+  holds the overview and routines, Library holds files and pages, Knowledge holds memory and skills, and
+  Connectors, Usage and Vault are in Settings. Live View opens from the computer beside a chat. Every old
+  address still works. On a phone the menu is a drawer over the page.
+- **Files shows every bot's files in one list**, newest first, with a menu for the type and one for the bot.
+- Pages share one title position, one set of sizes for text, corners and controls, and cool greys instead of
+  beige. Cards lie flat, and no card looks like a second sheet inside another.
+- Approvals are titled with what is asked, routines say "Every day at 02:00" and "Asks first", and Usage says
+  "Reported by provider", "Calculated" or "Estimated".
+- Motion has three speeds and one way to slow down. Pages fade in the same way, the open tab's mark slides,
+  and an approval that is dealt with folds out of the list.
 - **Claude Code can't switch off asking.** Before its first message Uggla checks that it is in the mode
   that asks before each edit and command, and doesn't use it otherwise. Its `auto` mode is turned off.
 - **Antigravity is ended at once when Google refuses it**, instead of being left to try again and again.
@@ -52,6 +64,9 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Fixed
 
+- Messages in coloured banners start beside their icon instead of in the middle; approval requests use the
+  app's font; the Settings sections fit on a phone; the approval buttons on a phone no longer let the text
+  under them show through.
 - **Chat works again after Claude Code or Antigravity crashed.** Every later message in that chat used
   to fail until the server was restarted. Now the turn says what happened and your next message starts
   the agent again with the conversation so far. What you had asked, or stopped, is not simply done a

@@ -173,22 +173,22 @@ describe("UsageView", () => {
     expect(screen.getByText("€20.00")).toBeInTheDocument();
 
     // Every provenance kind is explicitly badged
-    expect(screen.getAllByText("provider_reported").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getAllByText("computed").length).toBeGreaterThanOrEqual(3);
-    expect(screen.getAllByText("estimated").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("Reported by provider").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("Calculated").length).toBeGreaterThanOrEqual(3);
+    expect(screen.getAllByText("Estimated").length).toBeGreaterThanOrEqual(2);
 
     // Every remaining figure container (summary and budgets) keeps its provenance badge
     const figureCells = screen.getAllByTestId("provenance-figure");
     expect(figureCells.length).toBeGreaterThanOrEqual(5);
     for (const cell of figureCells) {
       expect(
-        within(cell).getByText(/^(provider_reported|computed|estimated)$/),
+        within(cell).getByText(/^(Reported by provider|Calculated|Estimated)$/),
       ).toBeInTheDocument();
     }
 
     // Budget on_cap modes displayed
-    expect(screen.getAllByText("ask").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText("stop").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Ask me").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Stop").length).toBeGreaterThanOrEqual(1);
 
     // Explicit timestamps are in the collapsed request list
     await userEvent.click(screen.getByText(/recent requests/i));
@@ -244,10 +244,10 @@ describe("UsageView", () => {
     await user.type(capInput, "10");
 
     await user.click(screen.getByRole("combobox", { name: /Period/i }));
-    await user.click(screen.getByRole("option", { name: "daily" }));
+    await user.click(screen.getByRole("option", { name: "Per day" }));
 
     await user.click(screen.getByRole("combobox", { name: /On cap/i }));
-    await user.click(screen.getByRole("option", { name: "degrade" }));
+    await user.click(screen.getByRole("option", { name: "Use a cheaper model" }));
 
     await user.click(screen.getByRole("button", { name: /Save budget/i }));
 

@@ -36,7 +36,7 @@ test.describe("Glass in accessibility modes", () => {
     await openApp(page);
     await expect(page.locator("html")).toHaveAttribute("data-theme", "glass-light");
     const found = await blurred(page);
-    expect(found.some((line) => line.startsWith("aside.app-nav"))).toBe(true);
+    expect(found.some((line) => line.includes("composer"))).toBe(true);
   });
 
   test("forced colours: nothing is blurred, pseudo-elements included", async ({ page }) => {

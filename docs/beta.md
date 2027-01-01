@@ -125,9 +125,9 @@ to dark and **Glass light** otherwise, following the system as it changes. If yo
 more contrast, **High contrast** is used instead. A theme you picked yourself is always kept, also
 from before glass became the default.
 
-The theme button in the sidebar footer switches between **Glass, follows system**, **Classic,
-follows system**, **Light**, **Dark**, **High contrast**, **Glass light** and **Glass dark**; the
-choice is remembered in your browser. In a glass theme, **Settings → Display & localization
+**Dark theme** in the menu on your initials, at the foot of the left side, switches between light and
+dark; following the system and high contrast are in **Settings → Display & localization
+preferences**. The choice is remembered in your browser. In a glass theme, **Settings → Display & localization
 preferences** also has:
 
 - **Wallpaper:** five bright pictures and the soft gradient, or **Your picture** (PNG, JPEG or
@@ -149,7 +149,7 @@ Escape to close it.
 
 | What | How | What stays |
 | --- | --- | --- |
-| A side chat | The bin beside it in the sidebar | Receipts and the audit log |
+| A side chat | The bin beside it in the chat list | Receipts and the audit log |
 | A routine | **Delete** on its card | Receipts and the audit log |
 
 A chat or routine with a run still under way is not deleted: stop the run first. A group's

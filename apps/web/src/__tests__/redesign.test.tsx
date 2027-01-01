@@ -196,9 +196,10 @@ describe("Uggla palette tokens (FR-011)", () => {
   );
 
   it("closes the menu below 48rem and drops the toggle above it (FR-010)", () => {
-    expect(css).toMatch(/\.app-nav__menu\s*\{[^}]*display:\s*none/);
-    expect(css).toMatch(/\.app-nav__menu\[data-mobile-open="true"\]\s*\{[^}]*display:\s*flex/);
-    expect(css).toMatch(/\.app-nav__toggle\.icon-button\s*\{\s*display:\s*none/);
+    const shell = readFileSync("src/tokens/shell.css", "utf8");
+    expect(shell).toMatch(/\.app-nav__menu\s*\{[^}]*display:\s*none/);
+    expect(shell).toMatch(/\.app-nav__menu\[data-mobile-open="true"\]\s*\{[^}]*display:\s*flex/);
+    expect(shell).toMatch(/\.app-nav__toggle\.icon-button\s*\{\s*display:\s*none/);
   });
 });
 

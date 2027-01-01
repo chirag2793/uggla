@@ -11,7 +11,7 @@ import {
 } from "./helpers.ts";
 
 const ROUTE_LINK_PATTERNS: ReadonlyArray<{ readonly name: string; readonly pattern: RegExp }> = [
-  { name: "Chat", pattern: /^chat$/i },
+  { name: "Chat", pattern: /^chats$/i },
   { name: "Live View", pattern: /live view/i },
   { name: "Approvals", pattern: /^approvals$/i },
   { name: "Routines", pattern: /^routines$/i },
@@ -92,7 +92,7 @@ test.describe("Quality Gates: Accessibility, Responsive, Canary, Chaos & Onboard
     }
 
     // Also exercise an error path (chat prompt mentioning secret) and verify canary stays absent.
-    await navigateViaNav(page, /^chat$/i);
+    await navigateViaNav(page, /^chats$/i);
     const messageBox = page.getByRole("textbox", { name: /message input/i });
     await messageBox.fill(`Echo secret ${canary}`);
     await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -107,7 +107,7 @@ test.describe("Quality Gates: Accessibility, Responsive, Canary, Chaos & Onboard
   }) => {
     const renderStart = Date.now();
     await openApp(page);
-    await navigateViaNav(page, /^chat$/i);
+    await navigateViaNav(page, /^chats$/i);
     await expect(page.getByRole("textbox", { name: /message input/i })).toBeVisible();
     const firstRenderMs = Date.now() - renderStart;
     expect(firstRenderMs).toBeLessThan(2000);
@@ -164,7 +164,7 @@ test.describe("Quality Gates: Accessibility, Responsive, Canary, Chaos & Onboard
     const startedAt = Date.now();
 
     await openApp(page);
-    await navigateViaNav(page, /^chat$/i);
+    await navigateViaNav(page, /^chats$/i);
 
     await openSidebar(page);
     await page.getByRole("button", { name: /create bot/i }).click();
@@ -175,7 +175,7 @@ test.describe("Quality Gates: Accessibility, Responsive, Canary, Chaos & Onboard
       .click();
     await expect(page.locator(".side-bot", { hasText: "Onboarding Helper" })).toBeVisible();
 
-    await navigateViaNav(page, /^chat$/i);
+    await navigateViaNav(page, /^chats$/i);
     await page.getByRole("textbox", { name: /message input/i }).fill("Hello world");
     await page.getByRole("button", { name: "Send", exact: true }).click();
 

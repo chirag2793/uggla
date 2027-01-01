@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useIntl } from "react-intl";
+import { useIntl, type IntlShape } from "react-intl";
 import { ApiError } from "../../api/client";
 import type { ApprovalView } from "../../api/types";
 import { ShieldCheck } from "lucide-react";
@@ -14,6 +14,8 @@ import {
   Skeleton,
   type BadgeVariant,
 } from "../../components/ui";
+import { PageHeader } from "../../components/PageHeader";
+import { useLeaving } from "../../components/useLeaving";
 import { formatExplicitTimestamp } from "../../i18n";
 import {
   buildSignedApprovalPayload,
@@ -90,6 +92,25 @@ function getRiskBadgeVariant(riskClass: string): BadgeVariant {
   return riskClass.trim().toLowerCase() === "read" ? "info" : "warning";
 }
 
+/** A request's state in everyday words; one this page does not know is shown as it came. */
+function stateLabel(state: string, intl: IntlShape): string {
+  switch (state.trim().toLowerCase()) {
+    case "pending":
+      return intl.formatMessage({
+        id: "approvals.statePending",
+        defaultMessage: "Waiting for you",
+      });
+    case "approved":
+      return intl.formatMessage({ id: "approvals.stateApproved", defaultMessage: "Approved" });
+    case "denied":
+      return intl.formatMessage({ id: "approvals.stateDenied", defaultMessage: "Denied" });
+    case "expired":
+      return intl.formatMessage({ id: "approvals.stateExpired", defaultMessage: "Expired" });
+    default:
+      return state;
+  }
+}
+
 function getStateBadgeVariant(effectiveState: string): BadgeVariant {
   const normalized = effectiveState.trim().toLowerCase();
   if (normalized === "approved") {
@@ -131,6 +152,7 @@ export function ApprovalsView(): React.ReactElement {
   const { api, timeZone, pushNotification } = useUgglaApp();
 
   const [approvals, setApprovals] = React.useState<readonly ApprovalView[]>([]);
+  const entries = useLeaving(approvals);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState<boolean>(true);
   const [loadError, setLoadError] = React.useState<string | null>(null);
@@ -373,28 +395,27 @@ export function ApprovalsView(): React.ReactElement {
     : null;
 
   return (
-    <section aria-labelledby="approvals-heading" className="stack">
-      <div className="cluster row-between">
-        <div>
-          <h1 id="approvals-heading" className="m-0">
-            {titleText}
-          </h1>
-          {listed ? <p className="ui-field__hint">{pendingSummary}</p> : null}
-        </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => void loadApprovals()}
-          disabled={loading}
-        >
-          {intl.formatMessage({
-            id: "approvals.refresh",
-            defaultMessage: "Refresh",
-          })}
-        </Button>
-      </div>
+    <section aria-labelledby="approvals-heading" className="work-page">
+      <PageHeader
+        titleId="approvals-heading"
+        title={titleText}
+        description={listed ? pendingSummary : undefined}
+        actions={
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void loadApprovals()}
+            disabled={loading}
+          >
+            {intl.formatMessage({
+              id: "approvals.refresh",
+              defaultMessage: "Refresh",
+            })}
+          </Button>
+        }
+      />
 
-      <p className="ui-field__hint">
+      <p className="ui-field__hint keyboard-hint">
         {intl.formatMessage({
           id: "approvals.keyboardHint",
           defaultMessage: "Use arrow keys to navigate requests and Enter to inspect details.",
@@ -466,7 +487,18 @@ export function ApprovalsView(): React.ReactElement {
             })}
           >
             <ul className="stack clean-list clean-list--sm">
-              {approvals.map((item, idx) => {
+              {entries.map(({ item, index: idx }) => {
+                if (idx === null) {
+                  return (
+                    <li key={item.id} className="approval-leaving" aria-hidden="true">
+                      <div className="ui-card approval-item">
+                        <span className="approval-item__title">
+                          {redactSecrets(item.summary.split("\n", 1)[0] ?? "")}
+                        </span>
+                      </div>
+                    </li>
+                  );
+                }
                 const effectiveState = getEffectiveState(item);
                 const isSelected = selectedApproval?.id === item.id;
                 const normalizedOrigin = normalizeOrigin(item.origin);
@@ -486,57 +518,56 @@ export function ApprovalsView(): React.ReactElement {
                       }}
                       className="ui-card approval-item"
                     >
-                      <div className="cluster row-between">
-                        <span className="approval-item__title">
-                          {item.bot_name
-                            ? intl.formatMessage(
-                                {
-                                  id: "approvals.botStepLabel",
-                                  defaultMessage: "{botName} · Step {stepNo}",
-                                },
-                                { botName: item.bot_name, stepNo: item.step_no },
-                              )
-                            : intl.formatMessage(
-                                {
-                                  id: "approvals.runStepLabel",
-                                  defaultMessage: "Run {runId} · Step {stepNo}",
-                                },
-                                { runId: item.run_id, stepNo: item.step_no },
-                              )}
-                        </span>
-                        <div className="cluster approval-item__badges">
-                          <Badge variant={getStateBadgeVariant(effectiveState)}>
-                            {effectiveState}
-                          </Badge>
-                          <Badge variant={getRiskBadgeVariant(item.risk_class)}>
-                            {intl.formatMessage(
-                              {
-                                id: "approvals.riskLevel",
-                                defaultMessage: "Risk level: {level}",
-                              },
-                              { level: item.risk_class },
-                            )}
-                          </Badge>
-                          {item.tainted ? (
-                            <Badge variant="taint">
-                              {intl.formatMessage({
-                                id: "approvals.taintedBadge",
-                                defaultMessage: "Untrusted content",
-                              })}
-                            </Badge>
-                          ) : null}
-                        </div>
-                      </div>
-                      <div className="mt-2 approval-item__summary">
+                      <span className="approval-item__title">
                         {redactSecrets(item.summary.split("\n", 1)[0] ?? "")}
-                      </div>
-                      <div className="mt-2 mono-break">{item.request_hash_hex}</div>
-                      <div className="ui-field__hint mt-1">
+                      </span>
+                      <span className="approval-item__meta">
+                        {item.bot_name
+                          ? intl.formatMessage(
+                              {
+                                id: "approvals.botStepLabel",
+                                defaultMessage: "{botName} · Step {stepNo}",
+                              },
+                              { botName: item.bot_name, stepNo: item.step_no },
+                            )
+                          : intl.formatMessage(
+                              {
+                                id: "approvals.runStepLabel",
+                                defaultMessage: "Run {runId} · Step {stepNo}",
+                              },
+                              { runId: item.run_id, stepNo: item.step_no },
+                            )}
+                      </span>
+                      <span className="approval-item__meta">
                         {normalizedOrigin ??
                           intl.formatMessage({
                             id: "approvals.noOrigin",
                             defaultMessage: "Internal workspace origin",
                           })}
+                      </span>
+                      {/* In the button's name: it tells two alike requests apart. */}
+                      <span className="sr-only">{item.request_hash_hex}</span>
+                      <div className="cluster approval-item__badges">
+                        <Badge variant={getStateBadgeVariant(effectiveState)}>
+                          {stateLabel(effectiveState, intl)}
+                        </Badge>
+                        <Badge variant={getRiskBadgeVariant(item.risk_class)}>
+                          {intl.formatMessage(
+                            {
+                              id: "approvals.riskLevel",
+                              defaultMessage: "Risk level: {level}",
+                            },
+                            { level: item.risk_class },
+                          )}
+                        </Badge>
+                        {item.tainted ? (
+                          <Badge variant="taint">
+                            {intl.formatMessage({
+                              id: "approvals.taintedBadge",
+                              defaultMessage: "Untrusted content",
+                            })}
+                          </Badge>
+                        ) : null}
                       </div>
                     </button>
                   </li>
@@ -563,7 +594,7 @@ export function ApprovalsView(): React.ReactElement {
                   <Badge
                     variant={getStateBadgeVariant(selectedEffectiveState ?? selectedApproval.state)}
                   >
-                    {selectedEffectiveState ?? selectedApproval.state}
+                    {stateLabel(selectedEffectiveState ?? selectedApproval.state, intl)}
                   </Badge>
                   <Badge variant={getRiskBadgeVariant(selectedApproval.risk_class)}>
                     {intl.formatMessage(
@@ -642,7 +673,7 @@ export function ApprovalsView(): React.ReactElement {
                   <dt>
                     {intl.formatMessage({
                       id: "approvals.originLabel",
-                      defaultMessage: "Normalized origin",
+                      defaultMessage: "Where",
                     })}
                   </dt>
                   <dd className="break-all">
@@ -656,7 +687,7 @@ export function ApprovalsView(): React.ReactElement {
                   <dt>
                     {intl.formatMessage({
                       id: "approvals.requestHashLabel",
-                      defaultMessage: "Request hash",
+                      defaultMessage: "Request code",
                     })}
                   </dt>
                   <dd className="mono-break">{selectedApproval.request_hash_hex}</dd>
