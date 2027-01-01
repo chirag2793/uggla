@@ -398,6 +398,17 @@ describe("BotsAndChatView", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
+  it.each([
+    ["a model", {}],
+    ["a coding agent", { active_id: "antigravity", name: "Antigravity" }],
+  ])("lets the person choose how freely the bot works when %s answers", async (_, active) => {
+    const harness = createTestHarness({ bots: [BOT_1], sessions: [] });
+    vi.spyOn(harness.api, "getActiveHarness").mockResolvedValue(active);
+    vi.spyOn(harness.api, "getBotFlight").mockResolvedValue({ level: "glide" });
+    renderChatView(harness, { initialBotId: "bot-1" });
+    expect(await screen.findByRole("button", { name: /works: glide/i })).toBeVisible();
+  });
+
   it("folds and unfolds the open bot's chats when its row is clicked again", async () => {
     const user = userEvent.setup();
     const harness = createTestHarness({

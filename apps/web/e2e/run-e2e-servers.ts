@@ -152,6 +152,8 @@ interface ServerState {
   sessions: Map<string, ServerSessionEntry>;
   pendingOidc: Map<string, PendingOidcFlow>;
   bots: Map<string, BotRecord>;
+  /** How freely each bot works; Glide when nothing was chosen. */
+  flight: Map<string, string>;
   chatSessions: Map<string, SessionRecord>;
   messagesBySession: Map<string, MessageView[]>;
   runs: Map<string, RunRecord>;
@@ -414,6 +416,7 @@ function createInitialState(overrides?: {
     sessions: new Map(),
     pendingOidc: new Map(),
     bots,
+    flight: new Map(),
     chatSessions,
     messagesBySession,
     runs: new Map(),
@@ -1788,6 +1791,17 @@ async function handleApiRequest(
       sendNoContent(res, 204);
       return true;
     }
+  }
+
+  const flightMatch = /^\/v1\/bots\/([^/]+)\/flight$/.exec(pathname);
+  if (flightMatch) {
+    const botId = decodeURIComponent(flightMatch[1] ?? "");
+    if (method === "PUT") {
+      const body = await readJsonBody<{ level: string }>(req);
+      state.flight.set(botId, body?.level ?? "glide");
+    }
+    sendJson(res, 200, { level: state.flight.get(botId) ?? "glide" });
+    return true;
   }
 
   const deleteSessionMatch = /^\/v1\/sessions\/([^/]+)$/.exec(pathname);

@@ -17,7 +17,26 @@ It depends on who answers the chat:
 
 "The bot's computer" is the sandbox that `UGGLA_SANDBOX` turns on. "Your computer" is the one Uggla runs on.
 
+## How freely a bot works
+
+You choose a level per bot, in the message box. It counts whoever answers, a model or a coding agent:
+
+| Level | In the bot's computer | On your computer |
+| --- | --- | --- |
+| **Perch** | asks before commands and file changes | asks |
+| **Glide** (the default) | goes ahead | asks |
+| **Soar** | goes ahead | **goes ahead**: with a model, in the folders you shared; with a coding agent, **everywhere, with your full rights** |
+
+The level belongs to the bot. A bot that soars with a model also soars when a coding agent answers later.
+A change counts at once, also in the middle of an answer. A card that is already open stays open.
+
+The level covers commands and files only. Sending, spending, secrets, connectors, making bots and your visible
+browser ask at every level. So does a command that could reach a sign-in kept in the bot's computer, once the
+bot has read something from outside.
+
 ## Uggla's own loop
+
+At Glide:
 
 | Goes ahead | Asks | Never done |
 | --- | --- | --- |
@@ -28,7 +47,13 @@ It depends on who answers the chat:
 | | Connector tools that write | |
 | | Making or deleting a bot, or lending its computer | |
 | | Anything in the visible browser on your computer | |
-| | Changing files in a folder you shared | |
+| | Reading or changing files in a folder you shared | |
+
+- At **Perch** it also asks before a command, the desktop's mouse and keyboard, and writing, editing or
+  downloading a file in the bot's computer. Reading and its browser go ahead as above.
+- At **Soar** it reads, changes and deletes files in the folders you shared without asking. It has no other
+  way to your computer. Uggla keeps what it last replaced there (files up to 1 MB), so a recent change can be
+  undone.
 
 After a bot has read something from outside (a web page, a file, a forwarded message), the conversation
 counts as **untrusted** from then on. More things ask then. [Running the server](running-the-server.md#when-a-bot-asks-first)
@@ -36,17 +61,7 @@ has the details.
 
 ## Coding agents
 
-How much a coding agent asks is set per bot, next to the agent's name in the message box:
-
-| Level | In the bot's computer | On your computer |
-| --- | --- | --- |
-| **Perch** | asks before commands and changes | asks |
-| **Glide** (the default) | goes ahead | asks |
-| **Soar** | goes ahead | **goes ahead, with your full rights** |
-
-A change counts at once, also in the middle of an answer. A card that is already open stays open.
-
-Some things are the same at every level:
+The [level](#how-freely-a-bot-works) decides about commands and files. Some things are the same at every level:
 
 - **Goes ahead:** reading and searching inside Uggla's own workspace, `~/.uggla/harness-workspace`, and
   looking up bots, groups, skills and memories.
@@ -71,7 +86,7 @@ the only guard, and at Soar there is no card. More in [harnesses.md](harnesses.m
 | Answer | What it covers |
 | --- | --- |
 | **Approve once** | This one action. |
-| **Approve for this run** | Uggla's own loop: for commands and the desktop in the bot's computer, later uses of the same tool until the answer is finished; for everything else, only this one. A coding agent: every later request of the same kind, such as all file changes, until the answer is finished. |
+| **Approve for this run** | Uggla's own loop: for commands, the desktop and, at Perch, file changes in the bot's computer, later uses of the same tool until the answer is finished; for everything else, only this one. A coding agent: every later request of the same kind, such as all file changes, until the answer is finished. |
 | **Always approve** | This one tool, at this address, for this bot, for 30 days. |
 | **Deny** | It is not done. Uggla's own loop ends the run. A coding agent is told no and may go on another way. |
 
@@ -104,10 +119,10 @@ Whoever holds your unlocked phone can approve what the chat offers.
 
 ## What is written down
 
-The audit log in Uggla's database notes that an approval was asked for, how it was decided and when. What a
-coding agent does without a card because of its level is noted as `approval.not_asked`; if that can't be
-written, it asks. The log holds who and when, and a fingerprint of the request. It does not hold the command
-itself. The card, with what was asked, is kept with the run.
+The audit log in Uggla's database notes that an approval was asked for, how it was decided and when. What goes
+ahead without a card because of the level is noted as `approval.not_asked`; if that can't be written, it asks.
+(What Uggla's own loop does in the bot's computer is in the run's steps instead.) The log holds who and when,
+and a fingerprint of the request. It does not hold the command itself. The card, with what was asked, is kept with the run.
 
 ## What approvals do not do
 

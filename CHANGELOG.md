@@ -9,9 +9,10 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Added
 
-- **You choose how freely a bot's coding agent works**, in the message box: **Perch** asks before every
-  command and change, **Glide** (the default) works in the bot's computer without asking, and **Soar**
-  does so on your computer too.
+- **You choose how freely a bot works**, in the message box, whichever model or coding agent answers:
+  **Perch** asks before every command and change, **Glide** (the default) works in the bot's computer
+  without asking, and **Soar** does so on your computer too. With a model that means the folders you
+  shared, with a coding agent the whole computer.
 - **Choose the model Antigravity or Claude Code answers with**, and its reasoning effort, under Settings →
   Models → Harness. The same chat goes on with the new model.
 - The Claude Code card says why it needs an API key although Claude is signed in on the computer.

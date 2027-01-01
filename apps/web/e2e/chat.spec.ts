@@ -54,6 +54,23 @@ test.describe("US2: Bots & Streaming Chat (T007)", () => {
     expect(pageText).not.toContain("sk-test-99999999");
   });
 
+  test("a bot a model answers for can be set to ask first, and the choice is kept", async ({
+    page,
+  }) => {
+    await openApp(page);
+    await page.getByRole("button", { name: /works: glide/i }).click();
+    const panel = page.locator(".flight__panel");
+    await expect(panel).toBeInViewport({ ratio: 1 });
+    await expect(panel.getByText(/folders you shared/i)).toBeVisible();
+    await panel.getByRole("radio", { name: "Perch" }).click();
+    await expect(page.getByRole("button", { name: /works: perch/i })).toBeVisible();
+    await page.waitForTimeout(400);
+    const audit = await new AxeBuilder({ page }).include(".chat-dock").analyze();
+    expect(audit.violations).toEqual([]);
+    await page.reload();
+    await expect(page.getByRole("button", { name: /works: perch/i })).toBeVisible();
+  });
+
   test("cancels an in-flight streaming run", async ({ page }) => {
     await openApp(page);
     await navigateViaNav(page, /chat/i);

@@ -634,6 +634,8 @@ little high when a cheaper fallback answered.
 Routine work on the bot's own computer just goes ahead: searching, reading and writing files in its
 workspace, running commands in its shell, using its virtual desktop, and typing and clicking in its
 browser. That computer has no network of its own, a read-only system, and no access to your machine.
+Set the bot to **Perch** in the message box and it asks before commands and file changes there too; the levels
+are in [approvals.md](approvals.md#how-freely-a-bot-works).
 
 A bot stops for your approval before anything with consequences: sending or posting (a message, an
 email, a form submit), spending money, deleting, using a stored secret, changing credentials, creating

@@ -56,8 +56,8 @@ What it does not do:
 
 For everyday use, [approvals.md](approvals.md) says what asks and what each answer covers.
 
-Next to the harness's name in the message box. It is kept per bot, counts for its coding agent in every
-conversation, and a change takes effect at once, also in the middle of a reply (a card already on screen
+Next to the harness's name in the message box. It is kept per bot and counts in every conversation, also when
+a model answers instead of a harness (what it covers then is in [approvals.md](approvals.md#how-freely-a-bot-works)), and a change takes effect at once, also in the middle of a reply (a card already on screen
 still waits).
 
 | | Commands and files in the bot's computer | Commands and files on your computer |
@@ -72,11 +72,10 @@ These keep their own rules at every level:
 - `tool_call`: connectors, and browser steps that submit, send, spend or delete
 - a command that could reach a sign-in kept in the bot's computer
 - a tool of another MCP server that `agy` or Claude Code has from your own settings, such as your browser
-- folders you shared with Uggla's own loop
 
 What goes ahead without a card is in the audit log as `approval.not_asked`; if that cannot be written, it
 asks. A level that cannot be read counts as Perch. No tool of a bot changes the level.
-(`harness/flight.rs`, `GET` and `PUT /v1/bots/{id}/flight`.)
+(`uggla-runtime/src/flight.rs`, `harness/flight.rs`, `GET` and `PUT /v1/bots/{id}/flight`.)
 
 ## Antigravity (`agy`)
 

@@ -8,7 +8,7 @@ import { FlightPicker } from "./FlightPicker";
 const ok = (level: string) =>
   new Response(JSON.stringify({ level }), { headers: { "content-type": "application/json" } });
 
-function show(save: (level: string) => Response) {
+function show(save: (level: string) => Response, codingAgent = true) {
   const saved: string[] = [];
   const fetchFn = vi.fn<typeof fetch>((input, init) => {
     const url = input instanceof Request ? input.url : String(input);
@@ -29,7 +29,7 @@ function show(save: (level: string) => Response) {
         initialSession={null}
         initialPolicyLock={null}
       >
-        <FlightPicker botId="b1" botName="Pip" />
+        <FlightPicker botId="b1" botName="Pip" codingAgent={codingAgent} />
       </UgglaAppProvider>
     </AppIntlProvider>,
   );
@@ -61,6 +61,15 @@ describe("FlightPicker", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Let it soar" }));
     expect(await screen.findByRole("button", { name: /pip works: soar/i })).toBeInTheDocument();
     expect(saved).toEqual(["soar"]);
+  });
+
+  it("says what soaring means when a model answers, and that it also counts for an agent", async () => {
+    show(ok, false);
+    fireEvent.click(await screen.findByRole("button", { name: /pip works: glide/i }));
+    const soar = screen.getByRole("radio", { name: /soar/i });
+    expect(soar).toHaveAccessibleDescription(/folders you shared/i);
+    fireEvent.click(soar);
+    expect(await screen.findByRole("dialog")).toHaveTextContent(/if you later let a coding agent/i);
   });
 
   it("keeps showing the old level when saving fails", async () => {

@@ -371,7 +371,7 @@ impl LiveTools {
             args,
             tainted,
         );
-        level.covers_ours(tool, sign_ins)
+        flight::covers_ours(level, tool, sign_ins)
             && flight::record(scope, grant.bot_id, grant.run_id, tool).await
     }
 

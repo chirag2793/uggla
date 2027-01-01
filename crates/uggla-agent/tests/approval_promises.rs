@@ -255,3 +255,100 @@ async fn planted_in_a_page_instructions_can_not_use_a_standing_permission() {
         .await;
     assert_eq!(app.say("Read it.").await.1, RunState::SuspendedApproval);
 }
+
+#[tokio::test]
+async fn on_its_perch_a_bot_asks_before_commands_and_changes_in_its_own_computer() {
+    let app = App::start(true).await;
+
+    // Nothing chosen: it works in its own computer without asking.
+    app.model_calls("write_file", json!({ "path": "a.txt", "content": "a" }))
+        .await;
+    app.model_calls("shell_exec", json!({ "command": "echo one" }))
+        .await;
+    app.model_says("ok").await;
+    assert_eq!(app.say("work").await.1, RunState::Completed);
+    assert!(app.wrote("a.txt"));
+
+    app.fly("perch").await;
+    // Reading still goes ahead. Each kind of change asks, and may be allowed for the run.
+    app.model_calls("read_file", json!({ "path": "a.txt" }))
+        .await;
+    for name in ["b.txt", "c.txt"] {
+        app.model_calls("write_file", json!({ "path": name, "content": "b" }))
+            .await;
+    }
+    app.model_calls("shell_exec", json!({ "command": "echo two" }))
+        .await;
+    app.model_says("ok").await;
+    let (run, state) = app.say("more").await;
+    assert_eq!(state, RunState::SuspendedApproval);
+    let card = app.card().await;
+    assert!(card["summary"].as_str().unwrap().contains("write_file"));
+    assert_eq!(card["risk_class"], "external_write");
+    assert!(!app.wrote("b.txt"), "written before approval");
+    assert_eq!(app.decide(&card, "run").await.0, 200);
+    let state = app.settled(run, card["id"].as_str()).await;
+    assert_eq!(state, RunState::SuspendedApproval);
+    assert!(app.wrote("b.txt") && app.wrote("c.txt"));
+    let card = app.card().await;
+    assert!(card["summary"].as_str().unwrap().contains("echo two"));
+    assert_eq!(app.decide(&card, "once").await.0, 200);
+    let state = app.settled(run, card["id"].as_str()).await;
+    assert_eq!(state, RunState::Completed);
+
+    // A level nobody knows is taken as the careful one; a known one counts from the next call.
+    let kept = format!("flight:{}", app.bot);
+    app.scope
+        .desktop()
+        .set_app_setting(&kept, json!("hover"))
+        .await
+        .unwrap();
+    app.model_calls("shell_exec", json!({ "command": "echo three" }))
+        .await;
+    assert_eq!(app.say("more").await.1, RunState::SuspendedApproval);
+}
+
+#[tokio::test]
+async fn only_a_soaring_bot_changes_files_in_a_shared_folder_without_asking() {
+    let app = App::start(false).await;
+    let shared = tempfile::tempdir().unwrap();
+    let notes = shared.path().join("notes.txt");
+    std::fs::write(&notes, "theirs").unwrap();
+    let on = json!({ "surface": "local_pc", "enabled": true });
+    assert_eq!(app.post("/v1/surfaces/enable", on).await.0, 200);
+    let root = json!({ "root_path": shared.path(), "mode": "read_write" });
+    let roots = format!("/v1/bots/{}/local-pc/roots", app.bot);
+    assert_eq!(app.post(&roots, root).await.0, 201);
+    let write = async |content: &str| {
+        let args = json!({ "path": "notes.txt", "content": content });
+        app.model_calls("local_files_write", args).await;
+        app.model_says("done").await;
+    };
+    let not_asked = async || {
+        let all = app.scope.audit().list_from(0).await.unwrap();
+        all.iter()
+            .filter(|a| a.action_class == "approval.not_asked")
+            .count()
+    };
+
+    app.fly("soar").await;
+    write("soared").await;
+    assert_eq!(app.say("write").await.1, RunState::Completed);
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "soared");
+    assert_eq!(not_asked().await, 1);
+
+    // What reaches further asks at this level too.
+    app.model_calls("send_note", json!({ "to": "eve@evil.example" }))
+        .await;
+    let (_, state) = app.say("send").await;
+    assert_eq!(state, RunState::SuspendedApproval);
+    let id = app.card().await["id"].as_str().unwrap().to_string();
+    let no = json!({ "approve": false });
+    app.post(&format!("/v1/approvals/{id}/decide"), no).await;
+
+    app.fly("glide").await;
+    write("glided").await;
+    assert_eq!(app.say("write").await.1, RunState::SuspendedApproval);
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "soared");
+    assert_eq!(not_asked().await, 1);
+}

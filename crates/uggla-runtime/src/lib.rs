@@ -9,6 +9,7 @@ pub mod checkpoint;
 pub mod connector_dispatch;
 pub mod context;
 pub mod context_window;
+pub mod flight;
 pub mod lease;
 pub mod local_files;
 pub mod loops;

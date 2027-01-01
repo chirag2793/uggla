@@ -57,7 +57,10 @@ the owner's computer without asking, also after it read untrusted content. Somet
 make it do harm with the owner's rights. It is off
 by default, needs a confirmation that says so, and each such step is in the audit log. Sends, spending,
 connector writes and other MCP servers' tools still ask, but a command can reach the network by itself.
-Evidence: `crates/uggla-agent/src/harness/flight.rs`, `crates/uggla-agent/tests/harness_turn.rs`.
+When a model answers instead, the same level lets it read, change and delete files without asking only in the
+folders the owner shared with the bot.
+Evidence: `crates/uggla-runtime/src/flight.rs`, `crates/uggla-agent/src/harness/flight.rs`,
+`crates/uggla-agent/tests/harness_turn.rs`, `crates/uggla-agent/tests/approval_promises.rs`.
 
 **Exception to principle II of the constitution (Soar)**
 
