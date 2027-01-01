@@ -1091,9 +1091,8 @@ impl Turn<'_> {
             return true;
         }
         // Without a trace of it, it is not done without asking.
-        if flight::level(self.scope, self.bot_id)
-            .await
-            .covers_theirs(&kind, &ask.tool_call)
+        let level = flight::level(self.scope, self.bot_id).await;
+        if flight::covers_theirs(level, &kind, &ask.tool_call)
             && flight::record(self.scope, self.bot_id, self.run_id, &kind).await
         {
             return true;

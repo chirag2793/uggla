@@ -27,6 +27,8 @@ pub struct ToolSpec {
     /// Runs commands, or presses keys and buttons on the desktop: it can do what the person can
     /// there, and one approval may cover the rest of a run.
     pub controls_computer: bool,
+    /// Writes files in the bot's computer.
+    pub writes_files: bool,
     /// Changes the person's own files, so an approval shows what it would change.
     pub changes_their_files: bool,
 }
@@ -38,6 +40,7 @@ pub const fn tool(name: &'static str, judged: Judged) -> ToolSpec {
         judged,
         goes_to_url: false,
         controls_computer: false,
+        writes_files: false,
         changes_their_files: false,
     }
 }
@@ -55,6 +58,15 @@ pub const fn controls(name: &'static str) -> ToolSpec {
     ToolSpec {
         controls_computer: true,
         ..tool(name, Judged::OnComputer(RiskClass::Read))
+    }
+}
+
+/// `spec`, for a tool that writes files in the bot's computer.
+#[must_use]
+pub const fn writes(spec: ToolSpec) -> ToolSpec {
+    ToolSpec {
+        writes_files: true,
+        ..spec
     }
 }
 

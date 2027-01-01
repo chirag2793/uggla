@@ -1826,8 +1826,12 @@ function ChatScreen({
                 ) : (
                   <span />
                 )}
-                {selectedBot && harness?.name ? (
-                  <FlightPicker botId={selectedBot.id} botName={selectedBot.name} />
+                {selectedBot ? (
+                  <FlightPicker
+                    botId={selectedBot.id}
+                    botName={selectedBot.name}
+                    codingAgent={Boolean(harness?.name)}
+                  />
                 ) : null}
                 {addressed ? <MentionChip bot={addressed.bot} /> : null}
               </div>

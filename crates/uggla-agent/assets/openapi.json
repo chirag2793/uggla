@@ -271,7 +271,7 @@
       ],
       "get": {
         "operationId": "getBotFlight",
-        "summary": "How much the bot's coding agent does without asking",
+        "summary": "How much the bot does without asking",
         "responses": {
           "200": {
             "description": "The level now",

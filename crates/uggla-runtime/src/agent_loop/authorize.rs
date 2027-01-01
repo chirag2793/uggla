@@ -20,6 +20,7 @@ use crate::connector_dispatch::{
     ConnectorAuthOutcome, ConnectorDispatchContext, DispatchTarget, PreparedConnectorCall,
 };
 use crate::context::AgentEvent;
+use crate::flight::{self, Flight};
 use crate::tool_registry::{self, Judged};
 use uggla_agent_types::error::AgentError;
 
@@ -270,8 +271,46 @@ async fn evaluate_built_in(
 ) -> Result<PolicyDecision, AgentError> {
     let rules = applicable_rules(ctx, call).await?;
     let risk_class = built_in_risk_class(ctx, call).await?;
-    let dec = evaluate_policy(ctx, call, &rules, risk_class, origin);
-    Ok(crate::local_files::require_asking(&call.tc.name, dec))
+    let dec = evaluate_policy(ctx, call, &rules, risk_class, origin.clone());
+    let dec = crate::local_files::require_asking(&call.tc.name, dec);
+    Ok(at_level(ctx, call, &rules, dec, origin).await)
+}
+
+/// How freely the person lets this bot work, applied to `dec`. A rule that matched is the more
+/// exact answer and stands. Only commands and file changes depend on the level.
+async fn at_level(
+    ctx: &RunCtx<'_>,
+    call: &ProposedCall<'_>,
+    rules: &[PolicyRuleRecord],
+    dec: PolicyDecision,
+    origin: Option<String>,
+) -> PolicyDecision {
+    let (bot_id, tool) = (ctx.run.bot_id, &call.tc.name);
+    let Some(spec) = tool_registry::find(tool).filter(|_| dec.matched_rule_ids.is_empty()) else {
+        return dec;
+    };
+    match dec.effect {
+        // In the bot's computer. Judged as a write, so a standing permission given for it counts.
+        PolicyEffect::Allow
+            if (spec.controls_computer || spec.writes_files)
+                && flight::level(ctx.scope, bot_id).await == Flight::Perch =>
+        {
+            evaluate_policy(ctx, call, rules, Some(RiskClass::ExternalWrite), origin)
+        }
+        // In the folders the person shared. Without a trace of it, it is not done without asking.
+        PolicyEffect::Ask
+            if spec.judged == Judged::ByFolder
+                && flight::level(ctx.scope, bot_id).await == Flight::Soar
+                && flight::record(ctx.scope, bot_id, ctx.run.id, tool).await =>
+        {
+            PolicyDecision {
+                effect: PolicyEffect::Allow,
+                reason: "the person lets this bot work in shared folders without asking".into(),
+                ..dec
+            }
+        }
+        _ => dec,
+    }
 }
 
 /// The risk of one of Uggla's own tools, or `None` for one it doesn't have.
@@ -352,13 +391,17 @@ async fn computer_of(ctx: &RunCtx<'_>) -> Result<Uuid, AgentError> {
 }
 
 /// Whether the person already allowed this tool for the rest of this run. Only for running
-/// commands and using the desktop, where one task can take many calls.
+/// commands, using the desktop and writing files in the bot's computer, where one task can take
+/// many calls.
 async fn allowed_for_run(
     ctx: &RunCtx<'_>,
     tool: &str,
     risk_class: RiskClass,
 ) -> Result<Option<Uuid>, AgentError> {
-    if !uggla_computer::sandbox::controls_computer(tool) {
+    let many_calls = uggla_computer::tools::find(tool).is_some_and(|t| {
+        t.controls_computer || (t.writes_files && risk_class == RiskClass::ExternalWrite)
+    });
+    if !many_calls {
         return Ok(None);
     }
     let Some(key) = ctx.gov.approval_verifying_key.as_deref() else {

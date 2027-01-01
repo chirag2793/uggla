@@ -12,15 +12,18 @@ type Level = FlightLevel["level"];
 const LEVELS: readonly Level[] = ["soar", "glide", "perch"];
 
 /**
- * How far the bot's coding agent goes before it asks. The owl moves to the chosen level. A
- * change counts at once, also in the middle of a reply; a request already on screen still waits.
+ * How far the bot goes before it asks, whatever answers for it. The owl moves to the chosen level.
+ * A change counts at once, also in the middle of a reply; a request already on screen still waits.
  */
 export function FlightPicker({
   botId,
   botName,
+  codingAgent,
 }: {
   readonly botId: string;
   readonly botName: string;
+  /** A coding agent answers: it has tools of its own on the person's computer. */
+  readonly codingAgent: boolean;
 }): React.ReactElement | null {
   const intl = useIntl();
   const { api } = useUgglaApp();
@@ -92,10 +95,15 @@ export function FlightPicker({
       },
       { botName },
     ),
-    soar: intl.formatMessage({
-      id: "flight.soarAbout",
-      defaultMessage: "Also runs commands and changes files on your computer without asking.",
-    }),
+    soar: codingAgent
+      ? intl.formatMessage({
+          id: "flight.soarAbout",
+          defaultMessage: "Also runs commands and changes files on your computer without asking.",
+        })
+      : intl.formatMessage({
+          id: "flight.soarAboutFolders",
+          defaultMessage: "Also reads and changes files in folders you shared without asking.",
+        }),
   };
 
   const choose = async (next: Level): Promise<void> => {
@@ -194,11 +202,19 @@ export function FlightPicker({
           { id: "flight.confirmTitle", defaultMessage: "Let {botName} soar?" },
           { botName },
         )}
-        description={intl.formatMessage({
-          id: "flight.confirmAbout",
-          defaultMessage:
-            "It can then run any command and change or delete any of your files on this computer, without asking. A web page or file it reads could trick it into doing harm.",
-        })}
+        description={
+          codingAgent
+            ? intl.formatMessage({
+                id: "flight.confirmAbout",
+                defaultMessage:
+                  "It can then run any command and change or delete any of your files on this computer, without asking. A web page or file it reads could trick it into doing harm.",
+              })
+            : intl.formatMessage({
+                id: "flight.confirmAboutFolders",
+                defaultMessage:
+                  "It can then change or delete files in the folders you shared, without asking. If you later let a coding agent answer, that agent can also run any command and change any file on this computer. A web page or file it reads could trick it into doing harm.",
+              })
+        }
         confirmLabel={intl.formatMessage({
           id: "flight.confirm",
           defaultMessage: "Let it soar",

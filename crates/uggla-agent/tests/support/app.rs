@@ -188,6 +188,35 @@ impl App {
         res.json().await.unwrap()
     }
 
+    /// Whether the bot's computer has a file with this name.
+    pub fn wrote(&self, name: &str) -> bool {
+        let mut dirs = vec![self._dir.path().join("disks")];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                if entry.file_name() == name {
+                    return true;
+                }
+                if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                    dirs.push(entry.path());
+                }
+            }
+        }
+        false
+    }
+
+    /// The person chooses how freely the bot works.
+    pub async fn fly(&self, level: &str) {
+        let res = self
+            .client
+            .put(format!("{}/v1/bots/{}/flight", self.base, self.bot))
+            .bearer_auth("tok")
+            .json(&json!({ "level": level }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+    }
+
     pub async fn model_calls(&self, tool: &str, args: Value) {
         self.model
             .push_response(FakeResponse::Stream {

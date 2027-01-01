@@ -1,6 +1,6 @@
 //! The tools of a bot's computer, and how a call to each is judged.
 
-use uggla_agent_types::tool_spec::{Judged, ToolSpec, controls, to_url, tool};
+use uggla_agent_types::tool_spec::{Judged, ToolSpec, controls, to_url, tool, writes};
 use uggla_approvals::policy::RiskClass;
 
 use crate::{browser_qa_tools as qa, desktop, workspace_tools as files};
@@ -12,15 +12,15 @@ pub static TOOLS: &[ToolSpec] = &[
     // The bot's computer.
     controls("shell_exec"),
     tool("read_file", OnComputer(Read)),
-    tool("write_file", OnComputer(Read)),
+    writes(tool("write_file", OnComputer(Read))),
     tool(files::LIST_DIR, OnComputer(Read)),
     tool(files::FIND_FILES, OnComputer(Read)),
     tool(files::SEARCH_FILES, OnComputer(Read)),
-    tool(files::EDIT_FILE, OnComputer(Read)),
+    writes(tool(files::EDIT_FILE, OnComputer(Read))),
     tool(files::SPREADSHEET_READ, OnComputer(Read)),
-    tool(files::DOCX_TRACKED_EDIT, OnComputer(Read)),
+    writes(tool(files::DOCX_TRACKED_EDIT, OnComputer(Read))),
     to_url(files::FETCH_URL, OnComputer(Read)),
-    to_url(files::DOWNLOAD_FILE, OnComputer(Read)),
+    writes(to_url(files::DOWNLOAD_FILE, OnComputer(Read))),
     // Sends the person's data out of their computer.
     to_url(files::UPLOAD_FILE, OnComputer(ExternalWrite)),
     controls(desktop::RUN),

@@ -137,7 +137,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** How much the bot's coding agent does without asking */
+        /** How much the bot does without asking */
         get: operations["getBotFlight"];
         /** Choose how much the bot's coding agent does without asking */
         put: operations["setBotFlight"];
