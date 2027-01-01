@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use harness_app::{App, start_with};
 use serde_json::{Value, json};
 use uggla_agent::harness::acp::{
-    AcpAuthMethod, AcpClient, AcpError, AcpEvent, AcpSpawnSpec, Dialect,
+    AcpAuthMethod, AcpClient, AcpError, AcpEvent, AcpSpawnSpec, Dialect, ModelChoice,
 };
 use uggla_agent::harness::antigravity::AntigravityAdapter;
 use uggla_agent::harness::claude_code::ClaudeCodeAdapter;
@@ -62,7 +62,9 @@ impl Agent {
     fn options(&self) -> Value {
         match &self.mode {
             Some(mode) => json!([{ "id": "mode", "currentValue": mode },
-                                 { "id": "model", "currentValue": "claude-fake-1" }]),
+                                 { "id": "model", "currentValue": "claude-fake-1",
+                                   "options": [{ "value": "claude-fake-1" },
+                                               { "value": "claude-fake-2" }] }]),
             None => json!([]),
         }
     }
@@ -154,7 +156,10 @@ fn fake_agent_entry() {
             }
             "session/set_config_option" => {
                 log(&format!("option {}", m["params"]["value"]));
-                if agent.set == "works" {
+                if m["params"]["configId"] == "model" {
+                    // Another model brings another mode with it.
+                    agent.mode = Some("auto".into());
+                } else if agent.set == "works" {
                     agent.mode = m["params"]["value"].as_str().map(String::from);
                 }
                 // The real one may leave the old value in place without an error.
@@ -366,6 +371,9 @@ impl HarnessAdapter for Fake {
         ""
     }
     fn has_api_key(&self) -> bool {
+        true
+    }
+    fn can_choose_model(&self) -> bool {
         true
     }
     fn spawn_spec(&self) -> Result<AcpSpawnSpec, AcpError> {
@@ -738,6 +746,30 @@ async fn claude_is_put_in_the_mode_that_asks_before_its_first_prompt() {
         assert_eq!(log.lines().last(), Some("prompt"), "{kind}: set before it");
         t.app.gov.harnesses.shutdown_all().await;
     }
+}
+
+#[tokio::test]
+async fn claude_asks_first_also_after_another_model_was_chosen() {
+    let t = start("claude,default").await;
+    t.turn("hello", RunState::Completed).await;
+    let choice = ModelChoice {
+        model: Some("claude-fake-2".into()),
+        effort: None,
+    };
+    t.app
+        .gov
+        .harnesses
+        .choose_model("mock", choice)
+        .await
+        .unwrap();
+    t.turn("hello again", RunState::Completed).await;
+    let log = std::fs::read_to_string(t.dir.path().join("log")).unwrap();
+    let last: Vec<_> = log.lines().rev().take(3).collect();
+    assert_eq!(
+        last,
+        ["prompt", "option \"default\"", "option \"claude-fake-2\""]
+    );
+    t.app.gov.harnesses.shutdown_all().await;
 }
 
 #[tokio::test]

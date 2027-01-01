@@ -385,6 +385,15 @@ export function HarnessSelector({ onChanged }: HarnessSelectorProps): React.Reac
                           />
                         </span>
                       ) : null}
+                      {harness.status === "unauthenticated" && harness.id === "claude-code" ? (
+                        <span className="harness-card__status-text">
+                          <FormattedMessage
+                            id="settings.harness.whyApiKey"
+                            defaultMessage="Anthropic asks apps like Uggla to use an API key, not your Claude login. Set {env} for the Uggla server and restart it."
+                            values={{ env: harness.api_key_env }}
+                          />
+                        </span>
+                      ) : null}
                       {harness.confinement === "none" && harness.status !== "not_installed" ? (
                         <span className="harness-card__status-text harness-card__status-text--warn">
                           <FormattedMessage

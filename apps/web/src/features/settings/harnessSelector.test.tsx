@@ -149,6 +149,15 @@ describe("HarnessSelector", () => {
     expect(await screen.findByText("not offered")).toBeInTheDocument();
   });
 
+  it("says why Claude Code needs a key although Claude is signed in here", async () => {
+    const api = createApiClient();
+    vi.spyOn(api, "listHarnesses").mockResolvedValue(BASE_VIEW);
+    mount(api);
+    const card = (await screen.findByText("Needs ANTHROPIC_API_KEY")).closest("[role=listitem]");
+    expect(card).toHaveTextContent("not your Claude login. Set ANTHROPIC_API_KEY for the Uggla");
+    expect(screen.getAllByText(/not your Claude login/)).toHaveLength(1);
+  });
+
   it("offers no model where the harness has none to choose", async () => {
     const api = createApiClient();
     vi.spyOn(api, "listHarnesses").mockResolvedValue(BASE_VIEW);

@@ -171,8 +171,7 @@ impl HarnessAdapter for ClaudeCodeAdapter {
                 status: HarnessStatus::Unauthenticated,
                 error: None,
                 auth_hint: Some(
-                    "Claude Code runs here with an Anthropic API key only. Set ANTHROPIC_API_KEY \
-                     for the Uggla server and restart it."
+                    "Anthropic asks apps like Uggla to use an API key, not your Claude login. Set ANTHROPIC_API_KEY for the Uggla server and restart it."
                         .into(),
                 ),
             };
@@ -182,6 +181,10 @@ impl HarnessAdapter for ClaudeCodeAdapter {
 
     fn can_sign_in(&self) -> bool {
         false
+    }
+
+    fn can_choose_model(&self) -> bool {
+        true
     }
 
     fn sign_in_advice(&self) -> String {

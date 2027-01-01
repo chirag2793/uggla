@@ -1059,6 +1059,7 @@
   "settings.harness.loginFailed": "Sign-in flow could not be completed.",
   "settings.harness.signedOut": "Signed out",
   "settings.harness.needsApiKey": "Needs {env}",
+  "settings.harness.whyApiKey": "Anthropic asks apps like Uggla to use an API key, not your Claude login. Set {env} for the Uggla server and restart it.",
   "settings.harness.errorState": "Unavailable",
   "settings.harness.modelCount": "{count, plural, one {# model} other {# models}}",
   "settings.harness.inUse": "In use",

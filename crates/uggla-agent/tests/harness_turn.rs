@@ -82,16 +82,23 @@ fn describe(params: &Value, model: &str) -> String {
 }
 
 /// Offers models, takes pictures and answers with what it was given. In the mode `ends` it ends
-/// after its first answer.
+/// after its first answer. Its options are as Claude Code names them, and `plain` has no efforts.
 fn mock_models(mode: &str, next: &mut dyn FnMut() -> Option<Value>) {
     let mut model = "small".to_string();
     let mut effort = "low".to_string();
     let options = |model: &str, effort: &str| {
-        json!([
-            { "id": "model", "category": "model", "type": "select", "currentValue": model,
-              "options": [{ "value": "small", "name": "Small" }, { "value": "big", "name": "Big" }] },
-            { "id": "thought_level", "category": "thought_level", "type": "select",
-              "currentValue": effort, "options": [{ "value": "low" }, { "value": "high" }] },
+        let models = json!({
+            "id": "model", "category": "model", "type": "select", "currentValue": model,
+            "options": [{ "value": "default", "name": "Default" },
+                        { "value": "small", "name": "Small" }, { "value": "big", "name": "Big" },
+                        { "value": "plain" }]
+        });
+        if model == "plain" {
+            return json!([models]);
+        }
+        json!([models,
+            { "id": "effort", "category": "thought_level", "type": "select", "currentValue": effort,
+              "options": [{ "value": "default" }, { "value": "low" }, { "value": "high" }] },
         ])
     };
     while let Some(m) = next() {
@@ -107,10 +114,11 @@ fn mock_models(mode: &str, next: &mut dyn FnMut() -> Option<Value>) {
                 json!({ "sessionId": "s", "configOptions": options(&model, &effort) }),
             ),
             "session/set_config_option" => {
-                if m["params"]["configId"] == "model" {
-                    model = m["params"]["value"].as_str().unwrap().into();
-                } else {
-                    effort = m["params"]["value"].as_str().unwrap().into();
+                let value = m["params"]["value"].as_str().unwrap().to_string();
+                match m["params"]["configId"].as_str().unwrap() {
+                    "model" => model = value,
+                    "effort" if model != "plain" => effort = value,
+                    _ => std::process::exit(2),
                 }
                 ok(&id, json!({ "configOptions": options(&model, &effort) }));
             }
@@ -546,7 +554,15 @@ async fn another_model_answers_the_same_chat_and_knows_what_was_said() {
         (&card["model"], &card["effort"]),
         (&json!("big"), &json!("high"))
     );
-    assert_eq!(card["models"][1]["id"], "big");
+    // What it calls "default" is the person's "no choice".
+    let ids: Vec<_> = card["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| &m["id"])
+        .collect();
+    assert_eq!(ids, ["small", "big", "plain"]);
+    assert_eq!(card["efforts"], json!(["low", "high"]));
 
     let run = app.say("what is my number?").await;
     app.until_state(run, RunState::Completed).await;
@@ -574,7 +590,17 @@ async fn another_model_answers_the_same_chat_and_knows_what_was_said() {
     // The list and the choice are there before any session after a restart.
     let again = manager_in(kept.path(), "models");
     let card = again.list(false).await.harnesses.remove(0);
-    assert_eq!((card.model.as_deref(), card.models.len()), (Some("big"), 2));
+    assert_eq!((card.model.as_deref(), card.models.len()), (Some("big"), 3));
+    // A model without efforts answers all the same, and its card offers none.
+    let res = put(json!({ "model": "plain", "effort": "high" })).await;
+    assert!(res.status().is_success());
+    let run = app.say("and now?").await;
+    app.until_state(run, RunState::Completed).await;
+    let replies = app.replies().await;
+    assert!(replies[2].starts_with("[plain:"), "{replies:?}");
+    let card = app.gov.harnesses.list(false).await.harnesses.remove(0);
+    assert_eq!(card.model.as_deref(), Some("plain"));
+    assert!(card.effort.is_none() && card.efforts.is_empty());
     again
         .choose_model("mock", ModelChoice::default())
         .await
@@ -651,6 +677,19 @@ async fn open_real(adapter: &dyn HarnessAdapter) -> String {
         .await
         .unwrap();
     println!("{session:?}");
+    if adapter.can_choose_model() {
+        let menu = session.menu();
+        let choice = ModelChoice {
+            model: menu.models.last().map(|m| m.id.clone()),
+            effort: menu.efforts.first().cloned(),
+        };
+        let now = client
+            .choose_model(&session.session_id, &choice, menu, Duration::from_secs(30))
+            .await
+            .unwrap();
+        println!("{choice:?} -> {now:?}");
+        assert_eq!(now.model, choice.model);
+    }
     client.shutdown().await;
     session.session_id
 }

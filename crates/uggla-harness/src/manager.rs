@@ -295,7 +295,12 @@ impl HarnessManager {
                 status,
                 models: state.kept.menu.models,
                 model: state.kept.choice.model,
-                effort: state.kept.choice.effort,
+                // Kept, but not in use with a model that does not have it.
+                effort: state
+                    .kept
+                    .choice
+                    .effort
+                    .filter(|e| state.kept.menu.efforts.contains(e)),
                 efforts: state.kept.menu.efforts,
                 can_choose_model: adapter.can_choose_model(),
                 error: disc.error,

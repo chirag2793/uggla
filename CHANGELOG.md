@@ -12,8 +12,9 @@ All notable changes to Uggla are listed here. The format follows
 - **You choose how freely a bot's coding agent works**, in the message box: **Perch** asks before every
   command and change, **Glide** (the default) works in the bot's computer without asking, and **Soar**
   does so on your computer too.
-- **Choose the model Antigravity answers with**, and its reasoning effort, under Settings → Models → Harness. The
-  same chat goes on with the new model.
+- **Choose the model Antigravity or Claude Code answers with**, and its reasoning effort, under Settings →
+  Models → Harness. The same chat goes on with the new model.
+- The Claude Code card says why it needs an API key although Claude is signed in on the computer.
 - Pictures you attach go to Antigravity with your message.
 - **What Claude Code and Antigravity use is on the usage page**: input, output and cached tokens of each
   turn, and the cost Claude Code reports. That cost is in dollars, is not converted, and counts towards

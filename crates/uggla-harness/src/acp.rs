@@ -80,6 +80,9 @@ pub struct ModelMenu {
     /// The models came as a session option, so one is chosen that way too.
     #[serde(default)]
     pub by_option: bool,
+    /// What the program calls its option for the effort.
+    #[serde(default)]
+    pub effort_option: Option<String>,
 }
 
 impl ModelMenu {
@@ -159,6 +162,8 @@ pub struct AcpNewSession {
     /// The models came from `configOptions`.
     #[serde(default)]
     pub by_option: bool,
+    #[serde(default)]
+    pub effort_option: Option<String>,
 }
 
 impl AcpNewSession {
@@ -170,6 +175,7 @@ impl AcpNewSession {
             model: self.current_model_id.clone(),
             effort: self.current_effort.clone(),
             by_option: self.by_option,
+            effort_option: self.effort_option.clone(),
         }
     }
 }
@@ -790,7 +796,8 @@ impl AcpClient {
     }
 
     /// Set the model, the reasoning effort or both for `session_id`. Returns the menu as it is
-    /// afterwards.
+    /// afterwards. What the session does not offer is left to the program: the choice may be from
+    /// before an update, and not every model has every effort.
     pub async fn choose_model(
         &self,
         session_id: &str,
@@ -799,9 +806,13 @@ impl AcpClient {
         timeout: Duration,
     ) -> Result<ModelMenu, AcpError> {
         // The model first: which efforts there are can depend on it.
-        for (option, wanted) in [("model", &choice.model), ("thought_level", &choice.effort)] {
-            let Some(wanted) = wanted else { continue };
-            if option == "model" && !menu.by_option {
+        if let Some(wanted) = &choice.model {
+            if !menu.models.iter().any(|m| m.id == *wanted) {
+                tracing::warn!("the chosen model is no longer offered; the harness uses its own");
+            } else if menu.by_option {
+                self.set_option(session_id, "model", wanted, &mut menu, timeout)
+                    .await?;
+            } else {
                 self.request(
                     "session/set_model",
                     json!({ "sessionId": session_id, "modelId": wanted }),
@@ -809,24 +820,45 @@ impl AcpClient {
                 )
                 .await?;
                 menu.model = Some(wanted.clone());
-                continue;
             }
-            let reply = self
-                .request(
-                    "session/set_config_option",
-                    json!({ "sessionId": session_id, "configId": option, "value": wanted }),
-                    timeout,
-                )
+        }
+        if let Some(wanted) = &choice.effort
+            && menu.efforts.contains(wanted)
+            && let Some(option) = menu.effort_option.clone()
+        {
+            self.set_option(session_id, &option, wanted, &mut menu, timeout)
                 .await?;
-            if option == "model" {
-                menu.model = Some(wanted.clone());
-            } else {
-                menu.effort = Some(wanted.clone());
-            }
-            read_options(&reply, &mut menu);
         }
         self.count_under(&menu);
         Ok(menu)
+    }
+
+    async fn set_option(
+        &self,
+        session_id: &str,
+        option: &str,
+        value: &str,
+        menu: &mut ModelMenu,
+        timeout: Duration,
+    ) -> Result<(), AcpError> {
+        let reply = self
+            .request(
+                "session/set_config_option",
+                json!({ "sessionId": session_id, "configId": option, "value": value }),
+                timeout,
+            )
+            .await?;
+        if option == "model" {
+            menu.model = Some(value.to_string());
+        } else {
+            menu.effort = Some(value.to_string());
+        }
+        read_options(&reply, menu);
+        // Another model can come with another permission mode. It is looked at before each prompt.
+        if let Some(mode) = option_value(&reply, MODE_OPTION) {
+            self.mode.send_replace(Some(mode));
+        }
+        Ok(())
     }
 
     fn count_under(&self, menu: &ModelMenu) {
@@ -948,6 +980,7 @@ impl AcpClient {
             efforts: menu.efforts,
             current_effort: menu.effort,
             by_option: menu.by_option,
+            effort_option: menu.effort_option,
         })
     }
 
@@ -1252,6 +1285,13 @@ fn read_options(reply: &Value, menu: &mut ModelMenu) {
     let Some(all) = reply.get("configOptions").and_then(Value::as_array) else {
         return;
     };
+    if all.is_empty() {
+        return;
+    }
+    // It lists all there is, and a model may have no efforts.
+    menu.efforts.clear();
+    menu.effort = None;
+    menu.effort_option = None;
     for option in all {
         let is = |name: &str| {
             [option.get("id"), option.get("category")]
@@ -1278,6 +1318,8 @@ fn read_options(reply: &Value, menu: &mut ModelMenu) {
                     name: o.get("name").and_then(Value::as_str).map(str::to_string),
                 })
             })
+            // Claude Code's name for "no choice", which the person has in any case.
+            .filter(|o| o.id != "default")
             .collect();
         if is("model") && !choices.is_empty() {
             menu.models = choices;
@@ -1285,7 +1327,8 @@ fn read_options(reply: &Value, menu: &mut ModelMenu) {
             menu.by_option = true;
         } else if is("thought_level") {
             menu.efforts = choices.into_iter().map(|c| c.id).collect();
-            menu.effort = current;
+            menu.effort = current.filter(|e| e != "default");
+            menu.effort_option = option.get("id").and_then(Value::as_str).map(str::to_string);
         }
     }
 }
@@ -1655,5 +1698,16 @@ mod reply_tests {
         assert_eq!(menu.model.as_deref(), Some("b"));
         assert_eq!(menu.effort.as_deref(), Some("low"));
         assert!(menu.by_option);
+        assert_eq!(menu.effort_option.as_deref(), Some("x"));
+
+        // As Claude Code answers when a model without efforts was chosen.
+        read_options(
+            &json!({ "configOptions": [{ "id": "model", "currentValue": "haiku", "options": [
+                { "value": "default", "name": "Default (recommended)" }, { "value": "haiku" }] }] }),
+            &mut menu,
+        );
+        assert_eq!(menu.models.len(), 1, "\"default\" is no model to choose");
+        assert_eq!(menu.model.as_deref(), Some("haiku"));
+        assert!(menu.efforts.is_empty() && menu.effort.is_none() && menu.effort_option.is_none());
     }
 }

@@ -119,7 +119,7 @@ It is then not started for 60 seconds. That is kept in `~/.uggla/harness-state`,
 - **A request that was stopped or failed is not started again.** The next message goes to the harness as the only new one. The request before it is handed over as part of the conversation, marked as stopped or failed, so "try again" still works.
 - **When the harness dies,** also when only the coding agent inside its adapter does, the turn fails and says so. The next message starts it again with the conversation so far. If it died between two turns, nothing is lost: the message gets a new one.
 - **Idle programs** end after 5 minutes without a turn, and all of them end with the server. The harness's own memory of the conversation (files it read, for example) goes with them; the messages are given to it again.
-- **Model.** Settings → Models → Harness offers the models and reasoning efforts `agy` listed in its last session. Choosing one applies to every conversation from its next message, in a new session given the earlier messages. The list and the choice are kept in `~/.uggla/harness-state`, so they outlive a restart.
+- **Model.** Settings → Models → Harness offers the models and reasoning efforts the harness listed in its last session, for Antigravity and Claude Code; before the first message there is nothing to choose yet. A chosen effort is left out with a model that does not have it, and a model that is no longer offered gives way to the harness's own. Choosing one applies to every conversation from its next message, in a new session given the earlier messages. The list and the choice are kept in `~/.uggla/harness-state`, so they outlive a restart.
 - **Pictures** attached to a message (PNG, JPEG, GIF, WebP; the newest eight) are sent with it, if the harness takes pictures. Other files are only named.
 - Background tasks and routines still run on Uggla's own model: they rely on Uggla's tools.
 - The composer shows the harness's name in place of the model. **Settings → Models → Harness → Stop using** puts chat back on Uggla's own model and stops `agy`.
@@ -130,7 +130,7 @@ It is then not started for 60 seconds. That is kept in `~/.uggla/harness-state`,
 
 ## Claude Code
 
-- **API key only:** Claude Code runs here with an Anthropic API key, and there is no **Sign in** button. Anthropic does not allow Claude subscription sign-in in third-party apps (see `docs/roadmap.md`).
+- **API key only:** Claude Code runs here with an Anthropic API key, and there is no **Sign in** button. Anthropic does not allow Claude subscription sign-in in third-party apps unless it approved them (see `docs/roadmap.md`). So a `claude` that is signed in on the same computer still needs a key here; its login is neither read nor used.
 - **Setup:** set `ANTHROPIC_API_KEY` for the Uggla server, then install the `claude` CLI and the ACP adapter:
   ```bash
   npm install -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp
@@ -139,7 +139,7 @@ It is then not started for 60 seconds. That is kept in `~/.uggla/harness-state`,
 - **It asks first:** before the first message Uggla makes sure the session is in the permission mode `default`, which asks before edits and commands, and ends the turn if it cannot be put there. The `auto` mode is turned off in the managed settings.
 - **The key is refused:** the chat says to check `ANTHROPIC_API_KEY`. Set a valid one for the Uggla server and restart it.
 - **Strictest settings:** each session is opened with managed settings, the layer nothing in a project or in your own Claude settings can undo. Only managed hooks run (`allowManagedHooksOnly`), only managed permission rules count, and skipping permissions is disabled. Your own Claude settings are not read; it uses a folder of Uggla's own, `~/.uggla/claude-config`.
-- **Checked:** the real adapter 0.119.2 opens a session with these settings inside the confinement. Not checked: a real answer, or that a project hook is in fact refused.
+- **Checked:** the real adapter 0.119.2 opens a session with these settings inside the confinement, and 0.118.1 lists its models and efforts there and takes a choice of both. Not checked: a real answer, or that a project hook is in fact refused.
 
 ## Codex
 
@@ -160,7 +160,7 @@ On a hosted server (`Edition::Hosted`) harnesses are turned off, with or without
 - **`GET /v1/settings/harnesses/active`:** which harness answers chat, if any. Starts nothing.
 - **`DELETE /v1/settings/harnesses/active`:** stops using the harness; chat goes back to Uggla's own model.
 - **`POST /v1/settings/harnesses/{id}/login`:** signs in through ACP `authenticate`. Claude Code refuses.
-- **`PUT /v1/settings/harnesses/{id}/model`:** `{"model","effort"}`, each optional; one left out goes back to the harness's own. Only for Antigravity.
+- **`PUT /v1/settings/harnesses/{id}/model`:** `{"model","effort"}`, each optional; one left out goes back to the harness's own. For Antigravity and Claude Code.
 - **`POST /v1/settings/harnesses/{id}/prewarm`:** starts a session for a conversation, or reuses its existing one.
 
 The active harness is kept in memory for the whole server, like the model settings. It resets when the server restarts, and chat then goes back to Uggla's own model.
