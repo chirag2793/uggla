@@ -453,6 +453,95 @@
 /* Glass themes: app shell, panes, buttons, and cards                                         */
 /* ------------------------------------------------------------------------------------------ */
 
+/* The frame: the menu and the page are two panes of glass over the wallpaper. They do not blur: only
+   the wallpaper's soft gradient is behind them, which looks the same blurred, and a blur this large
+   costs frames while a reply streams in (e2e/quality.spec.ts, T023). */
+[data-theme^="glass"] :is(.app-main, .app-rail, .app-panel) {
+  background-color: transparent;
+}
+
+[data-theme^="glass"] .app-panel {
+  border-inline-start: 1px solid var(--glass-line);
+}
+
+[data-theme^="glass"] .chat-main,
+[data-theme^="glass"] .app-shell:not(.app-shell--signed-out) .app-content:not(.app-content--chat) {
+  background-color: var(--glass-pane);
+}
+
+/* On a phone the menu is a drawer over the dimmed page: solid, or the dimming greys it. */
+@media (max-width: 47.99rem) {
+  [data-theme^="glass"] .app-nav__menu {
+    border-inline-end: 1px solid var(--glass-edge);
+    background: var(--ug-streak), var(--glass-pane-solid);
+  }
+}
+
+@media (min-width: 48rem) {
+  [data-theme^="glass"] .app-shell:not(.app-shell--signed-out) {
+    gap: var(--space-3);
+    padding: var(--space-3);
+  }
+
+  [data-theme^="glass"] .app-nav,
+  [data-theme^="glass"] .chat-main,
+  [data-theme^="glass"]
+    .app-shell:not(.app-shell--signed-out)
+    .app-content:not(.app-content--chat) {
+    border: 1px solid var(--glass-line);
+    border-radius: var(--ug-radius-lg);
+    box-shadow:
+      inset 0 1px 0 var(--ug-light-top),
+      var(--glass-shadow);
+  }
+
+  [data-theme^="glass"] .app-nav {
+    background: var(--ug-streak), var(--glass-pane);
+  }
+}
+
+[data-theme^="glass"] .side-chat:is(:hover, [aria-current="true"]) {
+  background: var(--ug-glass-pill);
+  box-shadow: inset 0 1px 0 var(--ug-light-top);
+}
+
+[data-theme^="glass"] .side-chat[aria-current="true"] {
+  background:
+    linear-gradient(var(--glass-highlight) 0 0) left center / 3px 1.5rem no-repeat,
+    var(--ug-glass-pill);
+}
+
+[data-theme^="glass"] .app-rail__item[aria-current="page"] {
+  box-shadow: inset 0 1px 0 var(--ug-light-top);
+}
+
+/* The bot's computer is a third pane beside the chat, without blur: its screen is a live picture. */
+[data-theme^="glass"] .chat-computer {
+  background-color: var(--glass-pane);
+}
+
+@media (min-width: 70rem) {
+  [data-theme^="glass"] .chat[data-computer="open"] {
+    gap: var(--space-3);
+  }
+
+  [data-theme^="glass"] .chat-computer {
+    border: 1px solid var(--glass-line);
+    border-radius: var(--ug-radius-lg);
+    box-shadow: inset 0 1px 0 var(--ug-light-top);
+  }
+}
+
+/* Solid, so the chat list does not show through it. */
+[data-theme^="glass"] .account-menu {
+  border-color: var(--glass-edge);
+  background-color: var(--glass-pane-solid);
+  box-shadow:
+    inset 0 1px 0 var(--ug-light-top),
+    var(--glass-shadow),
+    var(--ug-shadow-glow);
+}
+
 [data-theme^="glass"] .composer {
   position: relative;
   background: var(--ug-streak), var(--ug-glass-elevated);
@@ -476,7 +565,7 @@
 
 [data-theme^="glass"] .composer {
   border-color: var(--glass-edge);
-  background: var(--ug-glass-elevated);
+  background: var(--ug-streak), var(--ug-glass-elevated);
 }
 
 [data-theme^="glass"] :is(.signin__card, .composer, .bot-card)[data-sheen="active"] {
@@ -489,7 +578,7 @@
     var(--ug-glass-elevated);
 }
 
-/* Cards lie flat on the page: a hairline, no shadow. Shadows are for what floats above it. */
+/* Cards are clearer glass on the pane: a lit top edge and a soft shadow, no blur of their own. */
 [data-theme^="glass"]
   :is(
     .ui-card,
@@ -502,8 +591,15 @@
     .file-panel,
     .harness-card
   ) {
-  background-color: var(--bg-surface);
-  border-color: var(--border-subtle);
+  background-color: var(--glass-pane-strong);
+  border-color: var(--glass-line);
+  box-shadow:
+    inset 0 1px 0 var(--ug-light-top),
+    var(--glass-shadow);
+}
+
+/* A card inside a card is a row of it, not a second sheet. */
+[data-theme^="glass"] .ui-card :is(.ui-card, .work-card, .harness-card) {
   box-shadow: none;
 }
 
@@ -513,15 +609,19 @@
   color: var(--glass-primary-ink);
   border-color: transparent;
   border-radius: var(--radius-full);
-  box-shadow: none;
+  box-shadow:
+    inset 0 1px 0 var(--ug-light-top),
+    var(--shadow-sm);
 }
 
 [data-theme^="glass"] .ui-button--secondary {
-  background: var(--bg-surface);
+  background: var(--ug-glass-pill);
   color: var(--text-primary);
   border-color: var(--glass-line);
   border-radius: var(--radius-full);
-  box-shadow: none;
+  box-shadow:
+    inset 0 1px 0 var(--ug-light-top),
+    var(--shadow-sm);
 }
 
 [data-theme^="glass"] .ui-button--danger {
@@ -547,13 +647,17 @@
   border-radius: var(--radius-full);
   border-color: var(--glass-line);
   background-color: var(--glass-pane-strong);
-  box-shadow: none;
+  box-shadow:
+    inset 0 1px 0 var(--ug-light-top),
+    var(--shadow-sm);
 }
 
 [data-theme^="glass"] :is(.chip, .bot-switch__item, .connectors-chip) {
   border: 1px solid var(--glass-line);
   background-color: var(--glass-pane-strong);
-  box-shadow: none;
+  box-shadow:
+    inset 0 1px 0 var(--ug-light-top),
+    var(--shadow-sm);
 }
 
 /* Suggested prompts are lightweight controls, not content cards: give them a clear glass edge

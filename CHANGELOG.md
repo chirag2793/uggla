@@ -35,9 +35,11 @@ All notable changes to Uggla are listed here. The format follows
   holds the overview and routines, Library holds files and pages, Knowledge holds memory and skills, and
   Connectors, Usage and Vault are in Settings. Live View opens from the computer beside a chat. Every old
   address still works. On a phone the menu is a drawer over the page.
+- **The glass look on the new layout.** The menu, the chat, its computer and every page are panes of glass
+  over the wallpaper, in the light and the dark theme. High contrast and reduced transparency stay solid.
 - **Files shows every bot's files in one list**, newest first, with a menu for the type and one for the bot.
 - Pages share one title position, one set of sizes for text, corners and controls, and cool greys instead of
-  beige. Cards lie flat, and no card looks like a second sheet inside another.
+  beige. No card looks like a second sheet inside another.
 - Approvals are titled with what is asked, routines say "Every day at 02:00" and "Asks first", and Usage says
   "Reported by provider", "Calculated" or "Estimated".
 - Motion has three speeds and one way to slow down. Pages fade in the same way, the open tab's mark slides,
