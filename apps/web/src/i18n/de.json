@@ -1058,7 +1058,7 @@
   "settings.harness.effort": "Denkaufwand",
   "settings.harness.ownChoice": "Vom Agenten gewählt",
   "settings.harness.infoLabel": "Über Harnesses",
-  "settings.harness.tooltip": "Antigravity nutzt deine eigene Anmeldung in agy auf diesem Computer. Claude Code läuft mit einem Anthropic-API-Schlüssel. Uggla liest oder speichert nie Anmelde-Token.",
+  "settings.harness.tooltip": "Antigravity nutzt deine eigene Anmeldung in agy auf diesem Computer. Claude Code läuft mit einem Anthropic-API-Schlüssel oder mit deiner eigenen Anmeldung, wenn dieser Server dafür eingerichtet ist. Uggla liest oder speichert nie Anmelde-Token.",
   "settings.harness.sharedWarning": "Coding-Agenten sind auf einem gemeinsam genutzten Server ausgeschaltet: Sie würden auf dem Server selbst laufen, mit seinem Netzwerk.",
   "settings.harness.loadError": "Installierte Harnesses konnten nicht geprüft werden.",
   "settings.harness.loginStarted": "Anmeldevorgang gestartet. Schließen Sie die Anmeldung in der CLI ab.",
@@ -1174,5 +1174,12 @@
   "interrupted.explain": "Uggla wurde beendet, während der Bot {tool} benutzte. Es ist unklar, ob der Schritt gewirkt hat. Prüfe das, bevor du ihn wiederholst.",
   "interrupted.skip": "Weiter ohne Wiederholung",
   "interrupted.again": "Noch einmal ausführen",
-  "interrupted.stop": "Lauf beenden"
+  "interrupted.stop": "Lauf beenden",
+  "settings.harness.stepInstall": "Installieren",
+  "settings.harness.stepInstallHelp": "Führe das in deinem eigenen Terminal aus.",
+  "settings.harness.stepSignIn": "Anmelden",
+  "settings.harness.stepSignInHelp": "Führe das in deinem eigenen Terminal aus. Uggla macht das nie für dich und sieht dein Passwort oder Token nie.",
+  "settings.harness.stepReady": "Bereit",
+  "settings.harness.stepDone": "Erledigt",
+  "settings.harness.ownLoginNote": "Nutzt dein eigenes Claude-Konto und dessen Limits. Wenn du dich mit der Console oder einem API-Schlüssel angemeldet hast, rechnet Anthropic nach Nutzung ab."
 }

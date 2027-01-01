@@ -1052,7 +1052,7 @@
   "settings.agyOn": "Chat now answers with Antigravity.",
   "settings.harness.title": "Harness",
   "settings.harness.infoLabel": "About harnesses",
-  "settings.harness.tooltip": "Antigravity uses your own sign-in in agy on this computer. Claude Code runs with an Anthropic API key. Uggla never reads or stores sign-in tokens.",
+  "settings.harness.tooltip": "Antigravity uses your own sign-in in agy on this computer. Claude Code runs with an Anthropic API key, or with your own sign-in if this server is set up for it. Uggla never reads or stores sign-in tokens.",
   "settings.harness.sharedWarning": "Coding agents are turned off on a shared server: they would run on the server itself, with its network.",
   "settings.harness.loadError": "Could not check installed harnesses.",
   "settings.harness.loginStarted": "Sign-in flow started. Complete authentication in the CLI.",
@@ -1174,5 +1174,12 @@
   "interrupted.stop": "Stop the run",
   "settings.harness.ownChoice": "Chosen by the agent",
   "settings.harness.model": "Model",
-  "settings.harness.effort": "Reasoning effort"
+  "settings.harness.effort": "Reasoning effort",
+  "settings.harness.stepInstall": "Install",
+  "settings.harness.stepInstallHelp": "Run this in your own terminal.",
+  "settings.harness.stepSignIn": "Sign in",
+  "settings.harness.stepSignInHelp": "Run this in your own terminal. Uggla never does it for you and never sees your password or token.",
+  "settings.harness.stepReady": "Ready",
+  "settings.harness.stepDone": "Done",
+  "settings.harness.ownLoginNote": "Uses your own Claude account and its limits. If you signed in with Console or an API key, Anthropic bills you per use."
 }

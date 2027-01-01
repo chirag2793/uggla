@@ -158,6 +158,73 @@ describe("HarnessSelector", () => {
     expect(screen.getAllByText(/not your Claude login/)).toHaveLength(1);
   });
 
+  describe("with the person's own Claude sign-in", () => {
+    const OWN: HarnessInfo = {
+      ...CLAUDE_HARNESS,
+      install_command: "npm install -g @anthropic-ai/claude-code",
+      sign_in_command: "claude auth login",
+      confinement: "none",
+    };
+    const show = (harness: HarnessInfo, shared = false) => {
+      const api = createApiClient();
+      const list = vi.spyOn(api, "listHarnesses").mockResolvedValue({
+        shared_server_mode: shared,
+        harnesses: [harness],
+      });
+      return { ...mount(api), api, list };
+    };
+    const current = () => screen.getAllByRole("listitem").find((li) => li.ariaCurrent === "step");
+
+    it("leads from install over sign-in to ready and says who pays", async () => {
+      const user = userEvent.setup();
+      const { container, api, list } = show({ ...OWN, status: "not_installed" });
+      const login = vi.spyOn(api, "loginHarness");
+      expect(await screen.findByText("npm install -g @anthropic-ai/claude-code")).toBeVisible();
+      expect(current()).toHaveTextContent(/^Install/);
+      expect(screen.queryByText("claude auth login")).toBeNull();
+
+      list.mockResolvedValue({ shared_server_mode: false, harnesses: [OWN] });
+      await user.click(screen.getByRole("button", { name: "Check again" }));
+      expect(await screen.findByText("claude auth login")).toBeVisible();
+      expect(current()).toHaveTextContent(/^Sign in/);
+      expect(screen.getByText("Signed out")).toBeInTheDocument();
+      // Uggla signs nobody in, and asks for no key here.
+      expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+      expect(screen.queryByText(/ANTHROPIC_API_KEY/)).toBeNull();
+      expect(screen.getByText(/Anthropic bills you per use/)).toBeInTheDocument();
+      const results = await axe.run(container);
+      expect(results.violations).toEqual([]);
+
+      await user.click(screen.getByRole("button", { name: "Copy command" }));
+      expect(await screen.findByText("Copied")).toBeInTheDocument();
+      expect(await navigator.clipboard.readText()).toBe("claude auth login");
+
+      list.mockResolvedValue({
+        shared_server_mode: false,
+        harnesses: [{ ...OWN, status: "ready", account: "Claude max" }],
+      });
+      await user.click(screen.getByRole("button", { name: "Check again" }));
+      expect(await screen.findByRole("button", { name: "Use" })).toBeInTheDocument();
+      expect(screen.getByText("Claude max")).toBeInTheDocument();
+      expect(screen.getByText("Runs without a sandbox on this computer")).toBeInTheDocument();
+      expect(screen.getAllByText("Done")).toHaveLength(3);
+      expect(current()).toBeUndefined();
+      expect(login).not.toHaveBeenCalled();
+    });
+
+    it("says what is wrong and lets the person look again", async () => {
+      show({ ...OWN, status: "error", error: "cannot be shut in" });
+      expect(await screen.findByText("cannot be shut in")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
+    });
+
+    it("shows no steps on a shared server", async () => {
+      show({ ...OWN, status: "error", error: "turned off" }, true);
+      expect(await screen.findByText("turned off")).toBeInTheDocument();
+      expect(screen.queryByText(/Anthropic bills you per use/)).toBeNull();
+    });
+  });
+
   it("offers no model where the harness has none to choose", async () => {
     const api = createApiClient();
     vi.spyOn(api, "listHarnesses").mockResolvedValue(BASE_VIEW);
