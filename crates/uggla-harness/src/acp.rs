@@ -5,7 +5,7 @@
 //! - Stderr is drained into debug logs only; never mixed with protocol frames.
 //! - No OAuth tokens, cookies, or keyring files are read, stored, or logged.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -18,6 +18,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
+use crate::claude_cli::{self, CliLink};
 use crate::codex::{self, CodexLink};
 use crate::confine::{self, Confine};
 use crate::quota;
@@ -39,7 +40,7 @@ pub struct AcpSpawnSpec {
 }
 
 /// The protocol of a harness program. They differ in few places, all of them in this file and in
-/// [`crate::codex`]; the rest of Uggla sees one kind of client.
+/// [`crate::codex`] and [`crate::claude_cli`]; the rest of Uggla sees one kind of client.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Dialect {
     /// ACP as Antigravity speaks it.
@@ -49,6 +50,8 @@ pub enum Dialect {
     Claude,
     /// Codex's own app-server protocol.
     Codex,
+    /// The installed `claude` program itself, with the person's own sign-in.
+    ClaudeCli,
 }
 
 /// Where the person finishes a sign-in, and the code to type there if there is one.
@@ -83,9 +86,21 @@ pub struct ModelMenu {
     /// What the program calls its option for the effort.
     #[serde(default)]
     pub effort_option: Option<String>,
+    /// The efforts of each model, where the program lists them for all at once. "default" stands
+    /// for no choice.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub efforts_by_model: BTreeMap<String, Vec<String>>,
 }
 
 impl ModelMenu {
+    /// The efforts there are with `model`.
+    #[must_use]
+    pub fn efforts_for(&self, model: Option<&str>) -> &[String] {
+        self.efforts_by_model
+            .get(model.unwrap_or("default"))
+            .unwrap_or(&self.efforts)
+    }
+
     /// The name the chosen model is counted under.
     fn label(&self) -> Option<String> {
         let model = self.model.clone()?;
@@ -164,6 +179,8 @@ pub struct AcpNewSession {
     pub by_option: bool,
     #[serde(default)]
     pub effort_option: Option<String>,
+    #[serde(default)]
+    pub efforts_by_model: BTreeMap<String, Vec<String>>,
 }
 
 impl AcpNewSession {
@@ -176,6 +193,7 @@ impl AcpNewSession {
             effort: self.current_effort.clone(),
             by_option: self.by_option,
             effort_option: self.effort_option.clone(),
+            efforts_by_model: self.efforts_by_model.clone(),
         }
     }
 }
@@ -329,6 +347,7 @@ pub struct AcpClient {
     permissions: PermissionHandler,
     dialect: Dialect,
     codex: Arc<CodexLink>,
+    cli: Arc<CliLink>,
     /// The last sign-in link the program gave, on its error stream or in an answer.
     link: Arc<watch::Sender<Option<SignInLink>>>,
     takes_images: AtomicBool,
@@ -377,6 +396,7 @@ impl AcpClient {
             permissions: Arc::clone(&permissions),
             dialect: spec.dialect,
             codex: Arc::new(CodexLink::default()),
+            cli: Arc::new(CliLink::new(spec.cwd.as_deref())),
             link: Arc::new(watch::Sender::new(None)),
             takes_images: AtomicBool::new(false),
         });
@@ -387,7 +407,9 @@ impl AcpClient {
         let stdin_reader = Arc::clone(&stdin);
         let permissions_reader = Arc::clone(&permissions);
         let codex_reader = Arc::clone(&client.codex);
+        let cli_reader = Arc::clone(&client.cli);
         let is_codex = spec.dialect == Dialect::Codex;
+        let is_cli = spec.dialect == Dialect::ClaudeCli;
         // Only Antigravity goes on by itself for long after its provider refused it.
         let is_agy = spec.dialect == Dialect::Acp;
         let life_reader = Arc::clone(&client.life);
@@ -406,6 +428,48 @@ impl AcpClient {
                     tracing::debug!("ignoring non-JSON-RPC line from ACP stdout");
                     continue;
                 };
+                if is_cli {
+                    let step = cli_reader.frame(&frame);
+                    if let Some(usage) = &step.usage
+                        && let Ok(mut ledger) = ledger_reader.lock()
+                    {
+                        ledger.update(usage);
+                    }
+                    for event in step.events {
+                        let _ = events_reader.try_send(event);
+                    }
+                    if let Some((id, result)) = step.answered
+                        && let Some(sender) = pending_reader.lock().await.remove(&id)
+                    {
+                        let _ = sender.send(result);
+                    }
+                    if let Some(reply) = step.reply {
+                        write_frame(&stdin_reader, &reply).await;
+                    }
+                    if let Some(ask) = step.ask {
+                        let handler = permissions_reader
+                            .lock()
+                            .ok()
+                            .and_then(|h| h.as_ref().cloned());
+                        let (stdin, events) = (Arc::clone(&stdin_reader), events_reader.clone());
+                        tokio::spawn(async move {
+                            let allow = match handler {
+                                Some(h) => ask_person(&h, ask.tool_call.clone()).await,
+                                None => {
+                                    let title = ask.tool_call["title"].as_str();
+                                    let title = title.unwrap_or("a tool").to_string();
+                                    let _ = events.try_send(AcpEvent::PermissionDeclined { title });
+                                    None
+                                }
+                            };
+                            write_frame(&stdin, &claude_cli::decision(&ask, allow)).await;
+                        });
+                    }
+                    if let Some(over) = step.over {
+                        over.tell();
+                    }
+                    continue;
+                }
                 // A frame with both `method` and `id` is a request from the agent to us
                 // (for example `session/request_permission`). It must be answered, and its id
                 // belongs to the agent, so it must not be matched against our own requests.
@@ -501,7 +565,7 @@ impl AcpClient {
                 }
             }
             // Process stdout closed: fail all pending requests cleanly.
-            hang_up(&life_reader, &codex_reader, &pending_reader).await;
+            hang_up(&life_reader, &codex_reader, &cli_reader, &pending_reader).await;
         });
         tokio::spawn(watch_over(
             child,
@@ -509,7 +573,7 @@ impl AcpClient {
             reader,
             client.kill.subscribe(),
             Arc::clone(&client.life),
-            Arc::clone(&client.codex),
+            (Arc::clone(&client.codex), Arc::clone(&client.cli)),
             pending,
         ));
 
@@ -524,7 +588,10 @@ impl AcpClient {
                         // Such a link can carry a one-time code, so it is not logged.
                         continue;
                     }
-                    let safe: String = scrub(&line, &secrets).chars().take(512).collect();
+                    let mut safe: String = scrub(&line, &secrets).chars().take(512).collect();
+                    if is_cli {
+                        safe = claude_cli::without_account(&safe);
+                    }
                     if is_agy && quota::is_provider_trouble(&line) {
                         let message = safe.trim().to_string();
                         let _ = events_tx.try_send(AcpEvent::ProviderTrouble { message });
@@ -597,6 +664,17 @@ impl AcpClient {
         const STEER_TIMEOUT: Duration = Duration::from_secs(10);
         let sent = match self.dialect {
             Dialect::Acp => return false,
+            Dialect::ClaudeCli => {
+                let id = uuid::Uuid::new_v4().to_string();
+                if !self.cli.add(&id) {
+                    return false;
+                }
+                let sent = self.send(&claude_cli::user_message(&id, text, &[])).await;
+                if sent.is_err() {
+                    self.cli.take_back(&id);
+                }
+                return sent.is_ok();
+            }
             Dialect::Claude => {
                 self.request(
                     "_session/steering",
@@ -651,12 +729,25 @@ impl AcpClient {
                 .await
                 .map(|_| ());
         }
-        let payload = json!({
+        if self.dialect == Dialect::ClaudeCli {
+            if self.cli.interrupt() {
+                let receipt = self
+                    .control(claude_cli::interrupt(), CONTROL_TIMEOUT)
+                    .await?;
+                self.cli.interrupted(&receipt);
+            }
+            return Ok(());
+        }
+        self.send(&json!({
             "jsonrpc": "2.0",
             "method": "session/cancel",
             "params": { "sessionId": session_id },
-        });
-        let mut line = serde_json::to_vec(&payload)?;
+        }))
+        .await
+    }
+
+    async fn send(&self, payload: &Value) -> Result<(), AcpError> {
+        let mut line = serde_json::to_vec(payload)?;
         line.push(b'\n');
         let mut stdin = self.stdin.lock().await;
         stdin.write_all(&line).await?;
@@ -671,6 +762,28 @@ impl AcpClient {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, AcpError> {
+        self.ask_program(
+            timeout,
+            |id| json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
+        )
+        .await
+    }
+
+    /// Like [`Self::request`], for the installed `claude`.
+    async fn control(&self, request: Value, timeout: Duration) -> Result<Value, AcpError> {
+        self.ask_program(timeout, |id| {
+            json!({ "type": "control_request", "request_id": claude_cli::request_id(id),
+                    "request": request })
+        })
+        .await
+    }
+
+    /// Sends the request `payload` makes for an id, and waits for the answer with that id.
+    async fn ask_program(
+        &self,
+        timeout: Duration,
+        payload: impl FnOnce(u64) -> Value,
+    ) -> Result<Value, AcpError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().await.insert(id, tx);
@@ -681,25 +794,9 @@ impl AcpClient {
             return Err(AcpError::Closed);
         }
 
-        let payload = json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-            "params": params,
-        });
-        let mut line = serde_json::to_vec(&payload)?;
-        line.push(b'\n');
-
-        {
-            let mut stdin = self.stdin.lock().await;
-            if let Err(err) = stdin.write_all(&line).await {
-                self.pending.lock().await.remove(&id);
-                return Err(AcpError::Io(err));
-            }
-            if let Err(err) = stdin.flush().await {
-                self.pending.lock().await.remove(&id);
-                return Err(AcpError::Io(err));
-            }
+        if let Err(err) = self.send(&payload(id)).await {
+            self.pending.lock().await.remove(&id);
+            return Err(err);
         }
 
         match tokio::time::timeout(timeout, rx).await {
@@ -716,6 +813,14 @@ impl AcpClient {
     pub async fn initialize(&self, timeout: Duration) -> Result<AcpInitInfo, AcpError> {
         if self.dialect == Dialect::Codex {
             return self.initialize_codex(timeout).await;
+        }
+        if self.dialect == Dialect::ClaudeCli {
+            // Its handshake takes the bot's instructions, so it comes with the session.
+            self.takes_images.store(true, Ordering::Relaxed);
+            return Ok(AcpInitInfo {
+                agent_name: Some("claude".into()),
+                ..AcpInitInfo::default()
+            });
         }
         let result = self
             .request(
@@ -809,6 +914,11 @@ impl AcpClient {
         if let Some(wanted) = &choice.model {
             if !menu.models.iter().any(|m| m.id == *wanted) {
                 tracing::warn!("the chosen model is no longer offered; the harness uses its own");
+            } else if self.dialect == Dialect::ClaudeCli {
+                let request = json!({ "subtype": "set_model", "model": wanted });
+                self.control(request, timeout).await?;
+                menu.efforts = menu.efforts_for(Some(wanted)).to_vec();
+                menu.model = Some(wanted.clone());
             } else if menu.by_option {
                 self.set_option(session_id, "model", wanted, &mut menu, timeout)
                     .await?;
@@ -824,10 +934,15 @@ impl AcpClient {
         }
         if let Some(wanted) = &choice.effort
             && menu.efforts.contains(wanted)
-            && let Some(option) = menu.effort_option.clone()
         {
-            self.set_option(session_id, &option, wanted, &mut menu, timeout)
-                .await?;
+            if self.dialect == Dialect::ClaudeCli {
+                self.control(claude_cli::set_effort(wanted), timeout)
+                    .await?;
+                menu.effort = Some(wanted.clone());
+            } else if let Some(option) = menu.effort_option.clone() {
+                self.set_option(session_id, &option, wanted, &mut menu, timeout)
+                    .await?;
+            }
         }
         self.count_under(&menu);
         Ok(menu)
@@ -926,6 +1041,11 @@ impl AcpClient {
                 .new_codex_thread(cwd, system_prompt_append, mcp, timeout)
                 .await;
         }
+        if self.dialect == Dialect::ClaudeCli {
+            return self
+                .new_cli_session(system_prompt_append, mcp, timeout)
+                .await;
+        }
         let servers = mcp.map_or_else(
             || json!([]),
             |(url, token)| crate::mcp_server::servers_json(url, token),
@@ -981,6 +1101,7 @@ impl AcpClient {
             current_effort: menu.effort,
             by_option: menu.by_option,
             effort_option: menu.effort_option,
+            efforts_by_model: menu.efforts_by_model,
         })
     }
 
@@ -1057,6 +1178,9 @@ impl AcpClient {
         if self.dialect == Dialect::Codex {
             return self.codex_turn(session_id, text, timeout).await;
         }
+        if self.dialect == Dialect::ClaudeCli {
+            return self.cli_turn(text, images, timeout).await;
+        }
         if self.dialect == Dialect::Claude && self.mode.borrow().as_deref() != Some("plan") {
             // It may have changed since the session was opened. "plan" changes nothing at all.
             self.ask_first(session_id, SET_MODE_TIMEOUT).await?;
@@ -1084,6 +1208,68 @@ impl AcpClient {
                 .map(str::to_string),
         });
         Ok(res)
+    }
+
+    /// Opens the one session an installed `claude` has for as long as it runs.
+    async fn new_cli_session(
+        &self,
+        instructions: Option<&str>,
+        mcp: Option<(&str, &str)>,
+        timeout: Duration,
+    ) -> Result<AcpNewSession, AcpError> {
+        let reply = self
+            .control(claude_cli::handshake(instructions), timeout)
+            .await?;
+        let menu = claude_cli::read_handshake(&reply)?;
+        self.cli.set_pays(claude_cli::pays_per_use(&reply));
+        if let Some(server) = mcp {
+            let set = self
+                .control(claude_cli::set_servers(server), timeout)
+                .await?;
+            if set
+                .get("errors")
+                .and_then(Value::as_object)
+                .is_some_and(|e| !e.is_empty())
+            {
+                tracing::warn!("claude did not take Uggla's tools");
+            }
+        }
+        Ok(AcpNewSession {
+            session_id: "claude".into(),
+            models: menu.models,
+            efforts: menu.efforts,
+            efforts_by_model: menu.efforts_by_model,
+            ..AcpNewSession::default()
+        })
+    }
+
+    async fn cli_turn(
+        &self,
+        text: &str,
+        images: &[PromptImage],
+        timeout: Duration,
+    ) -> Result<Value, AcpError> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut end = self.cli.begin(&id)?;
+        self.send(&claude_cli::user_message(&id, text, images))
+            .await?;
+        let mut look = tokio::time::interval(Duration::from_secs(1));
+        let over = tokio::time::sleep(timeout);
+        tokio::pin!(over);
+        let outcome = loop {
+            tokio::select! {
+                done = &mut end => break done.unwrap_or(Err(AcpError::Closed)),
+                _ = look.tick() => self.cli.look(),
+                () = &mut over => break Err(AcpError::Timeout(timeout)),
+            }
+        };
+        if outcome.is_err() && !self.is_closed() {
+            // It may still be trying, and the next turn must find it idle.
+            let _ = self
+                .control(claude_cli::interrupt(), Duration::from_secs(3))
+                .await;
+        }
+        outcome
     }
 
     async fn initialize_codex(&self, timeout: Duration) -> Result<AcpInitInfo, AcpError> {
@@ -1269,6 +1455,7 @@ impl AcpClient {
 /// The permission mode in which Claude Code asks before each edit and command.
 const ASKING_MODE: &str = "default";
 const MODE_OPTION: &str = "mode";
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
 const SET_MODE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The value of a session's setting `id` in an answer or update that lists them.
@@ -1358,7 +1545,12 @@ fn lead_a_group(cmd: &mut Command) {
 }
 
 /// Says that the program no longer answers, and tells everyone who waits for it.
-async fn hang_up(life: &watch::Sender<Life>, codex: &CodexLink, pending: &Mutex<PendingMap>) {
+async fn hang_up(
+    life: &watch::Sender<Life>,
+    codex: &CodexLink,
+    cli: &CliLink,
+    pending: &Mutex<PendingMap>,
+) {
     life.send_if_modified(|l| {
         let alive = *l == Life::Alive;
         if alive {
@@ -1367,6 +1559,7 @@ async fn hang_up(life: &watch::Sender<Life>, codex: &CodexLink, pending: &Mutex<
         alive
     });
     codex.closed();
+    cli.closed();
     for (_, sender) in pending.lock().await.drain() {
         let _ = sender.send(Err(AcpError::Closed));
     }
@@ -1380,7 +1573,7 @@ async fn watch_over(
     reader: tokio::task::JoinHandle<()>,
     mut kill: watch::Receiver<bool>,
     life: Arc<watch::Sender<Life>>,
-    codex: Arc<CodexLink>,
+    (codex, cli): (Arc<CodexLink>, Arc<CliLink>),
     pending: Arc<Mutex<PendingMap>>,
 ) {
     let told = tokio::select! {
@@ -1396,7 +1589,7 @@ async fn watch_over(
     guard.0.kill();
     // What it wrote last may still be on the way.
     let _ = tokio::time::timeout(Duration::from_millis(500), reader).await;
-    hang_up(&life, &codex, &pending).await;
+    hang_up(&life, &codex, &cli, &pending).await;
     life.send_replace(Life::Ended);
 }
 

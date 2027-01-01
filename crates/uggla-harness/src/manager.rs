@@ -266,14 +266,24 @@ impl HarnessManager {
         for adapter in &self.adapters {
             // Even a look at it starts the program.
             let disc = match check_confined(adapter.as_ref(), shared_server_mode) {
-                Err(refused) => HarnessDiscovery {
-                    status: HarnessStatus::Error,
-                    error: Some(refused),
-                    auth_hint: None,
-                },
+                Err(refused) => HarnessDiscovery::new(HarnessStatus::Error, Some(refused), None),
                 Ok(()) => adapter.discover(self.handshake_timeout).await,
             };
-            let state = known.get(adapter.id()).cloned().unwrap_or_default();
+            let mut state = known.get(adapter.id()).cloned().unwrap_or_default();
+            if let Some(menu) = disc.menu {
+                // Kept too, so that a choice from it is taken.
+                if state.kept.menu != menu {
+                    let menu = menu.clone();
+                    self.remember(adapter.id(), |k| k.kept.menu = menu).await;
+                }
+                state.kept.menu = menu;
+            }
+            let by_themselves = adapter.sign_in_command();
+            if by_themselves.is_some() {
+                // The look at it has just told. What an earlier turn found may be out of date.
+                state.signed_in = None;
+                state.account = disc.account;
+            }
             let mut status = disc.status;
             let mut auth_hint = disc.auth_hint;
             if status == HarnessStatus::Ready && state.signed_in == Some(false) {
@@ -289,6 +299,11 @@ impl HarnessManager {
             if status == HarnessStatus::Ready && active.as_deref() == Some(adapter.id()) {
                 status = HarnessStatus::InUse;
             }
+            let efforts = state
+                .kept
+                .menu
+                .efforts_for(state.kept.choice.model.as_deref())
+                .to_vec();
             out.push(HarnessInfo {
                 id: adapter.id().to_string(),
                 name: adapter.name().to_string(),
@@ -296,12 +311,8 @@ impl HarnessManager {
                 models: state.kept.menu.models,
                 model: state.kept.choice.model,
                 // Kept, but not in use with a model that does not have it.
-                effort: state
-                    .kept
-                    .choice
-                    .effort
-                    .filter(|e| state.kept.menu.efforts.contains(e)),
-                efforts: state.kept.menu.efforts,
+                effort: state.kept.choice.effort.filter(|e| efforts.contains(e)),
+                efforts,
                 can_choose_model: adapter.can_choose_model(),
                 error: disc.error,
                 auth_hint,
@@ -310,6 +321,7 @@ impl HarnessManager {
                 api_key_configured: adapter.has_api_key(),
                 can_sign_in: adapter.can_sign_in(),
                 account: state.account,
+                sign_in_command: by_themselves.map(str::to_string),
                 confinement: adapter
                     .spawn_spec()
                     .ok()
@@ -336,11 +348,14 @@ impl HarnessManager {
         check_confined(adapter.as_ref(), shared_server_mode)?;
         let disc = adapter.discover(self.handshake_timeout).await;
         if disc.status != HarnessStatus::Ready && disc.status != HarnessStatus::InUse {
+            let why = disc.error.or(disc.auth_hint).unwrap_or_default();
             return Err(format!(
-                "{} is not ready (status: {:?}).",
+                "{} is not ready (status: {:?}). {why}",
                 adapter.name(),
                 disc.status
-            ));
+            )
+            .trim_end()
+            .to_string());
         }
 
         // Shutdown sessions belonging to any other harness so no processes linger.
@@ -748,20 +763,33 @@ impl HarnessManager {
 
     /// Choose the model `id` answers with. Open conversations move to it at their next turn, in a
     /// new session that is handed the earlier messages.
-    pub async fn choose_model(&self, id: &str, choice: ModelChoice) -> Result<(), String> {
+    pub async fn choose_model(&self, id: &str, mut choice: ModelChoice) -> Result<(), String> {
         let adapter = self
             .adapter(id)
             .ok_or_else(|| format!("unknown harness: {id}"))?;
         if !adapter.can_choose_model() {
             return Err(format!("{} chooses its own model.", adapter.name()));
         }
-        let menu = self.kept(id).await.menu;
+        let Kept { menu, choice: last } = self.kept(id).await;
+        // An effort from before that the new model does not have goes, rather than keep the person
+        // from choosing that model.
+        if let Some(effort) = &choice.effort
+            && last.effort.as_ref() == Some(effort)
+            && choice.model != last.model
+            && !menu.efforts_for(choice.model.as_deref()).contains(effort)
+        {
+            choice.effort = None;
+        }
         let offered =
             |wanted: &Option<String>, has: &dyn Fn(&str) -> bool| wanted.as_deref().is_none_or(has);
         if !offered(&choice.model, &|m| menu.models.iter().any(|o| o.id == m)) {
             return Err(format!("{} does not offer that model.", adapter.name()));
         }
-        if !offered(&choice.effort, &|e| menu.efforts.iter().any(|o| o == e)) {
+        if !offered(&choice.effort, &|e| {
+            menu.efforts_for(choice.model.as_deref())
+                .iter()
+                .any(|o| o == e)
+        }) {
             return Err(format!("{} does not offer that effort.", adapter.name()));
         }
         self.remember(id, |k| k.kept.choice = choice).await;

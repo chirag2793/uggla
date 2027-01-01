@@ -49,6 +49,11 @@ pub struct App {
 
 /// The real router with `harnesses`, where chat is answered by the harness `mock`.
 pub async fn start_with(harnesses: Arc<HarnessManager>) -> App {
+    start_using(harnesses, "mock").await
+}
+
+/// The same, answered by the harness `id`.
+pub async fn start_using(harnesses: Arc<HarnessManager>, id: &str) -> App {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(
         SqliteStore::open(SqliteStoreConfig {
@@ -75,7 +80,7 @@ pub async fn start_with(harnesses: Arc<HarnessManager>) -> App {
     );
     let mut gov = GovernanceHandles::new(true);
     gov.harnesses = harnesses;
-    gov.harnesses.select("mock", false).await.unwrap();
+    gov.harnesses.select(id, false).await.unwrap();
     let gov = Arc::new(gov);
     let app = build_governed_api_router(
         ApiState {
