@@ -144,6 +144,44 @@ export function formatExplicitTimestamp(
   }).format(date);
 }
 
+/**
+ * How long ago something was, in as few characters as a list row has room for: "5m", "3h",
+ * the weekday within a week, then the date. Null when there is no usable timestamp.
+ */
+export function formatShortAge(
+  iso: string | null | undefined,
+  locale: string = DEFAULT_LOCALE,
+  timeZone: string = DEFAULT_TIMEZONE,
+  now: number = Date.now(),
+): string | null {
+  const at = new Date(iso ?? "");
+  if (Number.isNaN(at.getTime())) {
+    return null;
+  }
+  const resolvedLocale = resolveLocale(locale);
+  const minutes = Math.max(0, Math.floor((now - at.getTime()) / 60_000));
+  const unit = (value: number, name: "minute" | "hour"): string =>
+    new Intl.NumberFormat(resolvedLocale, {
+      style: "unit",
+      unit: name,
+      unitDisplay: "narrow",
+    }).format(value);
+  if (minutes < 60) {
+    return unit(Math.max(1, minutes), "minute");
+  }
+  if (minutes < 24 * 60) {
+    return unit(Math.floor(minutes / 60), "hour");
+  }
+  const zone = resolveTimeZone(timeZone);
+  return minutes < 7 * 24 * 60
+    ? new Intl.DateTimeFormat(resolvedLocale, { weekday: "short", timeZone: zone }).format(at)
+    : new Intl.DateTimeFormat(resolvedLocale, {
+        month: "short",
+        day: "numeric",
+        timeZone: zone,
+      }).format(at);
+}
+
 export interface AppIntlProviderProps {
   readonly locale?: string;
   readonly timeZone?: string;

@@ -5,6 +5,7 @@ import { ChatApps } from "./ChatApps";
 import type { ChannelSettings, NotificationView, WorkItemView } from "../../api/client";
 import { EmptyState } from "../../components/EmptyState";
 import { Badge, Banner, Button, Card, Input, Skeleton } from "../../components/ui";
+import { PageHeader } from "../../components/PageHeader";
 import { startVisibleInterval } from "../../state/polling";
 import { useUgglaApp } from "../../state/sessionStore";
 import { DigestCard } from "../coworker/DigestCard";
@@ -132,13 +133,12 @@ export function WorkView(): React.ReactElement {
 
   return (
     <section className="work-page" data-testid="work-view" aria-labelledby="work-title">
-      <header className="work-page__head">
-        <div className="work-page__intro">
-          <h1 id="work-title">
-            <FormattedMessage id="work.title" defaultMessage="Work" />
-          </h1>
-        </div>
-      </header>
+      <PageHeader
+        titleId="work-title"
+        level={2}
+        hideTitle
+        title={<FormattedMessage id="nav.overview" defaultMessage="Overview" />}
+      />
       {failed ? (
         <Banner
           variant="danger"

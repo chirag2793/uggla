@@ -20,6 +20,8 @@ test.describe("Layout", () => {
     await openApp(page);
     await openSidebar(page);
     const settings = page.locator(".side-bot__settings").first();
+    // Both take the time's place while the pointer is on the row.
+    await page.locator(".side-bot").first().hover();
     await expect(settings).toBeVisible();
     await expect.poll(() => onTop(settings)).toBe(true);
   });
@@ -40,8 +42,7 @@ test.describe("Layout", () => {
       triggerBox?.y ?? 0,
     );
 
-    await page.getByTestId("theme-menu").click();
-    await page.getByRole("menuitemradio", { name: "Dark", exact: true }).click();
+    await page.getByRole("switch", { name: "Dark theme" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "glass-dark");
     await expect(menu).toBeVisible();
 
@@ -54,7 +55,7 @@ test.describe("Layout", () => {
   });
 
   test("a group keeps its row on a short window", async ({ page, isMobile }) => {
-    test.skip(isMobile, "The sidebar is a drop-down menu on a phone.");
+    test.skip(isMobile, "The sidebar is a drawer on a phone.");
     await page.route("**/v1/groups", async (route) => {
       const bot = { id: "b1", name: "Scout" };
       await route.fulfill({
@@ -64,7 +65,7 @@ test.describe("Layout", () => {
     await page.setViewportSize({ width: 1440, height: 600 });
     await openApp(page);
     const remove = page.getByRole("button", { name: "Delete group Launch Team" });
-    await remove.scrollIntoViewIfNeeded();
+    await page.locator(".side-bot", { hasText: "Launch Team" }).hover();
     await expect.poll(() => onTop(remove)).toBe(true);
   });
 
@@ -80,13 +81,20 @@ test.describe("Layout", () => {
   });
 
   test("on a phone the menu opens over the page", async ({ page, isMobile }) => {
-    test.skip(!isMobile, "Only a phone has the drop-down menu.");
+    test.skip(!isMobile, "Only a phone has the drawer.");
     await openApp(page);
     const main = page.locator(".app-main");
     const before = await main.boundingBox();
     await openSidebar(page);
     await expect(page.locator(".app-nav__menu")).toBeVisible();
     expect((await main.boundingBox())?.y).toBe(before?.y);
+    await expect(page.getByRole("button", { name: "New chat" })).toBeVisible();
+    // The page behind it takes no clicks or focus, and a tap on it closes the menu.
+    await expect(main).toHaveAttribute("inert", "");
+    await page
+      .getByRole("button", { name: /close navigation menu/i })
+      .click({ position: { x: 340, y: 400 } });
+    await expect(page.locator(".app-nav__menu")).toBeHidden();
   });
 
   test("on a phone Show computer brings the computer into view", async ({ page, isMobile }) => {
@@ -107,7 +115,7 @@ test.describe("Sidebar, tooltips and pages", () => {
       page,
       isMobile,
     }) => {
-      test.skip(isMobile, "The sidebar is a drop-down menu on a phone.");
+      test.skip(isMobile, "The sidebar is a drawer on a phone.");
       await page.route("**/v1/groups", async (route) => {
         const bot = { id: "b1", name: "Scout" };
         await route.fulfill({
@@ -127,6 +135,7 @@ test.describe("Sidebar, tooltips and pages", () => {
       await page.setViewportSize({ width: 1440, height });
       await openApp(page);
       const remove = page.getByRole("button", { name: "Delete group Launch Team" });
+      await page.locator(".side-bot", { hasText: "Launch Team" }).hover();
       await expect.poll(() => onTop(remove)).toBe(true);
       await expect(page.locator(".app-nav__footer")).toBeInViewport({ ratio: 1 });
       // Nothing to scroll: the menu as a whole fits, and its lists scroll inside it.
@@ -143,10 +152,10 @@ test.describe("Sidebar, tooltips and pages", () => {
   }) => {
     test.skip(isMobile, "A phone has no keyboard focus or hover.");
     await openApp(page);
-    await page.getByRole("searchbox", { name: "Search conversations" }).focus();
+    await page.getByRole("button", { name: "Search conversations" }).focus();
     await page.keyboard.press("Tab");
     const tip = page.getByRole("tooltip");
-    await expect(tip).toHaveText("Create bot");
+    await expect(tip).toHaveText("New chat");
     await page.keyboard.press("Escape");
     await expect(tip).toHaveCount(0);
   });
@@ -203,6 +212,7 @@ test.describe("Sidebar, tooltips and pages", () => {
     const remove = page.getByRole("button", { name: "Delete chat Side thread" });
     await expect(remove).toBeVisible();
     if (!isMobile) {
+      await page.locator(".side-bot", { hasText: "Side thread" }).last().hover();
       await remove.hover();
       await expect(page.getByRole("tooltip")).toHaveText("Delete chat Side thread");
     }

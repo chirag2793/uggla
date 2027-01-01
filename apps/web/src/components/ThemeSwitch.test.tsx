@@ -6,7 +6,7 @@ import type { WebSocketFactory, WebSocketLike } from "../api/wsClient";
 import { UgglaWsClient } from "../api/wsClient";
 import { PREF_THEME_KEY, UgglaAppProvider, useUgglaApp } from "../state/sessionStore";
 import { GLASS_THEME_ATTRIBUTE, THEME_ATTRIBUTE } from "../tokens/themes";
-import { ThemeToggleButton } from "./ThemeToggle";
+import { ThemeSwitch } from "./ThemeSwitch";
 
 function stubWs(): UgglaWsClient {
   const socket: WebSocketLike = {
@@ -23,7 +23,7 @@ function stubWs(): UgglaWsClient {
 }
 
 function Probe(): React.ReactElement {
-  const { theme, themeChoice, setTheme } = useUgglaApp();
+  const { theme, themeChoice, setTheme, setThemeChoice } = useUgglaApp();
   return (
     <>
       <span data-testid="probe-theme">{theme}</span>
@@ -36,7 +36,15 @@ function Probe(): React.ReactElement {
       >
         Settings picks glass light
       </button>
-      <ThemeToggleButton />
+      <button
+        type="button"
+        onClick={() => {
+          setThemeChoice("auto");
+        }}
+      >
+        Settings picks System
+      </button>
+      <ThemeSwitch />
     </>
   );
 }
@@ -49,7 +57,7 @@ function mount(): void {
   );
 }
 
-describe("ThemeToggle", () => {
+describe("ThemeSwitch", () => {
   const originalMatchMedia = window.matchMedia.bind(window);
 
   afterEach(() => {
@@ -73,11 +81,11 @@ describe("ThemeToggle", () => {
     expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("glass-dark");
     expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("glass-dark");
     expect(document.documentElement.getAttribute(GLASS_THEME_ATTRIBUTE)).toBe("dark");
-    expect(screen.getByTestId("theme-toggle")).toHaveAttribute("aria-label", "Switch to light");
+    expect(screen.getByTestId("theme-toggle")).toHaveAttribute("aria-checked", "true");
 
     await user.click(screen.getByRole("button", { name: "Settings picks glass light" }));
     expect(screen.getByTestId("probe-theme")).toHaveTextContent("glass-light");
-    expect(screen.getByTestId("theme-toggle")).toHaveAttribute("aria-label", "Switch to dark");
+    expect(screen.getByTestId("theme-toggle")).toHaveAttribute("aria-checked", "false");
     expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("glass-light");
   });
 
@@ -113,8 +121,7 @@ describe("ThemeToggle", () => {
     expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("high-contrast");
     expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("high-contrast");
 
-    await user.click(screen.getByTestId("theme-menu"));
-    await user.click(screen.getByRole("menuitemradio", { name: "System" }));
+    await user.click(screen.getByRole("button", { name: "Settings picks System" }));
     expect(screen.getByTestId("probe-choice")).toHaveTextContent("auto");
     expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("auto");
     expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("glass-light");
@@ -184,12 +191,8 @@ describe("ThemeToggle", () => {
 
     more = false;
     systemChanged();
-    await user.click(screen.getByTestId("theme-menu"));
-    expect(screen.getByRole("menuitemradio", { name: "System" })).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
-    await user.click(screen.getByRole("menuitemradio", { name: "Light" }));
+    expect(screen.getByTestId("theme-toggle")).toHaveAttribute("aria-checked", "true");
+    await user.click(screen.getByTestId("theme-toggle"));
     expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("glass-light");
     dark = false;
     systemChanged();
@@ -197,8 +200,7 @@ describe("ThemeToggle", () => {
     systemChanged();
     expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("glass-light");
 
-    await user.click(screen.getByTestId("theme-menu"));
-    await user.click(screen.getByRole("menuitemradio", { name: "System" }));
+    await user.click(screen.getByRole("button", { name: "Settings picks System" }));
     expect(window.localStorage.getItem(PREF_THEME_KEY)).toBe("auto");
     expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("glass-dark");
   });

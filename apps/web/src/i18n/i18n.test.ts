@@ -9,6 +9,7 @@ import {
   DEFAULT_TIMEZONE,
   detectLocale,
   formatExplicitTimestamp,
+  formatShortAge,
   MESSAGES,
   resolveLocale,
   resolveTimeZone,
@@ -37,6 +38,9 @@ const SAMPLE_ICU_VALUES: Readonly<
   link: (chunks) => chunks,
   strong: (chunks) => chunks,
   waitingOn: "Finance",
+  day: 1,
+  id: "run-1",
+  weekday: "Monday",
   status: "waiting",
   title: "Follow up",
   chats: "Q4 report",
@@ -210,13 +214,13 @@ describe("every language has the same messages as English", () => {
           createElement(
             "span",
             null,
-            createElement(FormattedMessage, { id: "bots.countSummary", values: { count: 3 } }),
+            createElement(FormattedMessage, { id: "chat.conversationCount", values: { count: 3 } }),
           ),
         ),
       }),
     );
     expect(screen.getByText("Einstellungen")).toBeTruthy();
-    expect(screen.getByText("3 Bots")).toBeTruthy();
+    expect(screen.getByText("3 Unterhaltungen")).toBeTruthy();
   });
 
   it("finds placeholders and tags in a message", () => {
@@ -276,6 +280,26 @@ describe("i18n catalog and ICU validation", () => {
       expect(errors).toEqual([]);
     },
   );
+});
+
+describe("formatShortAge", () => {
+  const now = Date.parse("2026-12-10T12:00:00Z");
+  it.each([
+    ["2026-12-10T11:59:50Z", "1m"],
+    ["2026-12-10T11:15:00Z", "45m"],
+    ["2026-12-10T09:00:00Z", "3h"],
+    ["2026-12-07T12:00:00Z", "Mon"],
+    ["2026-11-02T12:00:00Z", "Nov 2"],
+    // A clock that is a little ahead must not show a negative age.
+    ["2026-12-10T12:00:30Z", "1m"],
+  ])("shortens %s to %s", (iso, text) => {
+    expect(formatShortAge(iso, "en", "UTC", now)).toBe(text);
+  });
+
+  it("shows nothing for a missing or broken time", () => {
+    expect(formatShortAge(undefined, "en", "UTC", now)).toBeNull();
+    expect(formatShortAge("soon", "en", "UTC", now)).toBeNull();
+  });
 });
 
 describe("formatExplicitTimestamp", () => {

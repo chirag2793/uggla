@@ -6,6 +6,7 @@ import { copyText } from "../../components/copyText";
 import { EmptyState } from "../../components/EmptyState";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
 import { Badge, Banner, Button, Card, Input, Skeleton } from "../../components/ui";
+import { PageHeader } from "../../components/PageHeader";
 import { formatExplicitTimestamp } from "../../i18n";
 import { useUgglaApp } from "../../state/sessionStore";
 
@@ -151,37 +152,38 @@ export function PagesView(): React.ReactElement {
 
   return (
     <section className="work-page pages-page" aria-labelledby="pages-title">
-      <header className="work-page__head">
-        <div className="work-page__intro">
-          <h1 id="pages-title">
-            <FormattedMessage id="pages.title" defaultMessage="Pages" />
-          </h1>
-          <p>
-            <FormattedMessage
-              id="pages.description"
-              defaultMessage="Reports and summaries your bots keep up to date. Ask a bot to write one."
-            />
-          </p>
-        </div>
-        {pages !== null && pages.length > 0 ? (
-          <div className="work-page__tools">
-            <Input
-              className="work-search"
-              type="search"
-              hideLabel
-              label={intl.formatMessage({ id: "pages.search", defaultMessage: "Search pages" })}
-              placeholder={intl.formatMessage({
-                id: "pages.searchPlaceholder",
-                defaultMessage: "Search pages",
-              })}
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-              }}
-            />
-          </div>
-        ) : null}
-      </header>
+      <PageHeader
+        titleId="pages-title"
+        level={2}
+        hideTitle
+        title={<FormattedMessage id="pages.title" defaultMessage="Pages" />}
+        description={
+          <FormattedMessage
+            id="pages.description"
+            defaultMessage="Reports and summaries your bots keep up to date. Ask a bot to write one."
+          />
+        }
+        actions={
+          pages !== null && pages.length > 0 ? (
+            <div className="work-page__tools">
+              <Input
+                className="work-search"
+                type="search"
+                hideLabel
+                label={intl.formatMessage({ id: "pages.search", defaultMessage: "Search pages" })}
+                placeholder={intl.formatMessage({
+                  id: "pages.searchPlaceholder",
+                  defaultMessage: "Search pages",
+                })}
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                }}
+              />
+            </div>
+          ) : null
+        }
+      />
       {error !== null ? (
         <Banner variant="danger" role="alert">
           {error}
@@ -236,29 +238,33 @@ export function PagesView(): React.ReactElement {
               </p>
             ) : (
               <ul
-                className="pages__list"
+                className="list-rows"
                 aria-label={intl.formatMessage({ id: "pages.list", defaultMessage: "Pages" })}
               >
                 {shown.map((page) => (
                   <li key={page.id}>
                     <button
                       type="button"
-                      className="pages__item"
+                      className="list-row"
                       aria-current={page.id === selectedId ? "true" : undefined}
                       onClick={() => {
                         setSelectedId(page.id);
                       }}
                     >
-                      <span className="pages__item-top">
-                        <span className="pages__item-icon" aria-hidden="true">
-                          <FileText size={16} />
-                        </span>
-                        <span className="pages__title">{page.title}</span>
+                      <span className="list-row__tile" data-tone="info" aria-hidden="true">
+                        <FileText size={20} strokeWidth={1.75} />
                       </span>
-                      <small className="pages__meta">
-                        {page.bot_name} · v{page.version} ·{" "}
-                        {formatExplicitTimestamp(page.updated_at, timeZone)}
-                      </small>
+                      <span className="list-row__text">
+                        <span className="list-row__title">{page.title}</span>
+                        <span className="list-row__meta">
+                          {page.bot_name} · v{page.version} ·{" "}
+                          {intl.formatDate(page.updated_at, {
+                            month: "short",
+                            day: "numeric",
+                            timeZone,
+                          })}
+                        </span>
+                      </span>
                     </button>
                   </li>
                 ))}

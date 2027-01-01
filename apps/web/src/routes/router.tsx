@@ -12,35 +12,11 @@ import {
   useNavigate,
   type RouterHistory,
 } from "@tanstack/react-router";
-import {
-  Bell,
-  Brain,
-  Files,
-  Sparkles,
-  CalendarClock,
-  ChevronUp,
-  Ellipsis,
-  Gauge,
-  KeyRound,
-  Lock,
-  LogOut,
-  Menu,
-  MessageSquare,
-  PanelLeftClose,
-  PanelLeftOpen,
-  FileText,
-  Monitor,
-  Plug,
-  Settings,
-  ShieldCheck,
-  User,
-  X,
-  type LucideIcon,
-} from "lucide-react";
+import { Bell, Lock, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, X } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
-import { Badge, Banner, Button, Card, SkipLink, TooltipProvider, Tooltip } from "../components/ui";
-import { BrandMark } from "../components/BrandMark";
-import { ThemeToggleButton } from "../components/ThemeToggle";
+import { Banner, Button, Card, SkipLink, TooltipProvider, Tooltip } from "../components/ui";
+import { SectionTabs } from "../components/SectionTabs";
+import { ThemeSwitch } from "../components/ThemeSwitch";
 import { CrashScreen } from "../components/ErrorBoundary";
 import { usePendingApprovals } from "../features/approvals/usePendingApprovals";
 import { AuthView } from "../features/auth/AuthView";
@@ -48,10 +24,20 @@ import { CommandPalette } from "../features/chat/CommandPalette";
 import { ConversationList } from "../features/chat/ConversationList";
 import { useWorkspace, WorkspaceProvider } from "../features/chat/workspace";
 import { UpdateBanner } from "../features/settings/UpdateBanner";
+import { SettingsShell } from "../features/settings/SettingsShell";
 import { SettingsView } from "../features/settings/SettingsView";
 import { formatExplicitTimestamp } from "../i18n";
 import { useUgglaApp } from "../state/sessionStore";
-import { useAdvancedMode } from "../state/interfaceMode";
+import {
+  CHAT_PATHS,
+  RAIL_ITEMS,
+  SETTINGS_PATHS,
+  sectionOf,
+  type AppRoutePath,
+  type RailItem,
+} from "./navigation";
+
+export type { AppRoutePath } from "./navigation";
 
 const LazyBotsAndChatView = React.lazy(() =>
   import("../features/chat/BotsAndChatView").then((m) => ({
@@ -125,78 +111,14 @@ const LazyConnectorsView = React.lazy(() =>
   })),
 );
 
-export type AppRoutePath =
-  | "/"
-  | "/auth"
-  | "/bots"
-  | "/chat"
-  | "/liveview"
-  | "/approvals"
-  | "/routines"
-  | "/work"
-  | "/pages"
-  | "/files"
-  | "/memory"
-  | "/skills"
-  | "/usage"
-  | "/vault"
-  | "/connectors"
-  | "/settings";
-
-interface NavItemConfig {
-  readonly to: Exclude<AppRoutePath, "/">;
-  readonly testId: string;
-  readonly messageId: string;
-  readonly icon: LucideIcon;
-  readonly requiredRoles?: readonly string[];
+/** The first letters of up to two words of a name, for the account button. */
+function initialsOf(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const letters = [words[0], words.length > 1 ? words[words.length - 1] : undefined].map(
+    (word) => Array.from(word ?? "")[0] ?? "",
+  );
+  return letters.join("").toUpperCase();
 }
-
-const OPERATORS = ["owner", "admin", "operator"] as const;
-const ADMINS = ["owner", "admin"] as const;
-
-const WORK_ITEMS: readonly NavItemConfig[] = [
-  { to: "/chat", testId: "nav-chat", messageId: "nav.chat", icon: MessageSquare },
-  {
-    to: "/approvals",
-    testId: "nav-approvals",
-    messageId: "nav.approvals",
-    icon: ShieldCheck,
-    requiredRoles: OPERATORS,
-  },
-  {
-    to: "/liveview",
-    testId: "nav-liveview",
-    messageId: "nav.liveView",
-    icon: Monitor,
-    requiredRoles: OPERATORS,
-  },
-  { to: "/routines", testId: "nav-routines", messageId: "nav.routines", icon: CalendarClock },
-  { to: "/work", testId: "nav-work", messageId: "nav.work", icon: Bell },
-  { to: "/pages", testId: "nav-pages", messageId: "nav.pages", icon: FileText },
-  { to: "/files", testId: "nav-files", messageId: "nav.files", icon: Files },
-  { to: "/memory", testId: "nav-memory", messageId: "nav.memory", icon: Brain },
-  { to: "/skills", testId: "nav-skills", messageId: "nav.skills", icon: Sparkles },
-];
-
-const MANAGE_ITEMS: readonly NavItemConfig[] = [
-  { to: "/usage", testId: "nav-usage", messageId: "nav.usage", icon: Gauge },
-  {
-    to: "/vault",
-    testId: "nav-vault",
-    messageId: "nav.vault",
-    icon: KeyRound,
-    requiredRoles: ADMINS,
-  },
-  {
-    to: "/connectors",
-    testId: "nav-connectors",
-    messageId: "nav.connectors",
-    icon: Plug,
-    requiredRoles: ADMINS,
-  },
-];
-
-const CHAT_PATHS: readonly string[] = ["/", "/chat", "/bots"];
 
 function RouteLoadingFallback(): React.ReactElement {
   return (
@@ -293,66 +215,58 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
   const navigate = useNavigate();
   const pendingCount = usePendingApprovals(10_000, currentPath).pending.length;
 
-  const advancedMode = useAdvancedMode();
-  // Simple shows what a person needs to get work done. A page that is open stays listed.
-  const ADVANCED_ONLY: readonly string[] = ["/liveview", "/usage", "/vault"];
-  const shown = (items: readonly NavItemConfig[]): readonly NavItemConfig[] =>
-    items.filter(
-      (item) => advancedMode || !ADVANCED_ONLY.includes(item.to) || item.to === currentPath,
-    );
-
   const closeMenu = (): void => {
     setMobileMenuOpen(false);
     closeAccountMenu();
   };
 
-  const renderNavItem = (item: NavItemConfig): React.ReactElement => {
-    const Icon = item.icon;
-    const isActive =
-      currentPath === item.to || (item.to === "/chat" && CHAT_PATHS.includes(currentPath));
-    const isRoleRestricted = Boolean(item.requiredRoles) && !hasRole(item.requiredRoles ?? []);
-    const showCount = item.to === "/approvals" && pendingCount > 0;
+  const section = sectionOf(currentPath);
 
+  const renderRailItem = (item: RailItem): React.ReactElement => {
+    const Icon = item.icon;
+    const isRoleRestricted = Boolean(item.requiredRoles) && !hasRole(item.requiredRoles ?? []);
+    // What waits for the person: requests to answer, or messages from the app itself.
+    const count =
+      item.to === "/approvals" ? pendingCount : item.to === "/work" ? notifications.length : 0;
+    const countId = `${item.testId}-count`;
     return (
       <li key={item.to}>
         <Link
           to={item.to}
           data-testid={item.testId}
-          data-label={intl.formatMessage({ id: item.messageId })}
-          aria-current={isActive ? "page" : undefined}
-          aria-describedby={showCount ? "nav-pending-approvals" : undefined}
-          className="app-nav__link"
+          aria-current={item.pages.includes(currentPath) ? "page" : undefined}
+          aria-describedby={count > 0 ? countId : undefined}
+          className="app-rail__item"
           onClick={closeMenu}
         >
-          <Icon size={18} aria-hidden="true" />
-          <span>
+          <Icon size={21} strokeWidth={1.75} aria-hidden="true" />
+          <span className="app-rail__label">
             <FormattedMessage id={item.messageId} />
           </span>
-          {showCount ? (
-            <span className="app-nav__trailing app-nav__count" aria-hidden="true">
-              {pendingCount}
+          {count > 0 ? (
+            <span className="app-rail__count" aria-hidden="true">
+              {count > 99 ? "99+" : count}
             </span>
           ) : null}
           {isRoleRestricted ? (
-            <span className="app-nav__trailing">
-              <Badge
-                variant="neutral"
-                aria-label={intl.formatMessage({
-                  id: "shell.roleRestrictedBadge",
-                  defaultMessage: "Role restricted",
-                })}
-              >
-                <Lock size={12} aria-hidden="true" />
-              </Badge>
+            <span
+              className="app-rail__lock"
+              role="img"
+              aria-label={intl.formatMessage({
+                id: "shell.roleRestrictedBadge",
+                defaultMessage: "Role restricted",
+              })}
+            >
+              <Lock size={11} aria-hidden="true" />
             </span>
           ) : null}
         </Link>
-        {showCount ? (
-          <span id="nav-pending-approvals" className="sr-only">
+        {count > 0 ? (
+          <span id={countId} className="sr-only">
             <FormattedMessage
               id="nav.pendingApprovals"
               defaultMessage="{count} pending"
-              values={{ count: pendingCount }}
+              values={{ count }}
             />
           </span>
         ) : null}
@@ -392,19 +306,13 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
 
   const signedIn = Boolean(session?.authenticated);
   const accountName = session?.display_name ?? session?.org_id ?? "Uggla";
-  // The menu starts with the Manage pages folded unless one of them is open.
-  const onManagePage = MANAGE_ITEMS.some((item) => item.to === currentPath);
   React.useEffect(() => {
     closeAccountMenu();
   }, [currentPath]);
   React.useEffect(() => {
     const closeOutside = (event: PointerEvent): void => {
       const target = event.target as Element;
-      if (
-        accountRef.current?.open &&
-        !accountRef.current.contains(target) &&
-        !target.closest(".theme-toggle__menu")
-      ) {
+      if (accountRef.current?.open && !accountRef.current.contains(target)) {
         closeAccountMenu();
       }
     };
@@ -413,6 +321,10 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
       if (event.key === "Escape" && account?.open) {
         closeAccountMenu();
         account.querySelector<HTMLElement>("summary")?.focus();
+        return;
+      }
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        setMobileMenuOpen(false);
       }
     };
     document.addEventListener("pointerdown", closeOutside);
@@ -422,6 +334,35 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
       document.removeEventListener("keydown", closeOnEscape);
     };
   }, []);
+
+  // The drawer on a phone covers the page: the page waits behind it, and the keyboard starts in
+  // the drawer and returns to the button that opened it. A wide window has no drawer.
+  const menuButtonRef = React.useRef<HTMLButtonElement | null>(null);
+  const wasOpen = React.useRef(false);
+  React.useEffect(() => {
+    if (mobileMenuOpen) {
+      document.getElementById("primary-navigation")?.querySelector("a")?.focus();
+    } else if (wasOpen.current) {
+      menuButtonRef.current?.focus({ preventScroll: true });
+    }
+    wasOpen.current = mobileMenuOpen;
+  }, [mobileMenuOpen]);
+  React.useEffect(() => {
+    const wide = window.matchMedia("(min-width: 48rem)");
+    const closeWhenWide = (): void => {
+      if (wide.matches) {
+        setMobileMenuOpen(false);
+      }
+    };
+    wide.addEventListener("change", closeWhenWide);
+    return () => {
+      wide.removeEventListener("change", closeWhenWide);
+    };
+  }, []);
+
+  const collapseLabel = navCollapsed
+    ? intl.formatMessage({ id: "nav.expand", defaultMessage: "Show the side panel" })
+    : intl.formatMessage({ id: "nav.collapse", defaultMessage: "Hide the side panel" });
 
   return (
     <TooltipProvider>
@@ -435,79 +376,31 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
 
           {signedIn ? (
             <aside className="app-nav" data-testid="app-nav">
-              <div className="app-nav__brand">
-                <Link to="/" className="app-nav__logo" onClick={closeMenu}>
-                  <BrandMark />
-                  <span>Uggla</span>
-                </Link>
-
-                <Tooltip
-                  content={
-                    navCollapsed
-                      ? intl.formatMessage({
-                          id: "nav.expand",
-                          defaultMessage: "Show the side panel",
-                        })
-                      : intl.formatMessage({
-                          id: "nav.collapse",
-                          defaultMessage: "Hide the side panel",
-                        })
-                  }
+              <div className="app-nav__bar">
+                <button
+                  ref={menuButtonRef}
+                  type="button"
+                  className="icon-button app-nav__toggle"
+                  aria-expanded={mobileMenuOpen}
+                  aria-controls="primary-navigation"
+                  aria-label={intl.formatMessage({ id: "nav.menuOpen" })}
+                  onClick={() => {
+                    setMobileMenuOpen((prev) => !prev);
+                  }}
                 >
-                  <button
-                    type="button"
-                    className="icon-button app-nav__collapse"
-                    aria-expanded={!navCollapsed}
-                    aria-controls="primary-navigation"
-                    aria-label={
-                      navCollapsed
-                        ? intl.formatMessage({
-                            id: "nav.expand",
-                            defaultMessage: "Show the side panel",
-                          })
-                        : intl.formatMessage({
-                            id: "nav.collapse",
-                            defaultMessage: "Hide the side panel",
-                          })
-                    }
-                    onClick={toggleNavCollapsed}
-                  >
-                    {navCollapsed ? (
-                      <PanelLeftOpen size={18} aria-hidden="true" />
-                    ) : (
-                      <PanelLeftClose size={18} aria-hidden="true" />
-                    )}
-                  </button>
-                </Tooltip>
-                <Tooltip
-                  content={
-                    mobileMenuOpen
-                      ? intl.formatMessage({ id: "nav.menuClose" })
-                      : intl.formatMessage({ id: "nav.menuOpen" })
-                  }
-                >
-                  <button
-                    type="button"
-                    className="icon-button app-nav__toggle"
-                    aria-expanded={mobileMenuOpen}
-                    aria-controls="primary-navigation"
-                    aria-label={
-                      mobileMenuOpen
-                        ? intl.formatMessage({ id: "nav.menuClose" })
-                        : intl.formatMessage({ id: "nav.menuOpen" })
-                    }
-                    onClick={() => {
-                      setMobileMenuOpen((prev) => !prev);
-                    }}
-                  >
-                    {mobileMenuOpen ? (
-                      <X size={18} aria-hidden="true" />
-                    ) : (
-                      <Menu size={18} aria-hidden="true" />
-                    )}
-                  </button>
-                </Tooltip>
+                  <Menu size={20} aria-hidden="true" />
+                </button>
               </div>
+              {mobileMenuOpen ? (
+                <button
+                  type="button"
+                  className="app-nav__scrim"
+                  aria-label={intl.formatMessage({ id: "nav.menuClose" })}
+                  onClick={closeMenu}
+                >
+                  <X size={20} aria-hidden="true" />
+                </button>
+              ) : null}
 
               <nav
                 id="primary-navigation"
@@ -515,129 +408,120 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
                 data-mobile-open={mobileMenuOpen ? "true" : "false"}
                 className="app-nav__menu"
               >
-                <ConversationList
-                  onOpen={() => {
-                    closeMenu();
-                    if (!CHAT_PATHS.includes(currentPath)) {
-                      void navigate({ to: "/chat" });
-                    }
-                  }}
-                />
-                <div className="app-nav__footer">
-                  {/* Said aloud always; shown only when there is something wrong. */}
-                  <div className={wsState === "connected" ? "sr-only" : "app-nav__status"}>
-                    <span className="conn" data-state={wsState} data-testid="ws-status-badge">
-                      {wsLabel}
-                    </span>
-                  </div>
-                  <details className="app-nav__account" ref={accountRef}>
-                    <summary className="app-nav__account-trigger" data-testid="app-account-trigger">
-                      <User size={17} aria-hidden="true" />
-                      <span className="app-nav__account-name">{accountName}</span>
-                      {pendingCount > 0 ? (
-                        <span className="app-nav__count" data-testid="account-pending">
-                          <span aria-hidden="true">{pendingCount}</span>
-                          <span className="sr-only">
-                            <FormattedMessage
-                              id="nav.pendingApprovals"
-                              defaultMessage="{count} pending"
-                              values={{ count: pendingCount }}
-                            />
-                          </span>
-                        </span>
-                      ) : notifications.length > 0 ? (
-                        <span className="app-nav__dot" aria-hidden="true" />
-                      ) : null}
-                      <ChevronUp
-                        className="app-nav__account-chevron"
-                        size={15}
-                        aria-hidden="true"
-                      />
-                    </summary>
-                    <div className="app-nav__account-menu" data-testid="app-account-menu">
-                      <ul className="app-nav__list">{shown(WORK_ITEMS).map(renderNavItem)}</ul>
-                      <details className="app-nav__manage" open={onManagePage || undefined}>
-                        <summary className="app-nav__link">
-                          <Ellipsis size={18} aria-hidden="true" />
-                          <span>
-                            <FormattedMessage id="nav.manage" defaultMessage="Manage" />
-                          </span>
-                        </summary>
-                        <ul className="app-nav__list">{shown(MANAGE_ITEMS).map(renderNavItem)}</ul>
-                      </details>
-                      <div className="app-nav__account-rule" role="separator" />
-                      {loginEnabled ? (
-                        <Link
-                          to="/auth"
-                          className="app-nav__account-link"
-                          data-testid="nav-auth"
-                          aria-current={isAuthRoute ? "page" : undefined}
-                          onClick={closeMenu}
-                        >
-                          <User size={16} aria-hidden="true" />
-                          <FormattedMessage id="nav.account" defaultMessage="Account" />
-                        </Link>
-                      ) : null}
-                      <Link
-                        to="/settings"
-                        className="app-nav__account-link"
-                        data-testid="nav-settings"
-                        aria-current={currentPath === "/settings" ? "page" : undefined}
-                        onClick={closeMenu}
-                      >
-                        <Settings size={16} aria-hidden="true" />
-                        <FormattedMessage id="nav.settings" defaultMessage="Settings" />
-                      </Link>
-                      <div className="app-nav__account-tool">
-                        <span>
-                          <FormattedMessage id="shell.themeMenu" defaultMessage="Choose a theme" />
-                        </span>
-                        <ThemeToggleButton />
-                      </div>
+                <div className="app-rail">
+                  <Link to="/" className="app-rail__logo" aria-label="Uggla" onClick={closeMenu}>
+                    <img src="/icon-192.png" alt="" width={40} height={40} />
+                  </Link>
+                  <ul className="app-rail__list">{RAIL_ITEMS.map(renderRailItem)}</ul>
+                  <div className="app-nav__footer">
+                    {/* Said aloud always; shown only when there is something wrong. */}
+                    <div className={wsState === "connected" ? "sr-only" : "app-nav__status"}>
+                      <span className="conn" data-state={wsState} data-testid="ws-status-badge">
+                        {wsLabel}
+                      </span>
+                    </div>
+                    <Tooltip content={collapseLabel} side="right">
                       <button
                         type="button"
-                        className="app-nav__account-link"
-                        aria-expanded={notificationsOpen}
-                        aria-controls="shell-notifications-panel"
-                        onClick={() => {
-                          setNotificationsOpen((prev) => !prev);
-                          closeMenu();
-                        }}
+                        className="icon-button app-nav__collapse"
+                        aria-expanded={!navCollapsed}
+                        aria-controls="chat-panel"
+                        aria-label={collapseLabel}
+                        onClick={toggleNavCollapsed}
                       >
-                        <Bell size={16} aria-hidden="true" />
-                        <FormattedMessage
-                          id="shell.notificationsButton"
-                          defaultMessage="Notifications ({count})"
-                          values={{ count: notifications.length }}
-                        />
-                        {notifications.length > 0 ? (
-                          <span className="app-nav__count">{notifications.length}</span>
-                        ) : null}
+                        {navCollapsed ? (
+                          <PanelLeftOpen size={19} strokeWidth={1.75} aria-hidden="true" />
+                        ) : (
+                          <PanelLeftClose size={19} strokeWidth={1.75} aria-hidden="true" />
+                        )}
                       </button>
-                      {loginEnabled && !isAuthRoute ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          className="app-nav__account-link app-nav__account-signout"
-                          data-testid="sign-out-button"
-                          disabled={isSigningOut}
-                          onClick={() => {
-                            closeMenu();
-                            void handleSignOut();
-                          }}
+                    </Tooltip>
+                    <details className="app-nav__account" ref={accountRef}>
+                      <summary
+                        className="app-nav__account-trigger"
+                        data-testid="app-account-trigger"
+                      >
+                        {initialsOf(accountName)}{" "}
+                        <span className="sr-only">
+                          {intl.formatMessage(
+                            { id: "shell.accountMenu", defaultMessage: "Account menu, {name}" },
+                            { name: accountName },
+                          )}
+                        </span>
+                      </summary>
+                      <div className="account-menu" data-testid="app-account-menu">
+                        {loginEnabled ? (
+                          <Link
+                            to="/auth"
+                            className="account-menu__who"
+                            data-testid="nav-auth"
+                            aria-current={isAuthRoute ? "page" : undefined}
+                            onClick={closeMenu}
+                          >
+                            <span className="account-menu__name">{accountName}</span>
+                            <span className="account-menu__sub">
+                              <FormattedMessage
+                                id="shell.yourAccount"
+                                defaultMessage="Your account"
+                              />
+                            </span>
+                          </Link>
+                        ) : (
+                          <div className="account-menu__who">
+                            <span className="account-menu__name">{accountName}</span>
+                            <span className="account-menu__sub">
+                              <FormattedMessage
+                                id="shell.signedInHere"
+                                defaultMessage="Signed in on this computer"
+                              />
+                            </span>
+                          </div>
+                        )}
+                        <Link
+                          to="/settings"
+                          className="account-menu__item"
+                          data-testid="nav-settings"
+                          aria-current={SETTINGS_PATHS.includes(currentPath) ? "page" : undefined}
+                          onClick={closeMenu}
                         >
-                          <LogOut size={16} aria-hidden="true" />
-                          <FormattedMessage id="nav.signOut" />
-                        </Button>
-                      ) : null}
-                    </div>
-                  </details>
+                          <Settings size={19} aria-hidden="true" />
+                          <FormattedMessage id="nav.settings" defaultMessage="Settings" />
+                        </Link>
+                        <ThemeSwitch />
+                        {loginEnabled && !isAuthRoute ? (
+                          <button
+                            type="button"
+                            className="account-menu__item"
+                            data-testid="sign-out-button"
+                            disabled={isSigningOut}
+                            onClick={() => {
+                              closeMenu();
+                              void handleSignOut();
+                            }}
+                          >
+                            <LogOut size={19} aria-hidden="true" />
+                            <FormattedMessage id="nav.signOut" />
+                          </button>
+                        ) : null}
+                      </div>
+                    </details>
+                  </div>
+                </div>
+                <div id="chat-panel" className="app-panel">
+                  <ConversationList
+                    onOpen={() => {
+                      closeMenu();
+                      if (!CHAT_PATHS.includes(currentPath)) {
+                        void navigate({ to: "/chat" });
+                      }
+                    }}
+                  />
                 </div>
               </nav>
             </aside>
           ) : null}
 
-          <div className="app-main">
+          <div className="app-main" inert={mobileMenuOpen}>
             {notificationsOpen ? (
               <section
                 id="shell-notifications-panel"
@@ -742,6 +626,32 @@ export function AppShell({ children }: AppShellProps = {}): React.ReactElement {
               tabIndex={-1}
               className={`app-content${CHAT_PATHS.includes(currentPath) && signedIn ? " app-content--chat" : ""}`}
             >
+              {signedIn && section ? (
+                <SectionTabs
+                  section={section}
+                  currentPath={currentPath}
+                  actions={
+                    section.id === "work" ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        aria-expanded={notificationsOpen}
+                        aria-controls="shell-notifications-panel"
+                        onClick={() => {
+                          setNotificationsOpen((prev) => !prev);
+                        }}
+                      >
+                        <Bell size={16} aria-hidden="true" />
+                        <FormattedMessage
+                          id="shell.notificationsButton"
+                          defaultMessage="Notifications ({count})"
+                          values={{ count: notifications.length }}
+                        />
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              ) : null}
               {/* Keyed so a new page fades in; the chat pages share one key so moving between
                   them keeps the conversation. */}
               <React.Suspense
@@ -890,7 +800,9 @@ const usageRoute = createRoute({
   path: "/usage",
   component: () => (
     <ProtectedRoute>
-      <LazyUsageView />
+      <SettingsShell current="/usage">
+        <LazyUsageView />
+      </SettingsShell>
     </ProtectedRoute>
   ),
 });
@@ -900,7 +812,9 @@ const vaultRoute = createRoute({
   path: "/vault",
   component: () => (
     <ProtectedRoute>
-      <LazyVaultView />
+      <SettingsShell current="/vault">
+        <LazyVaultView />
+      </SettingsShell>
     </ProtectedRoute>
   ),
 });
@@ -910,7 +824,9 @@ const connectorsRoute = createRoute({
   path: "/connectors",
   component: () => (
     <ProtectedRoute>
-      <LazyConnectorsView />
+      <SettingsShell current="/connectors">
+        <LazyConnectorsView />
+      </SettingsShell>
     </ProtectedRoute>
   ),
 });

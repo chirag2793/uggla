@@ -12,7 +12,13 @@ function rule(selector: string): string {
 
 describe("banner actions", () => {
   it("keeps the actions at full opacity, so a primary button stays at 4.5:1", () => {
-    expect(rule(".ui-banner .lg-alert-description")).toMatch(/opacity:\s*1;/);
+    expect(rule(".ui-banner__content")).not.toMatch(/opacity/);
+    expect(rule(".ui-banner__actions")).not.toMatch(/opacity/);
+  });
+
+  it("starts the message right after the icon, and lets only the buttons wrap", () => {
+    expect(rule(".ui-banner__content")).toMatch(/flex:\s*1;/);
+    expect(rule(".ui-banner")).not.toMatch(/space-between|flex-wrap/);
   });
 
   it("softens the message text, not the whole description", () => {

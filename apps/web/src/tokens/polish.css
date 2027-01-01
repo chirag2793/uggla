@@ -1,5 +1,5 @@
 /* ------------------------------------------------------------------------------------------
- * Polish layer: the Uggla palette (feather-cream surfaces, night-navy ink, teal focus), and
+ * Polish layer: the Uggla palette (cool white surfaces, night-navy ink, one blue), and
  * motion. Moon amber belongs to the owl's eyes only; in the interface it would read as a
  * warning, so it is never an accent.
  * Every animation sits behind prefers-reduced-motion: no-preference, and the global
@@ -12,13 +12,14 @@
     "Inter Variable", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;
 
-  --bg-canvas: #f9f7f2;
-  --bg-subtle: #f1eee6;
-  --bg-muted: #e6e2d8;
+  --bg-canvas: #f6f8fb;
+  --bg-subtle: #f0f4fb;
+  --bg-muted: #e1e8f2;
   --text-primary: #0f1c2c;
   --text-secondary: #2c394a;
   --text-muted: #556172;
-  --border-subtle: #e2ddd2;
+  --border-subtle: #e1e7f0;
+  --control-line: #c9d3e1;
 
   /* Accent, focus ring and the active nav item are not set here: tokens.css (
      blocks) is their one source of truth. Setting them in this later file used to override it. */
@@ -26,7 +27,7 @@
   /* A cool signal colour for live, "awake" surfaces such as the sign-in core. */
   --signal: #0e8f9b;
 
-  --nav-bg: #f4f1ea;
+  --nav-bg: #f6f8fb;
   --nav-text: #0f1c2c;
   --nav-text-muted: #556172;
 
@@ -36,11 +37,15 @@
 }
 
 :root {
+  /* Everything eases out the same way. The spring, which overshoots, is for the owl and for
+     small "it worked" marks only. */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --dur-1: 140ms;
-  --dur-2: 240ms;
-  --dur-3: 420ms;
+  /* Three speeds for everything that moves once: a press or a hover, a menu or a small change,
+     a panel or a page part. Only the owl and things that repeat have their own timing. */
+  --dur-1: 120ms;
+  --dur-2: 200ms;
+  --dur-3: 300ms;
 }
 
 body {
@@ -110,15 +115,9 @@ body {
 }
 
 /* Dialogs: softer veil, rounder sheet. */
-.ui-dialog-overlay {
-  background-color: rgb(11 34 57 / 0.32);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
-}
-
-.ui-dialog-content:where(:root:not([data-theme^="glass"]) *, :not(.lg-dialog-content)) {
+.ui-dialog-content {
   border-color: var(--border-subtle);
-  border-radius: 1rem;
+  border-radius: var(--radius-xl);
 }
 
 /* The composer glows a little when you are in it. */
@@ -150,7 +149,7 @@ body {
 }
 
 .chat-timeline,
-.side-list,
+.side-scroll,
 .task-dialog__body {
   scrollbar-width: thin;
   scrollbar-color: var(--border-subtle) transparent;
@@ -163,12 +162,12 @@ body {
   }
 
   .chat-timeline .chat-column > .turn--user:nth-last-child(-n + 4) .turn__body {
-    animation: orc-pop-in 360ms var(--ease-spring) both;
+    animation: orc-pop-in var(--dur-3) var(--ease-out) both;
     transform-origin: bottom right;
   }
 
   .chat-hero {
-    animation: orc-rise-in 600ms var(--ease-out) both;
+    animation: orc-rise-in var(--dur-3) var(--ease-out) both;
   }
 
   .chat-hero__avatar {
@@ -199,41 +198,21 @@ body {
     animation: orc-breathe 1.6s ease-in-out infinite;
   }
 
-  .ui-dialog-overlay[data-state="open"] {
-    animation: orc-fade-in var(--dur-2) ease both;
+  .ui-dialog-content[data-state="open"] {
+    animation: orc-dialog-in var(--dur-3) var(--ease-out) both;
   }
 
-  .ui-dialog-overlay[data-state="closed"] {
-    animation: orc-fade-out 160ms ease both;
+  .ui-dialog-content[data-state="closed"] {
+    animation: orc-dialog-out var(--dur-2) ease-in both;
   }
 
-  .ui-dialog-content:where(
-      :root:not([data-theme^="glass"]) *,
-      :not(.lg-dialog-content)
-    )[data-state="open"] {
-    animation: orc-dialog-in 320ms var(--ease-out) both;
-  }
-
-  .ui-dialog-content:where(
-      :root:not([data-theme^="glass"]) *,
-      :not(.lg-dialog-content)
-    )[data-state="closed"] {
-    animation: orc-dialog-out 160ms ease-in both;
-  }
-
-  .tasks__list,
-  .settings__body > *,
-  .connectors-section {
-    animation: orc-rise-in var(--dur-3) var(--ease-out) both;
-  }
-
-  .ui-button:where(:root:not([data-theme^="glass"]) *, :not(.lg-button)),
+  .ui-button,
   .round-button,
   .icon-button,
   .connectors-chip,
   .side-chat,
-  .side-action,
-  .app-nav__link,
+  .app-rail__item,
+  .list-row,
   .settings__nav-item,
   .connector-card,
   .live-step__stop,
@@ -243,10 +222,10 @@ body {
       color var(--dur-1) ease,
       border-color var(--dur-1) ease,
       box-shadow var(--dur-2) ease,
-      transform var(--dur-2) var(--ease-spring);
+      transform var(--dur-2) var(--ease-out);
   }
 
-  .ui-button:where(:root:not([data-theme^="glass"]) *, :not(.lg-button)):active:not(:disabled),
+  .ui-button:active:not(:disabled),
   .round-button:active:not(:disabled),
   .icon-button:active,
   .connectors-chip:active {
@@ -269,11 +248,11 @@ body {
   }
 
   .chat-stop-btn {
-    animation: orc-pop-in 240ms var(--ease-spring) both;
+    animation: orc-pop-in var(--dur-2) var(--ease-out) both;
   }
 
   [data-computer="open"] > .chat-computer {
-    animation: orc-computer-in 260ms var(--ease-out) both;
+    animation: orc-computer-in var(--dur-2) var(--ease-out) both;
   }
 
   ::view-transition {
@@ -282,29 +261,12 @@ body {
 
   ::view-transition-old(root),
   ::view-transition-new(root) {
-    animation-duration: 280ms;
+    animation-duration: var(--dur-3);
     animation-timing-function: var(--ease-out);
   }
 
   .chat-time {
     transition: opacity var(--dur-2) ease;
-  }
-
-  .app-shell {
-    transition: grid-template-columns var(--dur-3) var(--ease-out);
-  }
-}
-
-@keyframes orc-glass-card-in {
-  from {
-    translate: 0 14px;
-    scale: 0.988;
-  }
-}
-
-@keyframes orc-section-in {
-  from {
-    translate: 0 8px;
   }
 }
 
@@ -420,6 +382,7 @@ body {
   --text-inverse: #0a1521;
 
   --border-subtle: #1b2e44;
+  --control-line: #33496a;
   --border-default: #2f4560;
   --border-strong: #9aa6b4;
 
@@ -466,10 +429,6 @@ body {
   --policy-lock-bg: #132335;
   --policy-lock-border: #9aa6b4;
   --policy-lock-text: #dad6cc;
-}
-
-[data-theme="glass-dark"] .ui-dialog-overlay {
-  background-color: rgb(0 0 0 / 0.5);
 }
 
 /* A bot that is working shows a small live dot in the sidebar. */
@@ -536,7 +495,7 @@ body {
   padding: var(--space-2);
 }
 
-.palette:not(.lg-dialog-content) {
+.palette {
   transform: translateX(-50%);
 }
 
@@ -585,8 +544,8 @@ body {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .palette:not(.lg-dialog-content)[data-state="open"] {
-    animation: orc-palette-in 240ms var(--ease-out) both;
+  .palette[data-state="open"] {
+    animation: orc-palette-in var(--dur-2) var(--ease-out) both;
   }
 }
 
@@ -638,7 +597,7 @@ body {
   width: 0.5rem;
   height: 1em;
   margin-inline-start: 2px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background-color: var(--text-primary);
   vertical-align: text-bottom;
 }
@@ -660,14 +619,14 @@ body {
 }
 
 /* Loading placeholders. */
-.ui-skeleton:where(:root:not([data-theme^="glass"]) *, :not(.lg-skeleton)) {
+.ui-skeleton {
   display: block;
   border-radius: var(--radius-md);
   background-color: var(--bg-muted);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .ui-skeleton:where(:root:not([data-theme^="glass"]) *, :not(.lg-skeleton)) {
+  .ui-skeleton {
     background-image: linear-gradient(
       90deg,
       transparent 0%,
@@ -693,19 +652,19 @@ body {
 .chat-approval {
   border: 1px solid var(--border-subtle);
   border-inline-start: 3px solid var(--status-warning-border);
-  border-radius: 1rem;
+  border-radius: var(--radius-xl);
   background-color: var(--bg-surface);
   box-shadow: var(--shadow-md);
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .chat-approval {
-    animation: orc-rise-in var(--dur-3) var(--ease-spring) both;
+    animation: orc-rise-in var(--dur-3) var(--ease-out) both;
   }
 }
 
 /* Live view: calmer chrome around the screen. */
-.liveview .ui-banner:where(:root:not([data-theme^="glass"]) *, :not(.lg-alert)) {
+.liveview .ui-banner {
   border-width: 1px;
   border-radius: var(--radius-lg);
   box-shadow: none;
@@ -714,17 +673,17 @@ body {
   color: var(--text-primary);
 }
 
-.liveview .ui-banner--danger:where(:root:not([data-theme^="glass"]) *, :not(.lg-alert)) {
+.liveview .ui-banner--danger {
   border-color: var(--status-danger-border);
   background-color: var(--status-danger-bg);
 }
 
-.liveview .ui-banner--warning:where(:root:not([data-theme^="glass"]) *, :not(.lg-alert)) {
+.liveview .ui-banner--warning {
   border-color: var(--status-warning-border);
   background-color: var(--status-warning-bg);
 }
 
-.liveview .ui-tabs-list:where(:root:not([data-theme^="glass"]) *, :not(.lg-tabs-list)) {
+.liveview .ui-tabs-list {
   display: inline-flex;
   gap: var(--space-1);
   padding: var(--space-1);
@@ -733,23 +692,19 @@ body {
   background-color: var(--bg-subtle);
 }
 
-.liveview .ui-tabs-trigger:where(:root:not([data-theme^="glass"]) *, :not(.lg-tabs-trigger)) {
+.liveview .ui-tabs-trigger {
   border: 0;
   border-radius: var(--radius-full);
 }
 
-.liveview
-  .ui-tabs-trigger:where(
-    :root:not([data-theme^="glass"]) *,
-    :not(.lg-tabs-trigger)
-  )[data-state="active"] {
+.liveview .ui-tabs-trigger[data-state="active"] {
   background-color: var(--bg-surface);
   box-shadow: var(--shadow-sm);
   color: var(--text-primary);
 }
 
-.liveview .ui-card:where(:root:not([data-theme^="glass"]) *, :not(.lg-glass-surface)) {
-  border-radius: 1rem;
+.liveview .ui-card {
+  border-radius: var(--radius-xl);
   box-shadow: var(--shadow-sm);
 }
 
@@ -768,11 +723,11 @@ body {
 }
 
 /* The tab bar: one bar that slides under the active tab. */
-.ui-tabs-list:where(:root:not([data-theme^="glass"]) *, :not(.lg-tabs-list)) {
+.ui-tabs-list {
   position: relative;
 }
 
-.ui-tabs-list:where(:root:not([data-theme^="glass"]) *, :not(.lg-tabs-list))::after {
+.ui-tabs-list::after {
   content: "";
   position: absolute;
   inset-block-end: -1px;
@@ -783,40 +738,17 @@ body {
   transform: translateX(var(--tab-x, 0));
 }
 
-.ui-tabs-trigger:where(
-    :root:not([data-theme^="glass"]) *,
-    :not(.lg-tabs-trigger)
-  )[data-state="active"] {
+.ui-tabs-trigger[data-state="active"] {
   border-bottom-color: transparent;
 }
 
-.liveview .ui-tabs-list:where(:root:not([data-theme^="glass"]) *, :not(.lg-tabs-list))::after,
-[data-theme="high-contrast"]
-  .ui-tabs-list:where(:root:not([data-theme^="glass"]) *, :not(.lg-tabs-list))::after {
+.liveview .ui-tabs-list::after,
+[data-theme="high-contrast"] .ui-tabs-list::after {
   display: none;
 }
 
-[data-theme="high-contrast"]
-  .ui-tabs-trigger:where(
-    :root:not([data-theme^="glass"]) *,
-    :not(.lg-tabs-trigger)
-  )[data-state="active"] {
+[data-theme="high-contrast"] .ui-tabs-trigger[data-state="active"] {
   border-bottom-color: var(--accent-subtle-text);
-}
-
-/* A sidebar row that is open carries a small bar. */
-.side-chat {
-  position: relative;
-}
-
-.side-chat[aria-current="true"]::before {
-  content: "";
-  position: absolute;
-  inset-block: 25%;
-  inset-inline-start: 0;
-  width: 3px;
-  border-radius: var(--radius-full);
-  background-color: var(--nav-accent);
 }
 
 .live-step[data-leaving="true"] {
@@ -842,98 +774,17 @@ body {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* Pages fade in on opaque themes. Opacity is skipped in glass themes so nested backdrop-filter
-     panes never lose their blur while entering. */
-  :root:not([data-theme^="glass"]) .app-content > * {
-    animation: orc-fade-in 320ms ease both;
-  }
-
-  .app-content:not(.app-content--chat)
-    .ui-card:where(:root:not([data-theme^="glass"]) *, :not(.lg-glass-surface)) {
-    animation: orc-rise-in 480ms var(--ease-out) both;
-  }
-
-  .app-content:not(.app-content--chat)
-    .ui-card:where(:root:not([data-theme^="glass"]) *, :not(.lg-glass-surface)):nth-of-type(2) {
-    animation-delay: 70ms;
-  }
-
-  .app-content:not(.app-content--chat)
-    .ui-card:where(:root:not([data-theme^="glass"]) *, :not(.lg-glass-surface)):nth-of-type(3) {
-    animation-delay: 140ms;
-  }
-
-  .app-content:not(.app-content--chat)
-    .ui-card:where(:root:not([data-theme^="glass"]) *, :not(.lg-glass-surface)):nth-of-type(n + 4) {
-    animation-delay: 210ms;
-  }
-
-  /* Glass pages rise on translate/scale only (no opacity on the blurred surface, so frost stays crisp). */
-  [data-theme^="glass"]:not([data-ug-reduce-motion="1"])
-    .app-content:not(.app-content--chat)
-    .ui-card.lg-glass-surface {
-    animation: orc-glass-card-in 420ms var(--ease-out) both;
-  }
-
-  [data-theme^="glass"]:not([data-ug-reduce-motion="1"])
-    .app-content:not(.app-content--chat)
-    .ui-card.lg-glass-surface:nth-of-type(2) {
-    animation-delay: 70ms;
-  }
-
-  [data-theme^="glass"]:not([data-ug-reduce-motion="1"])
-    .app-content:not(.app-content--chat)
-    .ui-card.lg-glass-surface:nth-of-type(3) {
-    animation-delay: 140ms;
-  }
-
-  [data-theme^="glass"]:not([data-ug-reduce-motion="1"])
-    .app-content:not(.app-content--chat)
-    .ui-card.lg-glass-surface:nth-of-type(n + 4) {
-    animation-delay: 210ms;
-  }
-
-  .settings__body {
-    animation: orc-section-in 240ms var(--ease-out) both;
-  }
-
   /* Another bot or conversation: the transcript and the title fade in. */
   .chat-timeline .chat-column {
-    animation: orc-fade-in 240ms ease both;
+    animation: orc-fade-in var(--dur-2) ease both;
   }
 
   .chat-head__title {
-    animation: orc-title-in 320ms var(--ease-out) both;
-  }
-
-  /* Sidebar rows slide in one after another. */
-  .side-list > li,
-  .side-sessions > li {
-    animation: orc-slide-in 360ms var(--ease-out) both;
-  }
-
-  .side-list > li:nth-child(2) {
-    animation-delay: 40ms;
-  }
-
-  .side-list > li:nth-child(3) {
-    animation-delay: 80ms;
-  }
-
-  .side-list > li:nth-child(4) {
-    animation-delay: 120ms;
-  }
-
-  .side-list > li:nth-child(n + 5) {
-    animation-delay: 160ms;
-  }
-
-  .side-chat[aria-current="true"]::before {
-    animation: orc-bar-in 320ms var(--ease-spring) both;
+    animation: orc-title-in var(--dur-3) var(--ease-out) both;
   }
 
   /* The tab bar glides. */
-  .ui-tabs-list:where(:root:not([data-theme^="glass"]) *, :not(.lg-tabs-list))::after {
+  .ui-tabs-list::after {
     transition:
       transform var(--dur-3) var(--ease-out),
       width var(--dur-3) var(--ease-out);
@@ -941,12 +792,12 @@ body {
 
   /* A run ends: the live line fades up and away. */
   .live-step[data-leaving="true"] {
-    animation: orc-leave-up 320ms ease-in both;
+    animation: orc-leave-up var(--dur-3) ease-in both;
   }
 
   /* A decision is made: the card slides off. */
   .chat-approval[data-leaving="true"] {
-    animation: orc-approval-out 300ms ease-in both;
+    animation: orc-approval-out var(--dur-3) ease-in both;
   }
 
   /* A background task ends: the pill rings once. */
@@ -956,34 +807,22 @@ body {
 
   .turn__copy[data-copied="true"] .turn__copy-done {
     display: inline-block;
-    animation: orc-pop-in 300ms var(--ease-spring) both;
+    animation: orc-pop-in var(--dur-3) var(--ease-spring) both;
   }
 
   /* Menus and tooltips open the way dialogs do. */
-  .ui-select-content:where(
-      :root:not([data-theme^="glass"]) *,
-      :not(.lg-select-content)
-    )[data-state="open"] {
-    animation: orc-menu-in 160ms var(--ease-out) both;
+  .ui-select-content[data-state="open"] {
+    animation: orc-menu-in var(--dur-2) var(--ease-out) both;
     transform-origin: var(--radix-select-content-transform-origin, top);
   }
 
-  .ui-select-content:where(
-      :root:not([data-theme^="glass"]) *,
-      :not(.lg-select-content)
-    )[data-state="closed"] {
-    animation: orc-menu-out 110ms ease-in both;
+  .ui-select-content[data-state="closed"] {
+    animation: orc-menu-out var(--dur-1) ease-in both;
   }
 
-  .ui-tooltip-content:where(
-      :root:not([data-theme^="glass"]) *,
-      :not(.lg-tooltip-content)
-    )[data-state="delayed-open"],
-  .ui-tooltip-content:where(
-      :root:not([data-theme^="glass"]) *,
-      :not(.lg-tooltip-content)
-    )[data-state="instant-open"] {
-    animation: orc-menu-in 140ms var(--ease-out) both;
+  .ui-tooltip-content[data-state="delayed-open"],
+  .ui-tooltip-content[data-state="instant-open"] {
+    animation: orc-menu-in var(--dur-1) var(--ease-out) both;
   }
 
   /* An app that has just connected flashes green and its logo pops. */
@@ -992,7 +831,7 @@ body {
   }
 
   .connector-card[data-just-connected="true"] .connector-logo {
-    animation: orc-pop-in 600ms var(--ease-spring) both;
+    animation: orc-pop-in var(--dur-3) var(--ease-spring) both;
   }
 
   /* Theme colours ease across on the app shell and card surfaces without stomping interactive
@@ -1011,50 +850,36 @@ body {
       .bot-card,
       .turn__card,
       .chat-approval,
-      .computer-card,
-      .lg-glass-surface
+      .computer-card
     ) {
     transition:
-      background-color 300ms ease,
-      color 300ms ease,
-      border-color 300ms ease,
-      box-shadow 300ms ease;
-  }
-
-  /* Card glass is painted on ::before. A pseudo-element is not allowed inside :is(), which drops
-     it, so it has its own rule; without it the card panes snapped while everything else eased. */
-  html.theme-fading .lg-glass-surface::before {
-    transition:
-      background-color 300ms ease,
-      border-color 300ms ease,
-      box-shadow 300ms ease;
+      background-color var(--dur-3) ease,
+      color var(--dur-3) ease,
+      border-color var(--dur-3) ease,
+      box-shadow var(--dur-3) ease;
   }
 }
 
 /* Folding things open: height eases where the browser supports it. */
 @supports selector(details::details-content) {
   .tool-line,
-  .app-nav__manage,
   .settings__disclosure {
     interpolate-size: allow-keywords;
   }
 
   .tool-line::details-content,
-  .app-nav__manage::details-content,
   .settings__disclosure::details-content {
     height: 0;
     overflow: clip;
   }
 
   .tool-line[open]::details-content,
-  .app-nav__manage[open]::details-content,
   .settings__disclosure[open]::details-content {
     height: auto;
   }
 
   @media (prefers-reduced-motion: no-preference) {
     .tool-line::details-content,
-    .app-nav__manage::details-content,
     .settings__disclosure::details-content {
       transition:
         height var(--dur-3) var(--ease-out),
@@ -1067,19 +892,6 @@ body {
   from {
     opacity: 0;
     transform: translateX(-8px);
-  }
-}
-
-@keyframes orc-slide-in {
-  from {
-    opacity: 0;
-    transform: translateX(-10px);
-  }
-}
-
-@keyframes orc-bar-in {
-  from {
-    transform: scaleY(0);
   }
 }
 
@@ -1166,7 +978,7 @@ body {
 .turn__body ul,
 .turn__body ol {
   margin: var(--space-2) 0;
-  padding-left: 1.25rem;
+  padding-left: var(--space-5);
 }
 
 .turn__body li + li {
@@ -1225,7 +1037,7 @@ body {
   width: 2.25rem;
   height: 2.25rem;
   border: 1px solid var(--border-subtle);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background-color: var(--bg-elevated);
   box-shadow: var(--shadow-md);
   color: var(--text-primary);
@@ -1239,7 +1051,7 @@ body {
 
 @media (prefers-reduced-motion: no-preference) {
   .jump-latest {
-    animation: jump-latest-in 160ms ease-out;
+    animation: jump-latest-in var(--dur-2) ease-out;
   }
 
   @keyframes jump-latest-in {
@@ -1267,11 +1079,11 @@ body {
 .composer__chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   max-width: 60%;
-  padding: 2px 8px;
+  padding: 2px var(--space-2);
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
@@ -1543,7 +1355,7 @@ body {
 
 @media (prefers-reduced-motion: no-preference) {
   .chat-hero__starter {
-    animation: orc-rise-in 600ms var(--ease-out) both;
+    animation: orc-rise-in var(--dur-3) var(--ease-out) both;
   }
 
   .chat-hero__starter:nth-child(2) {

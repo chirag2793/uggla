@@ -13,7 +13,7 @@ interface Expected {
   readonly accent: string;
   readonly focus: string;
   readonly navAccent: string;
-  /** The active sidebar item: the translucent colour a glass theme uses. */
+  /** The active item of the rail. */
   readonly navActive: string;
 }
 
@@ -32,13 +32,13 @@ const EXPECTED: Record<(typeof THEMES)[number], Expected> = {
     accent: "#1749c2",
     focus: "#1749c2",
     navAccent: "#0a6784",
-    navActive: "255 255 255 / 0.85",
+    navActive: "#e3ebfb",
   },
   "glass-dark": {
     accent: "#60a5fa",
     focus: "#60a5fa",
     navAccent: "#60a5fa",
-    navActive: "226 238 252 / 0.11",
+    navActive: "#16304f",
   },
 };
 

@@ -23,7 +23,7 @@ test.describe("Sidebar theme toggle", () => {
     await expect(page.locator("html")).toHaveAttribute("data-theme", "glass-dark");
     await expect(page.locator("html")).toHaveAttribute("data-lg-theme", "dark");
 
-    await expect(toggle).toHaveAttribute("aria-label", "Switch to light");
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
 
     await page.evaluate(() => {
       window.localStorage.setItem("uggla.theme", "high-contrast");

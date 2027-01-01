@@ -29,6 +29,7 @@ import {
   TabsList,
   TabsTrigger,
 } from "../../components/ui";
+import { PageHeader } from "../../components/PageHeader";
 import { formatExplicitTimestamp } from "../../i18n";
 import { startVisibleInterval } from "../../state/polling";
 import { useUgglaApp } from "../../state/sessionStore";
@@ -388,7 +389,6 @@ export function LiveViewPanel({
   embedded = false,
 }: LiveViewPanelProps): React.ReactElement {
   const intl = useIntl();
-  const Heading = embedded ? "h2" : "h1";
   const { api, ws, session, timeZone } = useUgglaApp();
 
   const [sandboxId, setSandboxId] = React.useState<string>(initialSandboxId ?? DEFAULT_SANDBOX_ID);
@@ -922,36 +922,34 @@ export function LiveViewPanel({
   return (
     <div className={`stack liveview${embedded ? " liveview--embedded" : ""}`}>
       {embedded ? null : (
-        <header className="cluster" style={{ justifyContent: "space-between" }}>
-          <div className="cluster">
-            <Heading style={{ margin: 0, fontSize: "var(--text-2xl)" }}>
-              <FormattedMessage id="liveview.title" defaultMessage="Live View" />
-            </Heading>
-            <Badge variant={connectionState === "connected" ? "success" : "neutral"}>
-              {connectionState}
-            </Badge>
-          </div>
-          <div className="cluster">
-            <Select
-              label={intl.formatMessage({
-                id: "liveview.transportLabel",
-                defaultMessage: "Stream transport",
-              })}
-              hideLabel
-              value={transport}
-              onValueChange={(val) => {
-                if (val === "ws-png" || val === "novnc" || val === "webrtc") {
-                  setTransport(val);
-                }
-              }}
-              options={[
-                { value: "ws-png", label: "WebSocket PNG" },
-                { value: "novnc", label: "noVNC" },
-                { value: "webrtc", label: "WebRTC" },
-              ]}
-            />
-          </div>
-        </header>
+        <PageHeader
+          title={<FormattedMessage id="liveview.title" defaultMessage="Live View" />}
+          actions={
+            <>
+              <Badge variant={connectionState === "connected" ? "success" : "neutral"}>
+                {connectionState}
+              </Badge>
+              <Select
+                label={intl.formatMessage({
+                  id: "liveview.transportLabel",
+                  defaultMessage: "Stream transport",
+                })}
+                hideLabel
+                value={transport}
+                onValueChange={(val) => {
+                  if (val === "ws-png" || val === "novnc" || val === "webrtc") {
+                    setTransport(val);
+                  }
+                }}
+                options={[
+                  { value: "ws-png", label: "WebSocket PNG" },
+                  { value: "novnc", label: "noVNC" },
+                  { value: "webrtc", label: "WebRTC" },
+                ]}
+              />
+            </>
+          }
+        />
       )}
 
       {botName !== undefined ? (

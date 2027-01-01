@@ -1,0 +1,771 @@
+/* The frame around every page: a rail of labelled icons, the chat list beside it, and the page.
+   On a phone the rail and the list are one drawer over the page. */
+
+.app-shell {
+  --rail-width: 4.5rem;
+  --panel-width: 19rem;
+
+  display: grid;
+  grid-template-rows: auto 1fr;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 100dvh;
+}
+
+.app-shell--signed-out {
+  grid-template-rows: 1fr;
+}
+
+.app-nav {
+  min-width: 0;
+  color: var(--nav-text);
+}
+
+.app-nav__bar {
+  display: flex;
+  align-items: center;
+  min-height: 3.25rem;
+  padding-inline: var(--space-1);
+  background-color: var(--bg-surface);
+}
+
+.app-nav__menu {
+  display: none;
+  min-height: 0;
+}
+
+.app-nav__menu[data-mobile-open="true"] {
+  display: flex;
+}
+
+/* Rail */
+.app-rail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-5);
+  width: var(--rail-width);
+  min-height: 0;
+  padding-block: var(--space-4);
+  background-color: var(--nav-bg);
+}
+
+.app-rail__logo {
+  flex: none;
+  border-radius: var(--radius-tile);
+}
+
+.app-rail__logo img {
+  display: block;
+  border-radius: inherit;
+}
+
+.app-rail__list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: none;
+}
+
+.app-rail__item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  width: 3.75rem;
+  min-height: 3.25rem;
+  border-radius: var(--radius-lg);
+  color: var(--nav-text-muted);
+  text-decoration: none;
+}
+
+.app-rail__label {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-rail__item:hover {
+  background-color: var(--bg-subtle);
+  color: var(--nav-text);
+}
+
+.app-rail__item[aria-current="page"] {
+  background-color: var(--nav-active-bg);
+  color: var(--nav-active-text);
+}
+
+.app-rail__count,
+.app-rail__lock {
+  position: absolute;
+  inset-block-start: 0.125rem;
+  inset-inline-end: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.125rem;
+  height: 1.125rem;
+  border-radius: var(--radius-full);
+  box-shadow: 0 0 0 2px var(--nav-bg);
+}
+
+.app-rail__count {
+  padding-inline: var(--space-1);
+  background-color: var(--accent-primary);
+  color: var(--accent-primary-text);
+  font-size: var(--text-2xs);
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.app-rail__lock {
+  background-color: var(--bg-muted);
+  color: var(--text-secondary);
+}
+
+/* A locked item with something waiting shows the lock on the other side. */
+.app-rail__count + .app-rail__lock {
+  inset-inline: 0.5rem auto;
+}
+
+.app-nav__footer {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.app-nav__status {
+  max-width: var(--rail-width);
+  padding-inline: var(--space-1);
+  color: var(--nav-text-muted);
+  font-size: var(--text-2xs);
+  line-height: 1.2;
+  text-align: center;
+}
+
+.conn::before {
+  content: "";
+  display: block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin: 0 auto var(--space-1);
+  border-radius: var(--radius-full);
+  background-color: var(--status-warning-border);
+}
+
+.conn[data-state="connected"]::before {
+  background-color: var(--status-success-border);
+}
+
+.app-nav__collapse.icon-button {
+  color: var(--nav-text-muted);
+}
+
+/* Account */
+.app-nav__account {
+  position: relative;
+}
+
+.app-nav__account > summary {
+  list-style: none;
+}
+
+.app-nav__account > summary::-webkit-details-marker {
+  display: none;
+}
+
+.app-nav__account-trigger {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: var(--radius-tile);
+  background-color: var(--nav-active-bg);
+  color: var(--nav-active-text);
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  cursor: pointer;
+  user-select: none;
+}
+
+.app-nav__account-trigger:hover,
+.app-nav__account[open] .app-nav__account-trigger {
+  box-shadow: inset 0 0 0 1.5px currentcolor;
+}
+
+.account-menu {
+  position: absolute;
+  inset-block-end: calc(100% + var(--space-2));
+  inset-inline-start: 0;
+  z-index: var(--z-popover);
+  width: 16rem;
+  padding: var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-turn);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-lg);
+}
+
+.account-menu__who {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  color: inherit;
+  text-decoration: none;
+}
+
+.account-menu__name {
+  overflow: hidden;
+  font-weight: var(--font-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-menu__sub {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.account-menu__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--touch-target-min);
+  padding-inline: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.account-menu__item > svg {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.account-menu__item:hover,
+a.account-menu__who:hover {
+  background-color: var(--bg-subtle);
+}
+
+.account-menu__item[aria-disabled="true"] {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.account-menu__switch {
+  position: relative;
+  width: 2.125rem;
+  height: 1.25rem;
+  margin-inline-start: auto;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-full);
+  background-color: var(--bg-muted);
+}
+
+.account-menu__switch::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 0.125rem;
+  inset-inline-start: 0.125rem;
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: var(--radius-full);
+  background-color: var(--palette-white);
+  box-shadow: var(--shadow-sm);
+}
+
+[aria-checked="true"] > .account-menu__switch {
+  border-color: var(--accent-primary);
+  background-color: var(--accent-primary);
+}
+
+[aria-checked="true"] > .account-menu__switch::after {
+  translate: 0.875rem 0;
+}
+
+/* Chat list */
+.app-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--bg-surface);
+}
+
+.side-chats {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--space-4) var(--space-3) 0;
+}
+
+.side-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-height: 2.75rem;
+  margin-block-end: var(--space-2);
+  padding-inline-start: var(--space-3);
+}
+
+.side-head h2 {
+  flex: 1;
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--font-semibold);
+  letter-spacing: -0.01em;
+}
+
+.side-search {
+  flex: none;
+  min-height: var(--control-height);
+  margin: 0 var(--space-3) var(--space-3);
+  padding-inline: var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+/* Chats and groups scroll together, so neither squeezes the other. */
+.side-scroll {
+  flex: 1;
+  min-height: 0;
+  padding-block-end: var(--space-4);
+  overflow-y: auto;
+}
+
+.side-list,
+.side-sessions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.side-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-4) 0 var(--space-1) var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.side-bot {
+  position: relative;
+}
+
+.side-chat {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 4rem;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--nav-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.side-chat:hover,
+.side-chat[aria-current="true"] {
+  background-color: var(--bg-subtle);
+}
+
+.side-tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: var(--radius-tile);
+  background-color: color-mix(in srgb, var(--tile-tint) 18%, var(--bg-surface));
+}
+
+.side-tile--group {
+  background-color: var(--accent-subtle);
+  color: var(--accent-subtle-text);
+}
+
+.side-tile--plain {
+  border: 1px dashed var(--border-default);
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.side-create {
+  color: var(--text-secondary);
+  font-size: var(--text-row);
+}
+
+.side-chat__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.side-chat__bot,
+.side-chat__title {
+  overflow: hidden;
+  line-height: var(--leading-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-chat__bot {
+  font-size: var(--text-row);
+  font-weight: 550;
+}
+
+.side-chat__title {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.side-chat__time {
+  flex: none;
+  align-self: flex-start;
+  margin-block-start: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.side-chat__fold {
+  flex: none;
+  color: var(--text-muted);
+}
+
+/* The chats of the open bot, under its name. */
+.side-sessions {
+  margin-inline-start: 3.25rem;
+}
+
+.side-sessions .side-chat {
+  min-height: 2.25rem;
+  padding-block: var(--space-1);
+  border-radius: var(--radius-md);
+}
+
+.side-sessions .side-chat__title {
+  color: inherit;
+}
+
+/* Settings and Delete take the place of the time: on hover or keyboard focus, and on a touch
+   screen on the row that is open. */
+.side-bot__delete {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: var(--space-2);
+  min-width: 2rem;
+  min-height: 2rem;
+  color: var(--text-muted);
+  opacity: 0;
+  pointer-events: none;
+  translate: 0 -50%;
+}
+
+.side-bot__delete.side-bot__settings {
+  inset-inline-end: 2.5rem;
+}
+
+.side-bot__delete:not(.side-bot__settings):hover {
+  color: var(--danger-solid);
+}
+
+.side-bot:is(:hover, :focus-within) > .side-bot__delete {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.side-bot:is(:hover, :focus-within) > .side-chat :is(.side-chat__time, .side-chat__fold) {
+  visibility: hidden;
+}
+
+.side-bot:is(:hover, :focus-within) > .side-chat {
+  padding-inline-end: 2.75rem;
+}
+
+.side-bot:is(:hover, :focus-within):has(> .side-bot__settings) > .side-chat {
+  padding-inline-end: 4.75rem;
+}
+
+@media (hover: none) {
+  .side-bot:has(> .side-chat[aria-current="true"]) > .side-bot__delete,
+  .side-sessions .side-bot > .side-bot__delete {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .side-bot:has(> .side-chat[aria-current="true"])
+    > .side-chat
+    :is(.side-chat__time, .side-chat__fold) {
+    display: none;
+  }
+
+  .side-bot:has(> .side-chat[aria-current="true"]) > .side-chat,
+  .side-sessions .side-bot > .side-chat {
+    padding-inline-end: 2.75rem;
+  }
+
+  .side-bot:has(> .side-bot__settings):has(> .side-chat[aria-current="true"]) > .side-chat {
+    padding-inline-end: 4.75rem;
+  }
+}
+
+.side-empty {
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* The page */
+.app-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--bg-surface);
+}
+
+.app-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-height: 0;
+  padding: var(--space-2) var(--space-4) var(--space-8);
+}
+
+.app-content--chat {
+  gap: 0;
+  padding: 0;
+}
+
+/* One width for every page, so their titles start at the same place. */
+.app-content:not(.app-content--chat) > * {
+  width: 100%;
+  max-width: 62rem;
+  margin-inline: auto;
+}
+
+/* On a phone: a bar with the menu button, and the menu as a drawer over the page. */
+@media (max-width: 47.99rem) {
+  .app-nav__bar {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: var(--z-sticky);
+  }
+
+  .app-nav {
+    display: contents;
+  }
+
+  .app-nav__collapse.icon-button {
+    display: none;
+  }
+
+  .app-nav__menu[data-mobile-open="true"] {
+    position: fixed;
+    inset-block: 0;
+    inset-inline-start: 0;
+    z-index: var(--z-modal);
+    width: min(21.625rem, calc(100vw - 3rem));
+    box-shadow: var(--shadow-lg);
+  }
+
+  .app-nav__scrim {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-overlay);
+    display: flex;
+    justify-content: flex-end;
+    padding: var(--space-4) 0.875rem;
+    border: 0;
+    background-color: color-mix(in srgb, var(--palette-black) 45%, transparent);
+    color: var(--palette-white);
+    cursor: pointer;
+  }
+
+  .app-rail,
+  .app-panel {
+    padding-block-end: env(safe-area-inset-bottom);
+  }
+
+  .app-nav__footer {
+    padding-block-end: var(--space-4);
+  }
+}
+
+@media (min-width: 48rem) {
+  /* The shell is exactly one viewport tall and scrolls its own panes, so the page itself must
+     never scroll; otherwise the whole UI can be dragged up, leaving a blank band below. */
+  html,
+  body {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  .app-shell {
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
+    height: 100dvh;
+  }
+
+  .app-shell--signed-out {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-nav {
+    position: relative;
+    z-index: var(--z-sticky);
+    min-height: 0;
+    border-inline-end: 1px solid var(--border-subtle);
+  }
+
+  .app-nav__bar {
+    display: none;
+  }
+
+  .app-nav__toggle.icon-button {
+    display: none;
+  }
+
+  .app-nav__menu {
+    display: flex;
+    height: 100%;
+  }
+
+  .app-panel {
+    flex: none;
+    width: var(--panel-width);
+  }
+
+  .app-shell[data-nav="collapsed"] .app-panel {
+    display: none;
+  }
+
+  .app-content {
+    padding: var(--space-6) var(--space-8) var(--space-8);
+    overflow: auto;
+  }
+
+  .app-content--chat {
+    padding: 0;
+    overflow: hidden;
+  }
+}
+
+/* A small laptop or a tablet: the list gives some width to the page. */
+@media (min-width: 48rem) and (max-width: 63.99rem) {
+  .app-shell {
+    --panel-width: 15rem;
+  }
+}
+
+/* A short window: the rail closes up before it has to scroll. */
+@media (min-width: 48rem) and (max-height: 40rem) {
+  .app-rail {
+    gap: var(--space-3);
+    padding-block: var(--space-3);
+  }
+
+  .app-rail__list {
+    gap: 0;
+  }
+
+  .app-nav__footer {
+    gap: var(--space-1);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-nav__account[open] .account-menu {
+    animation: shell-menu-in var(--dur-2) var(--ease-out);
+    transform-origin: bottom left;
+  }
+
+  .account-menu__switch {
+    transition: background-color var(--dur-2) var(--ease-out);
+  }
+
+  .account-menu__switch::after {
+    transition: translate var(--dur-2) var(--ease-out);
+  }
+
+  .side-bot__delete {
+    transition: opacity var(--dur-1) var(--ease-out);
+  }
+
+  .side-search {
+    animation: shell-drop-in var(--dur-2) var(--ease-out);
+  }
+
+  .app-nav__menu[data-mobile-open="true"] {
+    animation: shell-drawer-in var(--dur-3) var(--ease-out);
+  }
+
+  .app-nav__scrim {
+    animation: orc-fade-in var(--dur-2) var(--ease-out);
+  }
+
+  /* The same short fade for every page. The title and tabs above it stay still. */
+  .app-content:not(.app-content--chat) > :not(.section-head, .settings-page),
+  .settings__body {
+    animation: orc-fade-in var(--dur-2) var(--ease-out);
+  }
+}
+
+@keyframes shell-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem) scale(0.96);
+  }
+}
+
+@keyframes shell-drop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-0.25rem);
+  }
+}
+
+@keyframes shell-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+}

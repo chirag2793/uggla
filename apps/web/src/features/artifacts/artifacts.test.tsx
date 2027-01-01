@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createApiClient } from "../../api/client";
 import type { Artifact, BotRecord } from "../../api/types";
 import { AppIntlProvider } from "../../i18n";
@@ -20,8 +21,8 @@ function file(over: Partial<Artifact> = {}): Artifact {
   };
 }
 
-function mount(api: ReturnType<typeof createApiClient>): void {
-  vi.spyOn(api, "listBots").mockResolvedValue([BOT]);
+function mount(api: ReturnType<typeof createApiClient>, bots: BotRecord[] = [BOT]): void {
+  vi.spyOn(api, "listBots").mockResolvedValue(bots);
   render(
     <AppIntlProvider>
       <UgglaAppProvider apiClient={api} initialSession={null} initialPolicyLock={null}>
@@ -30,6 +31,12 @@ function mount(api: ReturnType<typeof createApiClient>): void {
     </AppIntlProvider>,
   );
 }
+
+// jsdom has neither, and the type and bot menus use both.
+beforeAll(() => {
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  HTMLElement.prototype.hasPointerCapture = () => false;
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -55,8 +62,10 @@ describe("files", () => {
     vi.spyOn(api, "artifactHistory").mockResolvedValue([]);
     mount(api);
 
-    expect(await screen.findByText("Documents")).toBeTruthy();
-    expect(screen.getByText("Notes and reports")).toBeTruthy();
+    await userEvent.click(await screen.findByRole("combobox", { name: "Type" }));
+    expect(screen.getByRole("option", { name: "Documents" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Notes and reports" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("option", { name: "All types" }));
     fireEvent.click(screen.getByRole("button", { name: /summary\.md/ }));
     expect(await screen.findByText("# Q3 <script>x</script>")).toBeTruthy();
     expect(document.querySelector("script")).toBeNull();
@@ -68,7 +77,7 @@ describe("files", () => {
     );
   });
 
-  it("narrows the files by type and by name, in a grid or a list, and closes the panel", async () => {
+  it("narrows the files by type and by name, and closes the panel", async () => {
     const api = createApiClient();
     vi.spyOn(api, "listArtifacts").mockResolvedValue([
       file(),
@@ -83,10 +92,13 @@ describe("files", () => {
     mount(api);
 
     await screen.findByRole("button", { name: /summary\.md/ });
-    fireEvent.click(screen.getByRole("button", { name: "Documents" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Type" }));
+    await userEvent.click(screen.getByRole("option", { name: "Documents" }));
     expect(screen.queryByRole("button", { name: /summary\.md/ })).toBeNull();
     expect(screen.getByRole("button", { name: /q3\.docx/ })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "All files" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Type" }));
+    await userEvent.click(screen.getByRole("option", { name: "All types" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search files" }));
     fireEvent.change(screen.getByRole("searchbox", { name: "Search files" }), {
       target: { value: "SUMM" },
     });
@@ -99,15 +111,44 @@ describe("files", () => {
       target: { value: "" },
     });
 
-    expect(document.querySelector(".card-grid")).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "List" }));
-    expect(document.querySelector(".file-list")).not.toBeNull();
-    expect(document.querySelector(".card-grid")).toBeNull();
-
     fireEvent.click(screen.getByRole("button", { name: /summary\.md/ }));
     expect(await screen.findByRole("complementary", { name: "summary.md" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("complementary", { name: "summary.md" })).toBeNull();
+  });
+
+  it("lists every bot's files together, newest first, and narrows them to one bot", async () => {
+    const api = createApiClient();
+    const writer = { id: "33333333-3333-4333-8333-333333333333", name: "Writer" } as BotRecord;
+    vi.spyOn(api, "listArtifacts").mockImplementation((id) =>
+      id === writer.id
+        ? Promise.resolve([file({ path: "new.md", modified_at: "2026-12-09T09:00:00Z" })])
+        : Promise.resolve([file({ path: "old.md" })]),
+    );
+    mount(api, [BOT, writer]);
+
+    await screen.findByRole("button", { name: /old\.md/ });
+    const rows = (): string[] =>
+      within(screen.getByRole("list", { name: "Files" }))
+        .getAllByRole("button")
+        .map((row) => row.textContent);
+    expect(rows()[0]).toContain("new.mdWriter");
+    expect(rows()[1]).toContain("old.mdResearcher");
+
+    await userEvent.click(screen.getByRole("combobox", { name: "Bot" }));
+    await userEvent.click(screen.getByRole("option", { name: "Writer" }));
+    expect(rows()).toHaveLength(1);
+  });
+
+  it("still shows the other bots' files when one bot cannot be read", async () => {
+    const api = createApiClient();
+    const broken = { id: "33333333-3333-4333-8333-333333333333", name: "Broken" } as BotRecord;
+    vi.spyOn(api, "listArtifacts").mockImplementation((id) =>
+      id === broken.id ? Promise.reject(new Error("no folder")) : Promise.resolve([file()]),
+    );
+    mount(api, [BOT, broken]);
+    expect(await screen.findByRole("button", { name: /summary\.md/ })).toBeTruthy();
+    expect(screen.getByRole("alert")).toHaveTextContent("no folder");
   });
 
   it("does not ask for a text preview of a binary file", async () => {

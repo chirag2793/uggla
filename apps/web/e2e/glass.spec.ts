@@ -200,8 +200,7 @@ test.describe("Glass themes", () => {
       await openApp(page);
       await page.getByRole("button", { name: /hide the side panel/i }).click();
       await openAccountMenu(page);
-      await page.locator(".app-nav__manage summary").click();
-      const link = page.getByRole("link", { name: "Usage & Limits" });
+      const link = page.getByTestId("nav-settings");
       await expect(link).toBeVisible();
       // What a click at the far end of the row would hit: the chat pane, if it is on top.
       const onTop = await link.evaluate((el) => {
