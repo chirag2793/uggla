@@ -493,6 +493,20 @@
     background: var(--ug-streak), var(--glass-pane);
     box-shadow: var(--glass-shadow);
   }
+
+  /* The chat is redrawn with every piece of a reply, and Safari then draws the pane's whole shadow
+     again, the largest single cost of a frame. So the chat has the same look without one: a line of
+     its background is the lit top edge and an outline the ring inside its border. The outer shadow
+     was never seen: the box around the chat cuts it off. */
+  [data-theme^="glass"] .chat-main {
+    outline: 1px solid var(--glass-edge);
+    outline-offset: -2px;
+    background:
+      linear-gradient(var(--ug-light-top) 0 0) top / 100% 1px no-repeat,
+      var(--ug-streak),
+      var(--glass-pane);
+    box-shadow: none;
+  }
 }
 
 [data-theme^="glass"] .side-chat:is(:hover, [aria-current="true"]) {
@@ -838,6 +852,12 @@
     var(--ug-shadow-glow);
 }
 
+/* While a reply is written its card grows, and its glow stands in for the soft shadow, which would be
+   drawn again at every new size. */
+[data-theme^="glass"] .turn__card[data-working="true"] {
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+
 /* The wave under the owl in Create bot is cut out of the banner, so the glass dialog shows through. */
 [data-theme^="glass"] .bot-dialog__hero > svg {
   display: none;
@@ -850,6 +870,15 @@
   -webkit-mask-size: 100% 100%;
   mask-repeat: no-repeat;
   -webkit-mask-repeat: no-repeat;
+}
+
+/* On a large screen what scrolls behind the chat's heading is faded out, and its two pills are nearly
+   solid: a blur there shows nothing and costs Safari frames. On a phone the page scrolls behind them. */
+@media (min-width: 48rem) {
+  [data-theme^="glass"] :is(.chat-head__title, .chat-head__actions) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 /* ------------------------------------------------------------------------------------------ */
@@ -941,6 +970,10 @@
 
   [data-theme^="glass"] :is(body, .signin)::before {
     content: none;
+  }
+
+  [data-theme^="glass"] .chat-main {
+    outline: none;
   }
 
   [data-theme^="glass"] *,
