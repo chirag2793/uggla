@@ -363,6 +363,8 @@ pub struct SandboxManager {
     workspaces: PathBuf,
     /// Short-lived channel sockets. Unix socket paths are limited to about 100 bytes.
     channels: PathBuf,
+    /// Those two, open. `None` when the driver keeps bots' files on disks of their own.
+    host_dirs: Option<HostDirs>,
     /// Computers that are up. Held only to look or to change it, never while one starts or stops.
     running: Mutex<HashMap<Uuid, LayeredIdleController>>,
     /// Bots whose computer is starting. They count towards `max_running`.
@@ -468,80 +470,176 @@ fn private_dir(path: &Path, mode: u32) -> Result<(), DriverError> {
     Ok(())
 }
 
-/// A folder that belongs to one bot. The bot's own folder is never a link, so one is refused
-/// rather than followed; links in the folders above it are the operator's and are fine.
-#[cfg(unix)]
-fn bot_dir(path: &Path, mode: u32) -> Result<(), DriverError> {
-    let fail = |why: String| DriverError::Runtime(format!("{}: {why}", path.display()));
-    if is_link(path) {
-        return Err(fail(
-            "this is a link, and a bot's folder must be a real one. To keep bots' files \
-             elsewhere, link the folder above it"
-                .into(),
-        ));
-    }
-    std::fs::create_dir_all(path)
-        .and_then(|()| set_dir_mode(path, mode))
-        .map_err(|e| fail(e.to_string()))
+fn workspace_name(bot_id: Uuid) -> String {
+    bot_id.to_string()
 }
 
-/// A folder of Uggla's inside a bot's workspace. Anything else found under its name is replaced
-/// with a folder, so the computer still starts; what a link points to is left alone.
+fn channel_name(bot_id: Uuid) -> String {
+    bot_id.simple().to_string()
+}
+
+/// Opens the folder `name` inside `parent` with this mode, making it first if it is missing. The
+/// name is looked up in the open parent and a link is never followed, so nothing outside it can be
+/// opened or changed.
 #[cfg(unix)]
-fn dir_in_workspace(path: &Path, mode: u32) -> Result<(), DriverError> {
-    use std::io::ErrorKind;
-    let fail = |e: std::io::Error| DriverError::Runtime(format!("{}: {e}", path.display()));
-    if std::fs::symlink_metadata(path).is_ok_and(|found| !found.is_dir()) {
-        tracing::warn!(path = %path.display(), "replacing what is not a folder with one");
-        std::fs::remove_file(path).map_err(fail)?;
+fn open_dir_in(
+    parent: &std::fs::File,
+    name: &(impl nix::NixPath + ?Sized),
+    mode: u32,
+) -> nix::Result<std::fs::File> {
+    use nix::errno::Errno;
+    use nix::fcntl::{OFlag, openat};
+    use nix::sys::stat::{FchmodatFlags, Mode, fchmod, fchmodat, mkdirat};
+    let mode = Mode::from_bits_truncate(mode as nix::libc::mode_t);
+    match mkdirat(parent, name, mode) {
+        Ok(()) | Err(Errno::EEXIST) => {}
+        Err(e) => return Err(e),
     }
-    match std::fs::create_dir(path) {
-        Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(fail(e)),
-        _ => {}
+    let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+    let open = || openat(parent, name, flags, Mode::empty());
+    let dir = match open() {
+        // Its mode keeps even its owner from opening it.
+        Err(Errno::EACCES) => {
+            fchmodat(parent, name, mode, FchmodatFlags::NoFollowSymlink)?;
+            open()?
+        }
+        opened => opened?,
+    };
+    fchmod(&dir, mode)?;
+    Ok(dir.into())
+}
+
+/// What is at `name` in the open folder `parent`; a link counts as a link.
+#[cfg(unix)]
+fn kind_in(parent: &std::fs::File, name: &str) -> Option<nix::sys::stat::SFlag> {
+    use nix::sys::stat::{SFlag, fstatat};
+    let found = fstatat(parent, name, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW).ok()?;
+    Some(SFlag::from_bits_truncate(found.st_mode) & SFlag::S_IFMT)
+}
+
+/// A folder of the server's that holds one folder for each bot. It is found once, when the server
+/// starts, links included. After that no path is opened: the folder is looked up by name in the
+/// open folder above it, and made again if a clean-up of temporary files took it away.
+struct ServerDir {
+    path: PathBuf,
+    #[cfg(unix)]
+    above: std::fs::File,
+    #[cfg(unix)]
+    name: std::ffi::OsString,
+}
+
+impl ServerDir {
+    #[cfg(unix)]
+    fn open(path: &Path) -> Result<Self, DriverError> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let fail = |e: std::io::Error| DriverError::Runtime(format!("{}: {e}", path.display()));
+        private_dir(path, 0o700)?;
+        let real = path.canonicalize().map_err(fail)?;
+        let (Some(above), Some(name)) = (real.parent(), real.file_name()) else {
+            return Err(fail(std::io::ErrorKind::InvalidInput.into()));
+        };
+        let mut look = std::fs::OpenOptions::new();
+        look.read(true);
+        // The folder above may be one this user can pass through but not list.
+        #[cfg(target_os = "linux")]
+        look.custom_flags(nix::libc::O_PATH | nix::libc::O_DIRECTORY);
+        #[cfg(not(target_os = "linux"))]
+        look.custom_flags(nix::libc::O_DIRECTORY);
+        Ok(Self {
+            path: path.to_owned(),
+            above: look.open(above).map_err(fail)?,
+            name: name.to_owned(),
+        })
     }
-    match set_dir_mode(path, mode) {
+
+    /// The folder of one bot, which is never a link, so one is refused.
+    #[cfg(unix)]
+    fn bot_dir(&self, name: &str, mode: u32) -> Result<std::fs::File, DriverError> {
+        use nix::sys::stat::SFlag;
+        let fail =
+            |why: String| DriverError::Runtime(format!("{}/{name}: {why}", self.path.display()));
+        let this = open_dir_in(&self.above, self.name.as_os_str(), 0o700)
+            .map_err(|e| fail(e.to_string()))?;
+        open_dir_in(&this, name, mode).map_err(|e| {
+            if kind_in(&this, name) == Some(SFlag::S_IFLNK) {
+                return fail(
+                    "this is a link, and a bot's folder must be a real one. To keep bots' files \
+                     elsewhere, link the folder above it"
+                        .into(),
+                );
+            }
+            fail(e.to_string())
+        })
+    }
+
+    #[cfg(not(unix))]
+    fn open(path: &Path) -> Result<Self, DriverError> {
+        private_dir(path, 0o700)?;
+        Ok(Self {
+            path: path.to_owned(),
+        })
+    }
+
+    #[cfg(not(unix))]
+    fn bot_dir(&self, name: &str, mode: u32) -> Result<PathBuf, DriverError> {
+        let path = self.path.join(name);
+        private_dir(&path, mode)?;
+        Ok(path)
+    }
+}
+
+/// Where bots' files are kept on this machine.
+struct HostDirs {
+    workspaces: ServerDir,
+    channels: ServerDir,
+}
+
+impl HostDirs {
+    fn open(workspaces: &Path, channels: &Path) -> Result<Self, DriverError> {
+        Ok(Self {
+            workspaces: ServerDir::open(workspaces)?,
+            channels: ServerDir::open(channels)?,
+        })
+    }
+
+    /// Makes one bot's folders, or puts their modes right.
+    fn prepare(&self, bot_id: Uuid) -> Result<(), DriverError> {
+        self.channels.bot_dir(&channel_name(bot_id), 0o700)?;
+        // Writable by the container's unprivileged user; its parent is private.
+        let workspace = self.workspaces.bot_dir(&workspace_name(bot_id), 0o777)?;
+        // Where installs and builds put temporary files: `/tmp` is `noexec` there.
+        dir_in_workspace(&workspace, ".tmp", 0o777)
+    }
+}
+
+/// A folder of Uggla's inside a bot's open workspace. Anything else found under its name is
+/// replaced with a folder, so the computer still starts; what a link points to is left alone.
+#[cfg(unix)]
+fn dir_in_workspace(workspace: &std::fs::File, name: &str, mode: u32) -> Result<(), DriverError> {
+    use nix::errno::Errno;
+    use nix::sys::stat::SFlag;
+    use nix::unistd::{UnlinkatFlags, unlinkat};
+    let fail = |e: Errno| DriverError::Runtime(format!("{name} in a bot's workspace: {e}"));
+    if kind_in(workspace, name).is_some_and(|kind| kind != SFlag::S_IFDIR) {
+        tracing::warn!(name, "replacing what is not a folder with one");
+        unlinkat(workspace, name, UnlinkatFlags::NoRemoveDir).map_err(fail)?;
+    }
+    match open_dir_in(workspace, name, mode) {
         // The guest made this folder itself. It is its owner, so it can use it as it is.
-        Err(e) if e.kind() == ErrorKind::PermissionDenied => {
-            tracing::debug!(path = %path.display(), %e, "the guest's own folder keeps its mode");
+        Err(e @ (Errno::EACCES | Errno::EPERM))
+            if kind_in(workspace, name) == Some(SFlag::S_IFDIR) =>
+        {
+            tracing::debug!(name, %e, "the guest's own folder keeps its mode");
             Ok(())
         }
-        done => done.map_err(fail),
-    }
-}
-
-#[cfg(unix)]
-fn is_link(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|found| found.is_symlink())
-}
-
-/// Sets the mode of the folder at `path` itself, never of what a link there points to: it is set
-/// on the open folder, so there is no gap between looking and changing.
-#[cfg(unix)]
-fn set_dir_mode(path: &Path, mode: u32) -> std::io::Result<()> {
-    use nix::libc::{O_DIRECTORY, O_NOFOLLOW, mode_t};
-    use nix::sys::stat::{FchmodatFlags, Mode, fchmodat};
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let opened = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(O_DIRECTORY | O_NOFOLLOW)
-        .open(path);
-    match opened {
-        Ok(dir) => dir.set_permissions(std::fs::Permissions::from_mode(mode)),
-        // Its mode keeps even its owner from opening it. This call follows no link either.
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Ok(fchmodat(
-            nix::fcntl::AT_FDCWD,
-            path,
-            Mode::from_bits_truncate(mode as mode_t),
-            FchmodatFlags::NoFollowSymlink,
-        )?),
-        Err(e) => Err(e),
+        done => done.map(drop).map_err(fail),
     }
 }
 
 #[cfg(not(unix))]
-use private_dir as bot_dir;
-#[cfg(not(unix))]
-use private_dir as dir_in_workspace;
+fn dir_in_workspace(workspace: &Path, name: &str, mode: u32) -> Result<(), DriverError> {
+    private_dir(&workspace.join(name), mode)
+}
 
 /// The driver for `UGGLA_SANDBOX=firecracker`, or every reason this host can't run it. The
 /// caller reports the error and starts no bot computers: a person who asked for VM isolation
@@ -641,6 +739,11 @@ impl SandboxManager {
             DriverChoice::Podman => container(ContainerDriver::connect_podman()),
             DriverChoice::MicroVm => microvm_driver(),
         }?;
+        let host_dirs = driver
+            .workspace_on_host()
+            .then(|| HostDirs::open(&workspaces, &channels))
+            .transpose()
+            .map_err(|e| e.to_string())?;
         let manager = Arc::new(Self {
             local_browser: crate::local_browser::LocalBrowserManager::from_env(
                 workspaces.join("local-browser"),
@@ -652,6 +755,7 @@ impl SandboxManager {
             sign_ins: open_sign_ins(&workspaces),
             workspaces,
             channels,
+            host_dirs,
             running: Mutex::new(HashMap::new()),
             starting: std::sync::Mutex::default(),
             turns: std::sync::Mutex::default(),
@@ -681,6 +785,9 @@ impl SandboxManager {
         max_running: u32,
         idle_secs: u64,
     ) -> Arc<Self> {
+        let host_dirs = driver.workspace_on_host().then(|| {
+            HostDirs::open(&workspaces, &channels).expect("the folders for bots' files open")
+        });
         Arc::new(Self {
             local_browser: crate::local_browser::LocalBrowserManager::new(
                 workspaces.join("local-browser"),
@@ -694,6 +801,7 @@ impl SandboxManager {
             sign_ins: open_sign_ins(&workspaces),
             workspaces,
             channels,
+            host_dirs,
             running: Mutex::new(HashMap::new()),
             starting: std::sync::Mutex::default(),
             turns: std::sync::Mutex::default(),
@@ -886,12 +994,12 @@ impl SandboxManager {
 
     #[must_use]
     pub fn workspace_dir_for(&self, bot_id: Uuid) -> PathBuf {
-        self.workspaces.join(bot_id.to_string())
+        self.workspaces.join(workspace_name(bot_id))
     }
 
     #[must_use]
     pub fn channel_dir_for(&self, bot_id: Uuid) -> PathBuf {
-        self.channels.join(bot_id.simple().to_string())
+        self.channels.join(channel_name(bot_id))
     }
 
     #[must_use]
@@ -1118,12 +1226,8 @@ impl SandboxManager {
             self.driver.isolation(),
         )
         .map_err(|why| DriverError::Runtime(why.into()))?;
-        if self.files_on_host() {
-            bot_dir(&channel_dir, 0o700)?;
-            // Writable by the container's unprivileged user; its parent is private.
-            bot_dir(&workspace_dir, 0o777)?;
-            // Where installs and builds put temporary files: `/tmp` is `noexec` there.
-            dir_in_workspace(&workspace_dir.join(".tmp"), 0o777)?;
+        if let Some(dirs) = &self.host_dirs {
+            dirs.prepare(bot_id)?;
         }
         let mut start_token = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut start_token);
@@ -2142,7 +2246,8 @@ mod egress_policy_tests {
         assert!(err.contains("egress rules are not loaded"), "{err}");
         // Nothing was created for the bot on disk either.
         assert!(!manager.workspace_dir_for(bot).exists());
-        assert!(!dir.path().join("ch").exists());
+        let channels = std::fs::read_dir(dir.path().join("ch")).unwrap();
+        assert_eq!(channels.count(), 0);
     }
 }
 

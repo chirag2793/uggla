@@ -180,6 +180,23 @@ async fn a_file_in_place_of_the_temporary_folder_does_not_keep_the_computer_off(
 }
 
 #[tokio::test]
+async fn a_start_makes_the_folders_again_after_a_clean_up_took_them() {
+    for workspaces in ["w", "linked/w"] {
+        let host = OnHost::new(workspaces).await;
+        host.start().await;
+        host.stop().await;
+        let (ws, channel) = (host.workspace(), host.manager.channel_dir_for(host.bot));
+        for one in [&ws, &channel] {
+            std::fs::remove_dir_all(one.parent().unwrap()).unwrap();
+        }
+        host.start().await;
+        assert_eq!(folder_mode(ws.parent().unwrap()), 0o700);
+        assert_eq!(folder_mode(channel.parent().unwrap()), 0o700);
+        assert_eq!([&ws, &channel].map(|p| folder_mode(p)), [0o777, 0o700]);
+    }
+}
+
+#[tokio::test]
 async fn a_bot_folder_that_is_a_link_is_refused() {
     let host = OnHost::new("w").await;
     let outside = host.outside();
