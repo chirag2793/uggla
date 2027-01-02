@@ -32,6 +32,8 @@ pub struct OwnDisk {
     pub sealed: Arc<AtomicUsize>,
     /// A real browser for the guest, instead of the stand-in.
     pub chromium: Option<ChromiumSettings>,
+    /// Keeps files in the host's workspace folder, as containers do, not on a disk of its own.
+    pub on_host: bool,
 }
 
 impl OwnDisk {
@@ -51,7 +53,11 @@ impl SandboxDriver for OwnDisk {
         IsolationKind::MicroVm
     }
     async fn create(&self, spec: SandboxSpec) -> Result<(), DriverError> {
-        assert!(!spec.workspace_dir.exists(), "no host folder is made");
+        assert_eq!(
+            spec.workspace_dir.exists(),
+            self.on_host,
+            "a host folder is made only where the files are kept on the host"
+        );
         self.specs.lock().await.insert(spec.sandbox_id, spec);
         Ok(())
     }
@@ -133,6 +139,9 @@ impl ComputerDriver for OwnDisk {
     async fn profile_seal(&self, id: SandboxId) -> Result<Vec<u8>, DriverError> {
         self.sealed.fetch_add(1, Ordering::SeqCst);
         self.session(id).await?.profile_seal().await
+    }
+    fn workspace_on_host(&self) -> bool {
+        self.on_host
     }
     fn bot_can_be_root(&self) -> bool {
         true

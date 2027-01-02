@@ -7681,6 +7681,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "hex",
+ "nix 0.31.4",
  "rand 0.8.8",
  "serde",
  "serde_json",

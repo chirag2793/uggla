@@ -4,7 +4,10 @@ allowBuilds:
 overrides:
   tinypool: ^2.1.2
   # Patched releases for the Dependabot alerts on glob, minimatch and qs (development tools only).
-  "glob@<14.0.6": ^14.0.6
+  # glob comes in through Storybook's docgen plugin, which asks for 10; 15.0.14 fixes
+  # GHSA-ph72-6qx5-m2gq and GHSA-w4g8-mp59-hhc3. CI does not build Storybook, so after a change
+  # here run `pnpm build-storybook`.
+  "glob@<15.0.14": ^15.0.14
   "minimatch@>=7.0.0 <11.0.8": ^11.0.10
   # Linting and generating the API types only; 4.3.3 fixes GHSA-2xrw-5p2q-h55j.
   "js-yaml@>=4.0.0 <4.3.3": ^4.3.3
