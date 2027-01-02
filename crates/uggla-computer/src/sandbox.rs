@@ -450,6 +450,8 @@ fn browser_on_desktop(raw: Option<&str>) -> bool {
     )
 }
 
+/// One of the server's own folders. A link here is followed: only the operator can put one in
+/// place, for example to keep the data on another disk.
 fn private_dir(path: &Path, mode: u32) -> Result<(), DriverError> {
     let fail = |e: std::io::Error| DriverError::Runtime(format!("{}: {e}", path.display()));
     std::fs::create_dir_all(path).map_err(fail)?;
@@ -465,6 +467,81 @@ fn private_dir(path: &Path, mode: u32) -> Result<(), DriverError> {
     }
     Ok(())
 }
+
+/// A folder that belongs to one bot. The bot's own folder is never a link, so one is refused
+/// rather than followed; links in the folders above it are the operator's and are fine.
+#[cfg(unix)]
+fn bot_dir(path: &Path, mode: u32) -> Result<(), DriverError> {
+    let fail = |why: String| DriverError::Runtime(format!("{}: {why}", path.display()));
+    if is_link(path) {
+        return Err(fail(
+            "this is a link, and a bot's folder must be a real one. To keep bots' files \
+             elsewhere, link the folder above it"
+                .into(),
+        ));
+    }
+    std::fs::create_dir_all(path)
+        .and_then(|()| set_dir_mode(path, mode))
+        .map_err(|e| fail(e.to_string()))
+}
+
+/// A folder of Uggla's inside a bot's workspace. Anything else found under its name is replaced
+/// with a folder, so the computer still starts; what a link points to is left alone.
+#[cfg(unix)]
+fn dir_in_workspace(path: &Path, mode: u32) -> Result<(), DriverError> {
+    use std::io::ErrorKind;
+    let fail = |e: std::io::Error| DriverError::Runtime(format!("{}: {e}", path.display()));
+    if std::fs::symlink_metadata(path).is_ok_and(|found| !found.is_dir()) {
+        tracing::warn!(path = %path.display(), "replacing what is not a folder with one");
+        std::fs::remove_file(path).map_err(fail)?;
+    }
+    match std::fs::create_dir(path) {
+        Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(fail(e)),
+        _ => {}
+    }
+    match set_dir_mode(path, mode) {
+        // The guest made this folder itself. It is its owner, so it can use it as it is.
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+            tracing::debug!(path = %path.display(), %e, "the guest's own folder keeps its mode");
+            Ok(())
+        }
+        done => done.map_err(fail),
+    }
+}
+
+#[cfg(unix)]
+fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|found| found.is_symlink())
+}
+
+/// Sets the mode of the folder at `path` itself, never of what a link there points to: it is set
+/// on the open folder, so there is no gap between looking and changing.
+#[cfg(unix)]
+fn set_dir_mode(path: &Path, mode: u32) -> std::io::Result<()> {
+    use nix::libc::{O_DIRECTORY, O_NOFOLLOW, mode_t};
+    use nix::sys::stat::{FchmodatFlags, Mode, fchmodat};
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let opened = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(O_DIRECTORY | O_NOFOLLOW)
+        .open(path);
+    match opened {
+        Ok(dir) => dir.set_permissions(std::fs::Permissions::from_mode(mode)),
+        // Its mode keeps even its owner from opening it. This call follows no link either.
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Ok(fchmodat(
+            nix::fcntl::AT_FDCWD,
+            path,
+            Mode::from_bits_truncate(mode as mode_t),
+            FchmodatFlags::NoFollowSymlink,
+        )?),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(not(unix))]
+use private_dir as bot_dir;
+#[cfg(not(unix))]
+use private_dir as dir_in_workspace;
 
 /// The driver for `UGGLA_SANDBOX=firecracker`, or every reason this host can't run it. The
 /// caller reports the error and starts no bot computers: a person who asked for VM isolation
@@ -1042,11 +1119,11 @@ impl SandboxManager {
         )
         .map_err(|why| DriverError::Runtime(why.into()))?;
         if self.files_on_host() {
-            private_dir(&channel_dir, 0o700)?;
+            bot_dir(&channel_dir, 0o700)?;
             // Writable by the container's unprivileged user; its parent is private.
-            private_dir(&workspace_dir, 0o777)?;
+            bot_dir(&workspace_dir, 0o777)?;
             // Where installs and builds put temporary files: `/tmp` is `noexec` there.
-            private_dir(&workspace_dir.join(".tmp"), 0o777)?;
+            dir_in_workspace(&workspace_dir.join(".tmp"), 0o777)?;
         }
         let mut start_token = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut start_token);

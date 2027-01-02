@@ -34,6 +34,9 @@ uggla-store.workspace = true
 uggla-vault.workspace = true
 uuid.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true, features = ["fs"] }
+
 [dev-dependencies]
 uggla-store-sqlite.workspace = true
 tempfile.workspace = true

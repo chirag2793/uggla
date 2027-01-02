@@ -144,6 +144,7 @@ All notable changes to Uggla are listed here. The format follows
   content. Computers with a browser profile from before count as signed in until its saved logins are
   cleared.
 - Uploads and downloads of a bot's files no longer follow a link the bot left in its folder.
+- Preparing a bot's workspace folders no longer follows links.
 - By default only the server's own address may open a WebSocket. Port 8080 was allowed as well.
 - Uggla warns when Docker or Podman runs as root.
 - **Webhook signatures cover the delivery id.** Sign `v2:{timestamp}:{delivery}:{body}` in place of
