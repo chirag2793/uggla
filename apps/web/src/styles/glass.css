@@ -76,12 +76,15 @@
 /* Glass wallpaper backdrop                                                                   */
 /* ------------------------------------------------------------------------------------------ */
 
+/* The solid colour sits on the root, so the wallpaper on body::before is visible through a
+   transparent body. Reduced transparency and forced colours paint the body solid again below. */
 [data-theme^="glass"] {
+  background: var(--glass-scene-solid);
 }
 
 [data-theme^="glass"] body {
   min-height: 100dvh;
-  background: var(--glass-scene-solid);
+  background: transparent;
 }
 
 [data-theme^="glass"] :is(body, .signin)::before {
@@ -128,12 +131,11 @@
 [data-theme^="glass"] .ug-dialog-content {
   position: fixed;
   --ug-ring: var(--ug-edge-ring);
-  border-color: transparent;
-  background: var(--bg-elevated);
-  box-shadow:
-    inset 0 1px 0 var(--ug-light-top),
-    inset 0 -1px 0 var(--ug-light-bottom),
-    var(--glass-shadow);
+  border: 1px solid var(--glass-edge);
+  background: var(--ug-streak), var(--glass-dialog);
+  -webkit-backdrop-filter: var(--glass-dialog-filter);
+  backdrop-filter: var(--glass-dialog-filter);
+  box-shadow: var(--glass-shadow);
 }
 
 .ug-dialog-close {
@@ -453,9 +455,7 @@
 /* Glass themes: app shell, panes, buttons, and cards                                         */
 /* ------------------------------------------------------------------------------------------ */
 
-/* The frame: the menu and the page are two panes of glass over the wallpaper. They do not blur: only
-   the wallpaper's soft gradient is behind them, which looks the same blurred, and a blur this large
-   costs frames while a reply streams in (e2e/quality.spec.ts, T023). */
+/* The frame: the menu and the page are panes of frosted glass over the wallpaper. */
 [data-theme^="glass"] :is(.app-main, .app-rail, .app-panel) {
   background-color: transparent;
 }
@@ -488,15 +488,10 @@
   [data-theme^="glass"]
     .app-shell:not(.app-shell--signed-out)
     .app-content:not(.app-content--chat) {
-    border: 1px solid var(--glass-line);
+    border: 1px solid var(--glass-edge);
     border-radius: var(--ug-radius-lg);
-    box-shadow:
-      inset 0 1px 0 var(--ug-light-top),
-      var(--glass-shadow);
-  }
-
-  [data-theme^="glass"] .app-nav {
     background: var(--ug-streak), var(--glass-pane);
+    box-shadow: var(--glass-shadow);
   }
 }
 
@@ -515,7 +510,8 @@
   box-shadow: inset 0 1px 0 var(--ug-light-top);
 }
 
-/* The bot's computer is a third pane beside the chat, without blur: its screen is a live picture. */
+/* The bot's computer is a third pane beside the chat. Its own frame is glass; the live picture
+   inside it stays unblurred (see the exclusions below). */
 [data-theme^="glass"] .chat-computer {
   background-color: var(--glass-pane);
 }
@@ -526,9 +522,10 @@
   }
 
   [data-theme^="glass"] .chat-computer {
-    border: 1px solid var(--glass-line);
+    border: 1px solid var(--glass-edge);
     border-radius: var(--ug-radius-lg);
-    box-shadow: inset 0 1px 0 var(--ug-light-top);
+    background: var(--ug-streak), var(--glass-pane);
+    box-shadow: var(--glass-shadow);
   }
 }
 
@@ -565,7 +562,10 @@
 
 [data-theme^="glass"] .composer {
   border-color: var(--glass-edge);
-  background: var(--ug-streak), var(--ug-glass-elevated);
+  background: var(--ug-streak), var(--glass-dialog);
+  -webkit-backdrop-filter: var(--glass-pane-filter);
+  backdrop-filter: var(--glass-pane-filter);
+  box-shadow: var(--glass-shadow);
 }
 
 [data-theme^="glass"] :is(.signin__card, .composer, .bot-card)[data-sheen="active"] {
@@ -823,12 +823,40 @@
   backdrop-filter: var(--glass-menu-filter);
 }
 
+/* Cards on a page, and a bot's reply, are clearer glass on the pane. */
+[data-theme^="glass"] .app-content :is(.ui-card, .settings-card, .work-card, .bot-card) {
+  background: var(--ug-streak), var(--glass-card);
+  border-color: var(--glass-edge);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+
+[data-theme^="glass"] .turn__card {
+  background: var(--glass-reply);
+  border-color: var(--glass-edge);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    var(--ug-shadow-glow);
+}
+
+/* The wave under the owl in Create bot is cut out of the banner, so the glass dialog shows through. */
+[data-theme^="glass"] .bot-dialog__hero > svg {
+  display: none;
+}
+
+[data-theme^="glass"] .bot-dialog__hero {
+  mask-image: var(--ug-hero-wave-mask);
+  -webkit-mask-image: var(--ug-hero-wave-mask);
+  mask-size: 100% 100%;
+  -webkit-mask-size: 100% 100%;
+  mask-repeat: no-repeat;
+  -webkit-mask-repeat: no-repeat;
+}
+
 /* ------------------------------------------------------------------------------------------ */
 /* Strict exclusions: bot liveview desktop stream and long scrolling lists stay unblurred     */
 /* ------------------------------------------------------------------------------------------ */
 
-[data-theme^="glass"]
-  :is(.chat-computer, .chat-computer *, [class^="liveview"], [class*=" liveview"]) {
+[data-theme^="glass"] :is(.chat-computer *, [class^="liveview"], [class*=" liveview"]) {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
@@ -852,6 +880,10 @@
   --nav-bg: var(--glass-pane-solid);
   --glass-menu: var(--glass-pane-solid);
   --glass-menu-filter: none;
+  --glass-dialog: var(--glass-pane-solid);
+  --glass-card: var(--glass-pane-solid);
+  --glass-reply: var(--glass-pane-solid);
+  --ug-streak: linear-gradient(transparent, transparent);
 }
 
 :root[data-theme^="glass"][data-ug-reduce-transparency="1"] :is(body, .signin) {
@@ -880,6 +912,10 @@
     --nav-bg: var(--glass-pane-solid);
     --glass-menu: var(--glass-pane-solid);
     --glass-menu-filter: none;
+    --glass-dialog: var(--glass-pane-solid);
+    --glass-card: var(--glass-pane-solid);
+    --glass-reply: var(--glass-pane-solid);
+    --ug-streak: linear-gradient(transparent, transparent);
   }
 
   :root[data-theme^="glass"] :is(body, .signin) {

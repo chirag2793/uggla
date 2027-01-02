@@ -35,9 +35,9 @@ const EXPECTED: Record<(typeof THEMES)[number], Expected> = {
     navActive: "#e3ebfb",
   },
   "glass-dark": {
-    accent: "#60a5fa",
-    focus: "#60a5fa",
-    navAccent: "#60a5fa",
+    accent: "#a5d0fe",
+    focus: "#a5d0fe",
+    navAccent: "#a5d0fe",
     navActive: "#16304f",
   },
 };

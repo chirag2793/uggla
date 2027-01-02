@@ -44,30 +44,36 @@ export interface WallpaperScene {
 export const LIGHT_SCENE: WallpaperScene = {
   angle: 160,
   stops: [
-    ["#eef4fa", 0],
-    ["#f5f9fd", 55],
-    ["#e7eff9", 100],
+    ["#e6e7e9", 0],
+    ["#f3f3f4", 52],
+    ["#dedfe1", 100],
   ],
   glows: [
-    { x: 38, y: 50, width: 34, height: 24, color: "#ffffff", alpha: 0.55, fade: 70 },
-    { x: 10, y: 6, width: 56, height: 40, color: "#7dd3fc", alpha: 0.44, fade: 64 },
-    { x: 92, y: 14, width: 46, height: 36, color: "#93c5fd", alpha: 0.38, fade: 62 },
-    { x: 64, y: 108, width: 62, height: 44, color: "#c7d2fe", alpha: 0.36, fade: 62 },
+    { x: 8, y: 12, width: 62, height: 46, color: "#4cc4dc", alpha: 0.28, fade: 80 },
+    { x: 90, y: 35, width: 60, height: 48, color: "#87d5e4", alpha: 0.3, fade: 80 },
+    { x: 55, y: 105, width: 64, height: 42, color: "#4cc4dc", alpha: 0.22, fade: 80 },
+    { x: 35, y: 18, width: 48, height: 34, color: "#ffffff", alpha: 0.95, fade: 78 },
+    { x: 4, y: 78, width: 60, height: 46, color: "#aeb2b7", alpha: 0.85, fade: 78 },
+    { x: 94, y: 30, width: 54, height: 46, color: "#b6b9bd", alpha: 0.8, fade: 78 },
+    { x: 64, y: 108, width: 58, height: 38, color: "#ffffff", alpha: 0.9, fade: 78 },
   ],
-  solid: "#eef4fa",
+  solid: "#ececee",
 };
 
 export const DARK_SCENE: WallpaperScene = {
   angle: 160,
   stops: [
-    ["#08101d", 0],
-    ["#0b1628", 52],
-    ["#071222", 100],
+    ["#0a111d", 0],
+    ["#0c121d", 52],
+    ["#080e18", 100],
   ],
   glows: [
-    { x: 8, y: 4, width: 58, height: 42, color: "#1d4ed8", alpha: 0.34, fade: 64 },
-    { x: 92, y: 14, width: 46, height: 36, color: "#0284c7", alpha: 0.28, fade: 60 },
-    { x: 56, y: 112, width: 64, height: 46, color: "#3b82f6", alpha: 0.2, fade: 62 },
+    { x: 8, y: 12, width: 62, height: 46, color: "#4cc4dc", alpha: 0.25, fade: 80 },
+    { x: 90, y: 35, width: 60, height: 48, color: "#4496a9", alpha: 0.3, fade: 80 },
+    { x: 55, y: 105, width: 64, height: 42, color: "#4cc4dc", alpha: 0.22, fade: 80 },
+    { x: 8, y: 8, width: 56, height: 42, color: "#718096", alpha: 0.65, fade: 78 },
+    { x: 90, y: 34, width: 54, height: 46, color: "#657387", alpha: 0.6, fade: 78 },
+    { x: 54, y: 108, width: 62, height: 42, color: "#7b899c", alpha: 0.55, fade: 78 },
   ],
   solid: "#09111e",
 };

@@ -44,14 +44,14 @@
   --login-subtle: #162135;
   --login-navy: #e8edf3;
   --login-ink: #d5dde7;
-  --login-teal: #4fc1bc;
+  --login-teal: #9cc8ff;
   --login-teal-ink: #8ddad5;
-  --login-text-2: #b8c2ce;
-  --login-text-3: #a7b2bf;
-  --login-muted: #97a3b1;
+  --login-text-2: #c2cbd6;
+  --login-text-3: #c8d0da;
+  --login-muted: #c8d0da;
   --login-border: #26344a;
   --login-divider: #26344a;
-  --login-input-border: #6b7a8e;
+  --login-input-border: #9aa6b4;
   --login-button: #e8edf3;
   --login-button-text: #0b1220;
   --login-on-teal: #06201f;
@@ -101,14 +101,14 @@
 [data-theme="glass-dark"] .signin {
   --login-navy: #edf3ff;
   --login-ink: #d8e3f5;
-  --login-teal: #7db7ff;
+  --login-teal: #9cc8ff;
   --login-teal-ink: #a8cfff;
   --login-text-2: #b8c6db;
-  --login-text-3: #a6b6cc;
-  --login-muted: #9eb0c9;
+  --login-text-3: #c8d0da;
+  --login-muted: #c8d0da;
   --login-border: #253652;
   --login-divider: #253652;
-  --login-input-border: #738298;
+  --login-input-border: #9aa6b4;
   --login-button: #60a5fa;
   --login-button-text: #081224;
   --login-on-teal: #081224;
