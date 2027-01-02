@@ -77,7 +77,11 @@ test.describe("Glass themes", () => {
           const alpha = /(?:\/|,[^,]+,[^,]+,)\s*([\d.]+)\)$/.exec(style.backgroundColor)?.[1];
           return {
             seeThrough: alpha !== undefined && Number(alpha) > 0.5 && Number(alpha) < 1,
-            lit: style.boxShadow.includes("inset"),
+            // An inset shadow, or a line of the background where a shadow costs too much.
+            lit:
+              style.boxShadow.includes("inset") ||
+              (style.backgroundImage.startsWith("linear-gradient") &&
+                style.backgroundSize.startsWith("100% 1px")),
             apart: el.getBoundingClientRect().top >= 8,
           };
         });
