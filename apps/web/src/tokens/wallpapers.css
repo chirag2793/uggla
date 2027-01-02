@@ -2,19 +2,25 @@
 
 :root[data-theme="glass-light"] {
   --glass-scene:
-    radial-gradient(34rem 24rem at 38% 50%, rgb(255 255 255 / 0.55), transparent 70%),
-    radial-gradient(56rem 40rem at 10% 6%, rgb(125 211 252 / 0.44), transparent 64%),
-    radial-gradient(46rem 36rem at 92% 14%, rgb(147 197 253 / 0.38), transparent 62%),
-    radial-gradient(62rem 44rem at 64% 108%, rgb(199 210 254 / 0.36), transparent 62%),
-    linear-gradient(160deg, #eef4fa 0%, #f5f9fd 55%, #e7eff9 100%);
-  --glass-scene-solid: #eef4fa;
+    radial-gradient(62rem 46rem at 8% 12%, rgb(76 196 220 / 0.28), transparent 80%),
+    radial-gradient(60rem 48rem at 90% 35%, rgb(135 213 228 / 0.3), transparent 80%),
+    radial-gradient(64rem 42rem at 55% 105%, rgb(76 196 220 / 0.22), transparent 80%),
+    radial-gradient(48rem 34rem at 35% 18%, rgb(255 255 255 / 0.95), transparent 78%),
+    radial-gradient(60rem 46rem at 4% 78%, rgb(174 178 183 / 0.85), transparent 78%),
+    radial-gradient(54rem 46rem at 94% 30%, rgb(182 185 189 / 0.8), transparent 78%),
+    radial-gradient(58rem 38rem at 64% 108%, rgb(255 255 255 / 0.9), transparent 78%),
+    linear-gradient(160deg, #e6e7e9 0%, #f3f3f4 52%, #dedfe1 100%);
+  --glass-scene-solid: #ececee;
 }
 
 :root[data-theme="glass-dark"] {
   --glass-scene:
-    radial-gradient(58rem 42rem at 8% 4%, rgb(29 78 216 / 0.34), transparent 64%),
-    radial-gradient(46rem 36rem at 92% 14%, rgb(2 132 199 / 0.28), transparent 60%),
-    radial-gradient(64rem 46rem at 56% 112%, rgb(59 130 246 / 0.2), transparent 62%),
-    linear-gradient(160deg, #08101d 0%, #0b1628 52%, #071222 100%);
+    radial-gradient(62rem 46rem at 8% 12%, rgb(76 196 220 / 0.25), transparent 80%),
+    radial-gradient(60rem 48rem at 90% 35%, rgb(68 150 169 / 0.3), transparent 80%),
+    radial-gradient(64rem 42rem at 55% 105%, rgb(76 196 220 / 0.22), transparent 80%),
+    radial-gradient(56rem 42rem at 8% 8%, rgb(113 128 150 / 0.65), transparent 78%),
+    radial-gradient(54rem 46rem at 90% 34%, rgb(101 115 135 / 0.6), transparent 78%),
+    radial-gradient(62rem 42rem at 54% 108%, rgb(123 137 156 / 0.55), transparent 78%),
+    linear-gradient(160deg, #0a111d 0%, #0c121d 52%, #080e18 100%);
   --glass-scene-solid: #09111e;
 }

@@ -31,6 +31,9 @@ All notable changes to Uggla are listed here. The format follows
 
 ### Changed
 
+- **Blue mist glass.** The light and dark glass themes show a calm blue-mist wallpaper through frosted panes. The window behind the panes was covered by a solid body colour, and the large panes had no blur. Dialogs and the message box now blur what is behind them. The large panes stay unblurred, because blurring them dropped frames while a reply streamed, and they keep a bright thin edge and a soft top highlight. High contrast and reduced transparency stay solid.
+
+
 - **A simpler layout.** Five named icons on the left (Chats, Approvals, Work, Library, Knowledge), your
   chats beside them, and a small menu on your initials with Settings, the dark theme and Log out. Work
   holds the overview and routines, Library holds files and pages, Knowledge holds memory and skills, and

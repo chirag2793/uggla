@@ -19,6 +19,8 @@
   --palette-cream: #f4f1ea;
   --palette-white: #ffffff;
   --palette-black: #000000;
+  /* The wave at the bottom of the Create bot banner, as a mask so the glass behind shows through. */
+  --ug-hero-wave-mask: url("/glass-hero-wave.svg");
 }
 
 :root,
@@ -187,8 +189,9 @@
   --border-default: #335670;
   --border-strong: #8aa9bd;
 
-  --accent-primary: #60a5fa;
-  --accent-primary-hover: #8ac0ff;
+  /* Lighter than #60a5fa so accent text stays at 4.5:1 on the clearer blue-mist panes. */
+  --accent-primary: #a5d0fe;
+  --accent-primary-hover: #c5e2fe;
   --accent-primary-text: #061428;
   --accent-subtle: #132a4a;
   --accent-subtle-text: #d6e7ff;
@@ -228,7 +231,7 @@
   --policy-lock-border: #94a3b8;
   --policy-lock-text: #f1f5f9;
 
-  --focus-ring-color: #60a5fa;
+  --focus-ring-color: #a5d0fe;
   --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.35);
   --shadow-md: 0 4px 12px -2px rgb(0 0 0 / 0.45);
   --shadow-lg: 0 12px 28px -4px rgb(0 0 0 / 0.6);
@@ -237,7 +240,7 @@
   --nav-text-muted: #8fa9b9;
   --nav-active-bg: #16304f;
   --nav-active-text: #b9d3ff;
-  --nav-accent: #60a5fa;
+  --nav-accent: #a5d0fe;
 }
 
 [data-theme="high-contrast"] {
@@ -869,17 +872,24 @@ body {
      (src/tokens/wallpapers.css). */
   /* The default; a strength the person picks is set on the root element (src/state/glassLook.ts). */
   --glass-strength: 0.75;
-  --glass-frosted: 0.92;
-  --glass-clearest: 0.56;
+  --glass-frosted: 0.52;
+  --glass-clearest: 0.52;
   --glass-pane-alpha: calc(
     var(--glass-frosted) - (var(--glass-frosted) - var(--glass-clearest)) * var(--glass-strength)
   );
   --glass-pane: rgb(var(--glass-tint) / var(--glass-pane-alpha));
   --glass-pane-strong: rgb(var(--glass-tint) / calc((1 + var(--glass-pane-alpha)) / 2));
   --glass-pane-solid: #ffffff;
-  --glass-edge: rgb(255 255 255 / 0.75);
-  --glass-line: rgb(11 34 57 / 0.1);
-  --glass-shadow: 0 1px 2px rgb(11 34 57 / 0.06), 0 14px 36px -14px rgb(11 34 57 / 0.22);
+  --glass-edge: rgb(255 255 255 / 0.68);
+  --glass-line: rgb(255 255 255 / 0.68);
+  --glass-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.95), inset 0 0 0 1px rgb(255 255 255 / 0.68),
+    0 0 0 1px rgb(15 23 42 / 0.06), 0 8px 30px rgb(15 23 42 / 0.11);
+  --glass-pane-filter: blur(28px) saturate(130%);
+  --glass-dialog: rgb(255 255 255 / 0.6);
+  --glass-dialog-filter: blur(32px) saturate(130%);
+  --glass-card: rgb(255 255 255 / 0.38);
+  --glass-reply: rgb(255 255 255 / 0.58);
   /* Clearer glass blurs more, so what shows through stays soft behind the text. */
   --glass-blur: calc(8px + 16px * var(--glass-strength));
   /* Menus, dropdowns and pickers with Glass menus on. They float over anything, a white page or
@@ -899,11 +909,10 @@ body {
   --nav-active-bg: rgb(227 235 251 / 1);
   --glass-primary-fill: var(--palette-blue-deep);
   --glass-primary-ink: var(--palette-white);
-  --glass-user-bubble: color-mix(in srgb, var(--palette-blue-deep) 12%, var(--palette-white));
+  --glass-user-bubble: rgb(76 196 220 / 0.16);
 
   /* Single-layer liquid glass optical tokens (light) */
-  --ug-cyan: #0a8f96;
-  --ug-violet: #6d4cf5;
+  --ug-cyan: #4cc4dc;
   --ug-glass-base: linear-gradient(
     155deg,
     rgb(255 255 255 / 0.72),
@@ -916,86 +925,76 @@ body {
     rgb(250 252 255 / 0.58) 48%,
     rgb(240 246 254 / 0.66)
   );
-  --ug-glass-crystal: linear-gradient(
-    135deg,
-    rgb(255 255 255 / 0.76),
-    rgb(255 255 255 / 0.34) 48%,
-    rgb(56 189 248 / 0.12)
-  );
+  --ug-glass-crystal: linear-gradient(135deg, rgb(255 255 255 / 0.76), rgb(255 255 255 / 0.45));
   --ug-glass-pill: linear-gradient(145deg, rgb(255 255 255 / 0.86), rgb(241 246 253 / 0.66));
   --ug-glass-well: rgb(225 234 246 / 0.55);
   --ug-edge-ring: linear-gradient(
     135deg,
-    rgb(14 165 233 / 0.48) 0%,
-    rgb(255 255 255 / 0.92) 30%,
-    rgb(255 255 255 / 0.45) 54%,
-    rgb(109 76 245 / 0.28) 80%,
-    rgb(109 76 245 / 0.52) 100%
+    rgb(255 255 255 / 0.95),
+    rgb(255 255 255 / 0.55) 50%,
+    rgb(255 255 255 / 0.8)
   );
-  --ug-edge-ring-cyan: linear-gradient(
-    135deg,
-    rgb(10 143 150 / 0.68) 0%,
-    rgb(255 255 255 / 0.95) 36%,
-    rgb(109 76 245 / 0.56) 100%
-  );
-  --ug-edge-ring-subtle: linear-gradient(
-    135deg,
-    rgb(255 255 255 / 0.92) 0%,
-    rgb(15 23 42 / 0.08) 42%,
-    rgb(10 143 150 / 0.22) 100%
-  );
+  --ug-edge-ring-cyan: var(--ug-edge-ring);
+  --ug-edge-ring-subtle: var(--ug-edge-ring);
   --ug-light-top: rgb(255 255 255 / 0.95);
   --ug-light-bottom: rgb(15 23 42 / 0.08);
   --ug-streak: linear-gradient(
-    115deg,
-    transparent 35%,
-    rgb(255 255 255 / 0.5) 48%,
-    rgb(255 255 255 / 0.1) 54%,
-    transparent 65%
+    160deg,
+    rgb(255 255 255 / 0.38) 0%,
+    rgb(255 255 255 / 0.1) 22%,
+    transparent 48%
   );
   --ug-spec-color: rgb(255 255 255 / 0.5);
   --ug-grain-opacity: 0.025;
-  --ug-scrim: rgb(15 23 42 / 0.34);
-  --ug-shadow-glow: 0 0 28px -12px rgb(14 165 233 / 0.26), 0 0 40px -16px rgb(109 76 245 / 0.22);
+  --ug-scrim: rgb(15 23 42 / 0.18);
+  --ug-shadow-glow: 0 4px 16px -6px rgb(15 23 42 / 0.1);
   --ug-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
 [data-theme="glass-dark"] {
-  --glass-tint: 14 26 46;
+  --glass-tint: 14 22 36;
+  --text-muted: #c0c7d0;
+  --nav-text-muted: #c8d0d8;
   /* The floor is higher than in glass light: light text on dark glass loses contrast over the
      brightest part of a wallpaper, even under its dusk wash. 0.63 keeps --text-muted and the
      sidebar's muted text at 4.5:1 over every built-in wallpaper (src/__tests__/redesign.test.tsx). */
   /* The default; a strength the person picks is set on the root element (src/state/glassLook.ts). */
   --glass-strength: 0.75;
-  --glass-frosted: 0.92;
-  --glass-clearest: 0.63;
+  --glass-frosted: 0.52;
+  --glass-clearest: 0.52;
   --glass-pane-alpha: calc(
     var(--glass-frosted) - (var(--glass-frosted) - var(--glass-clearest)) * var(--glass-strength)
   );
   --glass-pane: rgb(var(--glass-tint) / var(--glass-pane-alpha));
   --glass-pane-strong: rgb(var(--glass-tint) / calc((1 + var(--glass-pane-alpha)) / 2));
   --glass-pane-solid: #10263a;
-  --glass-edge: rgb(244 241 234 / 0.12);
-  --glass-line: rgb(244 241 234 / 0.1);
-  --glass-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 18px 40px -16px rgb(0 0 0 / 0.6);
+  --glass-edge: rgb(255 255 255 / 0.15);
+  --glass-line: rgb(255 255 255 / 0.15);
+  --glass-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.24), inset 0 0 0 1px rgb(255 255 255 / 0.15),
+    0 8px 30px rgb(0 0 0 / 0.4);
+  --glass-pane-filter: blur(28px) saturate(130%);
+  --glass-dialog: rgb(14 22 36 / 0.62);
+  --glass-dialog-filter: blur(32px) saturate(130%);
+  --glass-card: rgb(255 255 255 / 0.045);
+  --glass-reply: rgb(14 22 36 / 0.5);
   /* Clearer glass blurs more, so what shows through stays soft behind the text. */
   --glass-blur: calc(8px + 16px * var(--glass-strength));
   /* Menus, dropdowns and pickers with Glass menus on. They float over anything, a white page or
      the bot's screen included, so this keeps their text at 4.5:1 over any colour at all. */
   --glass-menu-alpha: 0.9;
   --glass-menu-frosted: rgb(var(--glass-tint) / var(--glass-menu-alpha));
-  --glass-highlight: var(--palette-blue-bright);
+  --glass-highlight: #a5d0fe;
   --glass-prominent-shade: 3 12 22;
   --glass-prominent-glow: 210 232 240;
   --nav-bg: var(--glass-pane);
   --nav-active-bg: rgb(22 48 79 / 1);
   --glass-primary-fill: var(--palette-blue-vivid);
   --glass-primary-ink: var(--palette-white);
-  --glass-user-bubble: color-mix(in srgb, var(--palette-blue-vivid) 26%, #0b172a);
+  --glass-user-bubble: rgb(76 196 220 / 0.14);
 
-  /* Single-layer liquid glass optical tokens (dark obsidian cyan-to-violet) */
-  --ug-cyan: #7ce8e0;
-  --ug-violet: #a78bfa;
+  /* Single-layer liquid glass optical tokens (dark blue mist) */
+  --ug-cyan: #4cc4dc;
   --ug-glass-base: linear-gradient(
     155deg,
     rgb(255 255 255 / 0.055),
@@ -1008,48 +1007,28 @@ body {
     rgb(18 23 36 / 0.48) 48%,
     rgb(12 16 26 / 0.64)
   );
-  --ug-glass-crystal: linear-gradient(
-    135deg,
-    rgb(255 255 255 / 0.095),
-    rgb(255 255 255 / 0.025) 46%,
-    rgb(124 232 224 / 0.06)
-  );
+  --ug-glass-crystal: linear-gradient(135deg, rgb(255 255 255 / 0.09), rgb(255 255 255 / 0.04));
   --ug-glass-pill: linear-gradient(145deg, rgb(255 255 255 / 0.08), rgb(16 21 34 / 0.52));
   --ug-glass-well: rgb(5 8 14 / 0.48);
   --ug-edge-ring: linear-gradient(
     135deg,
-    rgb(124 232 224 / 0.58) 0%,
-    rgb(255 255 255 / 0.16) 28%,
-    rgb(255 255 255 / 0.04) 50%,
-    rgb(167 139 250 / 0.22) 78%,
-    rgb(167 139 250 / 0.6) 100%
+    rgb(255 255 255 / 0.32),
+    rgb(255 255 255 / 0.1) 50%,
+    rgb(255 255 255 / 0.22)
   );
-  --ug-edge-ring-cyan: linear-gradient(
-    135deg,
-    rgb(124 232 224 / 0.78) 0%,
-    rgb(124 232 224 / 0.16) 36%,
-    rgb(255 255 255 / 0.05) 56%,
-    rgb(167 139 250 / 0.55) 100%
-  );
-  --ug-edge-ring-subtle: linear-gradient(
-    135deg,
-    rgb(255 255 255 / 0.24) 0%,
-    rgb(255 255 255 / 0.05) 38%,
-    transparent 60%,
-    rgb(124 232 224 / 0.18) 100%
-  );
+  --ug-edge-ring-cyan: var(--ug-edge-ring);
+  --ug-edge-ring-subtle: var(--ug-edge-ring);
   --ug-light-top: rgb(255 255 255 / 0.18);
   --ug-light-bottom: rgb(0 0 0 / 0.46);
   --ug-streak: linear-gradient(
-    115deg,
-    transparent 36%,
-    rgb(255 255 255 / 0.08) 48%,
-    rgb(124 232 224 / 0.03) 53%,
-    transparent 64%
+    160deg,
+    rgb(255 255 255 / 0.09) 0%,
+    rgb(255 255 255 / 0.025) 22%,
+    transparent 48%
   );
   --ug-spec-color: rgb(255 255 255 / 0.1);
   --ug-grain-opacity: 0.042;
-  --ug-scrim: rgb(3 5 10 / 0.62);
-  --ug-shadow-glow: 0 0 32px -10px rgb(124 232 224 / 0.32), 0 0 48px -18px rgb(167 139 250 / 0.26);
+  --ug-scrim: rgb(0 0 0 / 0.4);
+  --ug-shadow-glow: 0 4px 16px -6px rgb(0 0 0 / 0.4);
   --ug-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
 }

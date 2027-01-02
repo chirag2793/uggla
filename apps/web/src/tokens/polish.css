@@ -1372,3 +1372,14 @@ body {
     transform: translateY(-2px);
   }
 }
+
+/* Blue mist: slightly stronger muted text, so it stays at 4.5:1 on the clearer panes. */
+[data-theme="glass-light"] {
+  --text-muted: #424d5c;
+  --nav-text-muted: #424d5c;
+}
+
+[data-theme="glass-dark"] {
+  --text-muted: #c0c7d0;
+  --nav-text-muted: #c8d0d8;
+}
